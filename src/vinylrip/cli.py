@@ -1,0 +1,173 @@
+import argparse
+import sys
+from pathlib import Path
+
+from . import VinylripError, clean, inputs
+from .pipeline import Options, notify, run
+
+_REPO = Path(__file__).resolve().parents[2]
+_BASE = _REPO if (_REPO / "pyproject.toml").exists() else Path.cwd()
+# The repo's to-process/ and output/ folders (both git-ignored); if installed elsewhere, ./to-process and ./output.
+INBOX = _BASE / "to-process"
+OUTPUT = _BASE / "output"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="vinylrip",
+        description="Split a vinyl recording into tagged 320 kbps MP3s, using an Apple Music screenshot of the "
+                    "tracklist. With no files given, it uses the newest AIFF and the newest screenshot in the repo's to-process/ folder.",
+    )
+    ap.add_argument("files", nargs="*", type=Path, help="the recording (.aif) and/or the screenshot (.png), in any order")
+    ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
+    ap.add_argument("--folder", type=Path, default=INBOX, help="where to look for the newest files (default: the repo's to-process/ folder)")
+    ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' is created (default: the repo's output/ folder)")
+    ap.add_argument("--tracklist", type=Path, help="a text file of 'Title | Artist | Album | m:ss' lines, instead of a screenshot")
+    ap.add_argument("--model", default="opus", help="model for the judgement calls (any name `claude --model` accepts)")
+    ap.add_argument("--no-claude", action="store_true", help="skip Claude: needs --tracklist, keeps Apple's genres, leaves flagged splits as detected")
+    ap.add_argument("--dry-run", action="store_true", help="find the tracks and print the plan, without encoding")
+    ap.add_argument("--refresh", action="store_true", help="ignore cached results (tracklist, lookups, analysis)")
+    ap.add_argument("--no-notify", action="store_true", help="no macOS notification when done")
+    cl = ap.add_argument_group("cleanup (off unless asked for)")
+    cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
+                    help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
+                         "heavy (standard + decrackle + 8 dB dehiss)")
+    cl.add_argument("--derumble", action="store_true", help="steep 20 Hz subsonic filter")
+    cl.add_argument("--declick", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
+    cl.add_argument("--decrackle", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
+    cl.add_argument("--dehiss", nargs="?", const="8", metavar="DB", help="surface-noise reduction, 3–12 dB (default 8)")
+    cl.add_argument("--mono-bass", nargs="?", const="100", metavar="HZ",
+                    help="make the bass mono below HZ (default 100); never part of a preset")
+    cl.add_argument("--clean-tracks", metavar="LIST", help="clean only these tracks, by position in the recording: 1,3-5")
+    cl.add_argument("--keep-removed", action="store_true",
+                    help="save what the cleanup took out of each track, in a removed/ folder, to listen to")
+    cl.add_argument("--loud", nargs="?", const="-9.5", metavar="LUFS",
+                    help="raise each track towards LUFS (default -9.5) with a true-peak limiter at -1 dBTP")
+    cl.add_argument("--max-limiting", type=float, default=4.0, metavar="DB",
+                    help="with --loud, at most this much limiting (default 4 dB)")
+    cl.add_argument("--backend", choices=["auto", "plugin", "ffmpeg"], default="auto",
+                    help="auto (default): the plugins when installed, else ffmpeg")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    try:
+        clean_spec, loud_spec = cleanup_options(args)
+        audio_file = next((f for f in args.files if f.suffix.lower() in inputs.AUDIO_EXTS), None)
+        image_file = next((f for f in args.files if f.suffix.lower() in inputs.IMAGE_EXTS), None)
+        unknown = [f for f in args.files if f not in (audio_file, image_file)]
+        if unknown:
+            raise VinylripError(f"Don't know what to do with {', '.join(map(str, unknown))}.")
+        if audio_file is None:
+            args.folder.mkdir(parents=True, exist_ok=True)
+            audio_file = inputs.newest(args.folder, inputs.AUDIO_EXTS)
+            if audio_file is None:
+                raise VinylripError(f"No .aif/.aiff file in {args.folder}.")
+        if image_file is None and args.tracklist is None:
+            image_file = inputs.newest(args.folder, inputs.IMAGE_EXTS)
+            if image_file is None:
+                raise VinylripError(f"No screenshot in {args.folder}; pass one, or --tracklist.")
+        for f in (audio_file, image_file, args.tracklist):
+            if f is not None and not f.is_file():
+                raise VinylripError(f"{f} doesn't exist.")
+        if image_file is not None and not args.files:
+            gap_h = abs(image_file.stat().st_mtime - audio_file.stat().st_mtime) / 3600
+            if gap_h > 12:
+                print(f"Note: the newest screenshot ({image_file.name}) is {gap_h:.0f} h apart from the recording "
+                      f"({audio_file.name}). Using them anyway.", flush=True)
+        opts = Options(
+            audio=audio_file.expanduser().resolve(), image=image_file.expanduser().resolve() if image_file else None,
+            start=inputs.parse_time(args.start), out_root=args.out.expanduser(), tracklist_file=args.tracklist,
+            model=args.model, use_claude=not args.no_claude, dry_run=args.dry_run, notify=not args.no_notify,
+            refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
+        )
+        run(opts)
+    except VinylripError as e:
+        print(f"vinylrip: {e}", file=sys.stderr)
+        if not args.no_notify and not args.dry_run:
+            notify(f"Failed: {e}"[:200])
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None]:
+    """Turn the cleanup options into specs. An option with an optional value can swallow a file name
+    that follows it (`--declick rec.aif`): that's given back to the file list."""
+    def value(name: str, default: str):
+        v = getattr(args, name)
+        if v is not None and Path(v).suffix.lower() in inputs.AUDIO_EXTS | inputs.IMAGE_EXTS:
+            args.files.append(Path(v))
+            return default
+        return v
+
+    def level(name: str):
+        v = value(name, "normal")
+        if v is not None and v not in clean.LEVELS:
+            raise VinylripError(f"--{name.replace('_', '-')} takes {', '.join(clean.LEVELS)}, not {v!r}.")
+        return v
+
+    def number(name: str, default: str):
+        v = value(name, default)
+        try:
+            return None if v is None else float(v)
+        except ValueError:
+            raise VinylripError(f"--{name.replace('_', '-')} takes a number, not {v!r}.") from None
+
+    spec = clean.CleanSpec(backend=args.backend)
+    preset = value("clean", "standard")
+    if preset is not None:
+        if preset not in clean.PRESETS:
+            raise VinylripError(f"--clean takes {', '.join(clean.PRESETS)}, not {preset!r}.")
+        for k, v in clean.PRESETS[preset].items():
+            setattr(spec, k, v)
+    spec.derumble = spec.derumble or args.derumble
+    for name in ("declick", "decrackle"):
+        v = level(name)
+        if v is not None:
+            setattr(spec, name, v)
+    dehiss = number("dehiss", "8")
+    if dehiss is not None:
+        if not 3 <= dehiss <= 12:
+            raise VinylripError("--dehiss takes 3 to 12 dB; more than that dulls hats and cymbals.")
+        spec.dehiss = dehiss
+    mono = number("mono_bass", "100")
+    if mono is not None:
+        if not 40 <= mono <= 300:
+            raise VinylripError("--mono-bass takes 40 to 300 Hz.")
+        spec.mono_bass = mono
+    if args.clean_tracks:
+        spec.tracks = parse_positions(args.clean_tracks)
+    if args.clean_tracks and not spec.any:
+        raise VinylripError("--clean-tracks needs --clean or a cleanup step.")
+    if args.keep_removed and not spec.any:
+        raise VinylripError("--keep-removed needs --clean or a cleanup step.")
+
+    target = number("loud", "-9.5")
+    loud = None
+    if target is not None:
+        if not -20 <= target <= -5:
+            raise VinylripError("--loud takes a target from -20 to -5 LUFS.")
+        if not 0 <= args.max_limiting <= 12:
+            raise VinylripError("--max-limiting takes 0 to 12 dB.")
+        loud = clean.LoudSpec(target_lufs=target, max_gr_db=args.max_limiting, backend=args.backend)
+    return (spec if spec.any else None), loud
+
+
+def parse_positions(text: str) -> set[int]:
+    out: set[int] = set()
+    for part in text.replace(" ", "").split(","):
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                a, b = (int(x) for x in part.split("-", 1))
+                out.update(range(min(a, b), max(a, b) + 1))
+            else:
+                out.add(int(part))
+        except ValueError:
+            raise VinylripError(f"--clean-tracks takes positions like 1,3-5, not {text!r}.") from None
+    return out

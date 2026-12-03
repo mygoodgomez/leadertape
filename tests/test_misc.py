@@ -1,0 +1,59 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from vinylrip import VinylripError, discogs, inputs, matching, metadata, tagging
+
+
+@pytest.mark.parametrize("text,seconds", [
+    ("0:09:322", 9.322), ("0:09.322", 9.322), ("9.322", 9.322), ("6:30", 390), ("1:02:03", 3723),
+])
+def test_parse_time(text, seconds):
+    assert inputs.parse_time(text) == pytest.approx(seconds)
+
+
+def test_parse_time_rejects_junk():
+    with pytest.raises(VinylripError):
+        inputs.parse_time("abc")
+
+
+def test_recording_date_from_name(tmp_path):
+    f = tmp_path / "1-Audio 0001 [2026-12-03 105035].aif"
+    f.write_bytes(b"")
+    assert inputs.recording_date(f) == "2026-12-03"
+
+
+def test_safe_filename():
+    assert tagging.safe_filename("AC/DC - What? Now: Live") == "AC-DC - What- Now- Live"
+
+
+def test_discogs_names_and_durations():
+    assert discogs.clean_artist("Martinez (2)") == "Martinez"
+    assert discogs.clean_artist("DJ Koze*") == "DJ Koze"
+    assert discogs.parse_duration("6:30") == 390
+    assert discogs.parse_duration("") is None
+    assert discogs.release_id_from_url("https://www.discogs.com/release/12345-Artist-Title") == 12345
+    assert discogs.release_id_from_url("https://www.discogs.com/master/999-x") is None
+
+
+def test_title_matching():
+    tracks = [metadata.Track(1, "Memory Access (Angel D’lite Remix)", "Framboisier", 325),
+              metadata.Track(2, "Neuro System", "Framboisier", 344)]
+    assert metadata.best_title_match("Memory Access (Angel D'lite Remix)", tracks).number == 1
+    assert metadata.best_title_match("Something Else", tracks) is None
+    assert metadata.album_base("Yard Club - EP") == "Yard Club"
+    assert metadata.album_base("Coin-Op - Single") == "Coin-Op"
+
+
+def test_locate_finds_a_clip():
+    rng = np.random.default_rng(1)
+    sr = 8000
+    # 'music': noise whose spectrum changes every 0.25 s
+    blocks = [rng.normal(0, 1, sr // 4) * rng.uniform(0.1, 1) for _ in range(4 * 120)]
+    filt = [np.convolve(b, np.ones(rng.integers(1, 12)) / 6, mode="same") for b in blocks]
+    rec = np.concatenate(filt).astype(np.float32)
+    clip = rec[50 * sr:80 * sr] * 0.3          # quieter copy: gain shouldn't matter
+    m = matching.locate(matching.features(rec), clip)
+    assert m.score > 0.9
+    assert m.time == pytest.approx(50, abs=0.1)

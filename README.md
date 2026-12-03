@@ -1,0 +1,143 @@
+# vinylrip
+
+Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using a screenshot of the tracklist. The screenshot is usually from Apple Music, but a Discogs or Bandcamp page works too.
+
+```
+vinylrip
+```
+
+Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest `.aif` and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a `vinylrip report.md`. Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
+
+## How it works
+
+The script does everything that can be measured. Claude, through `claude -p` (Claude Code's print mode), does the three things that need judgement. That uses your Claude subscription, so there's no API key to set up.
+
+1. **Tracklist (Claude).** Claude reads the screenshot: title, artist, album, length and vinyl position of each row, plus a catalogue number if one is shown.
+2. **Release lookup**, first match wins:
+   1. **Apple Music.** The iTunes Search API gives each release's tracklist, numbering, year, genre, 1400×1400 artwork and 30 s previews. It tries several storefronts.
+   2. **Discogs**, for vinyl-only records. It needs a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
+   3. **The web (Claude).** Claude searches for the release: the Discogs page, the artist's or label's Bandcamp page, or shop pages. The script reads a Bandcamp page itself, for the tracklist, art and full-length streams.
+3. **Identity and order.** Each preview is located in the recording by correlating spectral features. That confirms every track is there, and shows the order it was recorded in, even when that differs from the screenshot.
+4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms. It flags:
+   - splits with no real gap, where tracks may run together;
+   - splits with a rival quiet point nearby;
+   - previews found outside their track's segment;
+   - tracks whose length is far off the release's.
+5. **Review (Claude).** Claude sees the findings and:
+   - chooses a broad genre per release, such as House, Techno, Electro or UK Garage (Apple's genre is only a hint; a house EP Apple calls "Ambient" gets House);
+   - checks the year;
+   - picks among the candidate split points for any flagged split;
+   - adds notes, such as whether unrecorded tracks are on the vinyl.
+6. **Cleanup and loudness (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
+7. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS. It's encoded at 320 kbps at the recording's sample rate. The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the track is re-encoded quieter if it's at or above −0.1 dBTP. Tags written: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover.
+8. **Report.** It lists:
+   - uncertain splits;
+   - tracks that look cut off (much shorter than the release and stopping abruptly);
+   - tracks on each release that weren't recorded;
+   - Claude's notes;
+   - when cleanup or loudness ran, what each step did to each track.
+
+   The recording is checksummed before and after, and never modified.
+
+## Setup
+
+Requires macOS, Python 3.11+, `ffmpeg` (`brew install ffmpeg`) and [Claude Code](https://claude.com/claude-code), logged in.
+
+```
+git clone https://github.com/mygoodgomez/vinylrip.git
+cd vinylrip
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+```
+
+Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Plug-Ins/VST3/`): `.venv/bin/pip install -e '.[clean]'`, which adds Spotify's pedalboard. Without it, cleanup uses ffmpeg only.
+
+Then run `.venv/bin/vinylrip`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/vinylrip" ~/.local/bin/vinylrip`.
+
+### Discogs token (recommended for vinyl-only records)
+
+Discogs' API needs a personal access token, which is free:
+
+1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
+2. Save it, either:
+   - in the file `~/.config/vinylrip/discogs_token`, or
+   - in the `DISCOGS_TOKEN` environment variable.
+
+Without a token, releases that aren't on Apple Music are looked up by Claude on the web, which is slower and less reliable.
+
+## Usage
+
+1. Put the recording (`.aif`) and the tracklist screenshot in `to-process/`.
+2. Run `vinylrip` (add cleanup options for a dirty record).
+3. Collect the MP3s from `output/Vinyl Rips <date>/` and read `vinylrip report.md` there.
+
+```
+vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklist FILE]
+         [--folder DIR] [--out DIR] [--model opus] [--no-claude] [--refresh] [--no-notify]
+         [cleanup options: see below]
+```
+
+- `--folder DIR`: where to look for the newest recording and screenshot. The default is this repo's `to-process/`.
+- `--out DIR`: where the `Vinyl Rips <date>` folder goes. The default is this repo's `output/`.
+
+- `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
+- `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
+- `--tracklist FILE`: use a text file of `Title | Artist | Album | m:ss` lines instead of a screenshot.
+- `--no-claude`: no Claude calls. You need `--tracklist`, Apple's genres are kept, and flagged splits stay as detected.
+- `--model`: any model name `claude --model` accepts. The default is `opus`.
+- `--refresh`: redo the tracklist reading, lookups and analysis instead of using the cache. The cache is in `~/Library/Caches/vinylrip/` (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
+
+Running it again on the same recording overwrites the MP3s it made before, with the same names.
+
+## Cleaning up dirty vinyl
+
+Off unless you ask for it: with none of these options, nothing about the audio changes.
+
+```
+vinylrip --clean                 # standard: derumble + declick
+vinylrip --clean light           # derumble + gentle declick
+vinylrip --clean heavy --loud    # derumble + declick + decrackle + 8 dB dehiss, then loudness
+vinylrip --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
+```
+
+| Option | What it does | How |
+|---|---|---|
+| `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard) | see above; the step options below override it |
+| `--derumble` | removes rumble below 20 Hz; kick and bass are untouched | ffmpeg `asubcut`, 10th order |
+| `--declick [gentle\|normal\|strong]` | removes clicks and pops | a declick plugin (Multi-band random clicks), else ffmpeg `adeclick` |
+| `--decrackle [gentle\|normal\|strong]` | removes dense crackle | a decrackle plugin; ffmpeg has no real decrackler, so it falls back to gentle noise reduction |
+| `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from a quiet gap between tracks |
+| `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
+| `--loud [LUFS]` | raises each track towards −9.5 LUFS (or LUFS), with a true-peak limiter at −1 dBTP. Never turns a track down unless it's over the ceiling | a limiter plugin, else pedalboard's limiter, else ffmpeg `alimiter` at 192 kHz |
+| `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
+| `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
+| `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the MP3s, so you can hear it | |
+| `--backend auto\|plugin\|ffmpeg` | `auto` uses plugins when the plugins and pedalboard are installed | |
+
+How it works:
+
+- **Repair runs on the whole recording, before it's cut**: declick → decrackle → derumble → mono bass → dehiss. The result is a 32-bit float copy, the same length as and exactly in step with the original, so the split points still apply. It's checked for alignment before it's used, and deleted when the run finishes. It needs free disk space of about 1.4 GB per hour of stereo audio, in the cache folder.
+- **Loudness runs per track**, when encoding: plain gain if the target fits under the ceiling, otherwise gain into the limiter.
+- **The plugins run headless** through Spotify's [pedalboard](https://github.com/spotify/pedalboard), in a separate process, so a plugin crash can't take the run down. If one fails, ffmpeg does that step and the report says so.
+- **a denoise plugin isn't used.** Run this way, its reduction and threshold settings have no effect and it can't be taught a noise profile. Its adaptive mode cut a sustained note by 18 dB in testing.
+- **The report gets a "Cleanup and loudness" section.** It shows the chain, and for each track:
+  - how much was removed;
+  - short repairs a minute, and how many land on drum hits (many suggests the declick setting is catching hats or claps);
+  - the change at 8–16 kHz (dulling) and at 40–60 Hz (should be none);
+  - loudness before and after, gain, limiting, and the MP3's true peak.
+
+  It warns when any of these looks wrong.
+- **The settings are starting points**, from documentation and synthetic tests, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/vinylrip/clean.py`.
+
+## Limits
+
+- **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap. Claude's review usually spots it, but it's reported as uncertain rather than guessed.
+- **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so for each track.
+- **Cleanup settings haven't been tuned by ear yet** on a real dirty record; see the last point under Cleaning up dirty vinyl.
+- **Claude's calls** use your Claude Code subscription's usage. A typical run makes two calls (tracklist and review), plus one per release that isn't on Apple Music or Discogs.
+
+## Tests
+
+```
+.venv/bin/pytest
+```

@@ -1,0 +1,195 @@
+"""Release metadata from the iTunes Search API and Bandcamp pages."""
+
+import difflib
+import html
+import json
+import re
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import VinylripError
+
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+STOREFRONTS = ["us", "gb", "de", "nl", "fr", "ca", "au", "jp"]
+ART_SIZE = 1400
+
+
+@dataclass
+class Track:
+    number: int
+    title: str
+    artist: str
+    duration: float | None          # seconds
+    clip_url: str | None = None      # Apple preview or Bandcamp stream
+    clip_is_full: bool = False       # a whole-track stream rather than a 30 s preview
+    position: str = ""               # vinyl side and track, e.g. "A1" (Discogs)
+
+
+@dataclass
+class Release:
+    artist: str
+    album: str
+    year: str
+    genre: str
+    total: int
+    tracks: list[Track]
+    art_url: str | None
+    source: str                      # "apple", "bandcamp" or "web"
+    source_url: str | None = None
+    label: str | None = None
+    style_hints: list[str] = field(default_factory=list)
+    format: str = ""                 # e.g. 'Vinyl 12" 33 ⅓ RPM EP' (Discogs)
+
+    def track(self, title: str) -> Track | None:
+        return best_title_match(title, self.tracks)
+
+
+def fetch(url: str, *, attempts: int = 3) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read()
+        except Exception as e:  # network hiccups and 403/429 from the iTunes API
+            if i == attempts - 1:
+                raise VinylripError(f"Couldn't download {url}: {e}") from e
+            time.sleep(2 * (i + 1))
+    raise AssertionError
+
+
+def fetch_json(url: str) -> dict:
+    return json.loads(fetch(url))
+
+
+def norm(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = text.lower().replace("&", " and ")
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return " ".join(text.split())
+
+
+def album_base(album: str) -> str:
+    return re.sub(r"\s+-\s+(ep|single)$", "", album.strip(), flags=re.I)
+
+
+def similar(a: str, b: str) -> float:
+    a, b = norm(a), norm(b)
+    if a == b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def best_title_match(title: str, tracks: list[Track], cutoff: float = 0.8) -> Track | None:
+    scored = sorted(((similar(title, t.title), t) for t in tracks), key=lambda x: -x[0])
+    if scored and scored[0][0] >= cutoff:
+        return scored[0][1]
+    return None
+
+
+def itunes_release(artist: str, album: str, titles: list[str]) -> Release | None:
+    """Find the release on Apple Music, trying several storefronts."""
+    want_artist, want_album = norm(artist), norm(album_base(album))
+    for country in STOREFRONTS:
+        ids: list[int] = []
+        terms = [f"{artist} {album_base(album)}"] + [f"{artist} {t}" for t in titles[:2]]
+        for term, entity in zip(terms, ["album", "song", "song"]):
+            q = urllib.parse.urlencode({"term": term, "entity": entity, "limit": 25, "country": country})
+            for r in fetch_json(f"https://itunes.apple.com/search?{q}").get("results", []):
+                if (norm(album_base(r.get("collectionName", ""))) == want_album
+                        and (norm(r.get("artistName", "")) == want_artist or want_artist in norm(r.get("artistName", "")))
+                        and r["collectionId"] not in ids):
+                    ids.append(r["collectionId"])
+            if ids:
+                break
+        for cid in ids:
+            rel = itunes_lookup(cid, country)
+            if rel and all(rel.track(t) for t in titles):
+                return rel
+    return None
+
+
+def itunes_lookup(collection_id: int, country: str) -> Release | None:
+    q = urllib.parse.urlencode({"id": collection_id, "entity": "song", "country": country, "limit": 200})
+    results = fetch_json(f"https://itunes.apple.com/lookup?{q}").get("results", [])
+    if not results:
+        return None
+    album = results[0]
+    songs = sorted((r for r in results[1:] if r.get("wrapperType") == "track"),
+                   key=lambda r: (r.get("discNumber", 1), r.get("trackNumber", 0)))
+    tracks = [Track(number=r["trackNumber"], title=r["trackName"], artist=r["artistName"],
+                    duration=r.get("trackTimeMillis", 0) / 1000 or None, clip_url=r.get("previewUrl"))
+              for r in songs]
+    art = album.get("artworkUrl100")
+    return Release(
+        artist=album["artistName"], album=album["collectionName"], year=album.get("releaseDate", "")[:4],
+        genre=album.get("primaryGenreName", ""), total=album.get("trackCount", len(tracks)), tracks=tracks,
+        art_url=art.replace("100x100bb", f"{ART_SIZE}x{ART_SIZE}bb") if art else None, source="apple",
+        source_url=album.get("collectionViewUrl"), label=album.get("copyright"),
+    )
+
+
+def bandcamp_release(url: str) -> Release:
+    """Read an album page on Bandcamp (tracklist, date, tags, art and full-length streams)."""
+    page = fetch(url).decode("utf-8", errors="replace")
+    m = re.search(r'data-tralbum="([^"]+)"', page)
+    if not m:
+        raise VinylripError(f"{url} doesn't look like a Bandcamp album or track page.")
+    tralbum = json.loads(html.unescape(m.group(1)))
+    ld = {}
+    m = re.search(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', page, re.S)
+    if m:
+        try:
+            ld = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            pass
+    tracks = []
+    for t in tralbum.get("trackinfo", []):
+        stream = (t.get("file") or {}).get("mp3-128")
+        tracks.append(Track(number=t.get("track_num") or len(tracks) + 1, title=t["title"],
+                            artist=t.get("artist") or tralbum.get("artist", ""),
+                            duration=t.get("duration") or None, clip_url=stream, clip_is_full=bool(stream)))
+    date = tralbum.get("album_release_date") or ld.get("datePublished") or ""
+    year = (re.search(r"\b(19|20)\d{2}\b", date) or [""])[0]
+    art_id = tralbum.get("art_id")
+    keywords = ld.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [k.strip() for k in keywords.split(",")]
+    return Release(
+        artist=tralbum.get("artist", ""), album=(tralbum.get("current") or {}).get("title", ""), year=year,
+        genre="", total=len(tracks), tracks=tracks,
+        art_url=f"https://f4.bcbits.com/img/a{art_id}_0.jpg" if art_id else None,
+        source="bandcamp", source_url=url, label=(ld.get("publisher") or {}).get("name"),
+        style_hints=list(keywords),
+    )
+
+
+def download_art(url: str, dest: Path) -> Path:
+    """Save cover art as a 1400x1400 JPEG."""
+    from .audio import run_ffmpeg
+
+    raw = dest.with_suffix(".orig")
+    raw.write_bytes(fetch(url))
+    if raw.read_bytes()[:3] == b"\xff\xd8\xff" and image_size(raw) == (ART_SIZE, ART_SIZE):
+        raw.replace(dest)  # already right: don't recompress
+        return dest
+    run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
+                f"scale={ART_SIZE}:{ART_SIZE}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={ART_SIZE}:{ART_SIZE}", "-q:v", "2", "-frames:v", "1", str(dest)])
+    raw.unlink()
+    return dest
+
+
+def image_size(path: Path) -> tuple[int, int] | None:
+    import subprocess
+
+    proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                           str(path)], capture_output=True, text=True)
+    try:
+        w, h = proc.stdout.strip().split(",")[:2]
+        return int(w), int(h)
+    except ValueError:
+        return None

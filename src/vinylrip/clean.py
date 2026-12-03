@@ -1,0 +1,505 @@
+"""Optional cleanup of the recording before it's cut into tracks, and optional loudness per track.
+
+Nothing here runs unless asked for. The repair steps run over the whole recording once, in the order
+declick → decrackle → derumble → mono bass → dehiss, into a time-aligned 32-bit float WAV, so every
+split point found on the original still applies. Loudness is set per track when encoding.
+
+Backends:
+- Declick, decrackle and the limiter use plugins (declick and decrackle plugins, a limiter plugin),
+  hosted headless by pedalboard in a child process (clean_worker), when they're installed; otherwise
+  ffmpeg (adeclick; afftdn as a stand-in decrackler; pedalboard's BrickwallLimiter or ffmpeg's alimiter).
+- Derumble, mono bass and dehiss always use ffmpeg (asubcut, a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
+  and it can't be taught a noise profile, and its adaptive mode treats sustained notes as noise.
+"""
+
+import functools
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import VinylripError, audio
+
+VST3 = Path("/Library/Audio/Plug-Ins/VST3")
+PLUGINS = {
+    "declick": VST3 / "Declick.vst3",
+    "decrackle": VST3 / "Decrackle.vst3",
+    "limiter": VST3 / "Limiter.vst3",
+}
+LEVELS = ("gentle", "normal", "strong")
+
+# Starting points from the research and synthetic tests, not from listening: tune them after
+# listening to the "(removed)" files of a genuinely dirty record.
+PLUGIN_DECLICK = {"gentle": 3.0, "normal": 4.0, "strong": 5.5}      # a declick plugin sensitivity (0.5–10)
+PLUGIN_DECRACKLE = {"gentle": 2.0, "normal": 3.5, "strong": 5.0}    # a decrackle plugin strength (1–10)
+FFMPEG_DECLICK = {"gentle": 6, "normal": 5, "strong": 4}             # adeclick threshold (lower removes more)
+FFMPEG_DECRACKLE_NR = {"gentle": 4, "normal": 6, "strong": 8}        # afftdn dB: ffmpeg has no real decrackler
+
+PRESETS = {
+    "light": {"derumble": True, "declick": "gentle"},
+    "standard": {"derumble": True, "declick": "normal"},
+    "heavy": {"derumble": True, "declick": "normal", "decrackle": "gentle", "dehiss": 8.0},
+}
+
+
+@dataclass
+class CleanSpec:
+    derumble: bool = False
+    declick: str | None = None          # gentle | normal | strong
+    decrackle: str | None = None        # gentle | normal | strong
+    dehiss: float | None = None         # dB of reduction, 3–12
+    mono_bass: float | None = None      # Hz: below this, the side channel is removed
+    backend: str = "auto"               # auto | plugin | ffmpeg
+    tracks: set[int] | None = None      # positions in the recording (1 = first); None = all
+
+    @property
+    def any(self) -> bool:
+        return bool(self.derumble or self.declick or self.decrackle or self.dehiss or self.mono_bass)
+
+
+@dataclass
+class LoudSpec:
+    target_lufs: float = -9.5
+    ceiling_dbtp: float = -1.0
+    max_gr_db: float = 4.0
+    backend: str = "auto"               # auto | plugin | ffmpeg
+
+
+@dataclass
+class Stage:
+    step: str                           # declick | decrackle | derumble | mono_bass | dehiss
+    engine: str                         # plugin | ffmpeg
+    params: dict = field(default_factory=dict)
+
+    def describe(self) -> str:
+        p = ", ".join(f"{k} {v}" for k, v in self.params.items() if k != "vst3")
+        engine = Path(self.params["vst3"]).stem if self.engine == "plugin" else "ffmpeg"
+        return f"{self.step.replace('_', ' ')} ({engine}{': ' + p if p else ''})"
+
+
+def pedalboard_available() -> bool:
+    return importlib.util.find_spec("pedalboard") is not None
+
+
+def plugin_available(step: str) -> bool:
+    return pedalboard_available() and PLUGINS[step].exists()
+
+
+def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
+    """The stages to run, in order, each with the backend it uses."""
+    def use_plugin(step: str) -> bool:
+        if spec.backend == "ffmpeg":
+            return False
+        ok = plugin_available(step)
+        if not ok and spec.backend == "plugin":
+            notes.append(f"{step}: the plugin or pedalboard isn't installed, so ffmpeg did it.")
+        return ok
+
+    stages: list[Stage] = []
+    if spec.declick:
+        if use_plugin("declick"):
+            stages.append(Stage("declick", "plugin", {
+                "vst3": str(PLUGINS["declick"]), "algorithm": "Multi-band (random clicks)",
+                "sensitivity": PLUGIN_DECLICK[spec.declick], "frequency_skew": -2.0, "click_widening": 0.0}))
+        else:
+            stages.append(Stage("declick", "ffmpeg", {"w": 55, "o": 75, "a": 2, "t": FFMPEG_DECLICK[spec.declick], "b": 4}))
+    dehiss_db = float(np.clip(spec.dehiss, 3, 12)) if spec.dehiss else None
+    if spec.decrackle:
+        if use_plugin("decrackle"):
+            stages.append(Stage("decrackle", "plugin", {
+                "vst3": str(PLUGINS["decrackle"]), "quality": "High", "strength": PLUGIN_DECRACKLE[spec.decrackle]}))
+        else:
+            notes.append("ffmpeg has no real decrackler, so gentle surface-noise reduction (afftdn) stood in for one.")
+            stand_in = FFMPEG_DECRACKLE_NR[spec.decrackle]
+            if dehiss_db:
+                dehiss_db = max(dehiss_db, stand_in)     # one noise-reduction pass does both
+            else:
+                stages.append(Stage("decrackle", "ffmpeg", {"nr": stand_in, "gs": 8}))
+    if spec.derumble:
+        stages.append(Stage("derumble", "ffmpeg", {"cutoff_hz": 20, "order": 10}))
+    if spec.mono_bass:
+        stages.append(Stage("mono_bass", "ffmpeg", {"below_hz": spec.mono_bass}))
+    if dehiss_db:
+        stages.append(Stage("dehiss", "ffmpeg", {"nr": dehiss_db, "gs": 8}))
+    return stages
+
+
+def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
+    """Names the cleaned file: changes with the chain, its settings, the noise gap and plugin versions."""
+    data = []
+    for s in stages:
+        d = asdict(s)
+        if s.engine == "plugin":
+            plist = Path(s.params["vst3"]) / "Contents" / "Info.plist"
+            d["plugin_version"] = plist.stat().st_mtime if plist.exists() else None
+        data.append(d)
+    data.append(gap)
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+# --- ffmpeg stages ------------------------------------------------------------------------------------
+
+def ffmpeg_filter(stage: Stage) -> str:
+    p = stage.params
+    if stage.step == "declick":
+        return f"adeclick=w={p['w']}:o={p['o']}:a={p['a']}:t={p['t']}:b={p['b']}"
+    if stage.step == "derumble":
+        return f"asubcut=cutoff={p['cutoff_hz']}:order={p['order']}"
+    if stage.step == "mono_bass":
+        hz = p["below_hz"]
+        # To mid/side, two 2-pole high-passes on the side channel only, back to left/right.
+        return (f"stereotools=mode=lr>ms,highpass=f={hz}:p=2:c=FR,highpass=f={hz}:p=2:c=FR,"
+                "stereotools=mode=ms>lr")
+    if stage.step in ("decrackle", "dehiss"):
+        return f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
+    raise AssertionError(stage.step)
+
+
+@functools.lru_cache
+def afftdn_delay(sample_rate: int) -> int:
+    """afftdn delays its output (1200 samples at 48 kHz) without changing the length: measure it."""
+    rng = np.random.default_rng(0)
+    x = rng.normal(0, 0.05, 2 * sample_rate).astype(np.float32)
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0",
+         "-af", "afftdn=nt=v:nr=8", "-f", "f32le", "-"], input=x.tobytes(), capture_output=True)
+    y = np.frombuffer(proc.stdout, dtype=np.float32)
+    n = len(x)
+    c = np.fft.irfft(np.fft.rfft(y[:n], 2 * n) * np.conj(np.fft.rfft(x, 2 * n)))
+    k = int(np.argmax(c))
+    return max(0, k if k < n else k - 2 * n)
+
+
+def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float, float] | None, info: dict) -> None:
+    """One ffmpeg run over the whole file. If it reduces noise, the noise profile is learned from `gap`
+    (a stretch of surface noise between tracks), which is played first and then cut off again."""
+    sr = info["sample_rate"]
+    chain = [s for s in stages if not (s.step == "mono_bass" and info["channels"] != 2)]
+    nr_at = next((i for i, s in enumerate(chain) if s.step in ("decrackle", "dehiss")), None)
+    filters = [ffmpeg_filter(s) for s in chain]
+    out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
+    if nr_at is None:
+        args = ["-i", str(src), "-af", ",".join(filters) or "anull", *out]
+    else:
+        delay = afftdn_delay(sr)
+        before, denoise, after = filters[:nr_at], filters[nr_at], filters[nr_at + 1:]
+        if gap:
+            g0, g1 = gap
+            gap_samples = int((g1 - g0) * sr)
+            commands = dest.with_suffix(".cmds")
+            commands.write_text(f"0.05 afftdn sn start;\n{(g1 - g0) - 0.05:.3f} afftdn sn stop;\n")
+            head = (f"[0:a]atrim=end_sample={gap_samples},asetpts=PTS-STARTPTS[gap];"
+                    f"[gap][1:a]concat=n=2:v=0:a=1,")
+            learn = [f"asendcmd=f={commands.name}"]
+            inputs = ["-ss", f"{g0:.6f}", "-t", f"{g1 - g0 + 0.5:.6f}", "-i", str(src), "-i", str(src)]
+        else:
+            gap_samples, head, learn, inputs = 0, "[0:a]", [], ["-i", str(src)]
+        graph = head + ",".join([f"apad=pad_len={delay}", *before, *learn, denoise, *after,
+                                 f"atrim=start_sample={gap_samples + delay}", "asetpts=PTS-STARTPTS"]) + "[out]"
+        args = [*inputs, "-filter_complex", graph, "-map", "[out]", *out]
+    try:
+        audio.run_ffmpeg(["-v", "error", "-y", *args], cwd=dest.parent)
+    finally:
+        dest.with_suffix(".cmds").unlink(missing_ok=True)
+
+
+# --- plugin stages ------------------------------------------------------------------------------------
+
+def run_worker(src: Path, dest: Path, plugins: list[dict], *, start=None, end=None, gain_db=0.0,
+               timeout: int = 6 * 3600) -> dict:
+    """Run audio through plugins in a child process, so a crashing plugin can't take the run down."""
+    job = {"input": str(src), "output": str(dest), "start": start, "end": end, "chunk_seconds": 10,
+           "gain_db": gain_db, "plugins": plugins}
+    job_file = dest.with_suffix(".job.json")
+    job_file.write_text(json.dumps(job))
+    try:
+        proc = subprocess.run([sys.executable, "-m", "vinylrip.clean_worker", str(job_file)],
+                              capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise VinylripError("the plugin host timed out") from e
+    finally:
+        job_file.unlink(missing_ok=True)
+    lines = [l for l in proc.stdout.splitlines() if l.startswith("{")]
+    if proc.returncode != 0 or not lines:
+        detail = [l for l in proc.stderr.splitlines() if "objc[" not in l and l.strip()]
+        raise VinylripError(f"the plugin host failed (exit {proc.returncode}): {' '.join(detail)[-400:]}")
+    return json.loads(lines[-1])
+
+
+def plugin_specs(stages: list[Stage]) -> list[dict]:
+    return [{"vst3": s.params["vst3"], "params": {k: v for k, v in s.params.items() if k != "vst3"}}
+            for s in stages]
+
+
+def ffmpeg_equivalent(stage: Stage) -> Stage:
+    if stage.step == "declick":
+        level = min(PLUGIN_DECLICK, key=lambda k: abs(PLUGIN_DECLICK[k] - stage.params["sensitivity"]))
+        return Stage("declick", "ffmpeg", {"w": 55, "o": 75, "a": 2, "t": FFMPEG_DECLICK[level], "b": 4})
+    if stage.step == "decrackle":
+        level = min(PLUGIN_DECRACKLE, key=lambda k: abs(PLUGIN_DECRACKLE[k] - stage.params["strength"]))
+        return Stage("decrackle", "ffmpeg", {"nr": FFMPEG_DECRACKLE_NR[level], "gs": 8})
+    raise AssertionError(stage.step)
+
+
+# --- the whole recording ------------------------------------------------------------------------------
+
+def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, float] | None:
+    """The longest stretch of plain surface noise between tracks (s, in the recording), if any."""
+    best = None
+    for a, b in zip(segments, segments[1:]):
+        g0, g1 = a.music_end + 0.15, b.music_start - 0.15
+        if g1 - g0 < 0.5:
+            continue
+        lv = db[int(g0 * audio.FPS):int(g1 * audio.FPS)]
+        if not len(lv) or np.median(lv) < -110:      # digital silence: no noise to learn from
+            continue
+        if lv.max() - np.median(lv) > 15:           # a click or a tail of music: not a clean profile
+            continue
+        if best is None or g1 - g0 > best[1] - best[0]:
+            best = (g0, g1)
+    if best is None:
+        return None
+    g0, g1 = best
+    g1 = min(g1, g0 + 10.0)                          # 10 s of noise is plenty
+    return round(g0 + offset, 3), round(g1 + offset, 3)
+
+
+def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[float, float] | None,
+                    notes: list[str], log, *, refresh: bool = False) -> Path:
+    """Run the chain over the whole recording; returns a time-aligned 32-bit float WAV in `workdir`."""
+    info = audio.probe(src)
+    dest = workdir / f"clean-{chain_key(stages, gap)}.wav"
+    if dest.exists() and not refresh:
+        log("  Using the cleaned audio left from an earlier run.")
+        return dest
+    passes: list[list[Stage]] = []
+    for st in stages:
+        if passes and passes[-1][0].engine == st.engine:
+            passes[-1].append(st)
+        else:
+            passes.append([st])
+    current = src
+    for i, group in enumerate(passes):
+        out = workdir / f"clean-part{i}.wav"
+        log("  " + " → ".join(s.describe() for s in group))
+        if group[0].engine == "plugin":
+            try:
+                run_worker(current, out, plugin_specs(group))
+            except VinylripError as e:
+                group = [ffmpeg_equivalent(s) for s in group]
+                notes.append(f"The plugins failed ({e}), so ffmpeg did "
+                             + " and ".join(s.step for s in group) + " instead.")
+                run_ffmpeg_pass(current, out, group, gap, info)
+        else:
+            run_ffmpeg_pass(current, out, group, gap, info)
+        if current != src:
+            current.unlink()
+        current = out
+    current.replace(dest)
+    lag = alignment_lag(src, dest, info)
+    if lag:
+        dest.unlink()
+        raise VinylripError(f"the cleaned audio came out {lag} samples out of step with the original")
+    return dest
+
+
+def read_segment(path: Path, start: float | None, end: float | None, info: dict) -> np.ndarray:
+    """Float32 samples at the recording's rate and channel count, shape (channels, n)."""
+    ch = info["channels"]
+    args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error"]
+    if start is not None:
+        args += ["-ss", f"{start:.6f}"]
+    if end is not None:
+        args += ["-to", f"{end:.6f}"]
+    args += ["-i", str(path), "-ac", str(ch), "-ar", str(info["sample_rate"]), "-f", "f32le", "-"]
+    proc = subprocess.run(args, capture_output=True)
+    if proc.returncode != 0:
+        raise VinylripError(f"ffmpeg couldn't read {path.name}: {proc.stderr.decode(errors='replace')[-300:]}")
+    x = np.frombuffer(proc.stdout, dtype=np.float32)
+    return x[: len(x) // ch * ch].reshape(-1, ch).T
+
+
+def alignment_lag(original: Path, cleaned: Path, info: dict) -> int:
+    """How many samples the cleaned file is shifted from the original (0 when aligned).
+
+    Phase-only correlation above 500 Hz: the derumble filter shifts the phase of bass notes, which
+    would fool a plain correlation of bass-heavy music into seeing a delay."""
+    lags = []
+    for frac in (0.2, 0.5, 0.8):
+        t = info["duration"] * frac
+        a = read_segment(original, t, t + 4, info).mean(axis=0)
+        b = read_segment(cleaned, t, t + 4, info).mean(axis=0)
+        n = min(len(a), len(b))
+        if n < 1000 or np.abs(a[:n]).max() < 1e-3:
+            continue
+        cross = np.fft.rfft(b[:n], 2 * n) * np.conj(np.fft.rfft(a[:n], 2 * n))
+        cross[: int(500 / info["sample_rate"] * 2 * n)] = 0
+        c = np.fft.irfft(cross / (np.abs(cross) + 1e-12))
+        k = int(np.argmax(c))
+        lags.append(k if k < n else k - 2 * n)
+    off = [l for l in lags if abs(l) > 1]
+    return off[0] if off else 0
+
+
+# --- what the cleanup took out ------------------------------------------------------------------------
+
+@dataclass
+class TrackCleanStats:
+    removed_db: float       # level of what was taken out, relative to the track (dB)
+    repairs_per_min: float  # short bursts taken out above 1 kHz: mostly clicks and crackle
+    on_hits_pct: float      # share of those bursts that sit on a drum hit (rough)
+    hf_change_db: float     # change in 8–16 kHz energy
+    lf_change_db: float     # change in 40–60 Hz energy
+
+
+REPAIR_DB = -45.0           # a removed burst louder than this (above 1 kHz) counts as a repair
+FRAME = 0.002               # 2 ms frames for finding repairs and drum hits
+
+
+def track_stats(original: Path, cleaned: Path, start: float, end: float, info: dict,
+                removed_file: Path | None = None) -> TrackCleanStats:
+    """Compare the cleaned track with the original, a chunk at a time; optionally save the difference."""
+    from scipy.signal import butter, sosfilt, welch
+
+    sr, ch = info["sample_rate"], info["channels"]
+    hp = butter(4, 1000, "highpass", fs=sr, output="sos")
+    zi_r = zi_a = None
+    sum_a = sum_r = 0.0
+    psd_a = psd_b = None
+    repairs = on_hits = 0
+    prev_active = False
+    hop = int(FRAME * sr)
+    writer = None
+    if removed_file is not None:
+        removed_file.parent.mkdir(parents=True, exist_ok=True)
+        writer = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
+             "-i", "pipe:0", "-c:a", "pcm_s24le", str(removed_file)], stdin=subprocess.PIPE)
+    try:
+        t = start
+        while t < end - 0.01:
+            t1 = min(t + 20.0, end)
+            a = read_segment(original, t, t1, info)
+            b = read_segment(cleaned, t, t1, info)
+            n = min(a.shape[1], b.shape[1])
+            a, b = a[:, :n].astype(np.float64), b[:, :n].astype(np.float64)
+            r = a - b
+            if writer:
+                writer.stdin.write(r.T.astype(np.float32).tobytes())
+            sum_a += float((a ** 2).sum())
+            sum_r += float((r ** 2).sum())
+            if n >= 8192:
+                _, pa = welch(a.mean(axis=0), sr, nperseg=8192)
+                f, pb = welch(b.mean(axis=0), sr, nperseg=8192)
+                psd_a = pa * n if psd_a is None else psd_a + pa * n
+                psd_b = pb * n if psd_b is None else psd_b + pb * n
+            # Repairs: frames where the removed signal above 1 kHz is loud.
+            if zi_r is None:
+                zi_r = np.zeros((hp.shape[0], 2, ch))
+                zi_a = np.zeros((hp.shape[0], 2, ch))
+            rh, zi_r = sosfilt(hp, r.T, axis=0, zi=zi_r)
+            ah, zi_a = sosfilt(hp, a.T, axis=0, zi=zi_a)
+            frames = n // hop
+            if frames < 2:
+                break
+            r_pk = np.abs(rh[: frames * hop]).max(axis=1).reshape(frames, hop).max(axis=1)
+            active = 20 * np.log10(r_pk + 1e-12) > REPAIR_DB
+            starts = np.flatnonzero(active & ~np.concatenate([[prev_active], active[:-1]]))
+            prev_active = bool(active[-1])
+            # Drum hits: the high band jumps 9 dB above the previous 50 ms.
+            a_lv = 10 * np.log10((ah[: frames * hop] ** 2).mean(axis=1).reshape(frames, hop).mean(axis=1) + 1e-20)
+            csum = np.concatenate([[0.0], np.cumsum(a_lv)])
+            idx = np.arange(frames)
+            lo = np.maximum(0, idx - 25)
+            ref = np.where(idx > 0, (csum[idx] - csum[lo]) / np.maximum(idx - lo, 1), a_lv[0])
+            hits = np.flatnonzero((a_lv - ref > 9) & (a_lv > -45))
+            repairs += len(starts)
+            if len(hits):
+                near = np.abs(starts[:, None] - hits[None, :]).min(axis=1) <= 5 if len(starts) else np.array([])
+                on_hits += int(np.sum(near))
+            t = t1
+    finally:
+        if writer:
+            writer.stdin.close()
+            writer.wait()
+
+    def band(psd, lo, hi):
+        sel = (f >= lo) & (f < min(hi, sr / 2 - 1))
+        return 10 * np.log10(psd[sel].sum() + 1e-30)
+
+    minutes = max((end - start) / 60, 1e-6)
+    return TrackCleanStats(
+        removed_db=round(10 * np.log10((sum_r + 1e-20) / (sum_a + 1e-20)), 1),
+        repairs_per_min=round(repairs / minutes, 1),
+        on_hits_pct=round(100 * on_hits / repairs, 0) if repairs else 0.0,
+        hf_change_db=round(band(psd_b, 8000, 16000) - band(psd_a, 8000, 16000), 2) if psd_a is not None else 0.0,
+        lf_change_db=round(band(psd_b, 40, 60) - band(psd_a, 40, 60), 2) if psd_a is not None else 0.0,
+    )
+
+
+def stat_warnings(s: TrackCleanStats) -> list[str]:
+    out = []
+    if s.repairs_per_min > 30 and s.on_hits_pct > 50:
+        out.append(f"{s.on_hits_pct:.0f}% of the {s.repairs_per_min:.0f} repairs a minute sit on drum hits; "
+                   "the declick setting may be catching hats or claps (listen to the removed file)")
+    if s.hf_change_db < -1.0:
+        out.append(f"8–16 kHz dropped {-s.hf_change_db:.1f} dB; the cleanup may be dulling the highs")
+    if abs(s.lf_change_db) > 0.5:
+        out.append(f"40–60 Hz changed {s.lf_change_db:+.1f} dB; the kick and bass shouldn't change")
+    return out
+
+
+# --- loudness -----------------------------------------------------------------------------------------
+
+def limiter_choice(spec: LoudSpec) -> str:
+    if spec.backend != "ffmpeg" and plugin_available("limiter"):
+        return "plugin"
+    if spec.backend != "ffmpeg" and pedalboard_available():
+        return "brickwall"
+    return "alimiter"
+
+
+LIMITER_NAMES = {"plugin": "a limiter plugin", "brickwall": "pedalboard BrickwallLimiter", "alimiter": "ffmpeg alimiter"}
+
+
+def plan_gain(lufs: float, true_peak: float, spec: LoudSpec) -> tuple[float, bool, bool]:
+    """(gain in dB, whether a limiter is needed, whether the gain-reduction cap stopped it short).
+
+    Plain gain when the target fits under the ceiling; otherwise gain into a limiter, with at most
+    max_gr_db of limiting. A track already above the target isn't turned down, unless it's over the ceiling.
+    """
+    needed = spec.target_lufs - lufs
+    headroom = spec.ceiling_dbtp - true_peak
+    if needed <= headroom:
+        return (needed if needed > 0 else min(0.0, headroom)), False, False
+    gain = min(needed, headroom + spec.max_gr_db)
+    return gain, True, needed > headroom + spec.max_gr_db
+
+
+def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float, ceiling: float, limiter: str) -> None:
+    """One track with gain and a true-peak limiter, as a float WAV."""
+    if limiter == "plugin":
+        # the limiter plugin raises the level by (ceiling − threshold) and limits at the ceiling; its threshold goes to −20 dB.
+        threshold = float(np.clip(ceiling - gain_db, -20.0, 0.0))
+        pre = gain_db - (ceiling - threshold)
+        run_worker(src, dest, [{"vst3": str(PLUGINS["limiter"]), "params": {
+            "max_mode": "default", "max_threshold": threshold, "max_ceiling": ceiling, "max_true_peak_limiting": True,
+            "max_soft_clip_on_off": False, "max_enable_transient_shaping": False}}],
+            start=start, end=end, gain_db=pre, timeout=3600)
+    elif limiter == "brickwall":
+        run_worker(src, dest, [{"builtin": "BrickwallLimiter", "params": {
+            "ceiling_db": ceiling, "release_ms": 100.0, "lookahead_ms": 5.0, "true_peak": True}}],
+            start=start, end=end, gain_db=gain_db, timeout=3600)
+    else:
+        # alimiter checks sample peaks only, so it runs at 192 kHz to catch the peaks between samples.
+        sr = audio.probe(src)["sample_rate"]
+        audio.run_ffmpeg([
+            "-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-af",
+            f"volume={gain_db:.3f}dB,aresample=192000:resampler=soxr,"
+            f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
+            f"aresample={sr}:resampler=soxr", "-c:a", "pcm_f32le", str(dest)])

@@ -1,0 +1,67 @@
+"""Finding the input files and facts about them."""
+
+import datetime as dt
+import hashlib
+import re
+from pathlib import Path
+
+from . import VinylripError
+
+AUDIO_EXTS = {".aif", ".aiff"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".heic"}
+
+
+def newest(folder: Path, exts: set[str]) -> Path | None:
+    files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in exts and not p.name.startswith(".")]
+    return max(files, key=lambda p: p.stat().st_mtime, default=None)
+
+
+def find_inputs(folder: Path) -> tuple[Path, Path]:
+    """The newest AIFF and the newest screenshot in a folder."""
+    audio = newest(folder, AUDIO_EXTS)
+    if audio is None:
+        raise VinylripError(f"No .aif/.aiff file in {folder}.")
+    image = newest(folder, IMAGE_EXTS)
+    if image is None:
+        raise VinylripError(f"No screenshot (.png/.jpg) in {folder}.")
+    return audio, image
+
+
+def recording_date(path: Path) -> str:
+    """The date in a name like '1-Audio 0001 [2026-12-03 105035].aif', else the file's modified date."""
+    m = re.search(r"\[(\d{4}-\d{2}-\d{2})[ \]]", path.name)
+    if m:
+        return m.group(1)
+    return dt.date.fromtimestamp(path.stat().st_mtime).isoformat()
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def parse_time(text: str) -> float:
+    """'0:09:322' (min:sec:ms, as Ableton shows it), '0:09.322', '9.322' or '1:02:03.5' -> seconds."""
+    t = text.strip()
+    parts = t.split(":")
+    try:
+        if len(parts) == 3 and len(parts[2]) == 3 and "." not in parts[2] and "." not in parts[1]:
+            return int(parts[0]) * 60 + int(parts[1]) + int(parts[2]) / 1000
+        secs = 0.0
+        for p in parts:
+            secs = secs * 60 + float(p)
+        return secs
+    except ValueError as e:
+        raise VinylripError(f"Can't read the time {text!r}. Use m:ss.mmm, m:ss:mmm or seconds.") from e
+
+
+def format_time(seconds: float) -> str:
+    m, s = divmod(max(seconds, 0.0), 60)
+    return f"{int(m)}:{s:06.3f}"
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
