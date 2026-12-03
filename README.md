@@ -140,6 +140,13 @@ How it works:
 - **Only declick has been checked by ear so far**, on a real record with clicks. Decrackle, dehiss and the loudness settings are still starting points; see the last point under Cleaning up dirty vinyl.
 - **Claude's calls** use your Claude Code subscription's usage. A typical run makes two calls (tracklist and review), plus one per release that isn't on Apple Music or Discogs.
 
+## Code layout
+
+The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved or a tag corrected. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back. They're kept apart for the planned web app (see [docs/web-app-plan.md](docs/web-app-plan.md)), which shows the plan for review in between.
+
+- `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg, the plugin host or `claude`).
+- `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes seconds.
+
 ## Tests
 
 ```

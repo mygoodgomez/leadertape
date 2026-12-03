@@ -1,90 +1,30 @@
-"""From one long AIFF and a tracklist screenshot to tagged MP3s and a report."""
+"""From one long AIFF and a tracklist screenshot to tagged MP3s and a report.
 
+`analyse` finds the tracks and makes a `Plan`; `render` makes the MP3s from it. The CLI runs both;
+the web app shows the plan for review in between.
+"""
+
+import copy
 import json
 import os
 import subprocess
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, clean, discogs, inputs, judgement, matching, metadata, tagging
+from . import VinylripError, audio, clean, discogs, events, inputs, judgement, matching, metadata, tagging
 from .inputs import format_time
+from .plan import Item, Options, Plan, Report  # noqa: F401  (Options is part of this module's API)
 
 CACHE_ROOT = Path(os.environ.get("VINYLRIP_CACHE") or Path.home() / "Library" / "Caches" / "vinylrip")
+PEAKS_PER_SECOND = 100
+RESULT_FIELDS = ("file", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
+                 "limiting_db", "cap_hit")      # an Item's fields that render fills in
 
 
-@dataclass
-class Options:
-    audio: Path
-    image: Path | None
-    start: float = 0.0
-    out_root: Path = Path("output")
-    tracklist_file: Path | None = None
-    model: str = "opus"
-    use_claude: bool = True
-    dry_run: bool = False
-    notify: bool = True
-    refresh: bool = False
-    clean: clean.CleanSpec | None = None     # cleanup steps, if asked for
-    loud: clean.LoudSpec | None = None       # loudness target, if asked for
-    keep_removed: bool = False               # save what the cleanup took out, per track
-
-
-@dataclass
-class Item:
-    """One recorded track."""
-    title: str                      # as the screenshot shows it
-    artist: str
-    album: str
-    screen_time: float | None       # length shown in the screenshot (s), if it shows one
-    screen_app: str = ""            # what the screenshot is of: apple_music, discogs, bandcamp, other
-    catno: str = ""                 # catalogue number, if the screenshot shows one
-    release_id: str = ""
-    track: metadata.Track | None = None
-    clip: np.ndarray | None = None
-    clip_offset: float = 0.0        # where the clip starts within the track (s)
-    match: matching.Match | None = None
-    segment: audio.Segment | None = None
-    file: Path | None = None
-    gain: float = 0.0
-    out_peak: float | None = None   # the MP3's true peak (dBTP)
-    out_lufs: float | None = None
-    cleaned: bool = False
-    clean_stats: clean.TrackCleanStats | None = None
-    lufs_before: float | None = None
-    limiter: str = ""               # which limiter ran, if one did
-    limiting_db: float = 0.0        # roughly how much it took off the peaks
-    cap_hit: bool = False
-
-    @property
-    def reference(self) -> float | None:
-        return (self.track.duration if self.track and self.track.duration else None) or self.screen_time
-
-    @property
-    def found_at(self) -> float | None:
-        """Where the preview was found in the analysed audio (s), if it was."""
-        if self.match and self.match.score >= matching.IDENTIFIED:
-            return self.match.time
-        return None
-
-
-@dataclass
-class Report:
-    warnings: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-    uncertain: list[str] = field(default_factory=list)
-    discogs_hint_given: bool = False
-    chain: list[str] = field(default_factory=list)   # cleanup steps, as run
-
-    def warn(self, text: str) -> None:
-        log(f"  ! {text}")
-        self.warnings.append(text)
-
-
-def log(text: str) -> None:
-    print(text, flush=True)
+def log(text: str, step: str | None = None) -> None:
+    events.emit("step" if step else "log", text, step=step)
 
 
 def cached_json(path: Path, refresh: bool, make):
@@ -110,13 +50,23 @@ def parse_tracklist_file(path: Path) -> list[dict]:
 
 
 def run(opts: Options) -> Path | None:
-    t0 = time.time()
+    """The whole job, as the CLI runs it."""
+    plan = analyse(opts)
+    if opts.dry_run:
+        log("\n" + render_report(plan, dry_run=True))
+        return None
+    return render(plan)
+
+
+def analyse(opts: Options) -> Plan:
+    """Read the tracklist, find the release, locate the tracks and decide the splits. Nothing is written
+    except to the cache."""
     report = Report()
     src = opts.audio
     info = audio.probe(src)
     date = inputs.recording_date(src)
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
-    log("Checksumming the recording…")
+    log("Checksumming the recording…", step="checksum")
     checksum = inputs.sha256(src)
     cache = CACHE_ROOT / checksum[:16]
     cache.mkdir(parents=True, exist_ok=True)
@@ -128,7 +78,7 @@ def run(opts: Options) -> Path | None:
     else:
         if not opts.use_claude:
             raise VinylripError("Reading the screenshot needs Claude; without it, pass --tracklist.")
-        log(f"Reading the tracklist from {opts.image.name} with Claude…")
+        log(f"Reading the tracklist from {opts.image.name} with Claude…", step="tracklist")
         image_sum = inputs.sha256(opts.image)[:16]
         answer = cached_json(cache / f"tracklist-{image_sum}.json", opts.refresh,
                              lambda: judgement.read_tracklist(opts.image, model=opts.model))
@@ -163,7 +113,7 @@ def run(opts: Options) -> Path | None:
                 report.warn(f"“{it.title}” isn't in the tracklist found for {rel.album}; it gets no track number.")
 
     # 3. Analysis copy and reference clips
-    log("Analysing the recording…")
+    log("Analysing the recording…", step="analyse")
     env_path = cache / f"analysis-{opts.start:.3f}.npy"
     if env_path.exists() and not opts.refresh:
         x = np.load(env_path)
@@ -172,9 +122,12 @@ def run(opts: Options) -> Path | None:
         np.save(env_path, x)
     db = audio.level_db(x)
     feats = matching.features(x)
+    peaks_file = cache / f"peaks-{opts.start:.3f}.npy"
+    if not peaks_file.exists() or opts.refresh:
+        np.save(peaks_file, waveform_peaks(x))
     del x
 
-    log("Matching each track against its preview…")
+    log("Matching each track against its preview…", step="match")
     for i, it in enumerate(items):
         clip_url = it.track.clip_url if it.track else None
         if not clip_url:
@@ -189,6 +142,7 @@ def run(opts: Options) -> Path | None:
         else:
             it.clip = audio.decode_mono(clip_file)
         it.match = matching.locate(feats, it.clip)
+        it.clip = None
         ok = it.match.score >= matching.IDENTIFIED
         log(f"  {it.title}: {'found' if ok else 'NOT found'} at {format_time(opts.start + it.match.time)} "
             f"(score {it.match.score:.2f})")
@@ -212,7 +166,8 @@ def run(opts: Options) -> Path | None:
     # 6. Judgement calls
     decisions = {"releases": [], "splits": [], "notes": []}
     if opts.use_claude:
-        log("Asking Claude to review genres" + (f" and {len(flagged)} uncertain split(s)" if flagged else "") + "…")
+        log("Asking Claude to review genres" + (f" and {len(flagged)} uncertain split(s)" if flagged else "") + "…",
+            step="review")
         findings = build_findings(items, releases, flagged, report, opts.start)
         decisions = judgement.review(findings, model=opts.model)
         (cache / "review.json").write_text(json.dumps({"findings": findings, "decisions": decisions}, indent=1))
@@ -230,19 +185,23 @@ def run(opts: Options) -> Path | None:
         line = f"Split between “{a}” and “{b}” at {format_time(opts.start + t)}: {d['reason']}"
         if not d["confident"]:
             report.uncertain.append(line)
+            report.split_doubts[f["index"]] = line
         elif moved:
             report.notes.append(f"Moved by review from {format_time(opts.start + f['proposed'])}. {line}")
     for f in flagged:
         if not any(d["split_id"] == f["split_id"] for d in decisions["splits"]):
-            report.uncertain.append(f"Split between “{items[f['index']].title}” and “{items[f['index'] + 1].title}” "
-                                    f"at {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
+            line = (f"Split between “{items[f['index']].title}” and “{items[f['index'] + 1].title}” "
+                    f"at {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
+            report.uncertain.append(line)
+            report.split_doubts[f["index"]] = line
     if overrides:
         segments = audio.find_segments(db, [it.reference for it in items], overrides=overrides)
-    for it, seg in zip(items, segments):
+    for i, (it, seg) in enumerate(zip(items, segments)):
         it.segment = seg
         warning = audio.cut_off_warning(seg)
         if warning:
             report.warn(f"“{it.title}” {warning}.")
+            report.cut_off[i] = report.warnings[-1]
     report.notes += decisions["notes"]
 
     # 7. Unrecorded tracks
@@ -269,14 +228,31 @@ def run(opts: Options) -> Path | None:
         report.chain.append(f"loudness: {opts.loud.target_lufs:g} LUFS per track, true peak ≤ {opts.loud.ceiling_dbtp:g} dBTP, "
                             f"at most {opts.loud.max_gr_db:g} dB of limiting ({lim} when limiting is needed)")
 
-    out_dir = opts.out_root / f"Vinyl Rips {date}"
-    if opts.dry_run:
-        text = render_report(items, releases, report, unrecorded, opts, out_dir, dry_run=True)
-        log("\n" + text)
-        return None
+    return Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
+                releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
+                out_dir=opts.out_root / f"Vinyl Rips {date}", cache=cache, analysis_file=env_path,
+                peaks_file=peaks_file, overrides=overrides)
+
+
+def waveform_peaks(x: np.ndarray, sr: int = audio.ANALYSIS_SR) -> np.ndarray:
+    """(n, 2) float16 min and max per 1/PEAKS_PER_SECOND s, for drawing the waveform."""
+    hop = sr // PEAKS_PER_SECOND
+    n = len(x) // hop
+    frames = x[: n * hop].reshape(n, hop)
+    return np.stack([frames.min(axis=1), frames.max(axis=1)], axis=1).astype(np.float16)
+
+
+def render(plan: Plan) -> Path:
+    """Clean (if asked), encode, tag and report. Returns the output folder."""
+    opts, items, releases = plan.options, plan.items, plan.releases
+    src, info, cache, out_dir, stages = plan.recording, plan.info, plan.cache, plan.out_dir, plan.stages
+    report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
+    for it in items:
+        for name in RESULT_FIELDS:
+            setattr(it, name, Item.__dataclass_fields__[name].default)
 
     # 8. Encode and tag
-    log(f"Encoding to {out_dir}…")
+    log(f"Encoding to {out_dir}…", step="encode")
     out_dir.mkdir(parents=True, exist_ok=True)
     art_files: dict[str, Path | None] = {}
     for key, rel in releases.items():
@@ -290,16 +266,16 @@ def run(opts: Options) -> Path | None:
             report.warn(f"No cover art found for {rel.album}.")
     cleaned = None
     if stages:
-        log("Cleaning the recording…")
+        log("Cleaning the recording…", step="clean")
         try:
-            cleaned = clean.clean_recording(src, cache, stages, gap, report.notes, log, refresh=opts.refresh)
+            cleaned = clean.clean_recording(src, cache, stages, plan.gap, report.notes, log, refresh=opts.refresh)
         except VinylripError as e:
             report.warn(f"The cleanup failed ({e}), so the tracks were made from the uncleaned recording.")
     used_names: set[str] = set()
     for pos, it in enumerate(items, 1):
+        events.checkpoint()
         rel = releases[it.release_id]
-        artist = it.track.artist if it.track else it.artist
-        title = it.track.title if it.track else it.title
+        artist, title = it.out_artist, it.out_title
         name = tagging.safe_filename(f"{artist} - {title}")
         n = 2
         base = name
@@ -328,13 +304,13 @@ def run(opts: Options) -> Path | None:
     if cleaned:
         cleaned.unlink(missing_ok=True)   # 1–2 GB of float audio, only needed for this run
 
-    if inputs.sha256(src) != checksum:
+    if inputs.sha256(src) != plan.checksum:
         report.warn("The recording's checksum changed during the run. Something else modified it.")
 
-    text = render_report(items, releases, report, unrecorded, opts, out_dir, dry_run=False)
+    text = render_report(plan, dry_run=False, report=report)
     (out_dir / "vinylrip report.md").write_text(text)
     log("\n" + text)
-    log(f"Done in {time.time() - t0:.0f}s.")
+    log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
         notify(f"{len(items)} tracks in “{out_dir.name}”"
                + (f", {len(report.warnings) + len(report.uncertain)} to check" if report.warnings or report.uncertain else ""))
@@ -410,7 +386,7 @@ def find_release(members: list[Item], cache: Path, opts: Options, report: Report
     """Apple Music first, then Discogs (vinyl-only records), then Claude on the web (Bandcamp, shops)."""
     first = members[0]
     titles = [it.title for it in members]
-    log(f"Looking up {first.artist} – {first.album or '(no album name)'}…")
+    log(f"Looking up {first.artist} – {first.album or '(no album name)'}…", step="release")
     rel = metadata.itunes_release(first.artist, first.album, titles) if first.album else None
     if rel:
         return rel
@@ -561,7 +537,10 @@ def apply_release_decisions(releases: dict, decisions: dict, report: Report) -> 
             report.notes.append(f"{rel.artist} – {rel.album}: {d['note']}")
 
 
-def render_report(items, releases, report, unrecorded, opts, out_dir, *, dry_run: bool) -> str:
+def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) -> str:
+    items, releases, opts, out_dir = plan.items, plan.releases, plan.options, plan.out_dir
+    report = report or plan.report
+    unrecorded = plan.unrecorded
     lines = [f"# vinylrip: {opts.audio.name}", ""]
     if dry_run:
         lines += ["Dry run: nothing was encoded. These are the planned files.", ""]
@@ -571,8 +550,7 @@ def render_report(items, releases, report, unrecorded, opts, out_dir, *, dry_run
     for it in items:
         rel = releases[it.release_id]
         seg = it.segment
-        artist = it.track.artist if it.track else it.artist
-        title = it.track.title if it.track else it.title
+        artist, title = it.out_artist, it.out_title
         num = f"{it.track.number}/{rel.total}" if it.track and it.track.number else "?"
         if it.track and it.track.position:
             num += f" ({it.track.position})"

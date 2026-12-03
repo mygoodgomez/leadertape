@@ -1,0 +1,266 @@
+"""The plan: everything that decides the output, found by `pipeline.analyse` and used by `pipeline.render`.
+
+Between the two it can be saved as JSON, looked at, and edited (a split moved, a tag corrected), so a
+person can review the work before anything is encoded. The CLI runs both halves back to back.
+"""
+
+import dataclasses
+import json
+import time
+import types
+import typing
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import VinylripError, audio, events, matching, metadata
+from .audio import Segment
+from .clean import CleanSpec, LoudSpec, Stage, TrackCleanStats
+from .matching import Match
+from .metadata import Release, Track
+from .inputs import format_time
+
+VERSION = 1
+
+
+@dataclass
+class Options:
+    audio: Path
+    image: Path | None
+    start: float = 0.0
+    out_root: Path = Path("output")
+    tracklist_file: Path | None = None
+    model: str = "opus"
+    use_claude: bool = True
+    dry_run: bool = False
+    notify: bool = True
+    refresh: bool = False
+    clean: CleanSpec | None = None     # cleanup steps, if asked for
+    loud: LoudSpec | None = None       # loudness target, if asked for
+    keep_removed: bool = False               # save what the cleanup took out, per track
+
+
+@dataclass
+class Item:
+    """One recorded track."""
+    title: str                      # as the screenshot shows it
+    artist: str
+    album: str
+    screen_time: float | None       # length shown in the screenshot (s), if it shows one
+    screen_app: str = ""            # what the screenshot is of: apple_music, discogs, bandcamp, other
+    catno: str = ""                 # catalogue number, if the screenshot shows one
+    release_id: str = ""
+    track: Track | None = None
+    clip: np.ndarray | None = None
+    clip_offset: float = 0.0        # where the clip starts within the track (s)
+    match: Match | None = None
+    segment: Segment | None = None
+    tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
+    file: Path | None = None
+    gain: float = 0.0
+    out_peak: float | None = None   # the MP3's true peak (dBTP)
+    out_lufs: float | None = None
+    cleaned: bool = False
+    clean_stats: TrackCleanStats | None = None
+    lufs_before: float | None = None
+    limiter: str = ""               # which limiter ran, if one did
+    limiting_db: float = 0.0        # roughly how much it took off the peaks
+    cap_hit: bool = False
+
+    @property
+    def reference(self) -> float | None:
+        return (self.track.duration if self.track and self.track.duration else None) or self.screen_time
+
+    @property
+    def found_at(self) -> float | None:
+        """Where the preview was found in the analysed audio (s), if it was."""
+        if self.match and self.match.score >= matching.IDENTIFIED:
+            return self.match.time
+        return None
+
+    @property
+    def out_title(self) -> str:
+        return self.tags.get("title") or (self.track.title if self.track else self.title)
+
+    @property
+    def out_artist(self) -> str:
+        return self.tags.get("artist") or (self.track.artist if self.track else self.artist)
+
+
+@dataclass
+class Report:
+    warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    uncertain: list[str] = field(default_factory=list)
+    discogs_hint_given: bool = False
+    chain: list[str] = field(default_factory=list)   # cleanup steps, as run
+    cut_off: dict[int, str] = field(default_factory=dict)       # track index → its cut-off warning
+    split_doubts: dict[int, str] = field(default_factory=dict)  # split index → its line in `uncertain`
+
+    def warn(self, text: str) -> None:
+        events.emit("warning", text)
+        self.warnings.append(text)
+
+
+@dataclass
+class Plan:
+    recording: Path
+    checksum: str
+    info: dict
+    date: str
+    options: Options
+    items: list[Item]
+    releases: dict[str, Release]
+    report: Report
+    unrecorded: list[str]
+    stages: list[Stage]
+    gap: tuple[float, float] | None
+    out_dir: Path
+    cache: Path
+    analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
+    peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
+    overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
+    version: int = VERSION
+    started: float = field(default_factory=time.time)
+
+    @property
+    def offset(self) -> float:
+        return self.options.start
+
+    def level_db(self) -> np.ndarray:
+        return audio.level_db(np.load(self.analysis_file))
+
+    # --- edits -------------------------------------------------------------------------------------
+
+    def move_split(self, index: int, time_in_recording: float) -> None:
+        """Put the split after track `index` (0 = between the first and second) at this time, in seconds
+        from the start of the recording file. The tracks' silence trimming and warnings are redone."""
+        if not 0 <= index < len(self.items) - 1:
+            raise VinylripError(f"There's no split {index}.")
+        t = time_in_recording - self.offset
+        before = self.items[index].segment.music_start
+        after = self.items[index + 1].segment.music_end
+        if not before + 1 < t < after - 1:
+            raise VinylripError(f"{format_time(time_in_recording)} isn't between the two tracks' music.")
+        self.overrides[index] = t
+        line = self.report.split_doubts.pop(index, None)
+        if line in self.report.uncertain:
+            self.report.uncertain.remove(line)
+        self.resegment()
+
+    def resegment(self) -> None:
+        segments = audio.find_segments(self.level_db(), [it.reference for it in self.items], overrides=self.overrides)
+        for i, (it, seg) in enumerate(zip(self.items, segments)):
+            it.segment = seg
+            old = self.report.cut_off.pop(i, None)
+            if old in self.report.warnings:
+                self.report.warnings.remove(old)
+            warning = audio.cut_off_warning(seg)
+            if warning:
+                text = f"“{it.out_title}” {warning}."
+                self.report.cut_off[i] = text
+                self.report.warnings.append(text)
+
+    def set_tags(self, index: int, **tags: str) -> None:
+        """Correct a track's title or artist, or its release's album, album artist, year or genre."""
+        it = self.items[index]
+        rel = self.releases[it.release_id]
+        for key, value in tags.items():
+            value = value.strip()
+            if key in ("title", "artist"):
+                if value:
+                    it.tags[key] = value
+                else:
+                    it.tags.pop(key, None)
+            elif key in ("album", "year", "genre"):
+                setattr(rel, key, value)
+            elif key == "album_artist":
+                rel.artist = value
+            else:
+                raise VinylripError(f"Unknown tag {key!r}.")
+
+    # --- saving ------------------------------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        d = _dump(self)
+        keys = list(self.releases)
+        for it, row in zip(self.items, d["items"]):
+            row.pop("clip", None)
+            row["track"] = None
+            if it.track is not None:
+                rel = self.releases[it.release_id]
+                row["track"] = {"release_id": it.release_id,
+                                "index": next(i for i, t in enumerate(rel.tracks) if t is it.track)}
+        d["release_order"] = keys
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Plan":
+        if d.get("version") != VERSION:
+            raise VinylripError(f"This plan was saved by a different version of vinylrip ({d.get('version')}).")
+        refs = [row.get("track") for row in d["items"]]
+        d = {**d, "items": [{**row, "track": None} for row in d["items"]]}
+        plan = _load(cls, d)
+        for it, ref in zip(plan.items, refs):
+            if ref:
+                it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
+        return plan
+
+    def save(self, path: Path) -> None:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.to_dict(), indent=1, ensure_ascii=False))
+        tmp.replace(path)
+
+    @classmethod
+    def load(cls, path: Path) -> "Plan":
+        return cls.from_dict(json.loads(path.read_text()))
+
+
+# --- JSON for dataclasses ---------------------------------------------------------------------------
+
+def _dump(v):
+    if dataclasses.is_dataclass(v) and not isinstance(v, type):
+        return {f.name: _dump(getattr(v, f.name)) for f in dataclasses.fields(v)}
+    if isinstance(v, Path):
+        return str(v)
+    if isinstance(v, dict):
+        return {str(k): _dump(x) for k, x in v.items()}
+    if isinstance(v, (set, frozenset)):
+        return sorted(_dump(x) for x in v)
+    if isinstance(v, (list, tuple)):
+        return [_dump(x) for x in v]
+    if isinstance(v, np.ndarray):
+        return None
+    if isinstance(v, np.generic):
+        return v.item()
+    return v
+
+
+def _load(tp, v):
+    if v is None:
+        return None
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin in (typing.Union, types.UnionType):
+        real = [a for a in args if a is not type(None)]
+        return _load(real[0], v) if len(real) == 1 else v
+    if origin is list:
+        return [_load(args[0], x) for x in v]
+    if origin in (set, frozenset):
+        return set(_load(args[0], x) for x in v)
+    if origin is tuple:
+        return tuple(_load(args[min(i, len(args) - 1)], x) for i, x in enumerate(v))
+    if origin is dict:
+        kt, vt = args
+        return {(int(k) if kt is int else float(k) if kt is float else k): _load(vt, x) for k, x in v.items()}
+    if tp is Path:
+        return Path(v)
+    if tp is np.ndarray:
+        return None
+    if dataclasses.is_dataclass(tp):
+        hints = typing.get_type_hints(tp)
+        return tp(**{f.name: _load(hints[f.name], v[f.name])
+                     for f in dataclasses.fields(tp) if f.init and f.name in v})
+    if tp is float and isinstance(v, int):
+        return float(v)
+    return v

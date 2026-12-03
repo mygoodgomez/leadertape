@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import VinylripError
+from . import VinylripError, events
 
 PROMPTS = Path(__file__).parent / "prompts"
 DEFAULT_MODEL = "opus"
@@ -50,9 +50,7 @@ def ask(
         for f in files:
             shutil.copy2(f, Path(cwd) / f.name)
         try:
-            proc = subprocess.run(
-                cmd, input=task, capture_output=True, text=True, cwd=cwd, timeout=TIMEOUT_SECONDS,
-            )
+            proc = events.run(cmd, input=task, text=True, cwd=cwd, timeout=TIMEOUT_SECONDS)
         except FileNotFoundError as e:
             raise ClaudeError("The `claude` CLI isn't on your PATH. Install Claude Code and log in.") from e
         except subprocess.TimeoutExpired as e:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError
+from . import VinylripError, events
 
 ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
 FPS = 100                   # level frames per second (10 ms)
@@ -16,11 +16,15 @@ PEAK_TARGET_DB = -1.0       # loudest sample in each MP3
 SILENCE_DB = -180.0
 
 
-def run_ffmpeg(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = None) -> subprocess.CompletedProcess:
+    """Run ffmpeg (text output). `input` is raw bytes for `-i pipe:0`."""
+    cmd = ["ffmpeg", "-hide_banner", *([] if input is not None else ["-nostdin"]), *args]
     try:
-        proc = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", *args], capture_output=True, text=True, cwd=cwd)
+        proc = events.run(cmd, cwd=cwd, input=input, text=input is None)
     except FileNotFoundError as e:
         raise VinylripError("ffmpeg isn't installed (brew install ffmpeg).") from e
+    if input is not None:
+        proc.stdout, proc.stderr = (b.decode(errors="replace") if b else "" for b in (proc.stdout, proc.stderr))
     if proc.returncode != 0:
         raise VinylripError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
     return proc

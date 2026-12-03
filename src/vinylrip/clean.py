@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, clicks
+from . import VinylripError, audio, clicks, events
 
 VST3 = Path("/Library/Audio/Plug-Ins/VST3")
 PLUGINS = {
@@ -168,11 +168,14 @@ def afftdn_delay(sample_rate: int) -> int:
     return max(0, k if k < n else k - 2 * n)
 
 
-def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float, float] | None, info: dict) -> None:
+def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float, float] | None, info: dict,
+                    gap_src: Path | None = None) -> None:
     """One ffmpeg run over the whole file. If it reduces noise, the noise profile is learned from `gap`
-    (a stretch of surface noise between tracks), which is played first and then cut off again."""
+    (a stretch of surface noise between tracks, in `gap_src`, by default `src`), which is played first
+    and then cut off again."""
     sr = info["sample_rate"]
     src, dest = src.resolve(), dest.resolve()           # ffmpeg runs in dest's folder
+    gap_src = (gap_src or src).resolve()
     chain = [s for s in stages if not (s.step == "mono_bass" and info["channels"] != 2)]
     nr_at = next((i for i, s in enumerate(chain) if s.step in ("decrackle", "dehiss")), None)
     filters = [ffmpeg_filter(s) for s in chain]
@@ -190,7 +193,7 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
             head = (f"[0:a]atrim=end_sample={gap_samples},asetpts=PTS-STARTPTS[gap];"
                     f"[gap][1:a]concat=n=2:v=0:a=1,")
             learn = [f"asendcmd=f={commands.name}"]
-            inputs = ["-ss", f"{g0:.6f}", "-t", f"{g1 - g0 + 0.5:.6f}", "-i", str(src), "-i", str(src)]
+            inputs = ["-ss", f"{g0:.6f}", "-t", f"{g1 - g0 + 0.5:.6f}", "-i", str(gap_src), "-i", str(src)]
         else:
             gap_samples, head, learn, inputs = 0, "[0:a]", [], ["-i", str(src)]
         graph = head + ",".join([f"apad=pad_len={delay}", *before, *learn, denoise, *after,
@@ -212,8 +215,7 @@ def run_worker(src: Path, dest: Path, plugins: list[dict], *, start=None, end=No
     job_file = dest.with_suffix(".job.json")
     job_file.write_text(json.dumps(job))
     try:
-        proc = subprocess.run([sys.executable, "-m", "vinylrip.clean_worker", str(job_file)],
-                              capture_output=True, text=True, timeout=timeout)
+        proc = events.run([sys.executable, "-m", "vinylrip.clean_worker", str(job_file)], text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise VinylripError("the plugin host timed out") from e
     finally:
@@ -336,6 +338,7 @@ def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict, chunk: fl
     try:
         first = 0
         while first < total:
+            events.checkpoint()
             lo = max(0, first - margin)
             x = read_segment(src, lo / sr, (first + step + margin) / sr, info)
             if x.shape[1] <= first - lo:
