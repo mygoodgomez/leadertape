@@ -18,7 +18,7 @@ The script does everything that can be measured. Claude, through `claude -p` (Cl
    2. **Discogs**, for vinyl-only records. It needs a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
    3. **The web (Claude).** Claude searches for the release: the Discogs page, the artist's or label's Bandcamp page, or shop pages. The script reads a Bandcamp page itself, for the tracklist, art and full-length streams.
 3. **Identity and order.** Each preview is located in the recording by correlating spectral features. That confirms every track is there, and shows the order it was recorded in, even when that differs from the screenshot.
-4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms. It flags:
+4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks. It flags:
    - splits with no real gap, where tracks may run together;
    - splits with a rival quiet point nearby;
    - previews found outside their track's segment;
@@ -106,7 +106,7 @@ vinylrip --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 | `--derumble` | removes rumble below 20 Hz; kick and bass are untouched | ffmpeg `asubcut`, 10th order |
 | `--declick [gentle\|normal\|strong]` | removes clicks: spikes at least 24 / 20 / 16 dB above the audio just before and after them, that don't start a new sound | vinylrip's own targeted repair (below) |
 | `--decrackle [gentle\|normal\|strong]` | removes dense crackle | a decrackle plugin; ffmpeg has no real decrackler, so it falls back to gentle noise reduction |
-| `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from a quiet gap between tracks |
+| `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from the longest clean stretch of groove noise: a gap between tracks, the lead-in or the run-out |
 | `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
 | `--loud [LUFS]` | raises each track towards −9.5 LUFS (or LUFS), with a true-peak limiter at −1 dBTP. Never turns a track down unless it's over the ceiling | a limiter plugin, else pedalboard's limiter, else ffmpeg `alimiter` at 192 kHz |
 | `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |

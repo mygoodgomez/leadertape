@@ -155,6 +155,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
     first = onset_after(smooth_db(db, 5), 0, music_thr)
     if first is None:
         raise VinylripError("The recording is silent after the start point.")
+    first = skip_lead_in(db, first, n)
     count = len(references)
 
     splits: list[tuple[Candidate, list[Candidate], list[str]]] = []
@@ -233,6 +234,30 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
+
+
+def skip_lead_in(db: np.ndarray, first: int, n: int) -> int:
+    """If the recording opens with the lead-in groove's noise (after the needle drop, before the music),
+    the first track starts where the music does: the first 50 ms that stay 6 dB above that noise,
+    ignoring the needle drop's thump. Clicks in the lead-in are too short to count. A quiet intro isn't
+    skipped, as it's well above the noise."""
+    from scipy.ndimage import median_filter
+
+    if n - first < 4 * FPS:
+        return first
+    med = median_filter(db[first:n], size=FPS // 2, mode="nearest")
+    body = float(np.median(med))
+    loud = onset_after(med, 0, body - 20)
+    if loud is None or loud < FPS // 2:
+        return first
+    noise = float(np.percentile(med[:loud], 20))
+    if noise > body - 30:
+        return first                      # what's before the loud part is quiet music, not groove noise
+    skip = min(FPS * 3 // 10, loud)                    # the needle drop's own thump
+    above = db[first + skip:first + loud + FPS // 10] > noise + 6
+    run = np.convolve(above.astype(int), np.ones(5, dtype=int), mode="valid")
+    starts = np.flatnonzero(run == 5)
+    return first + skip + int(starts[0]) if len(starts) else first
 
 
 def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
@@ -332,15 +357,24 @@ def loudness(path: Path, start: float | None = None, end: float | None = None) -
     return to_f(i.group(1)), to_f(tp.group(1))
 
 
-def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float, sample_rate: int) -> None:
+def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float, sample_rate: int,
+               fade_in: float = 0.0, fade_out: float = 0.0, duration: float | None = None) -> None:
+    """Encode src (or its start..end) to a 320 kbps MP3. `fade_in` / `fade_out` fade the lead and tail
+    around the music (the silence or groove noise kept before and after it) along a cubic curve, so
+    the file doesn't start or stop on a jump in the noise; `duration` is the length being encoded."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     span = []
     if start is not None:
         span += ["-ss", f"{start:.3f}"]
     if end is not None:
         span += ["-to", f"{end:.3f}"]
+    filters = [f"volume={gain_db:.3f}dB"]
+    if fade_in > 0.01:
+        filters.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
+    if fade_out > 0.01 and duration:
+        filters.append(f"afade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}:curve=cub")
     run_ffmpeg([
         "-v", "error", "-y", *span, "-i", str(src),
-        "-map_metadata", "-1", "-map", "0:a:0", "-af", f"volume={gain_db:.3f}dB",
+        "-map_metadata", "-1", "-map", "0:a:0", "-af", ",".join(filters),
         "-c:a", "libmp3lame", "-b:a", "320k", "-ar", str(sample_rate), "-id3v2_version", "3", str(dest),
     ])

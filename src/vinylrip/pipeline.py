@@ -355,6 +355,8 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     else:
         it.gain = audio.PEAK_TARGET_DB - audio.peak_db(source, start, end)
     ceiling = opts.loud.ceiling_dbtp if opts.loud else 0.0
+    seg = it.segment
+    fades = dict(fade_in=seg.music_start - seg.cut_start, fade_out=seg.cut_end - seg.music_end, duration=end - start)
 
     def render() -> None:
         try:
@@ -384,9 +386,9 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             if limited:
                 if attempt:
                     render()
-                audio.encode_mp3(scratch, it.file, None, None, 0.0, info["sample_rate"])
+                audio.encode_mp3(scratch, it.file, None, None, 0.0, info["sample_rate"], **fades)
             else:
-                audio.encode_mp3(source, it.file, start, end, it.gain, info["sample_rate"])
+                audio.encode_mp3(source, it.file, start, end, it.gain, info["sample_rate"], **fades)
             it.out_lufs, it.out_peak = audio.loudness(it.file)
             if it.out_peak < -0.1:
                 break

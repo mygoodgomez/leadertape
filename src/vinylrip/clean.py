@@ -172,6 +172,7 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     """One ffmpeg run over the whole file. If it reduces noise, the noise profile is learned from `gap`
     (a stretch of surface noise between tracks), which is played first and then cut off again."""
     sr = info["sample_rate"]
+    src, dest = src.resolve(), dest.resolve()           # ffmpeg runs in dest's folder
     chain = [s for s in stages if not (s.step == "mono_bass" and info["channels"] != 2)]
     nr_at = next((i for i, s in enumerate(chain) if s.step in ("decrackle", "dehiss")), None)
     filters = [ffmpeg_filter(s) for s in chain]
@@ -239,14 +240,36 @@ def ffmpeg_equivalent(stage: Stage) -> Stage:
 # --- the whole recording ------------------------------------------------------------------------------
 
 def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, float] | None:
-    """The longest stretch of plain surface noise between tracks (s, in the recording), if any."""
+    """The longest stretch of plain surface noise (s, in the recording), if any: between tracks, or in
+    the lead-in groove before the first track or the run-out after the last."""
+    from scipy.ndimage import median_filter
+
+    fps = audio.FPS
+    med = median_filter(db, size=fps // 4, mode="nearest")
+
+    def stretch(edge: int, step: int) -> int:
+        """From `edge`, walk away from the music while the level stays near the noise beside it."""
+        ref_lo, ref_hi = sorted((edge, edge + step * fps // 2))
+        ref = float(np.median(med[max(0, ref_lo):max(0, min(len(med), ref_hi))] if ref_hi > ref_lo else [-200]))
+        i = edge
+        while 0 <= i + step < len(med) and abs(med[i + step] - ref) < 8:
+            i += step
+        return i
+
     best = None
-    for a, b in zip(segments, segments[1:]):
-        g0, g1 = a.music_end + 0.15, b.music_start - 0.15
+    spans = []
+    lead_end = int((segments[0].music_start - 0.15) * fps)
+    if lead_end > fps:                                 # lead-in: back to just after the needle drop
+        spans.append((stretch(lead_end, -1) / fps + 0.3, lead_end / fps))
+    spans += [(a.music_end + 0.15, b.music_start - 0.15) for a, b in zip(segments, segments[1:])]
+    out_start = int((segments[-1].music_end + 0.3) * fps)
+    if out_start < len(med) - fps:                     # run-out: up to just before the needle lift
+        spans.append((out_start / fps, stretch(out_start, 1) / fps - 0.3))
+    for g0, g1 in spans:
         if g1 - g0 < 0.5:
             continue
         lv = db[int(g0 * audio.FPS):int(g1 * audio.FPS)]
-        if not len(lv) or np.median(lv) < -110:      # digital silence: no noise to learn from
+        if not len(lv) or np.median(lv) < -95:       # digital silence or interface noise, not the record
             continue
         if lv.max() - np.median(lv) > 15:           # a click or a tail of music: not a clean profile
             continue
