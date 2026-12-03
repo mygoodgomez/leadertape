@@ -313,7 +313,8 @@ def run(opts: Options) -> Path | None:
         if cleaned and (not opts.clean.tracks or pos in opts.clean.tracks):
             source, it.cleaned = cleaned, True
             removed = out_dir / "removed" / f"{name} (removed).wav" if opts.keep_removed else None
-            it.clean_stats = clean.track_stats(src, cleaned, start, end, info, removed)
+            it.clean_stats = clean.track_stats(src, cleaned, start, end, info, removed,
+                                               clean.reference_filter(stages, info))
             for w in clean.stat_warnings(it.clean_stats):
                 report.warn(f"“{title}”: {w}.")
         encode_track(it, source, start, end, info, opts, cache / f"loud-{pos:02d}.wav", report)
@@ -348,23 +349,41 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         lufs, tp = audio.loudness(source, start, end)
         it.lufs_before = lufs
         it.gain, limited, it.cap_hit = clean.plan_gain(lufs, tp, opts.loud)
+        headroom = opts.loud.ceiling_dbtp - tp
         if limited:
             it.limiter = clean.limiter_choice(opts.loud)
-            it.limiting_db = it.gain - (opts.loud.ceiling_dbtp - tp)
     else:
         it.gain = audio.PEAK_TARGET_DB - audio.peak_db(source, start, end)
     ceiling = opts.loud.ceiling_dbtp if opts.loud else 0.0
+
+    def render() -> None:
+        try:
+            clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
+        except VinylripError as e:
+            if it.limiter == "alimiter":
+                raise
+            report.warn(f"“{it.title}”: {clean.LIMITER_NAMES[it.limiter]} failed ({e}); used ffmpeg's alimiter.")
+            it.limiter = "alimiter"
+            clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
+
     try:
-        for _ in range(3):
+        if limited:
+            # Limiting lowers the loudness, so measure the result and make up the shortfall,
+            # never past the limiting cap.
+            most = headroom + opts.loud.max_gr_db
+            for _ in range(3):
+                render()
+                got, _ = audio.loudness(scratch)
+                short = opts.loud.target_lufs - got
+                if short < 0.2 or it.gain >= most - 0.05:
+                    break
+                it.gain = min(it.gain + short, most)
+            it.cap_hit = short >= 0.2 and it.gain >= most - 0.05
+            it.limiting_db = it.gain - headroom
+        for attempt in range(3):
             if limited:
-                try:
-                    clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
-                except VinylripError as e:
-                    if it.limiter == "alimiter":
-                        raise
-                    report.warn(f"“{it.title}”: {clean.LIMITER_NAMES[it.limiter]} failed ({e}); used ffmpeg's alimiter.")
-                    it.limiter = "alimiter"
-                    clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
+                if attempt:
+                    render()
                 audio.encode_mp3(scratch, it.file, None, None, 0.0, info["sample_rate"])
             else:
                 audio.encode_mp3(source, it.file, start, end, it.gain, info["sample_rate"])
@@ -450,8 +469,9 @@ def find_release(members: list[Item], cache: Path, opts: Options, report: Report
 
 
 def keep_screen_album(rel: metadata.Release, first: Item) -> metadata.Release:
-    """An Apple Music screenshot's album name wins (with its ' - EP' / ' - Single'); otherwise the source's."""
-    if first.album and first.screen_app == "apple_music":
+    """The screenshot's album name wins when it's from Apple Music (with its ' - EP' / ' - Single') or
+    Discogs (the vinyl release's own name); otherwise the source's."""
+    if first.album and first.screen_app in ("apple_music", "discogs"):
         rel.album = first.album
     rel.album = rel.album or first.album
     return rel

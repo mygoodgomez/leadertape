@@ -102,9 +102,9 @@ vinylrip --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 
 | Option | What it does | How |
 |---|---|---|
-| `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard) | see above; the step options below override it |
+| `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard): light is derumble + gentle declick, standard adds a normal declick, heavy adds decrackle and 8 dB dehiss | see above; the step options below override it |
 | `--derumble` | removes rumble below 20 Hz; kick and bass are untouched | ffmpeg `asubcut`, 10th order |
-| `--declick [gentle\|normal\|strong]` | removes clicks and pops | a declick plugin (Multi-band random clicks), else ffmpeg `adeclick` |
+| `--declick [gentle\|normal\|strong]` | removes clicks: spikes at least 24 / 20 / 16 dB above the audio just before and after them, that don't start a new sound | vinylrip's own targeted repair (below) |
 | `--decrackle [gentle\|normal\|strong]` | removes dense crackle | a decrackle plugin; ffmpeg has no real decrackler, so it falls back to gentle noise reduction |
 | `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from a quiet gap between tracks |
 | `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
@@ -127,13 +127,17 @@ How it works:
   - loudness before and after, gain, limiting, and the MP3's true peak.
 
   It warns when any of these looks wrong.
-- **The settings are starting points**, from documentation and synthetic tests, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/vinylrip/clean.py`.
+- **Declick only touches clicks.** A vinyl click is a spike far louder than its surroundings that's over within a few milliseconds. A drum hit is loud too, but its energy lasts. So a spike counts as a click only if it stands well above the level both 1–10 ms before and 1–10 ms after it, above 2 kHz. A kick's beater attack is as short as a click, but something always changes after it: the 150 Hz–1 kHz punch, the bass or the treble jumps by 10 dB or more and stays up. After a click, the music carries on unchanged. So a spike followed by a jump like that is left alone. Those few milliseconds are rebuilt from the audio on both sides (least-squares autoregressive interpolation), and every other sample is left exactly as it was.
+
+  a declick plugin and ffmpeg's `adeclick` aren't used. On a techno record, at every setting that removed anything, nearly all of what they removed was kick and hat transients. Music that has very short ticks in it can still trigger the detector, so listen to the removed files. If they're on the beat, use a gentler level.
+- **The rumble filter can raise peaks by 1–6 dB.** It shifts the phase of the bass, so peaks that a mastering limiter had flattened together no longer line up. Nothing clips, because the gain and the true-peak check allow for it. But with `--loud`, a hot master then needs more limiting, and it may end up quieter than the target.
+- **The settings are starting points**, from documentation, synthetic tests and one clean record, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/vinylrip/clean.py`.
 
 ## Limits
 
 - **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap. Claude's review usually spots it, but it's reported as uncertain rather than guessed.
 - **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so for each track.
-- **Cleanup settings haven't been tuned by ear yet** on a real dirty record; see the last point under Cleaning up dirty vinyl.
+- **Only declick has been checked by ear so far**, on a real record with clicks. Decrackle, dehiss and the loudness settings are still starting points; see the last point under Cleaning up dirty vinyl.
 - **Claude's calls** use your Claude Code subscription's usage. A typical run makes two calls (tracklist and review), plus one per release that isn't on Apple Music or Discogs.
 
 ## Tests

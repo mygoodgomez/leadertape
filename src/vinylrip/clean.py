@@ -5,9 +5,12 @@ declick → decrackle → derumble → mono bass → dehiss, into a time-aligned
 split point found on the original still applies. Loudness is set per track when encoding.
 
 Backends:
-- Declick, decrackle and the limiter use plugins (declick and decrackle plugins, a limiter plugin),
-  hosted headless by pedalboard in a child process (clean_worker), when they're installed; otherwise
-  ffmpeg (adeclick; afftdn as a stand-in decrackler; pedalboard's BrickwallLimiter or ffmpeg's alimiter).
+- Declick is vinylrip's own targeted repair (clicks.py): it finds clicks by how they differ from drum
+  hits and rebuilds only those samples. a declick plugin and ffmpeg's adeclick aren't used: on a techno
+  record, at every setting that removed anything, nearly all they removed was drum transients.
+- Decrackle and the limiter use plugins (a decrackle plugin, a limiter plugin), hosted headless by
+  pedalboard in a child process (clean_worker), when they're installed; otherwise ffmpeg (afftdn as a
+  stand-in decrackler; pedalboard's BrickwallLimiter or ffmpeg's alimiter).
 - Derumble, mono bass and dehiss always use ffmpeg (asubcut, a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
   and it can't be taught a noise profile, and its adaptive mode treats sustained notes as noise.
 """
@@ -23,21 +26,18 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio
+from . import VinylripError, audio, clicks
 
 VST3 = Path("/Library/Audio/Plug-Ins/VST3")
 PLUGINS = {
-    "declick": VST3 / "Declick.vst3",
     "decrackle": VST3 / "Decrackle.vst3",
     "limiter": VST3 / "Limiter.vst3",
 }
 LEVELS = ("gentle", "normal", "strong")
 
-# Starting points from the research and synthetic tests, not from listening: tune them after
-# listening to the "(removed)" files of a genuinely dirty record.
-PLUGIN_DECLICK = {"gentle": 3.0, "normal": 4.0, "strong": 5.5}      # a declick plugin sensitivity (0.5–10)
+# Starting points, to be checked on a genuinely dirty record by listening to the "(removed)" files.
+# Declick levels (how far a spike must stand above its surroundings) are in clicks.LEVELS.
 PLUGIN_DECRACKLE = {"gentle": 2.0, "normal": 3.5, "strong": 5.0}    # a decrackle plugin strength (1–10)
-FFMPEG_DECLICK = {"gentle": 6, "normal": 5, "strong": 4}             # adeclick threshold (lower removes more)
 FFMPEG_DECRACKLE_NR = {"gentle": 4, "normal": 6, "strong": 8}        # afftdn dB: ffmpeg has no real decrackler
 
 PRESETS = {
@@ -78,7 +78,7 @@ class Stage:
 
     def describe(self) -> str:
         p = ", ".join(f"{k} {v}" for k, v in self.params.items() if k != "vst3")
-        engine = Path(self.params["vst3"]).stem if self.engine == "plugin" else "ffmpeg"
+        engine = {"plugin": Path(self.params.get("vst3", "")).stem, "targeted": "vinylrip"}.get(self.engine, "ffmpeg")
         return f"{self.step.replace('_', ' ')} ({engine}{': ' + p if p else ''})"
 
 
@@ -102,12 +102,7 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
 
     stages: list[Stage] = []
     if spec.declick:
-        if use_plugin("declick"):
-            stages.append(Stage("declick", "plugin", {
-                "vst3": str(PLUGINS["declick"]), "algorithm": "Multi-band (random clicks)",
-                "sensitivity": PLUGIN_DECLICK[spec.declick], "frequency_skew": -2.0, "click_widening": 0.0}))
-        else:
-            stages.append(Stage("declick", "ffmpeg", {"w": 55, "o": 75, "a": 2, "t": FFMPEG_DECLICK[spec.declick], "b": 4}))
+        stages.append(Stage("declick", "targeted", {"threshold_db": clicks.LEVELS[spec.declick]}))
     dehiss_db = float(np.clip(spec.dehiss, 3, 12)) if spec.dehiss else None
     if spec.decrackle:
         if use_plugin("decrackle"):
@@ -146,8 +141,6 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
 
 def ffmpeg_filter(stage: Stage) -> str:
     p = stage.params
-    if stage.step == "declick":
-        return f"adeclick=w={p['w']}:o={p['o']}:a={p['a']}:t={p['t']}:b={p['b']}"
     if stage.step == "derumble":
         return f"asubcut=cutoff={p['cutoff_hz']}:order={p['order']}"
     if stage.step == "mono_bass":
@@ -237,9 +230,6 @@ def plugin_specs(stages: list[Stage]) -> list[dict]:
 
 
 def ffmpeg_equivalent(stage: Stage) -> Stage:
-    if stage.step == "declick":
-        level = min(PLUGIN_DECLICK, key=lambda k: abs(PLUGIN_DECLICK[k] - stage.params["sensitivity"]))
-        return Stage("declick", "ffmpeg", {"w": 55, "o": 75, "a": 2, "t": FFMPEG_DECLICK[level], "b": 4})
     if stage.step == "decrackle":
         level = min(PLUGIN_DECRACKLE, key=lambda k: abs(PLUGIN_DECRACKLE[k] - stage.params["strength"]))
         return Stage("decrackle", "ffmpeg", {"nr": FFMPEG_DECRACKLE_NR[level], "gs": 8})
@@ -287,7 +277,10 @@ def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[fl
     for i, group in enumerate(passes):
         out = workdir / f"clean-part{i}.wav"
         log("  " + " → ".join(s.describe() for s in group))
-        if group[0].engine == "plugin":
+        if group[0].engine == "targeted":
+            found = run_targeted_pass(current, out, group[0], info)
+            notes.append(f"Declick repaired {found} click{'s' if found != 1 else ''} in the whole recording.")
+        elif group[0].engine == "plugin":
             try:
                 run_worker(current, out, plugin_specs(group))
             except VinylripError as e:
@@ -308,20 +301,67 @@ def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[fl
     return dest
 
 
-def read_segment(path: Path, start: float | None, end: float | None, info: dict) -> np.ndarray:
-    """Float32 samples at the recording's rate and channel count, shape (channels, n)."""
-    ch = info["channels"]
+def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict, chunk: float = 20.0) -> int:
+    """Declick the whole file a chunk at a time (with 50 ms of overlap for context). Returns the count."""
+    sr, ch = info["sample_rate"], info["channels"]
+    step, margin = int(chunk * sr), int(0.05 * sr)
+    total = int(round(info["duration"] * sr))
+    writer = subprocess.Popen(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
+         "-i", "pipe:0", "-c:a", "pcm_f32le", "-rf64", "auto", str(dest)], stdin=subprocess.PIPE)
+    found = written = 0
+    try:
+        first = 0
+        while first < total:
+            lo = max(0, first - margin)
+            x = read_segment(src, lo / sr, (first + step + margin) / sr, info)
+            if x.shape[1] <= first - lo:
+                break
+            lead = first - lo
+            keep = min(step, x.shape[1] - lead)
+            spots = clicks.detect(x, sr, stage.params["threshold_db"])
+            y = clicks.repair(x, spots)
+            found += sum(1 for c in spots if lead <= c.start < lead + keep)
+            writer.stdin.write(np.ascontiguousarray(y[:, lead:lead + keep].T, dtype=np.float32).tobytes())
+            written += keep
+            first += keep
+    finally:
+        writer.stdin.close()
+        writer.wait()
+    if writer.returncode != 0:
+        raise VinylripError("ffmpeg couldn't write the declicked audio")
+    return found
+
+
+def read_segment(path: Path, start: float | None, end: float | None, info: dict, af: str | None = None) -> np.ndarray:
+    """Float32 samples at the recording's rate and channel count, shape (channels, n). With a filter
+    `af`, it runs from 2 s earlier so the filter has settled by `start`."""
+    ch, sr = info["channels"], info["sample_rate"]
+    preroll = 0
+    if af and start:
+        preroll = int(round(min(2.0, start) * sr))
+        start -= preroll / sr
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error"]
     if start is not None:
         args += ["-ss", f"{start:.6f}"]
     if end is not None:
         args += ["-to", f"{end:.6f}"]
-    args += ["-i", str(path), "-ac", str(ch), "-ar", str(info["sample_rate"]), "-f", "f32le", "-"]
+    args += ["-i", str(path)]
+    if af:
+        args += ["-af", af]
+    args += ["-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
     proc = subprocess.run(args, capture_output=True)
     if proc.returncode != 0:
         raise VinylripError(f"ffmpeg couldn't read {path.name}: {proc.stderr.decode(errors='replace')[-300:]}")
     x = np.frombuffer(proc.stdout, dtype=np.float32)
-    return x[: len(x) // ch * ch].reshape(-1, ch).T
+    return x[: len(x) // ch * ch].reshape(-1, ch).T[:, preroll:]
+
+
+def reference_filter(stages: list[Stage], info: dict) -> str | None:
+    """The plain filters in the chain (derumble, mono bass). Applied to the original before comparing,
+    so their phase shift of the bass isn't mistaken for something removed."""
+    linear = [ffmpeg_filter(s) for s in stages if s.step == "derumble" or (s.step == "mono_bass" and info["channels"] == 2)]
+    return ",".join(linear) or None
 
 
 def alignment_lag(original: Path, cleaned: Path, info: dict) -> int:
@@ -362,8 +402,9 @@ FRAME = 0.002               # 2 ms frames for finding repairs and drum hits
 
 
 def track_stats(original: Path, cleaned: Path, start: float, end: float, info: dict,
-                removed_file: Path | None = None) -> TrackCleanStats:
-    """Compare the cleaned track with the original, a chunk at a time; optionally save the difference."""
+                removed_file: Path | None = None, ref_filter: str | None = None) -> TrackCleanStats:
+    """Compare the cleaned track with the original, a chunk at a time; optionally save the difference.
+    `ref_filter` (from reference_filter) is applied to the original first."""
     from scipy.signal import butter, sosfilt, welch
 
     sr, ch = info["sample_rate"], info["channels"]
@@ -384,7 +425,7 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
         t = start
         while t < end - 0.01:
             t1 = min(t + 20.0, end)
-            a = read_segment(original, t, t1, info)
+            a = read_segment(original, t, t1, info, ref_filter)
             b = read_segment(cleaned, t, t1, info)
             n = min(a.shape[1], b.shape[1])
             a, b = a[:, :n].astype(np.float64), b[:, :n].astype(np.float64)
@@ -411,13 +452,16 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
             active = 20 * np.log10(r_pk + 1e-12) > REPAIR_DB
             starts = np.flatnonzero(active & ~np.concatenate([[prev_active], active[:-1]]))
             prev_active = bool(active[-1])
-            # Drum hits: the high band jumps 9 dB above the previous 50 ms.
+            # Drum hits: the high band jumps 9 dB above the previous 50 ms and stays within 6 dB of
+            # that for 10 ms. A click is over in a millisecond or two, so it doesn't count.
             a_lv = 10 * np.log10((ah[: frames * hop] ** 2).mean(axis=1).reshape(frames, hop).mean(axis=1) + 1e-20)
             csum = np.concatenate([[0.0], np.cumsum(a_lv)])
             idx = np.arange(frames)
             lo = np.maximum(0, idx - 25)
             ref = np.where(idx > 0, (csum[idx] - csum[lo]) / np.maximum(idx - lo, 1), a_lv[0])
-            hits = np.flatnonzero((a_lv - ref > 9) & (a_lv > -45))
+            ahead = np.lib.stride_tricks.sliding_window_view(np.concatenate([a_lv, np.full(5, -200.0)]), 6)[:, 1:]
+            sustained = ahead.min(axis=1) >= a_lv - 6
+            hits = np.flatnonzero((a_lv - ref > 9) & (a_lv > -45) & sustained)
             repairs += len(starts)
             if len(hits):
                 near = np.abs(starts[:, None] - hits[None, :]).min(axis=1) <= 5 if len(starts) else np.array([])

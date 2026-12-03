@@ -69,3 +69,21 @@ def test_cut_off_warning():
     assert audio.cut_off_warning(seg) is None
     seg.music_end = 400
     assert "longer" in audio.cut_off_warning(seg)
+
+
+def test_last_track_stops_before_runout_noise():
+    from vinylrip import audio
+    fps = audio.FPS
+    db = np.concatenate([np.full(60 * fps, -23.0), np.full(8 * fps, -57.0)])
+    db[60 * fps + 3 * fps] = -30.0                      # a click in the run-out
+    db[60 * fps + 6 * fps:60 * fps + 7 * fps] = -48.0    # the needle lift
+    assert abs(audio.last_track_end(db, 0, len(db), -70.0) - 60 * fps) <= 2
+
+
+def test_last_track_keeps_fade_out():
+    from vinylrip import audio
+    fps = audio.FPS
+    fade = np.linspace(-23, -70, 10 * fps)
+    db = np.concatenate([np.full(60 * fps, -23.0), fade, np.full(5 * fps, -75.0)])
+    end = audio.last_track_end(db, 0, len(db), -80.0)
+    assert end > 60 * fps + 8 * fps                     # most of the fade is kept

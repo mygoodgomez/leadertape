@@ -6,7 +6,7 @@ which plugins to run:
 
     {"input": "...", "output": "...", "start": 0.0 | null, "end": 123.4 | null, "chunk_seconds": 10,
      "gain_db": 0.0,
-     "plugins": [{"vst3": "/Library/.../Declick.vst3", "params": {"sensitivity": 3.0}},
+     "plugins": [{"vst3": "/Library/.../Decrackle.vst3", "params": {"strength": 2.0}},
                  {"builtin": "BrickwallLimiter", "params": {"ceiling_db": -1.0, "true_peak": true}}]}
 
 Output is a 32-bit float WAV at the input's sample rate, exactly as long as the input (or the

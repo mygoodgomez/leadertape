@@ -149,9 +149,10 @@ def bandcamp_release(url: str) -> Release:
     tracks = []
     for t in tralbum.get("trackinfo", []):
         stream = (t.get("file") or {}).get("mp3-128")
-        tracks.append(Track(number=t.get("track_num") or len(tracks) + 1, title=t["title"],
-                            artist=t.get("artist") or tralbum.get("artist", ""),
-                            duration=t.get("duration") or None, clip_url=stream, clip_is_full=bool(stream)))
+        position, artist, title = split_bandcamp_title(t["title"], t.get("artist") or tralbum.get("artist", ""))
+        tracks.append(Track(number=t.get("track_num") or len(tracks) + 1, title=title, artist=artist,
+                            duration=t.get("duration") or None, clip_url=stream, clip_is_full=bool(stream),
+                            position=position))
     date = tralbum.get("album_release_date") or ld.get("datePublished") or ""
     year = (re.search(r"\b(19|20)\d{2}\b", date) or [""])[0]
     art_id = tralbum.get("art_id")
@@ -165,6 +166,21 @@ def bandcamp_release(url: str) -> Release:
         source="bandcamp", source_url=url, label=(ld.get("publisher") or {}).get("name"),
         style_hints=list(keywords),
     )
+
+
+def split_bandcamp_title(title: str, artist: str) -> tuple[str, str, str]:
+    """(position, artist, title). Labels often title tracks "A1 Artist - Title" or "B2. Title"."""
+    position = ""
+    m = re.match(r"^([A-H]\d{1,2})[.:)]?\s+(.+)$", title.strip())
+    if m:
+        position, title = m.group(1), m.group(2)
+    if " - " in title:
+        head, rest = title.split(" - ", 1)
+        if artist and norm(head) == norm(artist):
+            title = rest
+        elif not artist:
+            artist, title = head, rest
+    return position, artist, title.strip()
 
 
 def download_art(url: str, dest: Path) -> Path:

@@ -57,3 +57,14 @@ def test_locate_finds_a_clip():
     m = matching.locate(matching.features(rec), clip)
     assert m.score > 0.9
     assert m.time == pytest.approx(50, abs=0.1)
+
+
+@pytest.mark.parametrize("raw,artist,expect", [
+    ("A1 Asphalt DJ - Subline", "Asphalt DJ", ("A1", "Asphalt DJ", "Subline")),
+    ("B2. Gaze", "Asphalt DJ", ("B2", "Asphalt DJ", "Gaze")),
+    ("Subline", "Asphalt DJ", ("", "Asphalt DJ", "Subline")),
+    ("Other Artist - Remix Title", "Asphalt DJ", ("", "Asphalt DJ", "Other Artist - Remix Title")),
+    ("All Night - Long", "Some DJ", ("", "Some DJ", "All Night - Long")),
+])
+def test_split_bandcamp_title(raw, artist, expect):
+    assert metadata.split_bandcamp_title(raw, artist) == expect

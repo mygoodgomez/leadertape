@@ -55,21 +55,19 @@ def test_plan_ffmpeg_order_and_merge():
     stages = clean.plan(spec, notes)
     assert [s.step for s in stages] == ["declick", "derumble", "mono_bass", "dehiss"]
     assert stages[-1].params["nr"] == 8            # the decrackle stand-in merged into dehiss
-    assert all(s.engine == "ffmpeg" for s in stages) and notes
+    assert stages[0].engine == "targeted" and all(s.engine == "ffmpeg" for s in stages[1:]) and notes
 
 
 def test_plan_without_plugins_falls_back(monkeypatch):
     monkeypatch.setattr(clean, "plugin_available", lambda step: False)
     notes = []
-    stages = clean.plan(clean.CleanSpec(declick="gentle", backend="plugin"), notes)
-    assert stages[0].engine == "ffmpeg" and stages[0].params["t"] == 6 and notes
+    stages = clean.plan(clean.CleanSpec(decrackle="gentle", backend="plugin"), notes)
+    assert stages[0].engine == "ffmpeg" and stages[0].params["nr"] == 4 and notes
 
 
 def test_ffmpeg_filters():
     assert clean.ffmpeg_filter(clean.Stage("derumble", "ffmpeg", {"cutoff_hz": 20, "order": 10})) == \
         "asubcut=cutoff=20:order=10"
-    assert clean.ffmpeg_filter(clean.Stage("declick", "ffmpeg", {"w": 55, "o": 75, "a": 2, "t": 5, "b": 4})) == \
-        "adeclick=w=55:o=75:a=2:t=5:b=4"
 
 
 @pytest.mark.parametrize("lufs,tp,expect", [
@@ -105,7 +103,7 @@ def test_ffmpeg_pass_stays_aligned(tmp_path):
     src = tmp_path / "TEST tone.aif"
     sine_file(src)
     info = audio.probe(src)
-    stages = clean.plan(clean.CleanSpec(derumble=True, declick="normal", dehiss=8, backend="ffmpeg"), [])
+    stages = clean.plan(clean.CleanSpec(derumble=True, dehiss=8, backend="ffmpeg"), [])
     out = tmp_path / "out.wav"
     clean.run_ffmpeg_pass(src, out, stages, (0.5, 2.0), info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 0.001
@@ -117,3 +115,54 @@ def test_loudness_meter(tmp_path):
     sine_file(src)
     lufs, tp = audio.loudness(src)
     assert -16 < lufs < -10 and -11 < tp < -8
+
+
+def test_targeted_declick_fixes_clicks_and_leaves_drums(tmp_path):
+    from vinylrip import clicks
+    sr = 48000
+    rng = np.random.default_rng(1)
+    n = sr * 4
+    t = np.arange(n) / sr
+    music = 0.2 * np.sin(2 * np.pi * 110 * t) + rng.normal(0, 0.003, n)
+    for s in range(0, n - sr // 10, sr // 4):              # "hats": 40 ms noise bursts, 16 a second
+        k = int(0.04 * sr)
+        music[s:s + k] += rng.normal(0, 0.15, k) * np.exp(-np.arange(k) / (0.01 * sr))
+    x = np.stack([music, music]).astype(np.float32)
+    dirty = x.copy()
+    spots = [int(sr * v) for v in (0.37, 1.13, 2.61, 3.3)]  # between the hats
+    for p in spots:
+        dirty[0, p:p + 6] += np.array([0.6, -0.5, 0.4, -0.3, 0.2, -0.1])
+    assert len(clicks.detect(x, sr, clicks.LEVELS["normal"])) == 0        # the hats aren't clicks
+    found = clicks.detect(dirty, sr, clicks.LEVELS["normal"])
+    assert len(found) == len(spots)
+    y = clicks.repair(dirty, found)
+    for p in spots:
+        assert np.abs(y - x)[:, p - 24:p + 30].max() < 0.3 * np.abs(dirty - x)[:, p - 24:p + 30].max()
+    untouched = np.ones(n, bool)
+    for c in found:
+        untouched[c.start:c.end] = False
+    assert np.array_equal(y[:, untouched], dirty[:, untouched])          # nothing else changes
+
+
+def test_targeted_pass_keeps_length_and_alignment(tmp_path):
+    src = tmp_path / "TEST tone.aif"
+    sine_file(src, seconds=45)                               # crosses a 20 s chunk boundary
+    info = audio.probe(src)
+    out = tmp_path / "out.wav"
+    clean.run_targeted_pass(src, out, clean.Stage("declick", "targeted", {"threshold_db": 20.0}), info)
+    assert abs(audio.probe(out)["duration"] - info["duration"]) < 1e-4
+    assert clean.alignment_lag(src, out, info) == 0
+
+
+def test_kick_attack_is_not_a_click():
+    from vinylrip import clicks
+    sr = 48000
+    n = sr * 2
+    rng = np.random.default_rng(3)
+    x = rng.normal(0, 0.002, (2, n))
+    for s in range(sr // 4, n - sr // 4, sr // 2):     # kicks: a 0.5 ms beater click, then a 60 Hz body
+        k = np.arange(int(0.3 * sr))
+        body = 0.5 * np.sin(2 * np.pi * 60 * k / sr) * np.exp(-k / (0.08 * sr))
+        x[:, s:s + len(k)] += body
+        x[:, s:s + 24] += 0.4 * np.hanning(24) * np.where(np.arange(24) % 2, 1, -1)
+    assert clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["strong"]) == []

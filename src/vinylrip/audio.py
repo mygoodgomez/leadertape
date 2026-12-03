@@ -222,8 +222,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             cut_floor = c
             start = onset_after(db, c, thr)
         else:
-            end = last_above(db, start, n, max(floor + 12, -70.0))
-            end = (end + 1) if end is not None else n
+            end = last_track_end(db, start, n, floor)
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(n, end + PAD * FPS) / FPS,
                           reference=ref)
@@ -234,6 +233,30 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
+
+
+def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
+    """Where the last track's sound ends (frame). If the recording ends on a steady noise, such as the
+    run-out groove, the track ends where the level first falls to within 6 dB of that noise after the
+    music, so run-out clicks and the needle lift after it don't count. A fade-out keeps its tail until
+    it reaches the noise. Levels are medians over 0.5 s."""
+    from scipy.ndimage import median_filter
+
+    if n - start < 2 * FPS:
+        return n
+    med = median_filter(db[start:n], size=FPS // 2, mode="nearest")
+    body = float(np.median(med))
+    loud = last_above(med, 0, len(med), body - 20)
+    threshold = max(floor + 12, -70.0)
+    if loud is not None and len(med) - loud > 2 * FPS:
+        plateau = float(np.median(med[max(loud, len(med) - 3 * FPS):]))
+        if plateau < body - 20:
+            threshold = max(threshold, plateau + 6)
+            below = np.flatnonzero(med[loud:] < threshold)
+            if len(below):
+                return start + loud + int(below[0])
+    end = last_above(med, 0, len(med), threshold)
+    return start + end + 1 if end is not None else n
 
 
 def _override(overrides: dict[int, float], i: int, half: np.ndarray) -> Candidate | None:
