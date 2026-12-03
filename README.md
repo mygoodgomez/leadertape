@@ -6,6 +6,8 @@ Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using a scree
 vinylrip
 ```
 
+Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
+
 Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest `.aif` and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a `vinylrip report.md`. Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
 ## How it works
@@ -41,7 +43,7 @@ The script does everything that can be measured. Claude, through `claude -p` (Cl
 
 ## Setup
 
-Requires macOS, Python 3.11+, `ffmpeg` (`brew install ffmpeg`) and [Claude Code](https://claude.com/claude-code), logged in.
+Requires macOS, Python 3.11+, `ffmpeg` (`brew install ffmpeg`), [Node.js](https://nodejs.org) for the web app's page (`brew install node`) and [Claude Code](https://claude.com/claude-code), logged in.
 
 ```
 git clone https://github.com/mygoodgomez/vinylrip.git
@@ -49,6 +51,8 @@ cd vinylrip
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 ```
+
+Installing builds the web page too. After pulling changes, `vinylrip serve` rebuilds it if it's out of date. Without Node.js everything else still works, and the page says what to install.
 
 Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Plug-Ins/VST3/`): `.venv/bin/pip install -e '.[clean]'`, which adds Spotify's pedalboard. Without it, cleanup uses ffmpeg only.
 
@@ -77,7 +81,7 @@ vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklis
          [cleanup options: see below]
 ```
 
-- `--folder DIR`: where to look for the newest recording and screenshot. The default is this repo's `to-process/`.
+- `--folder DIR`: where to look for the newest recording and screenshot. The default is this repo's `to-process/` (or `~/Music/vinylrip/to-process/` if vinylrip is installed rather than run from a clone; the MP3s then go to `~/Music/vinylrip/output/`).
 - `--out DIR`: where the `Vinyl Rips <date>` folder goes. The default is this repo's `output/`.
 
 - `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
@@ -88,6 +92,37 @@ vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklis
 - `--refresh`: redo the tracklist reading, lookups and analysis instead of using the cache. The cache is in `~/Library/Caches/vinylrip/` (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
 
 Running it again on the same recording overwrites the MP3s it made before, with the same names.
+
+## Web app
+
+```
+vinylrip serve            # opens http://127.0.0.1:8765/
+```
+
+The same rip, in the browser:
+
+1. Drop the recording and the screenshot onto the page, or pick them from `to-process/`. The newest of each is chosen for you.
+2. Choose a cleanup preset (None, Light, Standard or Heavy) and whether to raise the loudness.
+3. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
+4. Review what was found, with the whole recording as a waveform:
+   - **Splits**: click one to zoom to it and **Listen across** it. Drag it, nudge it by 10 or 100 ms, or click one of the amber marks (other places the gap could be) to move it there.
+   - **Tracks**: lengths against the release, whether each was confirmed by its preview. Click one to correct its title or artist, or to hear how it starts and ends. **Edit** on the release corrects the album, album artist, year and genre.
+   - **Cleanup**: switch between **Original**, **Cleaned** and **Removed** at the same spot while it plays, and change any step or the loudness while listening. Zoomed in, the clicks that will be repaired are marked in red. **Listen to** jumps to the intro, the quietest passage (where hiss shows) and the loudest part (where limiting shows). Tick which tracks to clean.
+   - **Things to check**: each can be shown, then marked as checked.
+
+   Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
+5. **Make MP3s**, then play them on the page or open the folder in Finder. **Change something** goes back to the review, and the MP3s can be made again.
+
+Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the MP3s stay.
+
+**Settings** sets what new rips start with (cleanup, loudness, the Claude model), saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
+
+Options: `--port`, `--folder`, `--out`, `--no-open`, `--no-notify`, and:
+
+- `--lan` also listens on the home network, for a phone. It prints a link and a QR code that sign the phone in. The key in it is kept in `~/Library/Application Support/vinylrip/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
+- `--login-item on` starts vinylrip, with the other options given, whenever you log in to this Mac (a launchd agent, `~/Library/LaunchAgents/com.vinylrip.serve.plist`, logging to `serve.log` next to the rips). `--login-item off` removes it.
+
+Without `--lan` it listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. With `--lan`, another device also needs the key, as a cookie. Rips are kept in `~/Library/Application Support/vinylrip/jobs/`.
 
 ## Cleaning up dirty vinyl
 
@@ -142,13 +177,28 @@ How it works:
 
 ## Code layout
 
-The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved or a tag corrected. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back. They're kept apart for the planned web app (see [docs/web-app-plan.md](docs/web-app-plan.md)), which shows the plan for review in between.
+The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
+- `paths.py`: every place vinylrip keeps things (rips, cache, Discogs token, login item, default folders), each movable by an environment variable.
+- `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
+- `services.py`: what the analysis asks the outside world. That's Claude's judgement calls (a `Judge`) and the catalogs that know releases (Apple Music, then Discogs with a token, then Bandcamp pages Claude finds), tried in order. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg, the plugin host or `claude`).
-- `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes seconds.
+- `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
+- `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes about a second.
+- `server/`: the web app.
+  - `app.py`: the API.
+  - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
+  - `jobs.py`: the rips, one at a time in a background thread, each in its own folder.
+  - `launch.py`: `--lan` and `--login-item`.
+  - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
+- `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
+  - `Review.tsx`: the review screen, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx`.
+  - `player.ts`: the single audio player every Play button shares.
 
 ## Tests
 
 ```
 .venv/bin/pytest
 ```
+
+The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install chromium`. With `VINYLRIP_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, desktop and phone width. No test calls Claude or looks anything up online. Each passes its own services (a scripted judge, its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token.

@@ -1,0 +1,568 @@
+"""The web app's server: a JSON API over the job manager, plus the built page.
+
+It listens on 127.0.0.1 unless started with --lan. Two guards keep other websites out:
+- the Host header must be localhost or 127.0.0.1, so a hostile site can't reach it by DNS rebinding;
+- every request that changes something must carry the token that's written into the page itself,
+  which other sites can't read.
+With --lan, a request from another device must also carry the LAN key: once in the link (or QR code)
+vinylrip prints, which swaps it for a cookie, then in that cookie. Any Host is allowed for those
+requests (an IP, a .local name, a Tailscale name), because a rebinding site can't send the cookie.
+"""
+
+import asyncio
+import dataclasses
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, pipeline
+from ..inputs import format_time
+from ..plan import Plan
+from ..services import Services
+from . import schemas
+from .jobs import ACTIVE, STEPS, JobManager, Settings
+from .webbuild import STATIC
+
+TEXT_EXTS = {".txt"}
+MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
+
+
+class PreviewCache:
+    """Listening slices, kept in each rip's folder (the newest 40), keyed by everything that shapes them."""
+
+    def __init__(self, jobs: JobManager):
+        self.jobs = jobs
+        self.gains: dict[tuple, tuple[float, str]] = {}
+        self.lock = threading.Lock()
+
+    def get(self, job_id: str, plan: Plan, start: float, end: float, variant: str) -> Path:
+        from .. import preview
+        start, end = round(start, 3), round(end, 3)
+        i = preview.track_at(plan, start)
+        seg = plan.items[i].segment
+        gkey = (job_id, i, round(seg.cut_start, 3), round(seg.cut_end, 3), repr(plan.options.loud))
+        with self.lock:
+            gain = self.gains.get(gkey)
+        if gain is None:
+            gain = preview.planned_gain(plan, i)
+            with self.lock:
+                self.gains[gkey] = gain
+        key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
+                                             plan.gap, gain]))
+        folder = self.jobs.folder(job_id) / "previews"
+        folder.mkdir(exist_ok=True)
+        dest = folder / f"{key}.wav"
+        if not dest.exists():
+            tmp = folder / f".{key}.tmp.wav"
+            preview.preview(plan, start, end, variant, tmp, gain=gain)
+            tmp.replace(dest)
+            for old in sorted(folder.glob("*.wav"), key=lambda p: p.stat().st_mtime)[:-40]:
+                old.unlink(missing_ok=True)
+        return dest
+
+
+def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: bool = True,
+               token: str | None = None, port: int | None = None, lan_key: str | None = None,
+               services: Callable[[pipeline.Options], Services] | None = None) -> FastAPI:
+    home = home or paths.home()
+    inbox.mkdir(parents=True, exist_ok=True)
+    jobs = JobManager(home / "jobs", inbox, output, notify=notify, services=services)
+    previews = PreviewCache(jobs)
+    token = token or secrets.token_urlsafe(24)
+    app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.jobs, app.state.token = jobs, token
+    hosts = {"localhost", "127.0.0.1", "testserver"}
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+        if lan_key and not is_loopback(request):
+            key = request.query_params.get("key")
+            if request.url.path == "/" and key is not None:
+                if not secrets.compare_digest(key, lan_key):
+                    return HTMLResponse(LAN_REFUSED, status_code=403)
+                done = RedirectResponse("/", status_code=303)
+                done.set_cookie(LAN_COOKIE, lan_key, max_age=365 * 86400, httponly=True, samesite="strict")
+                return done
+            if not secrets.compare_digest(request.cookies.get(LAN_COOKIE, ""), lan_key):
+                return HTMLResponse(LAN_REFUSED, status_code=403)
+        elif host not in hosts:
+            return JSONResponse({"detail": "Not allowed from this address."}, status_code=403)
+        if request.method not in ("GET", "HEAD") and not secrets.compare_digest(
+                request.headers.get("x-vinylrip-token", ""), token):
+            return JSONResponse({"detail": "Missing or wrong token. Reload the page."}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(VinylripError)
+    async def user_error(request: Request, e: VinylripError):
+        return JSONResponse({"detail": str(e)}, status_code=400)
+
+    def job_or_404(job_id: str):
+        try:
+            return jobs.get(job_id)
+        except KeyError:
+            raise HTTPException(404, "No such rip.") from None
+
+    def inbox_file(name: str, exts: set[str]) -> Path:
+        if not name or Path(name).name != name or name.startswith(".") or Path(name).suffix.lower() not in exts:
+            raise VinylripError(f"{name!r} isn't a file vinylrip can use.")
+        return inbox / name
+
+    # --- system and inbox -------------------------------------------------------------------------
+
+    @app.get("/api/system")
+    def system() -> schemas.SystemInfo:
+        def free_gb(p: Path) -> float:
+            while not p.exists():
+                p = p.parent
+            return round(shutil.disk_usage(p).free / 1024 ** 3, 1)
+        return {
+            "ffmpeg": shutil.which("ffmpeg") is not None,
+            "claude": shutil.which("claude") is not None,
+            "pedalboard": clean.pedalboard_available(),
+            "plugins": {name: path.exists() for name, path in clean.PLUGINS.items()},
+            "discogs_token": bool(discogs.token()),
+            "free_gb": free_gb(output),
+            "inbox": str(inbox), "output": str(output),
+            "running": jobs.running,
+        }
+
+    defaults_file = home / "settings.json"
+
+    def defaults() -> schemas.Defaults:
+        try:
+            return schemas.Defaults(**json.loads(defaults_file.read_text()))
+        except (OSError, ValueError, TypeError):
+            return schemas.Defaults()
+
+    @app.get("/api/settings")
+    def get_settings() -> schemas.AppSettings:
+        return {**defaults().model_dump(), "discogs_token_set": bool(discogs.token()),
+                "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")), "inbox": str(inbox), "output": str(output)}
+
+    @app.put("/api/settings")
+    def put_settings(body: schemas.SettingsEdit) -> schemas.AppSettings:
+        d = schemas.Defaults(**body.model_dump(exclude={"discogs_token"}))
+        if d.clean not in ("none", *clean.PRESETS):
+            raise VinylripError("Unknown cleanup preset.")
+        if not -20 <= d.loud_target <= -5:
+            raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
+        if not d.model.strip() or not all(c.isalnum() or c in "-._[]" for c in d.model):
+            raise VinylripError("That isn't a model name.")
+        home.mkdir(parents=True, exist_ok=True)
+        defaults_file.write_text(json.dumps(d.model_dump(), indent=1))
+        if "discogs_token" in body.model_fields_set:
+            discogs.save_token(body.discogs_token)
+        return get_settings()
+
+    @app.post("/api/open/{which}")
+    def open_folder(which: str) -> schemas.Opened:
+        folder = {"inbox": inbox, "output": output}.get(which)
+        if folder is None:
+            raise HTTPException(404, "No such folder.")
+        folder.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["open", str(folder)], check=False)
+        return {"opened": str(folder)}
+
+    @app.get("/api/inbox")
+    def list_inbox() -> list[schemas.InboxFile]:
+        out = []
+        for p in sorted(inbox.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            ext = p.suffix.lower()
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            kind = ("recording" if ext in inputs.AUDIO_EXTS else "screenshot" if ext in inputs.IMAGE_EXTS
+                    else "tracklist" if ext in TEXT_EXTS else None)
+            if kind is None:
+                continue
+            entry = {"name": p.name, "kind": kind, "size": p.stat().st_size, "modified": p.stat().st_mtime}
+            if kind == "recording":
+                try:
+                    info = audio.probe(p)
+                    entry.update(duration=info["duration"], sample_rate=info["sample_rate"],
+                                 channels=info["channels"], date=inputs.recording_date(p))
+                except Exception:  # noqa: BLE001  (an unreadable file is listed without details)
+                    pass
+            out.append(entry)
+        return out
+
+    @app.post("/api/inbox")
+    async def upload(files: list[UploadFile] = File(...)) -> schemas.Saved:
+        saved = []
+        for f in files:
+            name = Path(f.filename or "").name
+            inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
+            dest, n = inbox / name, 2
+            while dest.exists():
+                dest = inbox / f"{Path(name).stem} ({n}){Path(name).suffix}"
+                n += 1
+            part = inbox / f".{dest.name}.part"
+            size = 0
+            try:
+                with part.open("wb") as out:
+                    while chunk := await f.read(1 << 22):
+                        size += len(chunk)
+                        if size > MAX_UPLOAD:
+                            raise VinylripError(f"{name} is too large.")
+                        out.write(chunk)
+                part.replace(dest)
+            finally:
+                part.unlink(missing_ok=True)
+            saved.append(dest.name)
+        return {"saved": saved}
+
+    @app.get("/api/inbox/{name}")
+    def inbox_preview(name: str):
+        p = inbox_file(name, inputs.IMAGE_EXTS)
+        if not p.exists():
+            raise HTTPException(404, "Not in the to-process folder.")
+        return FileResponse(p)
+
+    # --- jobs -------------------------------------------------------------------------------------
+
+    @app.get("/api/jobs")
+    def list_jobs() -> list[schemas.Job]:
+        return [dataclasses.asdict(j) for j in jobs.list()]
+
+    @app.post("/api/jobs")
+    def new_job(body: schemas.NewJob) -> schemas.Job:
+        inbox_file(body.recording, inputs.AUDIO_EXTS)
+        if body.screenshot:
+            inbox_file(body.screenshot, inputs.IMAGE_EXTS)
+        if body.tracklist:
+            inbox_file(body.tracklist, TEXT_EXTS)
+        settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
+                            loud_target=body.loud_target, claude=body.claude, model=defaults().model)
+        return dataclasses.asdict(jobs.create(body.recording, body.screenshot, body.tracklist, settings))
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str) -> schemas.Job:
+        return dataclasses.asdict(job_or_404(job_id))
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete_job(job_id: str) -> schemas.Deleted:
+        job_or_404(job_id)
+        jobs.delete(job_id)
+        return {"deleted": job_id}
+
+    @app.post("/api/jobs/{job_id}/render")
+    def render(job_id: str) -> schemas.Job:
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.render(job_id))
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel(job_id: str) -> schemas.Job:
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.cancel(job_id))
+
+    @app.post("/api/jobs/{job_id}/retry")
+    def retry(job_id: str) -> schemas.Job:
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.retry(job_id))
+
+    @app.get("/api/jobs/{job_id}/plan")
+    def plan_summary(job_id: str) -> schemas.Plan:
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "The tracks haven't been found yet.")
+        return summarise(plan, job_id)
+
+    @app.get("/api/jobs/{job_id}/art/{n}")
+    def art(job_id: str, n: int):
+        """A release's cover, fetched once by the server and kept with the rip's cached files, so the page
+        never loads images from other sites."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        rels = list(plan.releases.values()) if plan else []
+        if not 0 <= n < len(rels) or not rels[n].art_url:
+            raise HTTPException(404, "No cover art.")
+        url = rels[n].art_url
+        dest = plan.cache / f"art-web-{inputs.sha256_text(url)}.jpg"
+        if not dest.exists():
+            raw = dest.with_suffix(".download")
+            try:
+                raw.write_bytes(metadata.fetch(url, attempts=1))
+                audio.run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
+                                  "scale=400:400:force_original_aspect_ratio=increase,crop=400:400",
+                                  "-q:v", "3", "-frames:v", "1", str(dest)])
+            except VinylripError:
+                raise HTTPException(404, "The cover art couldn't be downloaded.") from None
+            finally:
+                raw.unlink(missing_ok=True)
+        return FileResponse(dest, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+    @app.get("/api/jobs/{job_id}/events")
+    async def stream_events(job_id: str, request: Request):
+        """Server-sent events: every progress event so far, then new ones as they happen, plus the job
+        whenever its status changes. The stream ends once the job stops running."""
+        job_or_404(job_id)
+        path = jobs.events_file(job_id)
+
+        async def gen():
+            pos, last = 0, None
+            while True:
+                if await request.is_disconnected():
+                    return
+                if path.exists():
+                    with path.open("rb") as f:
+                        f.seek(pos)
+                        for line in iter(f.readline, b""):
+                            if not line.endswith(b"\n"):
+                                break       # still being written
+                            pos += len(line)
+                            yield f"event: progress\ndata: {line.decode().strip()}\n\n"
+                try:
+                    job = jobs.get(job_id)
+                except KeyError:
+                    return
+                snapshot = json.dumps(dataclasses.asdict(job), ensure_ascii=False)
+                if snapshot != last:
+                    last = snapshot
+                    yield f"event: job\ndata: {snapshot}\n\n"
+                if job.status not in ACTIVE:
+                    yield "event: end\ndata: {}\n\n"
+                    return
+                await asyncio.sleep(0.3)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/jobs/{job_id}/files/{name}")
+    def job_file(job_id: str, name: str):
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "Nothing made yet.")
+        allowed = {it.file.name: it.file for it in plan.items if it.file}
+        allowed["vinylrip report.md"] = plan.out_dir / "vinylrip report.md"
+        p = allowed.get(name)
+        if p is None or not p.exists():
+            raise HTTPException(404, "No such file.")
+        return FileResponse(p, media_type="audio/mpeg" if p.suffix == ".mp3" else "text/markdown; charset=utf-8")
+
+    @app.post("/api/jobs/{job_id}/reveal")
+    def reveal(job_id: str) -> schemas.Opened:
+        job = job_or_404(job_id)
+        if not job.out_dir or not Path(job.out_dir).exists():
+            raise VinylripError("The output folder isn't there any more.")
+        subprocess.run(["open", job.out_dir], check=False)
+        return {"opened": job.out_dir}
+
+    @app.patch("/api/jobs/{job_id}/plan")
+    def edit_plan(job_id: str, body: schemas.PlanEdit) -> schemas.Plan:
+        """Move splits, correct tags, or tick off things to check. Returns the updated plan."""
+        job_or_404(job_id)
+
+        def change(plan: Plan) -> None:
+            for index, t in sorted(body.splits.items()):
+                plan.move_split(int(index), t)
+            for index, tags in body.tags.items():
+                plan.set_tags(int(index), **tags)
+            for text in body.dismiss:
+                plan.dismiss(text)
+            if {"cleanup", "loud"} & body.model_fields_set:
+                spec = body.cleanup.spec() if body.cleanup else None
+                loud = body.loud.spec() if body.loud else None
+                plan.set_cleanup(spec if "cleanup" in body.model_fields_set else plan.options.clean,
+                                 loud if "loud" in body.model_fields_set else plan.options.loud)
+        return summarise(jobs.edit(job_id, change), job_id)
+
+    @app.get("/api/jobs/{job_id}/clicks")
+    def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
+        """Where declick would repair clicks between start and end (s, recording), with its current setting."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        stage = next((s for s in plan.stages if s.step == "declick"), None) if plan else None
+        if stage is None:
+            return {"times": []}
+        if not 0 < end - start <= 120:
+            raise VinylripError("Look for clicks in at most 2 minutes at a time.")
+        lo = max(0.0, start - 0.05)
+        x = clean.read_segment(plan.recording, lo, end + 0.05, plan.info)
+        sr = plan.info["sample_rate"]
+        times = [lo + c.start / sr for c in clean.clicks.detect(x, sr, stage.params["threshold_db"])]
+        return {"times": [round(t, 4) for t in times if start <= t <= end]}
+
+    @app.get("/api/jobs/{job_id}/spots")
+    def spots(job_id: str) -> list[schemas.Spot]:
+        """Good places to listen to the cleanup: where the first track starts, the quietest passage (where
+        hiss shows) and the loudest part (where limiting shows)."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "The tracks haven't been found yet.")
+        return listening_spots(plan)
+
+    @app.get("/api/jobs/{job_id}/peaks")
+    def peaks(job_id: str):
+        """The waveform: int8 (min, max) pairs scaled to ±127, PEAKS_PER_SECOND of them a second, from the
+        start point."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None or not plan.peaks_file or not plan.peaks_file.exists():
+            raise HTTPException(404, "No waveform yet.")
+        import numpy as np
+        data = np.clip(np.round(np.load(plan.peaks_file).astype(np.float32) * 127), -127, 127).astype(np.int8).tobytes()
+        return Response(data, media_type="application/octet-stream", headers={
+            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(plan.offset),
+            "Cache-Control": "no-cache"})
+
+    @app.get("/api/jobs/{job_id}/audio")
+    def listen(job_id: str, start: float, end: float, variant: schemas.Variant = "original"):
+        """A stretch of the recording as a WAV, at the gain its track's MP3 will get."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "The tracks haven't been found yet.")
+        return FileResponse(previews.get(job_id, plan, start, end, variant), media_type="audio/wav",
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/steps")
+    def steps() -> dict[str, str]:
+        return STEPS
+
+    # --- the page ---------------------------------------------------------------------------------
+
+    def index() -> Response:
+        page = STATIC / "index.html"
+        if not page.exists():
+            return HTMLResponse("<p style='font:16px system-ui;margin:3rem'>The web page hasn't been built. "
+                                "Install Node.js (<code>brew install node</code>), then start <code>vinylrip serve</code> "
+                                "again: it builds the page.</p>", status_code=503)
+        html = page.read_text().replace("__VINYLRIP_TOKEN__", token)
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+    app.get("/")(index)
+    if (STATIC / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+    return app
+
+
+LAN_COOKIE = "vinylrip_lan"
+LAN_REFUSED = ("<p style='font:16px system-ui;margin:3rem'>Open vinylrip with the link or QR code it printed "
+               "when it started.</p>")
+
+
+def is_loopback(request: Request) -> bool:
+    return request.client is not None and request.client.host in ("127.0.0.1", "::1", "testclient")
+
+
+def summarise(plan: Plan, job_id: str) -> dict:
+    """What the page shows about a plan (and, after rendering, the results)."""
+    releases = []
+    for n, (key, rel) in enumerate(plan.releases.items()):
+        releases.append({
+            "id": key, "artist": rel.artist, "album": rel.album, "year": rel.year, "genre": rel.genre,
+            "label": rel.label, "art_url": f"/api/jobs/{job_id}/art/{n}" if rel.art_url else None, "source": rel.source, "source_url": rel.source_url,
+            "total": rel.total,
+        })
+    tracks = []
+    for i, it in enumerate(plan.items):
+        seg = it.segment
+        tracks.append({
+            "index": i, "release": it.release_id,
+            "position": it.track.position if it.track else "",
+            "number": it.track.number if it.track else None,
+            "title": it.out_title, "artist": it.out_artist,
+            "starts_at": plan.offset + seg.cut_start, "ends_at": plan.offset + seg.cut_end,
+            "starts_at_text": format_time(plan.offset + seg.cut_start),
+            "length": seg.length, "length_text": format_time(seg.length)[:-4],
+            "vs_release": seg.length_diff if seg.reference else None,
+            "found_by_preview": it.found_at is not None,
+            "has_preview": bool(it.track and it.track.clip_url),
+            "file": it.file.name if it.file and it.file.exists() else None,
+            "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
+            "cleaned": it.cleaned,
+            "clean_stats": dataclasses.asdict(it.clean_stats) if it.clean_stats else None,
+            "cap_hit": it.cap_hit,
+            "music_start": plan.offset + seg.music_start, "music_end": plan.offset + seg.music_end,
+            "split_after": split_info(plan, i),
+            "edited": sorted(it.tags),
+        })
+    r = plan.result or plan.report
+    return {
+        "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
+        "start": plan.offset, "releases": releases, "tracks": tracks,
+        "warnings": r.warnings, "uncertain": r.uncertain, "notes": r.cleanup_notes + r.notes, "unrecorded": plan.unrecorded,
+        "chain": r.chain, "cleanup": plain_cleanup(plan), "out_dir": str(plan.out_dir),
+        "settings": {
+            "clean": dataclasses.asdict(plan.options.clean) if plan.options.clean else None,
+            "loud": dataclasses.asdict(plan.options.loud) if plan.options.loud else None,
+        },
+        "plugin": {"decrackle": clean.plugin_available("decrackle"), "limiter": clean.plugin_available("limiter")},
+    }
+
+
+def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
+    """Up to three places worth listening to the cleanup, in recording time."""
+    import numpy as np
+    db = plan.level_db()
+    fps = audio.FPS
+    out = []
+    first = plan.items[0].segment
+    out.append({"label": "The intro", "start": plan.offset + max(0.0, first.music_start - 1)})
+    music = np.zeros(len(db), bool)
+    for it in plan.items:
+        a, b = int((it.segment.music_start + 5) * fps), int((it.segment.music_end - 5) * fps)
+        music[max(0, a):max(0, b)] = True
+    n = int(span * fps)
+    if music.sum() > n:
+        power = np.where(music, 10 ** (db / 10), np.nan)
+        kernel = np.ones(n) / n
+        valid = np.convolve(music.astype(float), kernel, mode="valid") > 0.99
+        level = np.convolve(np.nan_to_num(power), kernel, mode="valid")
+        if valid.any():
+            quiet = int(np.argmin(np.where(valid, level, np.inf)))
+            loud = int(np.argmax(np.where(valid, level, -np.inf)))
+            out.append({"label": "The quietest passage", "start": plan.offset + quiet / fps})
+            out.append({"label": "The loudest part", "start": plan.offset + loud / fps})
+    for s in out:
+        s["start"] = round(min(s["start"], plan.info["duration"] - span), 2)
+        s["end"] = round(s["start"] + span, 2)
+    return out
+
+
+def split_info(plan: Plan, i: int) -> dict | None:
+    """The split after track i: where it is, why it might be wrong, and the other places it could go."""
+    if i >= len(plan.items) - 1:
+        return None
+    seg = plan.items[i].segment
+    at = seg.split_after.time if seg.split_after else (seg.cut_end + plan.items[i + 1].segment.cut_start) / 2
+    doubt = plan.report.split_doubts.get(i)
+    return {
+        "index": i,
+        "time": plan.offset + at,
+        "flagged": doubt is not None,
+        "doubt": doubt,
+        "reasons": seg.flags,
+        "candidates": sorted({round(plan.offset + c.time, 2) for c in seg.candidates} - {round(plan.offset + at, 2)}),
+        "moved": i in plan.overrides,
+    }
+
+
+def plain_cleanup(plan: Plan) -> list[str]:
+    """The cleanup and loudness steps in plain words, for the page."""
+    out = []
+    for s in plan.stages:
+        level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("threshold_db")), "")
+        out.append({
+            "declick": f"Click repair ({level or 'custom'})",
+            "decrackle": "Crackle reduction" + (" (a decrackle plugin)" if s.engine == "plugin" else ""),
+            "derumble": "Rumble filter (below 20 Hz)",
+            "mono_bass": f"Mono bass (below {s.params.get('below_hz', 100):g} Hz)",
+            "dehiss": f"Hiss reduction ({s.params.get('nr', 0):g} dB)",
+        }.get(s.step, s.step))
+    loud = plan.options.loud
+    if loud:
+        out.append(f"Loudness towards {loud.target_lufs:g} LUFS, at most {loud.max_gr_db:g} dB of limiting")
+    return out

@@ -1,0 +1,25 @@
+{
+ "id": "TEST0001",
+ "created": "2026-12-03T12:00:00",
+ "recording": "TEST recording.aif",
+ "screenshot": null,
+ "tracklist": "tracklist.txt",
+ "settings": {
+  "start": "0",
+  "clean": "none",
+  "loud": false,
+  "loud_target": -9.5,
+  "claude": false,
+  "model": "opus"
+ },
+ "status": "review",
+ "step": null,
+ "stage": "analyse",
+ "error": null,
+ "title": "TEST Artist – TEST EP",
+ "art_url": null,
+ "tracks": 2,
+ "to_check": 0,
+ "out_dir": null,
+ "updated": "2026-12-03T12:01:00"
+}

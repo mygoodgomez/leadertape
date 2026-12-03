@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Minimal: neutral greys, one accent, amber and red only for things that need attention. */
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --color-accent: oklch(0.52 0.16 258);
+  --color-accent-hover: oklch(0.46 0.16 258);
+  --color-accent-soft: oklch(0.95 0.03 258);
+}
+
+@layer base {
+  html {
+    @apply bg-white text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+    font-feature-settings: "tnum" 0;
+  }
+  body {
+    @apply min-h-screen;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+  ::selection {
+    @apply bg-accent/20;
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,6 +1,6 @@
 # vinylrip as a web app: plan
 
-Status: agreed 2026-12-03 (see §10). **M0 done**: `Plan`, `analyse`/`render`, events, cancellation, waveform peaks and `preview()`. The CLI's output is unchanged on a real rip. M1 next.
+Status: agreed 2026-12-03 (see §10). **v1 built (M0–M5)**: the engine split into `analyse`/`render` around an editable `Plan`; `vinylrip serve` with jobs, live progress and reconnecting; the review screen (waveform, draggable splits, tag editing, undo); the cleanup panel (Original/Cleaned/Removed, live settings, click marks, listening spots, per-track cleaning); settings, keyboard shortcuts and the offline banner; the page built at install, `--lan` with a QR code, and `--login-item`. Checked in a browser on the real Asphalt DJ rip. What would make the next round easier: [architecture-review.md](architecture-review.md).
 
 ## 1. What changes for you
 

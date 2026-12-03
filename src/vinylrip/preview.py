@@ -70,8 +70,10 @@ def clean_window(plan: Plan, src: Path, dest: Path, workdir: Path) -> None:
         current.replace(dest)
 
 
-def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, level_match: bool = True) -> Path:
-    """Write `variant` of start..end (s, recording) to `dest` as a 16-bit WAV."""
+def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, level_match: bool = True,
+            gain: tuple[float, str] | None = None) -> Path:
+    """Write `variant` of start..end (s, recording) to `dest` as a 16-bit WAV. `gain` is the (dB, limiter)
+    from `planned_gain`, if already known."""
     if variant not in VARIANTS:
         raise VinylripError(f"Unknown preview {variant!r}; use one of {', '.join(VARIANTS)}.")
     duration = plan.info["duration"]
@@ -80,7 +82,7 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
         raise VinylripError(f"A preview must be between 0 and {MAX_SECONDS:g} s long.")
     if variant != "original" and not plan.stages:
         raise VinylripError("This rip has no cleanup steps, so there's nothing cleaned to preview.")
-    gain, limiter = planned_gain(plan, track_at(plan, start)) if level_match else (0.0, "")
+    gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0
     lo = max(0.0, start - PRE_ROLL)
     with tempfile.TemporaryDirectory(prefix="vinylrip-preview-") as tmp:

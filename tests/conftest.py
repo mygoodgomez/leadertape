@@ -1,0 +1,61 @@
+import subprocess
+
+import numpy as np
+import pytest
+
+import urllib.request
+
+from vinylrip import claude_cli
+from vinylrip.services import Services
+
+SR = 48000
+
+
+def make_recording(path, parts=((1, 0.0005, 0), (60, 0.3, 220), (3, 0.0005, 0), (45, 0.3, 330), (2, 0.0005, 0))):
+    """A TEST recording: (seconds, level, tone Hz) pieces; a tone of 0 Hz is surface noise."""
+    rng = np.random.default_rng(0)
+    out = []
+    for secs, level, freq in parts:
+        t = np.arange(int(secs * SR)) / SR
+        tone = level * np.sin(2 * np.pi * freq * t) if freq else 0
+        out.append(tone + rng.normal(0, level / 4 if freq else level, len(t)))
+    x = np.concatenate(out).astype(np.float32)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+                    "-ac", "2", "-c:a", "pcm_s24be", str(path)], input=x.tobytes(), check=True)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def private_places(tmp_path_factory, monkeypatch):
+    """Every place vinylrip keeps things (paths.py) is a fresh temporary folder in every test, so no test
+    can read or change your rips, cache, Discogs token or login items."""
+    root = tmp_path_factory.mktemp("places")
+    for name in ("HOME", "CACHE", "CONFIG", "AGENTS"):
+        monkeypatch.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
+    monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_outside_calls(monkeypatch):
+    """A backstop: tests pass their own services (`offline`), so reaching Claude or the network means a
+    test forgot to, and it fails rather than making a real call."""
+    monkeypatch.setattr(claude_cli, "ask", lambda *a, **k: pytest.fail("a test tried to call Claude"))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("a test tried to go online"))
+
+
+def refuse_fetch(url: str) -> bytes:
+    pytest.fail(f"a test tried to download {url}")
+
+
+def offline(judge=None, catalogs=()) -> Services:
+    """Services for a test: no Claude unless a judge is given, only the catalogs given, no downloads."""
+    return Services(judge=judge, catalogs=list(catalogs), fetch=refuse_fetch)
+
+
+@pytest.fixture
+def offline_rip(tmp_path):
+    """A synthetic two-track recording and its tracklist file."""
+    rec = make_recording(tmp_path / "TEST recording.aif")
+    tl = tmp_path / "tracklist.txt"
+    tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
+    return rec, tl

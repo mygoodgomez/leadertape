@@ -14,14 +14,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, events, matching, metadata
+from . import VinylripError, audio, events, matching, migrate
 from .audio import Segment
 from .clean import CleanSpec, LoudSpec, Stage, TrackCleanStats
 from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
 
-VERSION = 1
 
 
 @dataclass
@@ -95,6 +94,7 @@ class Report:
     uncertain: list[str] = field(default_factory=list)
     discogs_hint_given: bool = False
     chain: list[str] = field(default_factory=list)   # cleanup steps, as run
+    cleanup_notes: list[str] = field(default_factory=list)      # notes from planning the cleanup
     cut_off: dict[int, str] = field(default_factory=dict)       # track index → its cut-off warning
     split_doubts: dict[int, str] = field(default_factory=dict)  # split index → its line in `uncertain`
 
@@ -121,7 +121,8 @@ class Plan:
     analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
-    version: int = VERSION
+    result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 
     @property
@@ -162,6 +163,32 @@ class Plan:
                 self.report.cut_off[i] = text
                 self.report.warnings.append(text)
 
+    def dismiss(self, text: str) -> None:
+        """Mark a warning or an uncertain split as checked: it's dropped from the list."""
+        r = self.report
+        if text in r.uncertain:
+            r.uncertain.remove(text)
+            for k, v in list(r.split_doubts.items()):
+                if v == text:
+                    del r.split_doubts[k]
+        elif text in r.warnings:
+            r.warnings.remove(text)
+            for k, v in list(r.cut_off.items()):
+                if v == text:
+                    del r.cut_off[k]
+        else:
+            raise VinylripError("That isn't on the list any more.")
+
+    def set_cleanup(self, spec: CleanSpec | None, loud: LoudSpec | None) -> None:
+        """Change the cleanup and loudness settings; the stages are planned again."""
+        from .clean import plan_chain
+        self.options.clean = spec if spec and spec.any else None
+        self.options.loud = loud
+        self.report.cleanup_notes = []
+        self.stages, self.gap, self.report.chain = plan_chain(
+            self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
+            self.report.cleanup_notes)
+
     def set_tags(self, index: int, **tags: str) -> None:
         """Correct a track's title or artist, or its release's album, album artist, year or genre."""
         it = self.items[index]
@@ -197,8 +224,7 @@ class Plan:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Plan":
-        if d.get("version") != VERSION:
-            raise VinylripError(f"This plan was saved by a different version of vinylrip ({d.get('version')}).")
+        d = migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "plan")
         refs = [row.get("track") for row in d["items"]]
         d = {**d, "items": [{**row, "track": None} for row in d["items"]]}
         plan = _load(cls, d)

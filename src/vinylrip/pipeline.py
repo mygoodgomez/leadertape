@@ -6,18 +6,17 @@ the web app shows the plan for review in between.
 
 import copy
 import json
-import os
 import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, clean, discogs, events, inputs, judgement, matching, metadata, tagging
+from . import VinylripError, audio, clean, discogs, events, inputs, matching, metadata, paths, tagging
 from .inputs import format_time
-from .plan import Item, Options, Plan, Report  # noqa: F401  (Options is part of this module's API)
+from .plan import Item, Options, Plan, Report
+from .services import Services  # noqa: F401  (Options is part of this module's API)
 
-CACHE_ROOT = Path(os.environ.get("VINYLRIP_CACHE") or Path.home() / "Library" / "Caches" / "vinylrip")
 PEAKS_PER_SECOND = 100
 RESULT_FIELDS = ("file", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
                  "limiting_db", "cap_hit")      # an Item's fields that render fills in
@@ -49,18 +48,19 @@ def parse_tracklist_file(path: Path) -> list[dict]:
     return rows
 
 
-def run(opts: Options) -> Path | None:
+def run(opts: Options, services: Services | None = None) -> Path | None:
     """The whole job, as the CLI runs it."""
-    plan = analyse(opts)
+    plan = analyse(opts, services)
     if opts.dry_run:
         log("\n" + render_report(plan, dry_run=True))
         return None
     return render(plan)
 
 
-def analyse(opts: Options) -> Plan:
+def analyse(opts: Options, services: Services | None = None) -> Plan:
     """Read the tracklist, find the release, locate the tracks and decide the splits. Nothing is written
-    except to the cache."""
+    except to the cache. `services` is who to ask (Claude, the catalogs); by default, the real ones."""
+    services = services or Services.default(opts)
     report = Report()
     src = opts.audio
     info = audio.probe(src)
@@ -68,7 +68,7 @@ def analyse(opts: Options) -> Plan:
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
     log("Checksumming the recording…", step="checksum")
     checksum = inputs.sha256(src)
-    cache = CACHE_ROOT / checksum[:16]
+    cache = paths.cache() / checksum[:16]
     cache.mkdir(parents=True, exist_ok=True)
 
     # 1. Tracklist
@@ -76,12 +76,12 @@ def analyse(opts: Options) -> Plan:
     if opts.tracklist_file:
         rows = parse_tracklist_file(opts.tracklist_file)
     else:
-        if not opts.use_claude:
+        if services.judge is None:
             raise VinylripError("Reading the screenshot needs Claude; without it, pass --tracklist.")
         log(f"Reading the tracklist from {opts.image.name} with Claude…", step="tracklist")
         image_sum = inputs.sha256(opts.image)[:16]
         answer = cached_json(cache / f"tracklist-{image_sum}.json", opts.refresh,
-                             lambda: judgement.read_tracklist(opts.image, model=opts.model))
+                             lambda: services.judge.read_tracklist(opts.image))
         if not answer["tracks"]:
             raise VinylripError(f"Claude found no tracks in the screenshot: {answer.get('problem') or 'no reason given'}")
         rows = answer["tracks"]
@@ -105,7 +105,7 @@ def analyse(opts: Options) -> Plan:
         it.release_id = key
         groups.setdefault(key, []).append(it)
     for key, members in groups.items():
-        rel = find_release(members, cache, opts, report)
+        rel = find_release(members, cache, opts, report, services)
         releases[key] = rel
         for it in members:
             it.track = rel.track(it.title)
@@ -135,7 +135,7 @@ def analyse(opts: Options) -> Plan:
             continue
         clip_file = cache / f"clip-{i:02d}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
         if not clip_file.exists() or opts.refresh:
-            clip_file.write_bytes(metadata.fetch(clip_url))
+            clip_file.write_bytes(services.fetch(clip_url))
         if it.track.clip_is_full and (it.track.duration or 0) > 100:
             it.clip_offset = 60.0
             it.clip = audio.decode_mono(clip_file, start=60.0, duration=30.0)
@@ -165,11 +165,11 @@ def analyse(opts: Options) -> Plan:
 
     # 6. Judgement calls
     decisions = {"releases": [], "splits": [], "notes": []}
-    if opts.use_claude:
+    if services.judge is not None:
         log("Asking Claude to review genres" + (f" and {len(flagged)} uncertain split(s)" if flagged else "") + "…",
             step="review")
         findings = build_findings(items, releases, flagged, report, opts.start)
-        decisions = judgement.review(findings, model=opts.model)
+        decisions = services.judge.review(findings)
         (cache / "review.json").write_text(json.dumps({"findings": findings, "decisions": decisions}, indent=1))
     apply_release_decisions(releases, decisions, report)
     overrides = {}
@@ -212,21 +212,7 @@ def analyse(opts: Options) -> Plan:
         if missing:
             unrecorded.append(f"{rel.artist} – {rel.album}: " + ", ".join(missing))
 
-    stages: list[clean.Stage] = []
-    gap = None
-    if opts.clean and opts.clean.any:
-        stages = clean.plan(opts.clean, report.notes)
-        report.chain = [s.describe() for s in stages]
-        if any(s.engine == "ffmpeg" and s.step in ("decrackle", "dehiss") for s in stages):
-            gap = clean.find_gap(segments, opts.start, db)
-            report.chain.append(f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
-                                "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile")
-        if opts.clean.tracks:
-            report.chain.append("cleaned tracks: " + ", ".join(str(n) for n in sorted(opts.clean.tracks)))
-    if opts.loud:
-        lim = clean.LIMITER_NAMES[clean.limiter_choice(opts.loud)]
-        report.chain.append(f"loudness: {opts.loud.target_lufs:g} LUFS per track, true peak ≤ {opts.loud.ceiling_dbtp:g} dBTP, "
-                            f"at most {opts.loud.max_gr_db:g} dB of limiting ({lim} when limiting is needed)")
+    stages, gap, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db, report.cleanup_notes)
 
     return Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
                 releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
@@ -307,6 +293,7 @@ def render(plan: Plan) -> Path:
     if inputs.sha256(src) != plan.checksum:
         report.warn("The recording's checksum changed during the run. Something else modified it.")
 
+    plan.result = report
     text = render_report(plan, dry_run=False, report=report)
     (out_dir / "vinylrip report.md").write_text(text)
     log("\n" + text)
@@ -382,48 +369,46 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
                     f"({it.out_lufs:.1f} LUFS).")
 
 
-def find_release(members: list[Item], cache: Path, opts: Options, report: Report) -> metadata.Release:
-    """Apple Music first, then Discogs (vinyl-only records), then Claude on the web (Bandcamp, shops)."""
+def find_release(members: list[Item], cache: Path, opts: Options, report: Report, services: Services
+                 ) -> metadata.Release:
+    """Each catalog in turn (Apple Music, then Discogs for vinyl-only records), then Claude on the web,
+    whose pages (Discogs, Bandcamp) the catalogs read."""
     first = members[0]
     titles = [it.title for it in members]
     log(f"Looking up {first.artist} – {first.album or '(no album name)'}…", step="release")
-    rel = metadata.itunes_release(first.artist, first.album, titles) if first.album else None
-    if rel:
-        return rel
-    if discogs.token():
-        rel = discogs.find_release(first.artist, metadata.album_base(first.album), titles, catno=first.catno)
+    searched = [c for c in services.catalogs if c.searchable]
+    for cat in searched:
+        rel = cat.find(first.artist, first.album, titles, first.catno)
         if rel:
-            log(f"  Found on Discogs: {rel.source_url}")
-            return keep_screen_album(rel, first)
-    elif not report.discogs_hint_given:
+            if cat.name != "apple":
+                log(f"  Found on {cat.label}: {rel.source_url}")
+            return rel if cat.own_album else keep_screen_album(rel, first)
+    if not any(c.name == "discogs" for c in services.catalogs) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("Some releases weren't on Apple Music, and no Discogs token is set. "
                             "A free Discogs token makes vinyl-only lookups faster and more reliable (see the README).")
-    if not opts.use_claude:
+    if services.judge is None:
         report.warn(f"{first.album} wasn't found; tagged from the screenshot only.")
         return screenshot_release(members)
-    log("  Not on Apple Music" + (" or Discogs" if discogs.token() else "") + "; asking Claude to find it on the web…")
+    log("  Not on " + " or ".join(c.label for c in searched) + "; asking Claude to find it on the web…")
     rows = [{"title": it.title, "time": format_time(it.screen_time)[:-4] if it.screen_time else "unknown"}
             for it in members]
     key = inputs.sha256_text(f"{first.artist}|{first.album}|{'|'.join(titles)}")
     found = cached_json(cache / f"resolve-{key}.json", opts.refresh,
-                        lambda: judgement.resolve_release(first.artist, first.album, rows, model=opts.model))
+                        lambda: services.judge.resolve_release(first.artist, first.album, rows))
     if not found["found"]:
         report.warn(f"Couldn't find {first.album or first.title} online ({found['notes']}); "
                     "tagged from the screenshot only.")
         return screenshot_release(members)
     rel = None
-    discogs_id = discogs.release_id_from_url(found["discogs_url"])
-    if discogs_id and discogs.token():
-        try:
-            rel = discogs.get_release(discogs_id)
-        except VinylripError as e:
-            report.warn(f"Couldn't read Discogs release {discogs_id}: {e}")
-    if rel is None and found["bandcamp_url"]:
-        try:
-            rel = metadata.bandcamp_release(found["bandcamp_url"])
-        except VinylripError as e:
-            report.warn(f"Couldn't read the Bandcamp page {found['bandcamp_url']}: {e}")
+    pages = {"discogs": found["discogs_url"], "bandcamp": found["bandcamp_url"]}
+    for cat in services.catalogs:
+        url = pages.get(cat.name)
+        if rel is None and url:
+            try:
+                rel = cat.read(url)
+            except VinylripError as e:
+                report.warn(f"Couldn't read the {cat.label} page {url}: {e}")
     if rel is not None and not all(rel.track(t) for t in titles):
         report.warn(f"The page Claude found ({rel.source_url}) doesn't list every recorded track, so it wasn't used.")
         rel = None
@@ -561,7 +546,8 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
     lines.append("")
     if report.chain:
         lines += cleanup_section(items, report, opts)
-    sections = [("Check these", report.warnings), ("Uncertain splits", report.uncertain), ("Notes", report.notes),
+    sections = [("Check these", report.warnings), ("Uncertain splits", report.uncertain),
+                ("Notes", report.cleanup_notes + report.notes),
                 ("Tracks on these releases that weren't recorded", unrecorded)]
     for heading, entries in sections:
         if entries:

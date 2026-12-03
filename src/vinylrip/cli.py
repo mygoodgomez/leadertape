@@ -2,14 +2,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import VinylripError, clean, inputs
+from . import VinylripError, clean, inputs, paths
 from .pipeline import Options, notify, run
 
-_REPO = Path(__file__).resolve().parents[2]
-_BASE = _REPO if (_REPO / "pyproject.toml").exists() else Path.cwd()
-# The repo's to-process/ and output/ folders (both git-ignored); if installed elsewhere, ./to-process and ./output.
-INBOX = _BASE / "to-process"
-OUTPUT = _BASE / "output"
+# The repo's to-process/ and output/ folders (both git-ignored); if installed, ~/Music/vinylrip/…
+INBOX = paths.inbox()
+OUTPUT = paths.output()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -51,6 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["serve"]:
+        return serve(argv[1:])
     args = build_parser().parse_args(argv)
 
     try:
@@ -91,6 +92,60 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    return 0
+
+
+def serve(argv: list[str]) -> int:
+    """`vinylrip serve`: the web app, at http://127.0.0.1:PORT (and, with --lan, on the home network)."""
+    ap = argparse.ArgumentParser(prog="vinylrip serve", description="Run the vinylrip web app on this Mac.")
+    ap.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765)")
+    ap.add_argument("--folder", type=Path, default=INBOX, help="the to-process folder (default: the repo's)")
+    ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' folders go (default: the repo's output/)")
+    ap.add_argument("--no-open", action="store_true", help="don't open the browser")
+    ap.add_argument("--no-notify", action="store_true", help="no macOS notifications")
+    ap.add_argument("--lan", action="store_true",
+                    help="also listen on the home network, for a phone; prints a link and QR code to sign in with")
+    ap.add_argument("--login-item", choices=("on", "off"),
+                    help="start vinylrip (with these options) whenever you log in to this Mac, or stop doing so")
+    args = ap.parse_args(argv)
+    import threading
+    import webbrowser
+
+    from .server import launch
+    from .server.app import create_app
+
+    home = paths.home()
+    if args.login_item == "off":
+        print("Removed the login item." if launch.remove_login_item() else "There was no login item.")
+        return 0
+    if args.login_item == "on":
+        keep = [a for a in argv if a not in ("--login-item", "on") and not a.startswith("--login-item=")]
+        keep = ["--folder", str(args.folder.expanduser().resolve()), "--out", str(args.out.expanduser().resolve()),
+                *[a for a in keep if a in ("--lan", "--no-notify")], "--port", str(args.port)]
+        path = launch.install_login_item(keep, paths.serve_log())
+        print(f"vinylrip now starts when you log in (and has started now): http://127.0.0.1:{args.port}/\n"
+              f"  login item: {path}\n  log: {paths.serve_log()}\n"
+              f"Undo with: vinylrip serve --login-item off")
+        return 0
+
+    import uvicorn
+
+    from .server import webbuild
+    if problem := webbuild.build():           # in a checkout, after pulling changes to web/
+        print(problem, file=sys.stderr)
+    key = launch.lan_key() if args.lan else None
+    app = create_app(args.folder.expanduser(), args.out.expanduser(), home=home, notify=not args.no_notify,
+                     lan_key=key)
+    url = f"http://127.0.0.1:{args.port}/"
+    print(f"vinylrip is running at {url}  (Ctrl-C to stop)", flush=True)
+    if key:
+        phone = f"http://{launch.lan_address()}:{args.port}/?key={key}"
+        print(f"\nOn a phone on the same network, scan this or open {phone}\n"
+              f"(anyone with this link can use vinylrip; the connection isn't encrypted, so use it at home "
+              f"or over Tailscale)\n{launch.qr_text(phone)}", flush=True)
+    if not args.no_open:
+        threading.Timer(1.0, webbrowser.open, [url]).start()
+    uvicorn.run(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port, log_level="warning")
     return 0
 
 

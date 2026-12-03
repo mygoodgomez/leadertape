@@ -573,3 +573,28 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
             f"volume={gain_db:.3f}dB,aresample=192000:resampler=soxr,"
             f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
             f"aresample={sr}:resampler=soxr", "-c:a", "pcm_f32le", str(dest)])
+
+
+def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,
+               notes: list[str]) -> tuple[list[Stage], tuple[float, float] | None, list[str]]:
+    """The cleanup stages, the noise-profile stretch (if a stage needs one) and the report's description of
+    the cleanup and loudness settings. `offset` is the start point (s)."""
+    from .inputs import format_time
+
+    stages: list[Stage] = []
+    gap = None
+    chain: list[str] = []
+    if spec and spec.any:
+        stages = plan(spec, notes)
+        chain = [s.describe() for s in stages]
+        if any(s.engine == "ffmpeg" and s.step in ("decrackle", "dehiss") for s in stages):
+            gap = find_gap(segments, offset, db)
+            chain.append(f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
+                         "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile")
+        if spec.tracks:
+            chain.append("cleaned tracks: " + ", ".join(str(n) for n in sorted(spec.tracks)))
+    if loud:
+        lim = LIMITER_NAMES[limiter_choice(loud)]
+        chain.append(f"loudness: {loud.target_lufs:g} LUFS per track, true peak ≤ {loud.ceiling_dbtp:g} dBTP, "
+                     f"at most {loud.max_gr_db:g} dB of limiting ({lim} when limiting is needed)")
+    return stages, gap, chain

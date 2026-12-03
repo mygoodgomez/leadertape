@@ -1,0 +1,292 @@
+"""Every shape the API sends or accepts. The page's TypeScript types are generated from these
+(web/openapi.json → web/src/api.gen.ts; see `python -m vinylrip.server.openapi`), so a field changed
+here fails the page's typecheck rather than showing up as `undefined`.
+
+Responses are built as these models, not as dicts, so a misspelled or missing field fails the tests too.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from .. import VinylripError, clean
+
+Status = Literal["queued", "analysing", "review", "rendering", "done", "failed", "cancelled", "interrupted"]
+Stage = Literal["analyse", "render"]
+Preset = Literal["none", "light", "standard", "heavy"]
+Level = Literal["gentle", "normal", "strong"]
+Backend = Literal["auto", "plugin", "ffmpeg"]
+Variant = Literal["original", "cleaned", "removed"]
+EventKind = Literal["stage", "step", "log", "warning", "error"]
+
+
+class Out(BaseModel):
+    """A response: every field must be given, and nothing else."""
+    model_config = ConfigDict(extra="forbid")
+
+
+# --- requests -------------------------------------------------------------------------------------
+
+class CleanupEdit(BaseModel):
+    derumble: bool = False
+    declick: Level | None = None
+    decrackle: Level | None = None
+    dehiss: float | None = None                 # dB, 3–12
+    mono_bass: float | None = None              # Hz, 40–300
+    tracks: list[int] | None = None             # positions to clean (1 = first); None = all
+    backend: Backend = "auto"
+
+    def spec(self) -> clean.CleanSpec | None:
+        if self.dehiss is not None and not 3 <= self.dehiss <= 12:
+            raise VinylripError("Hiss reduction takes 3 to 12 dB.")
+        if self.mono_bass is not None and not 40 <= self.mono_bass <= 300:
+            raise VinylripError("Mono bass takes 40 to 300 Hz.")
+        spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
+                               dehiss=self.dehiss, mono_bass=self.mono_bass, backend=self.backend,
+                               tracks=set(self.tracks) if self.tracks else None)
+        return spec if spec.any else None
+
+
+class LoudEdit(BaseModel):
+    target_lufs: float = -9.5
+    max_gr_db: float = 4.0
+
+    def spec(self) -> clean.LoudSpec:
+        if not -20 <= self.target_lufs <= -5:
+            raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
+        if not 0 <= self.max_gr_db <= 12:
+            raise VinylripError("Limiting can be at most 12 dB.")
+        return clean.LoudSpec(target_lufs=self.target_lufs, max_gr_db=self.max_gr_db)
+
+
+class PlanEdit(BaseModel):
+    splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
+    tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
+    dismiss: list[str] = []                     # things to check, ticked off
+    cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
+    loud: LoudEdit | None = None                # given (even as null): the new loudness settings
+
+
+class Defaults(BaseModel):
+    """The web app's own defaults for new rips (the CLI keeps its flags)."""
+    model: str = "opus"
+    clean: Preset = "none"
+    loud: bool = False
+    loud_target: float = -9.5
+
+
+class SettingsEdit(Defaults):
+    discogs_token: str | None = None             # given: save it ("" removes it)
+
+
+class NewJob(BaseModel):
+    recording: str
+    screenshot: str | None = None
+    tracklist: str | None = None
+    start: str = "0"
+    clean: Preset = "none"
+    loud: bool = False
+    loud_target: float = -9.5
+    claude: bool = True
+
+
+# --- responses ------------------------------------------------------------------------------------
+
+class SystemInfo(Out):
+    ffmpeg: bool
+    claude: bool
+    pedalboard: bool
+    plugins: dict[str, bool]
+    discogs_token: bool
+    free_gb: float
+    inbox: str
+    output: str
+    running: str | None
+
+
+class AppSettings(Out):
+    model: str
+    clean: Preset
+    loud: bool
+    loud_target: float
+    discogs_token_set: bool
+    discogs_from_env: bool
+    inbox: str
+    output: str
+
+
+class InboxFile(Out):
+    name: str
+    kind: Literal["recording", "screenshot", "tracklist"]
+    size: int
+    modified: float
+    duration: float | None = None
+    sample_rate: int | None = None
+    channels: int | None = None
+    date: str | None = None
+
+
+class Saved(Out):
+    saved: list[str]
+
+
+class Deleted(Out):
+    deleted: str
+
+
+class Opened(Out):
+    opened: str
+
+
+class JobSettings(Out):
+    """What the page asked for when starting a rip."""
+    start: str
+    clean: Preset
+    loud: bool
+    loud_target: float
+    claude: bool
+    model: str
+
+
+class Job(Out):
+    id: str
+    created: str
+    recording: str
+    screenshot: str | None
+    tracklist: str | None
+    settings: JobSettings
+    status: Status
+    step: str | None
+    stage: Stage
+    error: str | None
+    title: str | None
+    art_url: str | None
+    tracks: int
+    to_check: int
+    out_dir: str | None
+    updated: str
+    version: int
+
+
+class ProgressEvent(Out):
+    """One line of the progress stream (/api/jobs/{id}/events, as `progress` events)."""
+    kind: EventKind
+    text: str
+    step: str | None
+    fraction: float | None
+    at: float
+
+
+class Split(Out):
+    index: int                  # 0 = the split after the first track
+    time: float                 # in the recording (s)
+    flagged: bool
+    doubt: str | None
+    reasons: list[str]
+    candidates: list[float]
+    moved: bool
+
+
+class CleanStats(Out):
+    removed_db: float
+    repairs_per_min: float
+    on_hits_pct: float
+    hf_change_db: float
+    lf_change_db: float
+
+
+class PlanTrack(Out):
+    index: int
+    release: str
+    position: str
+    number: int | None
+    title: str
+    artist: str
+    starts_at: float
+    ends_at: float
+    starts_at_text: str
+    length: float
+    length_text: str
+    vs_release: float | None
+    found_by_preview: bool
+    has_preview: bool
+    file: str | None
+    lufs: float | None
+    true_peak: float | None
+    gain: float | None
+    cleaned: bool
+    clean_stats: CleanStats | None
+    cap_hit: bool
+    music_start: float
+    music_end: float
+    split_after: Split | None
+    edited: list[str]
+
+
+class PlanRelease(Out):
+    id: str
+    artist: str
+    album: str
+    year: str
+    genre: str
+    label: str | None
+    art_url: str | None
+    source: str
+    source_url: str | None
+    total: int
+
+
+class CleanSettings(Out):
+    derumble: bool
+    declick: Level | None
+    decrackle: Level | None
+    dehiss: float | None
+    mono_bass: float | None
+    backend: Backend
+    tracks: list[int] | None
+
+
+class LoudSettings(Out):
+    target_lufs: float
+    ceiling_dbtp: float
+    max_gr_db: float
+    backend: Backend
+
+
+class PlanSettings(Out):
+    clean: CleanSettings | None
+    loud: LoudSettings | None
+
+
+class Plugin(Out):
+    decrackle: bool
+    limiter: bool
+
+
+class Plan(Out):
+    """What the page shows about a rip's plan (and, after rendering, the results)."""
+    recording: str
+    duration: float
+    sample_rate: int
+    start: float
+    releases: list[PlanRelease]
+    tracks: list[PlanTrack]
+    warnings: list[str]
+    uncertain: list[str]
+    notes: list[str]
+    unrecorded: list[str]
+    chain: list[str]
+    cleanup: list[str]
+    out_dir: str
+    settings: PlanSettings
+    plugin: Plugin
+
+
+class Clicks(Out):
+    times: list[float]
+
+
+class Spot(Out):
+    label: str
+    start: float
+    end: float

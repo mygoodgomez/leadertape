@@ -1,0 +1,227 @@
+"""The web app's API, end to end on a synthetic recording (no Claude, no lookups)."""
+
+import json
+import shutil
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from vinylrip.server.app import create_app
+
+from conftest import offline
+
+TOKEN = "TEST-token"
+
+
+@pytest.fixture
+def catalogs():
+    """The catalogs the client's rips search; a test can add its own."""
+    return []
+
+
+@pytest.fixture
+def client(offline_rip, tmp_path, catalogs):
+    rec, tl = offline_rip
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    shutil.copy(rec, inbox / rec.name)
+    shutil.copy(tl, inbox / tl.name)
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(catalogs=catalogs))
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        yield c
+    app.state.jobs.stop()
+
+
+def wait(client, job_id, until, timeout=120):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in until:
+            return job
+        time.sleep(0.2)
+    raise AssertionError(f"still {job['status']}")
+
+
+def start(client):
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt", "claude": False})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_inbox_lists_files(client):
+    files = {f["name"]: f for f in client.get("/api/inbox").json()}
+    assert files["TEST recording.aif"]["kind"] == "recording"
+    assert files["TEST recording.aif"]["duration"] == pytest.approx(111, abs=0.1)
+    assert files["tracklist.txt"]["kind"] == "tracklist"
+
+
+def test_upload(client, tmp_path):
+    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"not really a png", "image/png"))])
+    assert r.json() == {"saved": ["TEST shot.png"]}
+    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"again", "image/png"))])
+    assert r.json() == {"saved": ["TEST shot (2).png"]}
+    r = client.post("/api/inbox", files=[("files", ("../evil.png", b"x", "image/png"))])
+    assert r.json() == {"saved": ["evil.png"]}                 # the path is dropped, only the name is kept
+    r = client.post("/api/inbox", files=[("files", ("run.sh", b"x", "text/plain"))])
+    assert r.status_code == 400
+
+
+def test_guards(client):
+    assert client.post("/api/jobs", json={}, headers={"x-vinylrip-token": "wrong"}).status_code == 403
+    assert client.get("/api/system", headers={"host": "evil.example:8765"}).status_code == 403
+    assert client.get("/api/jobs/..%2F..%2Fetc").status_code == 404
+    r = client.post("/api/jobs", json={"recording": "../TEST recording.aif", "tracklist": "tracklist.txt"})
+    assert r.status_code == 400
+
+
+def test_full_rip(client):
+    job_id = start(client)
+    job = wait(client, job_id, ("review", "failed"))
+    assert job["status"] == "review", job["error"]
+    assert job["title"] == "TEST Artist – TEST EP" and job["tracks"] == 2
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
+    assert plan["tracks"][1]["starts_at"] == pytest.approx(63.8, abs=0.05)
+
+    # The event stream replays everything and ends once the job has stopped.
+    with client.stream("GET", f"/api/jobs/{job_id}/events") as r:
+        text = "".join(r.iter_text())
+    progress = [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: {\"kind")]
+    assert any(e["kind"] == "step" and e["step"] == "analyse" for e in progress)
+    assert text.rstrip().endswith("data: {}")
+
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "done", job["error"]
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    files = [t["file"] for t in plan["tracks"]]
+    assert files == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]
+    mp3 = client.get(f"/api/jobs/{job_id}/files/{files[0]}")
+    assert mp3.status_code == 200 and mp3.headers["content-type"] == "audio/mpeg" and len(mp3.content) > 100_000
+    assert client.get(f"/api/jobs/{job_id}/files/..%2Fjob.json").status_code == 404
+    assert "TEST Artist" in client.get(f"/api/jobs/{job_id}/files/vinylrip report.md").text
+
+    assert client.delete(f"/api/jobs/{job_id}").status_code == 200
+    assert client.get(f"/api/jobs/{job_id}").status_code == 404
+
+
+class ScriptedCatalog:
+    """A catalog that never has the release, after `act()`."""
+    name, label, searchable, own_album = "test", "TEST catalog", True, False
+
+    def __init__(self, act):
+        self.act = act
+
+    def find(self, *a):
+        self.act()
+
+    def read(self, url):
+        return None
+
+
+def test_cancel_and_retry(client, catalogs):
+    from vinylrip import events
+
+    def slowly():
+        for _ in range(100):
+            events.emit("log", "waiting")
+            time.sleep(0.05)
+    catalogs.append(ScriptedCatalog(slowly))
+    job_id = start(client)
+    wait(client, job_id, ("analysing",))
+    client.post(f"/api/jobs/{job_id}/cancel")
+    assert wait(client, job_id, ("cancelled", "failed", "review"))["status"] == "cancelled"
+    catalogs.clear()
+    client.post(f"/api/jobs/{job_id}/retry")
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+
+
+def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
+    home = tmp_path / "home"
+    (home / "jobs" / "20260101-000000-abcdef").mkdir(parents=True)
+    (home / "jobs" / "20260101-000000-abcdef" / "job.json").write_text(json.dumps(
+        {"id": "20260101-000000-abcdef", "created": "2026-01-01T00:00:00", "recording": "x.aif", "status": "analysing"}))
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=home, notify=False, token=TOKEN)
+    assert app.state.jobs.get("20260101-000000-abcdef").status == "interrupted"
+    app.state.jobs.stop()
+
+
+def test_worker_survives_anything(client, catalogs):
+    class Weird(BaseException):
+        pass
+
+    def boom():
+        raise Weird("boom")
+    catalogs.append(ScriptedCatalog(boom))
+    job = wait(client, start(client), ("failed",))
+    assert "boom" in job["error"]
+    catalogs.clear()
+    assert wait(client, start(client), ("review", "failed"))["status"] == "review"     # the next job still runs
+
+
+def test_review_edits(client):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    split = plan["tracks"][0]["split_after"]
+    assert split["index"] == 0 and 61 < split["time"] < 64 and plan["tracks"][1]["split_after"] is None
+
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"splits": {"0": 62.0}, "tags": {"1": {"title": "Second (Edit)"}}})
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert plan["tracks"][0]["split_after"]["moved"] and plan["tracks"][1]["title"] == "Second (Edit)"
+    assert plan["tracks"][1]["edited"] == ["title"]
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"splits": {"0": 0.5}}).status_code == 400
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": ["not there"]}).status_code == 400
+    warning = plan["warnings"][0]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [warning]}).json()
+    assert warning not in plan["warnings"]
+
+    peaks = client.get(f"/api/jobs/{job_id}/peaks")
+    assert peaks.headers["x-peaks-per-second"] == "100" and len(peaks.content) == 2 * 11100
+
+    wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66})
+    assert wav.status_code == 200 and wav.content[:4] == b"RIFF"
+    assert abs(len(wav.content) - 44 - 6 * 48000 * 2 * 2) < 4096
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "cleaned"}).status_code == 400
+
+
+def test_cleanup_edits(client):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}/clicks", params={"start": 10, "end": 20}).json() == {"times": []}
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"derumble": True, "declick": "normal", "dehiss": 6},
+                                                       "loud": {"target_lufs": -10}})
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert plan["settings"]["clean"]["declick"] == "normal" and plan["settings"]["loud"]["target_lufs"] == -10
+    assert plan["cleanup"][0] == "Click repair (normal)" and any("Hiss" in c for c in plan["cleanup"])
+    assert "times" in client.get(f"/api/jobs/{job_id}/clicks", params={"start": 10, "end": 20}).json()
+    for v in ("cleaned", "removed"):
+        wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 30, "end": 36, "variant": v})
+        assert wav.status_code == 200 and wav.content[:4] == b"RIFF"
+    # Only the loudness changes; the cleanup stays.
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"loud": None}).json()
+    assert plan["settings"]["loud"] is None and plan["settings"]["clean"]["dehiss"] == 6
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"dehiss": 30}}).status_code == 400
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": None}).json()
+    assert plan["settings"]["clean"] is None and plan["cleanup"] == []
+    spots = client.get(f"/api/jobs/{job_id}/spots").json()
+    assert [s["label"] for s in spots] == ["The intro", "The quietest passage", "The loudest part"]
+    assert all(s["end"] - s["start"] == 20 for s in spots)
+
+
+def test_settings(client, tmp_path, monkeypatch):
+    from vinylrip import paths
+    s = client.get("/api/settings").json()
+    assert s["model"] == "opus" and s["clean"] == "none" and not s["discogs_token_set"]
+    s = client.put("/api/settings", json={"model": "sonnet", "clean": "light", "loud": True, "loud_target": -10,
+                                          "discogs_token": "TEST-token"}).json()
+    assert s["model"] == "sonnet" and s["clean"] == "light" and s["discogs_token_set"]
+    assert oct(paths.discogs_token_file().stat().st_mode & 0o777) == "0o600"
+    s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()
+    assert not s["discogs_token_set"] and s["clean"] == "none"
+    assert client.put("/api/settings", json={"model": "x; rm -rf /"}).status_code == 400
+    assert client.post("/api/open/elsewhere").status_code == 404

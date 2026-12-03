@@ -11,20 +11,32 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
-from . import VinylripError
+from . import VinylripError, paths
 from .metadata import Release, Track, best_title_match, norm
 
 API = "https://api.discogs.com"
 USER_AGENT = "vinylrip/0.1"
-TOKEN_FILE = Path.home() / ".config" / "vinylrip" / "discogs_token"
+
+
+def save_token(value: str | None) -> None:
+    """Save the token where `token()` finds it (readable by you only), or remove it."""
+    path = paths.discogs_token_file()
+    if not value:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.touch(mode=0o600)
+    tmp.write_text(value.strip() + "\n")
+    tmp.replace(path)
 
 
 def token() -> str | None:
     t = os.environ.get("DISCOGS_TOKEN")
-    if not t and TOKEN_FILE.exists():
-        t = TOKEN_FILE.read_text().strip()
+    path = paths.discogs_token_file()
+    if not t and path.exists():
+        t = path.read_text().strip()
     return t or None
 
 

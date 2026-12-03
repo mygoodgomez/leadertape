@@ -1,0 +1,60 @@
+"""Saved rips keep opening: each saved format version has a frozen example in tests/fixtures/."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from vinylrip import VinylripError, migrate, paths
+from vinylrip.plan import Plan
+from vinylrip.server.jobs import Job
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def fixture(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def test_every_plan_version_loads():
+    plan = Plan.from_dict(fixture("plan-v1.json"))
+    assert [it.title for it in plan.items] == ["First", "Second"]
+    assert plan.items[1].track is not None and plan.version == migrate.PLAN_VERSION
+    # Saved again, it's the current format and loads the same.
+    again = Plan.from_dict(json.loads(json.dumps(plan.to_dict())))
+    assert again.to_dict() == plan.to_dict()
+
+
+def test_every_job_version_loads():
+    d = fixture("job-v1.json")
+    assert "version" not in d               # saved before versions existed
+    job = Job.from_dict(d)
+    assert job.status == "review" and job.version == migrate.JOB_VERSION and not job.settings.claude
+
+
+def test_upgrades_run_in_order(monkeypatch):
+    monkeypatch.setattr(migrate, "PLAN_VERSION", 3)
+    monkeypatch.setattr(migrate, "PLAN", {1: lambda d: {**d, "a": 1}, 2: lambda d: {**d, "b": d["a"] + 1}})
+    assert migrate.upgrade({"version": 1}, 3, migrate.PLAN, "plan") == {"version": 3, "a": 1, "b": 2}
+
+
+def test_newer_and_broken_formats_are_refused():
+    with pytest.raises(VinylripError, match="newer vinylrip"):
+        migrate.upgrade({"version": 99}, 1, {}, "plan")
+    with pytest.raises(VinylripError, match="No upgrade"):
+        migrate.upgrade({"version": 1}, 2, {}, "plan")
+    with pytest.raises(VinylripError, match="unknown version"):
+        migrate.upgrade({"version": "x"}, 1, {}, "plan")
+
+
+def test_the_current_version_has_a_fixture():
+    """Bumping a version means adding its upgrade and a fixture of the new format."""
+    assert (FIXTURES / f"plan-v{migrate.PLAN_VERSION}.json").exists()
+    assert (FIXTURES / f"job-v{migrate.JOB_VERSION}.json").exists()
+    assert set(migrate.PLAN) == set(range(1, migrate.PLAN_VERSION))
+    assert set(migrate.JOB) == set(range(1, migrate.JOB_VERSION))
+
+
+def test_places_are_moved_for_tests(tmp_path):
+    for place in (paths.home(), paths.cache(), paths.config(), paths.launch_agents()):
+        assert "Library" not in place.parts and ".config" not in place.parts, place

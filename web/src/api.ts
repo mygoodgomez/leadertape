@@ -1,0 +1,147 @@
+// The server's JSON API. Every request that changes something carries the token from the page.
+
+const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token"]')?.content ?? "";
+
+// The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
+import type {
+  AppSettings, Clicks, Deleted, InboxFile, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit, Spot,
+  Status, SystemInfo, Variant,
+} from "./api.gen";
+export type {
+  AppSettings, CleanSettings, CleanStats, Clicks, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
+  PlanTrack, Preset, ProgressEvent, Spot, Split, Status, Variant,
+} from "./api.gen";
+export type Settings = JobSettings;
+export type System = SystemInfo;
+
+export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];
+
+export interface Peaks {
+  data: Int8Array;      // min, max, min, max… scaled to ±127
+  perSecond: number;
+  offset: number;       // the recording time of the first pair (the start point)
+}
+
+export class ApiError extends Error {}
+
+/** The server didn't answer. The banner says so, so pages needn't. */
+export class OfflineError extends ApiError {}
+
+/** A request's error message, or null when the banner already covers it. */
+export function problem(e: unknown): string | null {
+  return e instanceof OfflineError ? null : (e as Error).message;
+}
+
+/** Whether the server answered the last request; the page shows a banner while it doesn't. */
+const connection = { online: true, listeners: new Set<() => void>() };
+export function setOnline(online: boolean) {
+  if (connection.online === online) return;
+  connection.online = online;
+  connection.listeners.forEach((l) => l());
+}
+export const online = {
+  get: () => connection.online,
+  subscribe: (l: () => void) => {
+    connection.listeners.add(l);
+    return () => connection.listeners.delete(l);
+  },
+};
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await send(method, path, body);
+  } catch {
+    setOnline(false);
+    throw new OfflineError("vinylrip isn't running. Start it again with `vinylrip serve`.");
+  }
+  setOnline(true);
+  return handle<T>(res);
+}
+
+function send(method: string, path: string, body?: unknown) {
+  return fetch(path, {
+    method,
+    headers: {
+      "x-vinylrip-token": token,
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+async function handle<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  system: () => call<System>("GET", "/api/system"),
+  inbox: () => call<InboxFile[]>("GET", "/api/inbox"),
+  jobs: () => call<Job[]>("GET", "/api/jobs"),
+  job: (id: string) => call<Job>("GET", `/api/jobs/${id}`),
+  plan: (id: string) => call<Plan>("GET", `/api/jobs/${id}/plan`),
+  start: (body: NewJob) =>
+    call<Job>("POST", "/api/jobs", body),
+  render: (id: string) => call<Job>("POST", `/api/jobs/${id}/render`),
+  cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
+  retry: (id: string) => call<Job>("POST", `/api/jobs/${id}/retry`),
+  remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
+  reveal: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`),
+  settings: () => call<AppSettings>("GET", "/api/settings"),
+  saveSettings: (body: SettingsEdit) =>
+    call<AppSettings>("PUT", "/api/settings", body),
+  openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
+  edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  async peaks(id: string): Promise<Peaks> {
+    const res = await fetch(`/api/jobs/${id}/peaks`);
+    if (!res.ok) throw new ApiError("No waveform for this rip.");
+    return {
+      data: new Int8Array(await res.arrayBuffer()),
+      perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
+      offset: Number(res.headers.get("x-peaks-offset") ?? 0),
+    };
+  },
+  /** `version` changes whenever the settings that shape the audio do, so the player fetches it again. */
+  audioUrl: (id: string, start: number, end: number, variant: Variant = "original", version = "") =>
+    `/api/jobs/${id}/audio?start=${start.toFixed(3)}&end=${end.toFixed(3)}&variant=${variant}&v=${encodeURIComponent(version)}`,
+  clicks: (id: string, start: number, end: number) =>
+    call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
+  spots: (id: string) => call<Spot[]>("GET", `/api/jobs/${id}/spots`),
+  fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
+  inboxImageUrl: (name: string) => `/api/inbox/${encodeURIComponent(name)}`,
+
+  /** Upload files to the to-process folder, reporting progress (0–1). */
+  upload(files: File[], onProgress: (fraction: number) => void): Promise<{ saved: string[] }> {
+    return new Promise((resolve, reject) => {
+      const form = new FormData();
+      files.forEach((f) => form.append("files", f, f.name));
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/inbox");
+      xhr.setRequestHeader("x-vinylrip-token", token);
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+        else {
+          let detail = `Upload failed (${xhr.status})`;
+          try {
+            detail = JSON.parse(xhr.responseText).detail ?? detail;
+          } catch {
+            /* not JSON */
+          }
+          reject(new ApiError(detail));
+        }
+      };
+      xhr.onerror = () => reject(new ApiError("Upload failed: the server didn't answer."));
+      xhr.send(form);
+    });
+  },
+};
