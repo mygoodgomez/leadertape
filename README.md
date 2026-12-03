@@ -43,16 +43,31 @@ The script does everything that can be measured. Claude, through `claude -p` (Cl
 
 ## Setup
 
-Requires macOS, Python 3.11+, `ffmpeg` (`brew install ffmpeg`), [Node.js](https://nodejs.org) for the web app's page (`brew install node`) and [Claude Code](https://claude.com/claude-code), logged in.
+Requires macOS (Apple silicon or Intel) and:
+
+- Python 3.11 or newer. macOS's own `python3` is 3.9, which is too old; `brew install python` gives a current one.
+- `ffmpeg`: `brew install ffmpeg`.
+- Node.js 20.19 or newer, to build the web app's page: `brew install node`.
+- [Claude Code](https://claude.com/claude-code), installed and logged in (`claude` on your PATH).
 
 ```
+brew install python ffmpeg node
 git clone https://github.com/mygoodgomez/vinylrip.git
 cd vinylrip
-python3 -m venv .venv
+"$(brew --prefix)/bin/python3" -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 ```
 
 Installing builds the web page too. After pulling changes, `vinylrip serve` rebuilds it if it's out of date. Without Node.js everything else still works, and the page says what to install.
+
+To check the setup, run the tests: `.venv/bin/playwright install chromium` once (for the browser test), then `.venv/bin/pytest`. They make no Claude calls and go nowhere online.
+
+Nothing moves between computers with the repo:
+- your rips and settings (`~/Library/Application Support/vinylrip/`);
+- the cache of Claude's answers and lookups (`~/Library/Caches/vinylrip/`);
+- the Discogs token.
+
+On a new Mac, a recording you've already ripped is read and looked up again, which uses Claude.
 
 Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Plug-Ins/VST3/`): `.venv/bin/pip install -e '.[clean]'`, which adds Spotify's pedalboard. Without it, cleanup uses ffmpeg only.
 

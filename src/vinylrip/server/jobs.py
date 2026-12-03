@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import VinylripError, clean, events, migrate, pipeline
+from ..clean import CleanSpec, LoudSpec
 from ..plan import Options, Plan
 from ..services import Services
 
@@ -44,7 +45,7 @@ class Settings:
     claude: bool = True              # off only for tests (needs a tracklist file)
     model: str = "opus"
 
-    def specs(self) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None]:
+    def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:   # (`clean` here would be the field)
         spec = None
         if self.clean != "none":
             if self.clean not in clean.PRESETS:

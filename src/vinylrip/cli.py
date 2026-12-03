@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
             args.folder.mkdir(parents=True, exist_ok=True)
             audio_file = inputs.newest(args.folder, inputs.AUDIO_EXTS)
             if audio_file is None:
-                raise VinylripError(f"No .aif/.aiff file in {args.folder}.")
+                raise VinylripError(f"No .aif/.aiff file in {args.folder}. Put the recording there, or give its path.")
         if image_file is None and args.tracklist is None:
             image_file = inputs.newest(args.folder, inputs.IMAGE_EXTS)
             if image_file is None:
