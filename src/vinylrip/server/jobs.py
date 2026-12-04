@@ -42,6 +42,7 @@ class Settings:
     clean: str = "none"              # none | light | standard | heavy
     loud: bool = False
     loud_target: float = -9.5
+    loud_max_gr_db: float = 4.0      # at most this much limiting
     claude: bool = True              # off only for tests (needs a tracklist file)
     model: str = "opus"
 
@@ -55,7 +56,9 @@ class Settings:
         if self.loud:
             if not -20 <= self.loud_target <= -5:
                 raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
-            loud = clean.LoudSpec(target_lufs=self.loud_target)
+            if not 0 <= self.loud_max_gr_db <= 12:
+                raise VinylripError("The most limiting must be between 0 and 12 dB.")
+            loud = clean.LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
         return spec, loud
 
 

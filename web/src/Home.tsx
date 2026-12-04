@@ -88,7 +88,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
   const screenshots = inbox?.filter((f) => f.kind === "screenshot") ?? [];
   const [recording, setRecording] = useState<string | null>(null);
   const [screenshot, setScreenshot] = useState<string | null>(null);
-  const [defaults, setDefaults] = useState<Pick<Settings, "clean" | "loud" | "loud_target"> | null>(null);
+  const [defaults, setDefaults] = useState<Pick<Settings, "clean" | "loud" | "loud_target" | "loud_max_gr_db"> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -98,7 +98,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
 
   // New rips start with the cleanup and loudness from Settings; they're adjusted while reviewing.
   useEffect(() => {
-    api.settings().then((s) => setDefaults({ clean: s.clean, loud: s.loud, loud_target: s.loud_target })).catch(() => {});
+    api.settings().then((s) => setDefaults({ clean: s.clean, loud: s.loud, loud_target: s.loud_target, loud_max_gr_db: s.loud_max_gr_db })).catch(() => {});
   }, []);
 
   // The newest of each is chosen until you pick another, as the CLI does.
@@ -159,7 +159,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
     try {
       const job = await api.start({
         recording: rec.name, screenshot: shot.name, start: "0",
-        ...(defaults ?? { clean: "none", loud: false, loud_target: -9.5 }),
+        ...(defaults ?? { clean: "none", loud: false, loud_target: -9.5, loud_max_gr_db: 4 }),
       });
       go(`/rip/${job.id}`);
     } catch (e) {
@@ -249,7 +249,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
       <div className="mt-8 flex items-center justify-end gap-4 rounded-b-2xl bg-zinc-50 px-5 py-4 sm:px-6 dark:bg-zinc-900/60">
         {error ? <p className="mr-auto text-sm text-red-600 dark:text-red-400">{error}</p> : defaults && (
           <p className="mr-auto text-xs text-zinc-500">
-            Starts with {CLEAN_NAMES[defaults.clean]} and {defaults.loud ? `loudness raised to ${defaults.loud_target} LUFS` : "peaks at −1 dB"},
+            Starts with {CLEAN_NAMES[defaults.clean]} and {defaults.loud ? `loudness raised to ${defaults.loud_target} LUFS (at most ${defaults.loud_max_gr_db} dB of limiting)` : "peaks at −1 dB"},
             as in <a href="#/settings" className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">Settings</a>.
             You can change both while reviewing.
           </p>

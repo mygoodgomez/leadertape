@@ -15,6 +15,7 @@ export interface AppSettings {
   clean: "none" | "light" | "standard" | "heavy";
   loud: boolean;
   loud_target: number;
+  loud_max_gr_db: number;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
   inbox: string;
@@ -109,6 +110,7 @@ export interface JobSettings {
   clean: "none" | "light" | "standard" | "heavy";
   loud: boolean;
   loud_target: number;
+  loud_max_gr_db: number;
   claude: boolean;
   model: string;
 }
@@ -133,6 +135,7 @@ export interface NewJob {
   clean?: "none" | "light" | "standard" | "heavy";
   loud?: boolean;
   loud_target?: number;
+  loud_max_gr_db?: number;
   claude?: boolean;
 }
 
@@ -249,6 +252,7 @@ export interface SettingsEdit {
   clean?: "none" | "light" | "standard" | "heavy";
   loud?: boolean;
   loud_target?: number;
+  loud_max_gr_db?: number;
   discogs_token?: string | null;
 }
 

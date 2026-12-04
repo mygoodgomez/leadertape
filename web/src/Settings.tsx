@@ -19,8 +19,8 @@ export function SettingsPage() {
     setError(null);
     setSaved(false);
     try {
-      const { model, clean, loud, loud_target } = s;
-      setS(await api.saveSettings({ model, clean, loud, loud_target, ...change }));
+      const { model, clean, loud, loud_target, loud_max_gr_db } = s;
+      setS(await api.saveSettings({ model, clean, loud, loud_target, loud_max_gr_db, ...change }));
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -51,12 +51,11 @@ export function SettingsPage() {
                 <div className="flex items-center gap-3">
                   <Switch label="Raise loudness by default" checked={s.loud} onChange={(v) => save({ loud: v })} />
                   {s.loud && (
-                    <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-                      <input type="number" step={0.5} min={-20} max={-5} defaultValue={s.loud_target} key={s.loud_target}
-                        onBlur={(e) => Number(e.target.value) !== s.loud_target && save({ loud_target: Number(e.target.value) })}
-                        className="tabular h-8 w-20 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
-                      LUFS
-                    </label>
+                    <>
+                      <NumberField label="LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
+                      <NumberField label="dB max limiting" value={s.loud_max_gr_db} min={0} max={12}
+                        onCommit={(v) => save({ loud_max_gr_db: v })} />
+                    </>
                   )}
                 </div>
               </Row>
@@ -120,5 +119,22 @@ function Folder({ label, path, onOpen }: { label: string; path: string; onOpen: 
       <code className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-500" title={path}>{path}</code>
       <Button variant="ghost" className="h-8 text-xs" onClick={onOpen}><Icon name="folder" className="size-3.5" /> Open</Button>
     </div>
+  );
+}
+
+function NumberField({ label, value, min, max, onCommit }: {
+  label: string; value: number; min: number; max: number; onCommit: (v: number) => void;
+}) {
+  return (
+    <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+      <input type="number" step={0.5} min={min} max={max} defaultValue={value} key={value} aria-label={label}
+        onBlur={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
+        }}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        className="tabular h-8 w-20 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
+      {label}
+    </label>
   );
 }

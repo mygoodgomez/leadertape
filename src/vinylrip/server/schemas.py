@@ -96,6 +96,7 @@ class Defaults(BaseModel):
     clean: Preset = "none"
     loud: bool = False
     loud_target: float = -9.5
+    loud_max_gr_db: float = 4.0                  # at most this much limiting
 
 
 class SettingsEdit(Defaults):
@@ -110,6 +111,7 @@ class NewJob(BaseModel):
     clean: Preset = "none"
     loud: bool = False
     loud_target: float = -9.5
+    loud_max_gr_db: float = 4.0                  # at most this much limiting
     claude: bool = True
 
 
@@ -132,6 +134,7 @@ class AppSettings(Out):
     clean: Preset
     loud: bool
     loud_target: float
+    loud_max_gr_db: float
     discogs_token_set: bool
     discogs_from_env: bool
     inbox: str
@@ -168,6 +171,7 @@ class JobSettings(Out):
     clean: Preset
     loud: bool
     loud_target: float
+    loud_max_gr_db: float
     claude: bool
     model: str
 

@@ -1,7 +1,8 @@
 // The cleanup panel: what to clean and how loud, one row each. What to hear (Original / Cleaned / Removed)
 // is with the waveform's controls, and which tracks get cleaned is a column in the track list.
 
-import type { CleanSettings, Plan, PlanEdit } from "./api";
+import { useEffect, useState } from "react";
+import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
 import { Segmented, Switch, Tip, cx } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
@@ -45,6 +46,11 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
+  // Switched on, loudness starts from the defaults in Settings.
+  const [start, setStart] = useState<{ target_lufs: number; max_gr_db: number }>({ target_lufs: -9.5, max_gr_db: 4 });
+  useEffect(() => {
+    api.settings().then((s) => setStart({ target_lufs: s.loud_target, max_gr_db: s.loud_max_gr_db })).catch(() => {});
+  }, []);
 
   return (
     <div className="min-w-0">
@@ -77,7 +83,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           : "Each track's loudest peak is set to −1 dB. Switch on to raise the loudness towards a target, with a limiter."}>
           {/* One line, as tall on as off, so switching it doesn't move the page. */}
           <div className="flex h-8 items-center gap-3 whitespace-nowrap">
-            <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? { target_lufs: -9.5, max_gr_db: 4 } : null })} />
+            <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? start : null })} />
             {loud ? (
               <>
                 <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}

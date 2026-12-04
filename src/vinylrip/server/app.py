@@ -156,6 +156,8 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             raise VinylripError("Unknown cleanup preset.")
         if not -20 <= d.loud_target <= -5:
             raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
+        if not 0 <= d.loud_max_gr_db <= 12:
+            raise VinylripError("The most limiting must be between 0 and 12 dB.")
         if not d.model.strip() or not all(c.isalnum() or c in "-._[]" for c in d.model):
             raise VinylripError("That isn't a model name.")
         home.mkdir(parents=True, exist_ok=True)
@@ -260,7 +262,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
         settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
-                            loud_target=body.loud_target, claude=body.claude, model=defaults().model)
+                            loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db, claude=body.claude, model=defaults().model)
         return dataclasses.asdict(jobs.create(body.recording, body.screenshot, body.tracklist, settings))
 
     @app.get("/api/jobs/{job_id}")
