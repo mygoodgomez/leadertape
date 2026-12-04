@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanTrack } from "./api";
 import { player } from "./player";
+import { Spinner } from "./ui";
 
 export interface View {
   t0: number;
@@ -18,6 +19,7 @@ interface Props {
   selected: number | null;                       // the selected split
   dragTimes: Record<number, number>;             // splits being moved, not saved yet
   marks?: number[];                              // clicks that declick will repair
+  busy?: string | null;                          // shown over the zoomed view, such as while the audio loads
   onView: (v: View) => void;
   onSelect: (split: number) => void;
   onMove: (split: number, time: number) => void;
@@ -140,7 +142,7 @@ export function Waveform(props: Props) {
   const [hoverSplit, setHoverSplit] = useState(false);
   const drag = useRef<{ split: number; moved: boolean } | null>(null);
   const panning = useRef(false);
-  const OVER_H = 44, DETAIL_H = 150, AXIS_H = 18;
+  const OVER_H = 88, DETAIL_H = 300, AXIS_H = 18;
 
   const splits = tracks.flatMap((t) => (t.split_after ? [t.split_after] : []));
   const splitTime = (i: number) => dragTimes[i] ?? splits.find((s) => s.index === i)!.time;
@@ -333,6 +335,14 @@ export function Waveform(props: Props) {
         onWheel={onWheel}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />
+        {props.busy && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 grid place-items-center" style={{ height: DETAIL_H }}
+            role="status" aria-live="polite">
+            <div className="flex items-center gap-3 rounded-full bg-white/90 px-5 py-2.5 text-sm font-medium shadow-lg ring-1 ring-zinc-200 backdrop-blur dark:bg-zinc-900/90 dark:ring-zinc-700">
+              <Spinner className="size-5 text-accent" /> {props.busy}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

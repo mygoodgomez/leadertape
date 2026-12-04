@@ -57,13 +57,45 @@ def test_inbox_lists_files(client):
     assert files["tracklist.txt"]["kind"] == "tracklist"
 
 
+def test_upload_of_a_file_already_there(client, tmp_path):
+    """The same file added again isn't copied: the one there is chosen, whatever it's called now."""
+    inbox = tmp_path / "inbox"
+    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png"))])
+    assert r.json() == {"saved": ["TEST shot.png"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png")),
+                                         ("files", ("renamed.png", b"pixels", "image/png"))])
+    assert r.json() == {"saved": ["TEST shot.png", "TEST shot.png"], "already": ["TEST shot.png", "TEST shot.png"]}
+    rec = (inbox / "TEST recording.aif").read_bytes()
+    r = client.post("/api/inbox", files=[("files", ("TEST recording.aif", rec, "audio/aiff"))])
+    assert r.json() == {"saved": ["TEST recording.aif"], "already": ["TEST recording.aif"]}
+    assert sorted(p.name for p in inbox.iterdir()) == ["TEST recording.aif", "TEST shot.png", "tracklist.txt"]
+
+
+def test_remove_from_inbox(client, tmp_path, monkeypatch):
+    trashed = []
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
+    client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png"))])
+    r = client.delete("/api/inbox/TEST%20shot.png")
+    assert r.json() == {"deleted": "TEST shot.png"} and trashed == ["TEST shot.png"]
+    assert client.delete("/api/inbox/TEST%20shot.png").status_code == 404
+    assert client.delete("/api/inbox/..%2Fhome").status_code in (400, 404)
+    assert client.delete("/api/inbox/.hidden.png").status_code == 400
+
+    # A rip that still needs the file keeps it.
+    job_id = start(client)
+    wait(client, job_id, ("review",))
+    r = client.delete("/api/inbox/TEST%20recording.aif")
+    assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
+    assert (tmp_path / "inbox" / "TEST recording.aif").exists() and trashed == ["TEST shot.png"]
+
+
 def test_upload(client, tmp_path):
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"not really a png", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png"]}
+    assert r.json() == {"saved": ["TEST shot.png"], "already": []}
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"again", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot (2).png"]}
+    assert r.json() == {"saved": ["TEST shot (2).png"], "already": []}
     r = client.post("/api/inbox", files=[("files", ("../evil.png", b"x", "image/png"))])
-    assert r.json() == {"saved": ["evil.png"]}                 # the path is dropped, only the name is kept
+    assert r.json() == {"saved": ["evil.png"], "already": []}                 # the path is dropped, only the name is kept
     r = client.post("/api/inbox", files=[("files", ("run.sh", b"x", "text/plain"))])
     assert r.status_code == 400
 
@@ -84,6 +116,8 @@ def test_full_rip(client):
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
     assert plan["tracks"][1]["starts_at"] == pytest.approx(63.8, abs=0.05)
+    # A track that may be cut off points at its warning, so the page can show which track and its ending.
+    assert all(t["cut_off"] is None or t["cut_off"] in plan["warnings"] for t in plan["tracks"])
 
     # The event stream replays everything and ends once the job has stopped.
     with client.stream("GET", f"/api/jobs/{job_id}/events") as r:

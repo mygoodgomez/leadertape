@@ -197,15 +197,13 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.post("/api/inbox")
     async def upload(files: list[UploadFile] = File(...)) -> schemas.Saved:
-        saved = []
+        """Save files to the to-process folder. A file that's already there (the same contents) isn't
+        copied again: its existing name is returned. Another file with a taken name gets ' (2)' etc."""
+        saved, already = [], []
         for f in files:
             name = Path(f.filename or "").name
             inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
-            dest, n = inbox / name, 2
-            while dest.exists():
-                dest = inbox / f"{Path(name).stem} ({n}){Path(name).suffix}"
-                n += 1
-            part = inbox / f".{dest.name}.part"
+            part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
             try:
                 with part.open("wb") as out:
@@ -214,11 +212,32 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
                         if size > MAX_UPLOAD:
                             raise VinylripError(f"{name} is too large.")
                         out.write(chunk)
+                same = inputs.same_file(part, inbox)
+                if same is not None:
+                    saved.append(same.name)
+                    already.append(same.name)
+                    continue
+                dest, n = inbox / name, 2
+                while dest.exists():
+                    dest = inbox / f"{Path(name).stem} ({n}){Path(name).suffix}"
+                    n += 1
                 part.replace(dest)
             finally:
                 part.unlink(missing_ok=True)
             saved.append(dest.name)
-        return {"saved": saved}
+        return {"saved": saved, "already": already}
+
+    @app.delete("/api/inbox/{name}")
+    def remove_from_inbox(name: str) -> schemas.Deleted:
+        """Move a file from the to-process folder to the Trash, unless a rip still needs it."""
+        p = inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
+        if not p.is_file():
+            raise HTTPException(404, "Not in the to-process folder.")
+        for j in jobs.list():
+            if name in (j.recording, j.screenshot, j.tracklist) and j.status in (*ACTIVE, "review"):
+                raise VinylripError(f"“{j.title or j.recording}” is using {name}. Finish or delete that rip first.")
+        inputs.trash(p)
+        return {"deleted": name}
 
     @app.get("/api/inbox/{name}")
     def inbox_preview(name: str):
@@ -487,6 +506,7 @@ def summarise(plan: Plan, job_id: str) -> dict:
             "cap_hit": it.cap_hit,
             "music_start": plan.offset + seg.music_start, "music_end": plan.offset + seg.music_end,
             "split_after": split_info(plan, i),
+            "cut_off": plan.report.cut_off.get(i),
             "edited": sorted(it.tags),
         })
     r = plan.result or plan.report

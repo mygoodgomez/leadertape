@@ -1,8 +1,10 @@
 """Finding the input files and facts about them."""
 
 import datetime as dt
+import filecmp
 import hashlib
 import re
+import subprocess
 from pathlib import Path
 
 from . import VinylripError
@@ -25,6 +27,32 @@ def find_inputs(folder: Path) -> tuple[Path, Path]:
     if image is None:
         raise VinylripError(f"No screenshot (.png/.jpg) in {folder}.")
     return audio, image
+
+
+def same_file(new: Path, folder: Path) -> Path | None:
+    """A file in `folder` with exactly the same contents as `new`, preferring one with the same name."""
+    size = new.stat().st_size
+    for p in sorted(folder.iterdir(), key=lambda p: p.name != new.name):
+        if (p != new and p.is_file() and not p.name.startswith(".") and p.stat().st_size == size
+                and filecmp.cmp(new, p, shallow=False)):
+            return p
+    return None
+
+
+# Finder's own "Move to Trash" (so Put Back works), without needing permission to script Finder.
+_TRASH = """function run(argv) {
+  ObjC.import("Foundation");
+  return $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(argv[0]), null, null)
+    ? "ok" : "failed";
+}"""
+
+
+def trash(path: Path) -> None:
+    """Move a file to the Trash."""
+    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", _TRASH, str(path.resolve())],
+                       capture_output=True, text=True, check=False)
+    if r.stdout.strip() != "ok":
+        raise VinylripError(f"Couldn't move {path.name} to the Trash.")
 
 
 def recording_date(path: Path) -> str:

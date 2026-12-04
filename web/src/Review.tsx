@@ -105,6 +105,9 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
     });
   }, [edit, splits]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const waveformBox = useRef<HTMLElement>(null);
+  const showWaveform = () => waveformBox.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
   const select = (i: number) => {
     setSelected(i);
     const s = split(i);
@@ -181,10 +184,16 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
   return (
     <>
       <ToCheck plan={plan} splits={splits}
-        onShow={(sp) => { select(sp.index); setView(around(sp.time, SPAN, plan.duration)); }}
+        onShow={(sp) => { select(sp.index); setView(around(sp.time, SPAN, plan.duration)); showWaveform(); }}
+        onShowEnd={(t) => {
+          // The last 15 s of the track and the start of the next, with the split after it selected to move.
+          if (t.split_after) setSelected(t.split_after.index);
+          setView({ t0: Math.max(0, t.ends_at - 15), t1: Math.min(plan.duration, t.ends_at + 5) });
+          showWaveform();
+        }}
         onDismiss={(text) => edit({ dismiss: [text] })} />
 
-      <section className="mt-8 rounded-2xl p-4 ring-1 ring-zinc-200 sm:p-5 dark:ring-zinc-800">
+      <section ref={waveformBox} className="mt-8 scroll-mt-6 rounded-2xl p-4 ring-1 ring-zinc-200 sm:p-5 dark:ring-zinc-800">
         {peaks && view ? (
           <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
             dragTimes={dragTimes} onView={setView} onSelect={select}
@@ -193,14 +202,15 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
               if (t === null) delete n[i]; else n[i] = t;
               return n;
             })}
-            onMove={(i, t) => moveSplit(i, t)} onSeek={playFrom} marks={marks ?? undefined} />
+            onMove={(i, t) => moveSplit(i, t)} onSeek={playFrom} marks={marks ?? undefined}
+            busy={playerState.loading ? loadingText(variant) : null} />
         ) : (
-          <div className="flex h-56 items-center justify-center text-zinc-400">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
+          <div className="flex h-[418px] items-center justify-center text-zinc-400">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
         )}
         <div className="mt-3 flex items-center gap-2">
           <Button variant="secondary" className="w-24" aria-label={playerState.playing ? "Pause" : "Play"}
             onClick={() => (playerState.playing ? player.pause() : playFrom(view && player.lastPosition > view.t0 && player.lastPosition < view.t1 ? player.lastPosition : view?.t0 ?? 0))}>
-            {playerState.loading ? <Spinner className="size-3.5" /> : <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />}
+            <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
             {playerState.playing ? "Pause" : "Play"}
           </Button>
           {view && (
@@ -230,12 +240,25 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
       <Section title="Tracks">
         <TrackList plan={plan} editing={editing} onEdit={setEditing}
           onSave={(i, tags, before) => edit({ tags: { [i]: tags } }, { tags: { [i]: before } })}
-          onPlay={playRange} />
+          onPlay={(a, b) => {
+            // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.
+            setView({ t0: Math.max(0, a - 2), t1: Math.min(plan.duration, b + 2) });
+            const near = splits.find((sp) => timeOf(sp) >= a - 2 && timeOf(sp) <= b + 2);   // the cut in view
+            if (near) setSelected(near.index);
+            showWaveform();
+            playRange(a, b);
+          }}
+          loading={playerState.loading ? loadingText(variant) : null} />
       </Section>
       <Releases plan={plan} onSave={(i, tags, before) => edit({ tags: { [i]: tags } }, { tags: { [i]: before } })} />
       <Notes plan={plan} />
     </>
   );
+}
+
+/** What's being waited for before a stretch plays: the cleaned and removed versions are made on the spot. */
+function loadingText(variant: Variant) {
+  return variant === "original" ? "Loading the audio…" : variant === "cleaned" ? "Cleaning this stretch…" : "Working out what's removed…";
 }
 
 function round3(t: number) {
@@ -254,8 +277,8 @@ function trackName(plan: Plan, i: number) {
 
 // --- things to check --------------------------------------------------------------------------------
 
-function ToCheck({ plan, splits, onShow, onDismiss }: {
-  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onDismiss: (text: string) => void;
+function ToCheck({ plan, splits, onShow, onShowEnd, onDismiss }: {
+  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void; onDismiss: (text: string) => void;
 }) {
   const items = [...plan.uncertain, ...plan.warnings];
   if (!items.length) {
@@ -272,10 +295,15 @@ function ToCheck({ plan, splits, onShow, onDismiss }: {
         <ul className="space-y-2">
           {items.map((w) => {
             const sp = splits.find((s) => s.doubt === w);
+            const tr = plan.tracks.find((t) => t.cut_off === w);
             return (
               <li key={w} className="flex items-start gap-3">
-                <span className="min-w-0 flex-1">{w}</span>
+                <span className="min-w-0 flex-1">
+                  {tr && <span className="tabular mr-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium dark:bg-amber-900/60">Track {trackNumber(tr)}</span>}
+                  {w}
+                </span>
                 {sp && <button type="button" className="shrink-0 font-medium underline underline-offset-2" onClick={() => onShow(sp)}>Show</button>}
+                {tr && <button type="button" className="shrink-0 font-medium underline underline-offset-2" onClick={() => onShowEnd(tr)}>Show ending</button>}
                 <button type="button" className="shrink-0 opacity-70 hover:opacity-100" onClick={() => onDismiss(w)}>
                   {sp ? "Looks right" : "Checked"}
                 </button>
@@ -335,6 +363,11 @@ function SplitPanel({ split, time, plan, onNudge, onListen, onMove, onDismiss }:
 
 // --- tracks and tags ----------------------------------------------------------------------------------
 
+/** As the release numbers it (A1, B2…), else its place in the recording. */
+function trackNumber(t: PlanTrack) {
+  return t.position || t.number || t.index + 1;
+}
+
 function VsRelease({ diff }: { diff: number | null }) {
   if (diff === null) return <span className="text-zinc-400">unknown</span>;
   const off = Math.abs(diff) > 6;
@@ -347,20 +380,42 @@ function checked(t: PlanTrack) {
   return "No preview";
 }
 
-function TrackList({ plan, editing, onEdit, onSave, onPlay }: {
+// Number, title and artist, then (from sm up) start, length, vs release and checked, then the expand arrow.
+const TRACK_GRID = "grid grid-cols-[2.25rem_1fr_auto] items-start gap-x-3 sm:grid-cols-[2.25rem_1fr_4rem_4rem_5rem_7rem_1rem]";
+
+const TRACK_COLUMNS: [name: string, help: string, right: boolean][] = [
+  ["#", "The track's position on the release, such as A1 or B2", false],
+  ["Track", "", false],
+  ["Starts", "Where the track starts in the recording", true],
+  ["Length", "The track's length as it will be cut", true],
+  ["vs release", "How much longer (+) or shorter (−) the track as cut is than the release says. Amber means more than 6 s off: a split may be in the wrong place.", true],
+  ["Checked", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place.", false],
+];
+
+function TrackList({ plan, editing, onEdit, onSave, onPlay, loading }: {
   plan: Plan; editing: number | null; onEdit: (i: number | null) => void;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
-  onPlay: (a: number, b: number) => void;
+  onPlay: (a: number, b: number) => void; loading: string | null;
 }) {
   const multi = plan.releases.length > 1;
   return (
+    <>
+    <p className="mb-3 text-sm text-zinc-500">Click a track to correct its title or artist, or to hear how it starts and ends.</p>
+    <div className={cx(TRACK_GRID, "hidden border-b border-zinc-200 pb-2 text-xs text-zinc-500 sm:grid dark:border-zinc-800")}>
+      {TRACK_COLUMNS.map(([name, help, right]) => (
+        <span key={name} title={help} className={cx(right && "text-right", name === "Checked" && "pl-3",
+          help && "cursor-help underline decoration-zinc-300 decoration-dotted underline-offset-4 dark:decoration-zinc-600")}>{name}</span>
+      ))}
+      <span />
+    </div>
     <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
       {plan.tracks.map((t) => (
         <li key={t.index}>
           <button type="button" onClick={() => onEdit(editing === t.index ? null : t.index)}
-            className="-mx-3 grid w-[calc(100%+1.5rem)] grid-cols-[2.25rem_1fr_auto] items-start gap-x-3 rounded-lg px-3 py-3 text-left text-sm hover:bg-zinc-50 sm:grid-cols-[2.25rem_1fr_4rem_4rem_5rem_7rem] dark:hover:bg-zinc-900/60"
+            className={cx(TRACK_GRID, "-mx-3 w-[calc(100%+1.5rem)] cursor-pointer rounded-lg px-3 py-3 text-left text-sm hover:bg-zinc-50 dark:hover:bg-zinc-900/60")}
+            title={editing === t.index ? "Close" : "Correct the title or artist, or hear how it starts and ends"}
             aria-expanded={editing === t.index}>
-            <span className="text-zinc-500">{t.position || t.number || t.index + 1}</span>
+            <span className="text-zinc-500">{trackNumber(t)}</span>
             <span className="min-w-0">
               <span className="block truncate font-medium">{t.title}{t.edited.length > 0 && <span className="ml-1.5 text-xs font-normal text-zinc-400">edited</span>}</span>
               <span className="block truncate text-zinc-500">{t.artist}{multi ? ` · ${plan.releases.find((r) => r.id === t.release)?.album}` : ""}</span>
@@ -370,15 +425,16 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay }: {
             <span className="tabular hidden text-right sm:block">{t.length_text}</span>
             <span className="hidden text-right sm:block"><VsRelease diff={t.vs_release} /></span>
             <span className="hidden pl-3 whitespace-nowrap text-zinc-500 sm:block">{checked(t)}</span>
-            <Icon name="back" className={cx("size-3.5 self-center text-zinc-400 transition-transform sm:hidden", editing === t.index ? "rotate-90" : "-rotate-90")} />
+            <Icon name="back" className={cx("size-3.5 self-center text-zinc-400 transition-transform", editing === t.index ? "rotate-90" : "-rotate-90")} />
           </button>
-          {editing === t.index && <TrackEditor track={t} onSave={onSave} onPlay={onPlay} onClose={() => onEdit(null)} />}
+          {editing === t.index && <TrackEditor track={t} onSave={onSave} onPlay={onPlay} loading={loading} onClose={() => onEdit(null)} />}
         </li>
       ))}
       {plan.unrecorded.length > 0 && (
         <li className="pt-3 text-sm text-zinc-500">Not recorded: {plan.unrecorded.map((u) => u.split(": ").slice(1).join(": ")).join("; ")}</li>
       )}
     </ul>
+    </>
   );
 }
 
@@ -401,9 +457,9 @@ function Field({ label, value, onCommit, className }: {
   );
 }
 
-function TrackEditor({ track, onSave, onPlay, onClose }: {
+function TrackEditor({ track, onSave, onPlay, loading, onClose }: {
   track: PlanTrack; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
-  onPlay: (a: number, b: number) => void; onClose: () => void;
+  onPlay: (a: number, b: number) => void; loading: string | null; onClose: () => void;
 }) {
   return (
     <div className="mb-3 rounded-xl bg-zinc-50 p-4 dark:bg-zinc-900/60">
@@ -419,6 +475,11 @@ function TrackEditor({ track, onSave, onPlay, onClose }: {
           <Icon name="play" className="size-3" /> End
         </Button>
         <span className="tabular text-xs text-zinc-500">{clock(track.starts_at, 2)} – {clock(track.ends_at, 2)}</span>
+        {loading && (
+          <span className="ml-2 inline-flex items-center gap-2 text-sm font-medium" role="status">
+            <Spinner className="size-4 text-accent" /> {loading}
+          </span>
+        )}
         <Button variant="ghost" className="ml-auto h-8 text-xs" onClick={onClose}>Done</Button>
       </div>
     </div>

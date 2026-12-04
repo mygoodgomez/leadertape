@@ -60,6 +60,7 @@ const paths = {
   alert: "M8 5.5v3.5M8 11.5v.01M7.1 2.5L1.6 12a1 1 0 0 0 .9 1.5h11a1 1 0 0 0 .9-1.5L8.9 2.5a1 1 0 0 0-1.8 0z",
   external: "M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5",
   dot: "M8 8h.01",
+  close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {

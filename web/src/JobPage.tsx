@@ -187,7 +187,7 @@ function Back() {
 function ActionBar({ children }: { children: React.ReactNode }) {
   return (
     <div className="fixed inset-x-0 bottom-0 border-t border-zinc-200/80 bg-white/85 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85">
-      <div className="mx-auto flex max-w-3xl items-center justify-end gap-2 px-5 py-3 sm:px-8">{children}</div>
+      <div className="flex items-center justify-end gap-2 px-5 py-3 sm:px-8">{children}</div>
     </div>
   );
 }
@@ -199,6 +199,7 @@ interface StepState {
   label: string;
   state: "done" | "current" | "pending";
   detail?: string;
+  url?: string;     // the page the detail is about, such as the release found on Discogs
 }
 
 function steps(job: Job, events: ProgressEvent[]): StepState[] {
@@ -210,6 +211,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
     : ["checksum", ...(job.screenshot ? ["tracklist"] : []), "release", "analyse", "match", ...(job.settings.claude ? ["review"] : [])];
   const seen: string[] = [];
   const detail: Record<string, string> = {};
+  const urls: Record<string, string | undefined> = {};
   const lines: Record<string, number> = {};
   let current: string | null = null;
   for (const e of run) {
@@ -219,6 +221,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
     } else if (current && (e.kind === "log" || e.kind === "warning") && e.text.trim()) {
       lines[current] = (lines[current] ?? 0) + 1;
       detail[current] = plainDetail(current, e.text.trim(), lines[current]);
+      urls[current] = /^Found\b/i.test(e.text.trim()) ? e.text.match(URL_RE)?.[0] : undefined;
     }
   }
   const order = [...new Set([...expected, ...seen])].sort((a, b) => {
@@ -232,6 +235,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
     label: STEP_LABELS[key] ?? key,
     state: i < at ? "done" : i === at ? "current" : "pending",
     detail: detail[key],
+    url: urls[key],
   }));
 }
 
@@ -266,7 +270,16 @@ function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
             </div>
             <div className="min-w-0 pb-6">
               <div className={cx("text-sm leading-6", s.state === "pending" ? "text-zinc-400" : "font-medium")}>{s.label}</div>
-              {s.detail && s.state !== "pending" && <div className="truncate text-sm text-zinc-500">{s.detail}</div>}
+              {s.detail && s.state !== "pending" && (
+                <div className="truncate text-sm text-zinc-500">
+                  {s.url ? (
+                    <a href={s.url} target="_blank" rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900 dark:decoration-zinc-600 dark:hover:text-zinc-100">
+                      {s.detail} <Icon name="external" className="size-3.5" />
+                    </a>
+                  ) : s.detail}
+                </div>
+              )}
             </div>
           </li>
         ))}
@@ -295,7 +308,7 @@ function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen
           {lines.map((e, i) => (
             <div key={i} className={cx(e.kind === "warning" && "text-amber-700 dark:text-amber-300",
               e.kind === "error" && "text-red-600 dark:text-red-400")}>
-              {e.kind === "warning" ? `! ${e.text}` : e.text}
+              {linkify(e.kind === "warning" ? `! ${e.text}` : e.text)}
             </div>
           ))}
           <div ref={end} />
@@ -303,6 +316,17 @@ function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen
       )}
     </div>
   );
+}
+
+const URL_RE = /https?:\/\/[^\s)<>"“”]+/;
+
+/** Text with its web addresses as links that open in a new tab. */
+function linkify(text: string): React.ReactNode {
+  const parts = text.split(new RegExp(`(${URL_RE.source})`, "g"));
+  if (parts.length === 1) return text;
+  return parts.map((p, i) => i % 2
+    ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">{p}</a>
+    : p);
 }
 
 // --- review ---------------------------------------------------------------------------------------

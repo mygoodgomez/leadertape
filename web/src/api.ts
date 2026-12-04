@@ -4,7 +4,7 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit, Spot,
+  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit, Spot,
   Status, SystemInfo, Variant,
 } from "./api.gen";
 export type {
@@ -118,9 +118,11 @@ export const api = {
   spots: (id: string) => call<Spot[]>("GET", `/api/jobs/${id}/spots`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
   inboxImageUrl: (name: string) => `/api/inbox/${encodeURIComponent(name)}`,
+  /** Move a file from the to-process folder to the Trash. */
+  removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),
 
   /** Upload files to the to-process folder, reporting progress (0–1). */
-  upload(files: File[], onProgress: (fraction: number) => void): Promise<{ saved: string[] }> {
+  upload(files: File[], onProgress: (fraction: number) => void): Promise<Saved> {
     return new Promise((resolve, reject) => {
       const form = new FormData();
       files.forEach((f) => form.append("files", f, f.name));

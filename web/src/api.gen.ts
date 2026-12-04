@@ -199,6 +199,7 @@ export interface PlanTrack {
   music_start: number;
   music_end: number;
   split_after: Split | null;
+  cut_off?: string | null;
   edited: string[];
 }
 
@@ -213,6 +214,7 @@ export interface ProgressEvent {
 
 export interface Saved {
   saved: string[];
+  already?: string[];
 }
 
 export interface SettingsEdit {

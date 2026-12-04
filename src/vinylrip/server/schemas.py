@@ -127,7 +127,8 @@ class InboxFile(Out):
 
 
 class Saved(Out):
-    saved: list[str]
+    saved: list[str]                 # the names the files have in the to-process folder, in the order sent
+    already: list[str] = []          # those that were there already, with the same contents, so weren't copied
 
 
 class Deleted(Out):
@@ -220,6 +221,7 @@ class PlanTrack(Out):
     music_start: float
     music_end: float
     split_after: Split | None
+    cut_off: str | None = None       # its line in the warnings when it may be cut off or run into the next track
     edited: list[str]
 
 

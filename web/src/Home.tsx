@@ -45,7 +45,7 @@ export function Home() {
         </div>
       </header>
       {error && <p className="mt-6 text-sm text-red-600">{error}</p>}
-      <NewRip inbox={inbox} onChanged={refresh} />
+      <NewRip inbox={inbox} jobs={jobs} onChanged={refresh} />
       <Recent jobs={jobs} />
     </>
   );
@@ -71,7 +71,22 @@ function Health({ system }: { system: System }) {
   );
 }
 
-function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: () => void }) {
+/** The first `n` files, plus the chosen one if it's further down (such as an older file just added again). */
+function shown(files: InboxFile[], chosen: InboxFile | undefined, n: number) {
+  const first = files.slice(0, n);
+  return chosen && !first.includes(chosen) ? [...first, chosen] : first;
+}
+
+function RemoveFile({ name, onRemove, className }: { name: string; onRemove: (name: string) => void; className?: string }) {
+  return (
+    <button type="button" onClick={() => onRemove(name)} aria-label={`Remove ${name}`} title="Remove (moves it to the Trash)"
+      className={cx("grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:hover:bg-zinc-800 dark:hover:text-red-400", className)}>
+      <Icon name="close" className="size-3.5" />
+    </button>
+  );
+}
+
+function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: Job[] | null; onChanged: () => void }) {
   const recordings = inbox?.filter((f) => f.kind === "recording") ?? [];
   const screenshots = inbox?.filter((f) => f.kind === "screenshot") ?? [];
   const [recording, setRecording] = useState<string | null>(null);
@@ -82,6 +97,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   const [target, setTarget] = useState(-9.5);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [upload, setUpload] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -102,9 +118,13 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   async function add(files: File[]) {
     if (!files.length) return;
     setError(null);
+    setNotice(null);
     setUpload(0);
     try {
-      const { saved } = await api.upload(files, setUpload);
+      const { saved, already = [] } = await api.upload(files, setUpload);
+      if (already.length) {
+        setNotice(`${already.map((n) => `“${n}”`).join(" and ")} ${already.length === 1 ? "was" : "were"} already in the to-process folder, so ${already.length === 1 ? "it's" : "they're"} chosen rather than added again.`);
+      }
       for (const name of saved) {
         if (/\.(aiff?)$/i.test(name)) setRecording(name);
         else if (/\.(png|jpe?g|heic)$/i.test(name)) setScreenshot(name);
@@ -115,6 +135,29 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     } finally {
       setUpload(null);
     }
+  }
+
+  async function remove(name: string) {
+    setError(null);
+    setNotice(null);
+    const users = (jobs ?? []).filter((j) => [j.recording, j.screenshot, j.tracklist].includes(name));
+    const busy = users.find((j) => ["queued", "analysing", "rendering", "review"].includes(j.status));
+    if (busy) {
+      setError(`“${busy.title ?? busy.recording}” is using ${name}. Finish or delete that rip first.`);
+      return;
+    }
+    const made = users.length
+      ? `\n\n${users.map((j) => `“${j.title ?? j.recording}”`).join(", ")} ${users.length === 1 ? "was" : "were"} made from it. Without it, ${users.length === 1 ? "that rip's" : "their"} MP3s can't be changed or made again.`
+      : "";
+    if (!confirm(`Remove “${name}” from the to-process folder? It's moved to the Trash.${made}`)) return;
+    try {
+      await api.removeInboxFile(name);
+      if (recording === name) setRecording(null);
+      if (screenshot === name) setScreenshot(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    onChanged();
   }
 
   function onDrop(e: DragEvent) {
@@ -158,6 +201,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
       <p className="px-5 text-sm text-zinc-500 sm:px-6">
         Drop a recording and a screenshot of its tracklist here, or put them in the to-process folder.
       </p>
+      {notice && <p className="mx-5 mt-3 rounded-lg bg-zinc-50 px-3 py-2 text-sm text-zinc-600 sm:mx-6 dark:bg-zinc-900 dark:text-zinc-400">{notice}</p>}
 
       {upload !== null && (
         <div className="mx-5 mt-4 sm:mx-6">
@@ -175,17 +219,20 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
             <Empty>No recordings yet (.aif)</Empty>
           ) : (
             <div className="space-y-1" role="radiogroup" aria-label="Recording">
-              {recordings.slice(0, 5).map((f) => (
-                <button key={f.name} type="button" role="radio" aria-checked={rec?.name === f.name}
-                  onClick={() => setRecording(f.name)}
-                  className={cx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ring-1 transition-colors",
-                    rec?.name === f.name ? "ring-2 ring-accent" : "ring-zinc-200 hover:bg-zinc-50 dark:ring-zinc-800 dark:hover:bg-zinc-900")}>
-                  <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
-                  <span className="tabular shrink-0 text-xs text-zinc-500">
-                    {f.duration ? duration(f.duration) : size(f.size)}
-                    {f.date ? ` · ${f.date}` : ""}
-                  </span>
-                </button>
+              {shown(recordings, rec, 5).map((f) => (
+                <div key={f.name} className={cx("flex items-center rounded-lg ring-1 transition-colors",
+                  rec?.name === f.name ? "ring-2 ring-accent" : "ring-zinc-200 hover:bg-zinc-50 dark:ring-zinc-800 dark:hover:bg-zinc-900")}>
+                  <button type="button" role="radio" aria-checked={rec?.name === f.name}
+                    onClick={() => setRecording(f.name)}
+                    className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3 text-left">
+                    <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
+                    <span className="tabular shrink-0 text-xs text-zinc-500">
+                      {f.duration ? duration(f.duration) : size(f.size)}
+                      {f.date ? ` · ${f.date}` : ""}
+                    </span>
+                  </button>
+                  <RemoveFile name={f.name} onRemove={remove} className="mx-1.5" />
+                </div>
               ))}
             </div>
           )}
@@ -196,13 +243,17 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
             <Empty>No screenshots yet</Empty>
           ) : (
             <div className="flex gap-2 sm:flex-col" role="radiogroup" aria-label="Screenshot">
-              {screenshots.slice(0, 3).map((f) => (
-                <button key={f.name} type="button" role="radio" aria-checked={shot?.name === f.name} title={f.name}
-                  onClick={() => setScreenshot(f.name)}
-                  className={cx("overflow-hidden rounded-lg ring-1 transition",
-                    shot?.name === f.name ? "ring-2 ring-accent" : "opacity-60 ring-zinc-200 hover:opacity-100 dark:ring-zinc-800")}>
-                  <img src={api.inboxImageUrl(f.name)} alt={f.name} className="h-24 w-36 bg-zinc-50 object-cover object-top dark:bg-zinc-900" />
-                </button>
+              {shown(screenshots, shot, 3).map((f) => (
+                <div key={f.name} className="relative w-fit">
+                  <button type="button" role="radio" aria-checked={shot?.name === f.name} title={f.name}
+                    onClick={() => setScreenshot(f.name)}
+                    className={cx("block overflow-hidden rounded-lg ring-1 transition",
+                      shot?.name === f.name ? "ring-2 ring-accent" : "opacity-60 ring-zinc-200 hover:opacity-100 dark:ring-zinc-800")}>
+                    <img src={api.inboxImageUrl(f.name)} alt={f.name} className="h-24 w-36 bg-zinc-50 object-cover object-top dark:bg-zinc-900" />
+                  </button>
+                  <RemoveFile name={f.name} onRemove={remove}
+                    className="absolute top-1.5 right-1.5 size-6 bg-white/90 shadow-sm ring-1 ring-zinc-200 hover:bg-white dark:bg-zinc-900/90 dark:ring-zinc-700 dark:hover:bg-zinc-900" />
+                </div>
               ))}
             </div>
           )}

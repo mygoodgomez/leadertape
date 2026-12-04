@@ -42,7 +42,7 @@ function App() {
   return (
     <>
       <OfflineBanner />
-      <div key={reconnects} className="mx-auto max-w-3xl px-5 pt-8 pb-32 sm:px-8 sm:pt-12">
+      <div key={reconnects} className="px-5 pt-8 pb-32 sm:px-8 sm:pt-12">
         {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
           : route.page === "settings" ? <SettingsPage /> : <Home />}
       </div>
