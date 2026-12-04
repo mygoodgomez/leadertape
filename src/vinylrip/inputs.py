@@ -48,7 +48,7 @@ _TRASH = """function run(argv) {
 
 
 def trash(path: Path) -> None:
-    """Move a file to the Trash."""
+    """Move a file or folder to the Trash."""
     r = subprocess.run(["osascript", "-l", "JavaScript", "-e", _TRASH, str(path.resolve())],
                        capture_output=True, text=True, check=False)
     if r.stdout.strip() != "ok":

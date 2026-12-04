@@ -21,7 +21,9 @@ def catalogs():
 
 
 @pytest.fixture
-def client(offline_rip, tmp_path, catalogs):
+def client(offline_rip, tmp_path, catalogs, monkeypatch):
+    # Nothing a test deletes goes to the real Trash.
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     rec, tl = offline_rip
     inbox = tmp_path / "inbox"
     inbox.mkdir()

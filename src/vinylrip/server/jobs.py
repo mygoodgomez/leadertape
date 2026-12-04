@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, clean, events, migrate, pipeline
+from .. import VinylripError, clean, events, inputs, migrate, pipeline
 from ..clean import CleanSpec, LoudSpec
 from ..plan import Options, Plan
 from ..services import Services
@@ -163,7 +163,7 @@ class JobManager:
         job = self.get(job_id)
         if job.status in ACTIVE:
             raise VinylripError("Cancel the rip before deleting it.")
-        shutil.rmtree(self.folder(job_id))
+        inputs.trash(self.folder(job_id))               # Finder's Put Back brings it back
 
     # --- actions -----------------------------------------------------------------------------------
 

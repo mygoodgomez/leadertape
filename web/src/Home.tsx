@@ -1,7 +1,7 @@
 // Home: start a rip from the to-process folder, and see recent rips.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { api, type InboxFile, type Job, type Settings, type System } from "./api";
+import { ACTIVE, api, type InboxFile, type Job, type Settings, type System } from "./api";
 import { go } from "./nav";
 import { Button, Cover, Icon, Section, Spinner, StatusChip, cx, duration, size, when } from "./ui";
 
@@ -43,7 +43,14 @@ export function Home() {
       </header>
       {error && <p className="mt-6 text-sm text-red-600">{error}</p>}
       <NewRip inbox={inbox} jobs={jobs} onChanged={refresh} />
-      <Recent jobs={jobs} />
+      <Recent jobs={jobs} onDelete={async (j) => {
+        try {
+          await api.remove(j.id);
+        } catch (e) {
+          setError((e as Error).message);
+        }
+        refresh();
+      }} />
     </>
   );
 }
@@ -75,8 +82,12 @@ function shown(files: InboxFile[], chosen: InboxFile | undefined, n: number) {
 }
 
 function RemoveFile({ name, onRemove, className }: { name: string; onRemove: (name: string) => void; className?: string }) {
+  return <RemoveButton label={`Remove ${name}`} title="Remove (moves it to the Trash)" onClick={() => onRemove(name)} className={className} />;
+}
+
+function RemoveButton({ label, title, onClick, className }: { label: string; title: string; onClick: () => void; className?: string }) {
   return (
-    <button type="button" onClick={() => onRemove(name)} aria-label={`Remove ${name}`} title="Remove (moves it to the Trash)"
+    <button type="button" onClick={onClick} aria-label={label} title={title}
       className={cx("grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:hover:bg-zinc-800 dark:hover:text-red-400", className)}>
       <Icon name="close" className="size-3.5" />
     </button>
@@ -274,14 +285,14 @@ function Loading() {
   return <div className="flex h-12 items-center text-zinc-400"><Spinner /></div>;
 }
 
-function Recent({ jobs }: { jobs: Job[] | null }) {
+function Recent({ jobs, onDelete }: { jobs: Job[] | null; onDelete: (j: Job) => void }) {
   if (!jobs?.length) return null;
   return (
     <Section title="Recent rips">
       <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
         {jobs.slice(0, 30).map((j) => (
-          <li key={j.id}>
-            <a href={`#/rip/${j.id}`} className="-mx-3 flex items-center gap-4 rounded-lg px-3 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-900/60">
+          <li key={j.id} className="flex items-center gap-1">
+            <a href={`#/rip/${j.id}`} className="-ml-3 flex min-w-0 flex-1 items-center gap-4 rounded-lg px-3 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-900/60">
               <Cover url={j.art_url} className="size-10" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">{j.title ?? j.recording}</div>
@@ -293,6 +304,11 @@ function Recent({ jobs }: { jobs: Job[] | null }) {
               </div>
               <StatusChip status={j.status} />
             </a>
+            {/* A running rip has to be stopped first; the others go to the Trash (Put Back restores them). */}
+            {ACTIVE.includes(j.status) ? <span className="size-7 shrink-0" /> : (
+              <RemoveButton label={`Delete ${j.title ?? j.recording}`} onClick={() => onDelete(j)}
+                title="Delete this rip from the list (moves it to the Trash). The recording and any MP3s stay where they are." />
+            )}
           </li>
         ))}
       </ul>
