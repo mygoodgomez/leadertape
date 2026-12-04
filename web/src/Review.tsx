@@ -650,9 +650,6 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, on
             </li>
           );
         })}
-        {plan.unrecorded.length > 0 && (
-          <li className="pt-3 text-sm text-zinc-500">Not recorded: {plan.unrecorded.map((u) => u.split(": ").slice(1).join(": ")).join("; ")}</li>
-        )}
       </ul>
     </>
   );

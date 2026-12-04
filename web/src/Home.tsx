@@ -136,10 +136,6 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
       setError(`“${busy.title ?? busy.recording}” is using ${name}. Finish or delete that rip first.`);
       return;
     }
-    const made = users.length
-      ? `\n\n${users.map((j) => `“${j.title ?? j.recording}”`).join(", ")} ${users.length === 1 ? "was" : "were"} made from it. Without it, ${users.length === 1 ? "that rip's" : "their"} MP3s can't be changed or made again.`
-      : "";
-    if (!confirm(`Remove “${name}” from the to-process folder? It's moved to the Trash.${made}`)) return;
     try {
       await api.removeInboxFile(name);
       if (recording === name) setRecording(null);
