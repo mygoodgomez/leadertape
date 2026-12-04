@@ -128,7 +128,7 @@ The same rip, in the browser:
    - **Cleanup**, beside the EQ: switch between **Original** (the recording, with no cleanup or EQ), **Cleaned** (as the MP3 will sound) and **Removed** at the same spot while it plays, and change any step or the loudness while listening. Zoomed in, the clicks that will be repaired are marked in red. The **Clean** column of the track list says which tracks get cleaned.
 
    Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
-4. **Make MP3s**. The page stays as it was, with a bar saying where they are (**Show in Finder**, and the **Report**), and each track gets a play button for its MP3 and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the MP3s are out of date, with **Make them again**. Ticking off things to check doesn't count as a change.
+4. **Make MP3s**. The page stays as it was, with a bar saying where they are (and **View Report**), **Show in Finder** above the track list, and a play button on each track for its MP3 and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the MP3s are out of date, with **Make them again**, or **Revert settings** to go back to what they were made with (settings, splits and tags), which makes them up to date again. Ticking off things to check doesn't count as a change.
 
 Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the MP3s stay.
 

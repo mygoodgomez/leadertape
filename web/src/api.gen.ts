@@ -164,6 +164,7 @@ export interface Plan {
   tracks: PlanTrack[];
   checks: PlanCheck[];
   made: boolean;
+  revertible: boolean;
   report: string;
   notes: string[];
   unrecorded: string[];

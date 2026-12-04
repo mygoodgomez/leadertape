@@ -43,7 +43,10 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const saveTags = useCallback((i: number, tags: Record<string, string>, before: Record<string, string>) =>
     edit({ tags: { [i]: tags } }, { tags: { [i]: before } }), [edit]);
 
-  return { edit, undo, saveTags, saving, error, setError, canUndo: history.current.length > 0 };
+  /** After the plan is replaced wholesale (going back to what the MP3s were made with): nothing to undo. */
+  const forget = useCallback(() => { history.current = []; }, []);
+
+  return { edit, undo, saveTags, forget, saving, error, setError, canUndo: history.current.length > 0 };
 }
 export type PlanEditor = ReturnType<typeof usePlanEdits>;
 
@@ -308,7 +311,17 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
         </div>
       </section>
 
-      <Section title="Tracks" aside={<span className="text-xs text-zinc-500">Click a track to correct it, or set where it starts and ends</span>}>
+      <Section title="Tracks" aside={
+        <span className="flex items-center gap-4 text-xs text-zinc-500">
+          <span className="hidden sm:inline">Click a track to correct it, or set where it starts and ends</span>
+          {plan.tracks.some((t) => t.file) && (
+            <Button variant="ghost" className="h-7 gap-1.5 text-xs" title={`Open ${plan.out_dir}`}
+              onClick={() => api.reveal(job.id).catch((e) => setError(problem(e)))}>
+              <Icon name="folder" className="size-3.5" />Show in Finder
+            </Button>
+          )}
+        </span>
+      }>
         <TrackList plan={plan} editing={editing} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
           onPlay={(a, b) => {
             // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.

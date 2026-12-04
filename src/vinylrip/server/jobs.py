@@ -2,7 +2,7 @@
 
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
 opens later can replay them) and, once the tracks are found, `plan.json`. The MP3s go to the output
-folder, as with the CLI.
+folder, as with the CLI; `plan-made.json` is the plan they were made from, to go back to.
 """
 
 import dataclasses
@@ -23,6 +23,7 @@ from ..plan import Options, Plan
 from ..services import Services
 
 ACTIVE = ("queued", "analysing", "rendering")
+MADE = "plan-made.json"     # the plan as it was when the MP3s were made
 STEPS = {   # what each pipeline step is called on the page
     "checksum": "Reading the recording",
     "tracklist": "Reading the tracklist",
@@ -156,6 +157,10 @@ class JobManager:
         path = self.folder(job_id) / "plan.json"
         return Plan.load(path) if path.exists() else None
 
+    def revertible(self, job_id: str) -> bool:
+        """Whether the plan the MP3s were made from is kept (it is for MP3s made since vinylrip kept it)."""
+        return (self.folder(job_id) / MADE).exists()
+
     def events_file(self, job_id: str) -> Path:
         return self.folder(job_id) / "events.jsonl"
 
@@ -227,6 +232,21 @@ class JobManager:
                         **self.summary_fields(job_id, plan))
             return plan
 
+    def revert(self, job_id: str) -> Plan:
+        """Put the plan back as it was when the MP3s were made, so they're up to date again."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.status in ACTIVE:
+                raise VinylripError("Wait for the rip to finish, or stop it, before changing it.")
+            made = self.folder(job_id) / MADE
+            if not made.exists():
+                raise VinylripError("There's no record of what the MP3s were made with: they were made before "
+                                    "vinylrip kept one. Make them again to start keeping it.")
+            plan = Plan.load(made)
+            plan.save(self.folder(job_id) / "plan.json")
+            self.update(job_id, status="done", **self.summary_fields(job_id, plan))
+            return plan
+
     def _queue(self, job_id: str, stage: str) -> None:
         with self.lock:
             self.update(job_id, status="queued", stage=stage, step=None, error=None)
@@ -284,6 +304,7 @@ class JobManager:
                     plan = self.plan(job.id)
                     out = pipeline.render(plan)
                     plan.save(self.folder(job.id) / "plan.json")
+                    shutil.copy2(self.folder(job.id) / "plan.json", self.folder(job.id) / MADE)
                     report = plan.report_file
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")

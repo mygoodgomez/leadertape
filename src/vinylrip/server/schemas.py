@@ -340,6 +340,7 @@ class Plan(Out):
     tracks: list[PlanTrack]
     checks: list[PlanCheck]          # the uncertain splits, then warnings
     made: bool                       # MP3s have been made (they may since be out of date)
+    revertible: bool                 # what they were made with is kept, so the plan can go back to it
     report: str                      # the report's name, in the output folder
     notes: list[str]
     unrecorded: list[str]

@@ -96,6 +96,7 @@ export const api = {
   retry: (id: string) => call<Job>("POST", `/api/jobs/${id}/retry`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
   reveal: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`),
+  revert: (id: string) => call<Plan>("POST", `/api/jobs/${id}/revert`),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),

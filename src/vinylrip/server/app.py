@@ -296,7 +296,13 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "The tracks haven't been found yet.")
-        return summarise(plan, job_id)
+        return summarise(plan, job_id, jobs.revertible(job_id))
+
+    @app.post("/api/jobs/{job_id}/revert")
+    def revert_plan(job_id: str) -> schemas.Plan:
+        """Put the plan back as it was when the MP3s were made, which makes them up to date again."""
+        job_or_404(job_id)
+        return summarise(jobs.revert(job_id), job_id, True)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
     def art(job_id: str, n: int):
@@ -414,7 +420,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             if "eq" in body.model_fields_set:
                 plan.set_eq(body.eq.spec() if body.eq else None)
         stale = bool(body.model_fields_set - {"dismiss"})
-        return summarise(jobs.edit(job_id, change, stale=stale), job_id)
+        return summarise(jobs.edit(job_id, change, stale=stale), job_id, jobs.revertible(job_id))
 
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
@@ -496,7 +502,7 @@ def is_loopback(request: Request) -> bool:
     return request.client is not None and request.client.host in ("127.0.0.1", "::1", "testclient")
 
 
-def summarise(plan: Plan, job_id: str) -> dict:
+def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
     for n, (key, rel) in enumerate(plan.releases.items()):
@@ -539,6 +545,7 @@ def summarise(plan: Plan, job_id: str) -> dict:
         "start": plan.offset, "releases": releases, "tracks": tracks,
         "checks": [{"text": text, "kind": c.kind, "track": c.track} for text, c in checks],
         "made": plan.result is not None and any(it.file and it.file.exists() for it in plan.items),
+        "revertible": revertible,
         "report": plan.report_file.name,
         "notes": r.cleanup_notes + r.notes, "unrecorded": plan.unrecorded,
         "chain": r.chain, "cleanup": plain_cleanup(plan), "out_dir": str(plan.out_dir),

@@ -180,6 +180,15 @@ def test_full_rip(client):
         assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}}).json()
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review" and plan["made"]
+    # Going back to what the MP3s were made with makes them up to date again.
+    assert plan["revertible"]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 11000, "high_shelf_db": -4}})
+    plan = client.post(f"/api/jobs/{job_id}/revert").json()
+    assert plan["tracks"][0]["title"] == "First" and plan["settings"]["eq"] is None and plan["made"]
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+    (client.app.state.jobs.folder(job_id) / "plan-made.json").unlink()       # MP3s made before it was kept
+    assert not client.get(f"/api/jobs/{job_id}/plan").json()["revertible"]
+    assert client.post(f"/api/jobs/{job_id}/revert").status_code == 400
 
     assert client.delete(f"/api/jobs/{job_id}").status_code == 200
     assert client.get(f"/api/jobs/{job_id}").status_code == 404

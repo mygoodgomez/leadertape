@@ -129,7 +129,11 @@ export function JobPage({ id }: { id: string }) {
         <div className="mt-4"><ReleaseFields plan={plan} release={single} onSave={editor.saveTags} /></div>
       )}
       {reviewing && plan.made && (
-        <Made job={job} plan={plan} busy={busy} onMake={make} onReveal={() => act("reveal", () => api.reveal(id), () => {})} />
+        <Made job={job} plan={plan} busy={busy} onMake={make} onRevert={() => act("revert", async () => {
+          const p = await api.revert(id);
+          editor.forget();
+          onPlan(p);
+        }, () => {})} />
       )}
 
       {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
@@ -345,9 +349,10 @@ function linkify(text: string): React.ReactNode {
 
 // --- the MP3s -------------------------------------------------------------------------------------
 
-/** Where the MP3s are, or that they're out of date after a change, with the report. */
-function Made({ job, plan, busy, onMake, onReveal }: {
-  job: Job; plan: Plan; busy: string | null; onMake: () => void; onReveal: () => void;
+/** Where the MP3s are, or that they're out of date after a change (and going back to what they were made
+ * with), with the report. */
+function Made({ job, plan, busy, onMake, onRevert }: {
+  job: Job; plan: Plan; busy: string | null; onMake: () => void; onRevert: () => void;
 }) {
   const n = plan.tracks.filter((t) => t.file).length;
   const fresh = job.status === "done";
@@ -363,7 +368,12 @@ function Made({ job, plan, busy, onMake, onReveal }: {
           : <>The MP3s are out of date: you've changed things since they were made.</>}
       </span>
       {!fresh && <button type="button" className={link} onClick={onMake} disabled={busy === "render"}>Make them again</button>}
-      <button type="button" className={link} onClick={onReveal}>Show in Finder</button>
+      {!fresh && plan.revertible && (
+        <button type="button" className={link} onClick={onRevert} disabled={busy === "revert"}
+          title="Go back to the settings, splits and tags the MP3s were made with, so they're up to date again. The changes since are dropped.">
+          Revert settings
+        </button>
+      )}
       <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={link} title={plan.report}>View Report</a>
     </div>
   );
