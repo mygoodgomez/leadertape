@@ -3,12 +3,13 @@ environment variable can move it (the tests move every one of them into a tempor
 
 | What                      | Where                                          | Override           |
 |---------------------------|------------------------------------------------|--------------------|
-| rips, settings, LAN key   | ~/Library/Application Support/vinylrip         | VINYLRIP_HOME      |
-| analysis and lookup cache | ~/Library/Caches/vinylrip                      | VINYLRIP_CACHE     |
-| Discogs token             | ~/.config/vinylrip/discogs_token               | VINYLRIP_CONFIG    |
-| login item                | ~/Library/LaunchAgents                         | VINYLRIP_AGENTS    |
-| recordings to process     | <checkout>/to-process, or ~/Music/vinylrip/to-process when installed | --folder |
-| MP3s                      | <checkout>/output, or ~/Music/vinylrip/output when installed         | --out    |
+| rips, settings, LAN key   | <checkout>/data, or ~/Music/vinylrip/data when installed             | VINYLRIP_HOME   |
+| analysis and lookup cache | <checkout>/data/cache, or ~/Music/vinylrip/data/cache when installed | VINYLRIP_CACHE  |
+| Discogs token             | <checkout>/.env, or ~/Music/vinylrip/.env when installed             | VINYLRIP_ENV    |
+| recordings to process     | <checkout>/to-process, or ~/Music/vinylrip/to-process when installed | --folder        |
+| MP3s                      | <checkout>/output, or ~/Music/vinylrip/output when installed         | --out           |
+
+data/, .env, to-process/ and output/ are git-ignored.
 """
 
 import os
@@ -22,7 +23,7 @@ def _env(name: str, default: Path) -> Path:
 
 
 def home() -> Path:
-    return _env("VINYLRIP_HOME", Path.home() / "Library" / "Application Support" / "vinylrip")
+    return _env("VINYLRIP_HOME", _work() / "data")
 
 
 def jobs() -> Path:
@@ -37,24 +38,13 @@ def lan_key_file() -> Path:
     return home() / "lan_key"
 
 
-def serve_log() -> Path:
-    return home() / "serve.log"
-
-
 def cache() -> Path:
-    return _env("VINYLRIP_CACHE", Path.home() / "Library" / "Caches" / "vinylrip")
+    return _env("VINYLRIP_CACHE", _work() / "data" / "cache")
 
 
-def config() -> Path:
-    return _env("VINYLRIP_CONFIG", Path.home() / ".config" / "vinylrip")
-
-
-def discogs_token_file() -> Path:
-    return config() / "discogs_token"
-
-
-def launch_agents() -> Path:
-    return _env("VINYLRIP_AGENTS", Path.home() / "Library" / "LaunchAgents")
+def env_file() -> Path:
+    """Secrets, as NAME=value lines: DISCOGS_TOKEN."""
+    return _env("VINYLRIP_ENV", _work() / ".env")
 
 
 def in_checkout() -> bool:

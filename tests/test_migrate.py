@@ -56,5 +56,5 @@ def test_the_current_version_has_a_fixture():
 
 
 def test_places_are_moved_for_tests(tmp_path):
-    for place in (paths.home(), paths.cache(), paths.config(), paths.launch_agents()):
-        assert "Library" not in place.parts and ".config" not in place.parts, place
+    for place in (paths.home(), paths.cache(), paths.env_file()):
+        assert paths.CHECKOUT not in place.parents and "Library" not in place.parts, place

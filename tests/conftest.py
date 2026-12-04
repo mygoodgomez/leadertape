@@ -28,10 +28,11 @@ def make_recording(path, parts=((1, 0.0005, 0), (60, 0.3, 220), (3, 0.0005, 0), 
 @pytest.fixture(autouse=True)
 def private_places(tmp_path_factory, monkeypatch):
     """Every place vinylrip keeps things (paths.py) is a fresh temporary folder in every test, so no test
-    can read or change your rips, cache, Discogs token or login items."""
+    can read or change your rips, cache, or Discogs token."""
     root = tmp_path_factory.mktemp("places")
-    for name in ("HOME", "CACHE", "CONFIG", "AGENTS"):
+    for name in ("HOME", "CACHE"):
         monkeypatch.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
+    monkeypatch.setenv("VINYLRIP_ENV", str(root / ".env"))
     monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
 
 

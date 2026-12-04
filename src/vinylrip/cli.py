@@ -105,8 +105,6 @@ def serve(argv: list[str]) -> int:
     ap.add_argument("--no-notify", action="store_true", help="no macOS notifications")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on the home network, for a phone; prints a link and QR code to sign in with")
-    ap.add_argument("--login-item", choices=("on", "off"),
-                    help="start vinylrip (with these options) whenever you log in to this Mac, or stop doing so")
     args = ap.parse_args(argv)
     import threading
     import webbrowser
@@ -115,18 +113,6 @@ def serve(argv: list[str]) -> int:
     from .server.app import create_app
 
     home = paths.home()
-    if args.login_item == "off":
-        print("Removed the login item." if launch.remove_login_item() else "There was no login item.")
-        return 0
-    if args.login_item == "on":
-        keep = [a for a in argv if a not in ("--login-item", "on") and not a.startswith("--login-item=")]
-        keep = ["--folder", str(args.folder.expanduser().resolve()), "--out", str(args.out.expanduser().resolve()),
-                *[a for a in keep if a in ("--lan", "--no-notify")], "--port", str(args.port)]
-        path = launch.install_login_item(keep, paths.serve_log())
-        print(f"vinylrip now starts when you log in (and has started now): http://127.0.0.1:{args.port}/\n"
-              f"  login item: {path}\n  log: {paths.serve_log()}\n"
-              f"Undo with: vinylrip serve --login-item off")
-        return 0
 
     import uvicorn
 

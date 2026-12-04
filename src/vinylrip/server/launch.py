@@ -1,17 +1,9 @@
-"""Starting the web app: the address other devices use (--lan), its QR code, and the optional login item
-that starts vinylrip when you log in to the Mac."""
+"""Starting the web app: the address other devices use (--lan) and its QR code."""
 
-import os
-import plistlib
 import secrets
 import socket
-import subprocess
-import sys
-from pathlib import Path
 
-from .. import VinylripError, paths
-
-LABEL = "com.vinylrip.serve"
+from .. import paths
 
 
 def lan_address() -> str:
@@ -46,45 +38,3 @@ def qr_text(url: str) -> str:
     segno.make(url, error="m").terminal(out=out, compact=True, border=2)
     return out.getvalue()
 
-
-# --- login item -----------------------------------------------------------------------------------
-
-def agent_file() -> Path:
-    return paths.launch_agents() / f"{LABEL}.plist"
-
-
-def agent_plist(args: list[str], log: Path) -> bytes:
-    """A launchd agent that runs `vinylrip serve <args> --no-open` at login."""
-    exe = Path(sys.argv[0]).resolve() if Path(sys.argv[0]).name == "vinylrip" else None
-    program = [str(exe)] if exe else [sys.executable, "-m", "vinylrip"]
-    return plistlib.dumps({
-        "Label": LABEL,
-        "ProgramArguments": [*program, "serve", *args, "--no-open"],
-        "RunAtLoad": True,
-        "KeepAlive": False,
-        "ProcessType": "Interactive",
-        "StandardOutPath": str(log),
-        "StandardErrorPath": str(log),
-        "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin:/opt/homebrew/bin")},
-    })
-
-
-def install_login_item(args: list[str], log: Path) -> Path:
-    path = agent_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(agent_plist(args, log))
-    domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", domain, str(path)], capture_output=True)   # an older copy, if loaded
-    r = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise VinylripError(f"launchctl couldn't load the login item: {r.stderr.strip() or r.returncode}")
-    return path
-
-
-def remove_login_item() -> bool:
-    path = agent_file()
-    if not path.exists():
-        return False
-    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(path)], capture_output=True)
-    path.unlink()
-    return True

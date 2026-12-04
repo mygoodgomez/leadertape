@@ -63,8 +63,8 @@ Installing builds the web page too. After pulling changes, `vinylrip serve` rebu
 To check the setup, run the tests: `.venv/bin/playwright install chromium` once (for the browser test), then `.venv/bin/pytest`. They make no Claude calls and go nowhere online.
 
 Nothing moves between computers with the repo:
-- your rips and settings (`~/Library/Application Support/vinylrip/`);
-- the cache of Claude's answers and lookups (`~/Library/Caches/vinylrip/`);
+- your rips and settings (`data/` in the repo, which git ignores);
+- the cache of Claude's answers and lookups (`data/cache/`);
 - the Discogs token.
 
 On a new Mac, a recording you've already ripped is read and looked up again, which uses Claude.
@@ -79,8 +79,8 @@ Discogs' API needs a personal access token, which is free:
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
-   - in the file `~/.config/vinylrip/discogs_token`, or
-   - in the `DISCOGS_TOKEN` environment variable.
+   - in Settings in the web app, which writes it to `.env` in the repo (git ignores it), or
+   - yourself, as a line `DISCOGS_TOKEN=your-token` in `.env`, or in the `DISCOGS_TOKEN` environment variable.
 
 Without a token, releases that aren't on Apple Music are looked up by Claude on the web, which is slower and less reliable.
 
@@ -104,7 +104,7 @@ vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklis
 - `--tracklist FILE`: use a text file of `Title | Artist | Album | m:ss` lines instead of a screenshot.
 - `--no-claude`: no Claude calls. You need `--tracklist`, Apple's genres are kept, and flagged splits stay as detected.
 - `--model`: any model name `claude --model` accepts. The default is `opus`.
-- `--refresh`: redo the tracklist reading, lookups and analysis instead of using the cache. The cache is in `~/Library/Caches/vinylrip/` (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
+- `--refresh`: redo the tracklist reading, lookups and analysis instead of using the cache. The cache is in `data/cache/` in the repo (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
 
 Running it again on the same recording overwrites the MP3s it made before, with the same names.
 
@@ -136,10 +136,9 @@ Every rip is listed on the home page, and can be opened, retried if it failed or
 
 Options: `--port`, `--folder`, `--out`, `--no-open`, `--no-notify`, and:
 
-- `--lan` also listens on the home network, for a phone. It prints a link and a QR code that sign the phone in. The key in it is kept in `~/Library/Application Support/vinylrip/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
-- `--login-item on` starts vinylrip, with the other options given, whenever you log in to this Mac (a launchd agent, `~/Library/LaunchAgents/com.vinylrip.serve.plist`, logging to `serve.log` next to the rips). `--login-item off` removes it.
+- `--lan` also listens on the home network, for a phone. It prints a link and a QR code that sign the phone in. The key in it is kept in `data/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
 
-Without `--lan` it listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. With `--lan`, another device also needs the key, as a cookie. Rips are kept in `~/Library/Application Support/vinylrip/jobs/`.
+Without `--lan` it listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. With `--lan`, another device also needs the key, as a cookie. Rips are kept in `data/jobs/` in the repo.
 
 ## Cleaning up dirty vinyl
 
@@ -196,7 +195,7 @@ How it works:
 
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
-- `paths.py`: every place vinylrip keeps things (rips, cache, Discogs token, login item, default folders), each movable by an environment variable.
+- `paths.py`: every place vinylrip keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
 - `services.py`: what the analysis asks the outside world. That's Claude's judgement calls (a `Judge`) and the catalogs that know releases (Apple Music, then Discogs with a token, then Bandcamp pages Claude finds), tried in order. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg, the plugin host or `claude`).
@@ -206,7 +205,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `app.py`: the API.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
   - `jobs.py`: the rips, one at a time in a background thread, each in its own folder.
-  - `launch.py`: `--lan` and `--login-item`.
+  - `launch.py`: `--lan`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
   - `JobPage.tsx`: a rip's page: its progress, then the review (which stays after the MP3s are made).

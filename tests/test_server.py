@@ -287,7 +287,8 @@ def test_settings(client, tmp_path, monkeypatch):
     s = client.put("/api/settings", json={"model": "sonnet", "clean": "light", "loud": True, "loud_target": -10,
                                           "discogs_token": "TEST-token"}).json()
     assert s["model"] == "sonnet" and s["clean"] == "light" and s["discogs_token_set"]
-    assert oct(paths.discogs_token_file().stat().st_mode & 0o777) == "0o600"
+    assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
+    assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()
     s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()
     assert not s["discogs_token_set"] and s["clean"] == "none"
     assert client.put("/api/settings", json={"model": "x; rm -rf /"}).status_code == 400

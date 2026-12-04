@@ -5,6 +5,9 @@ __pycache__/
 .DS_Store
 output/
 to-process/
+# Rips, settings and the cache, and the Discogs token (paths.py)
+data/
+.env
 
 # The built web page (npm --prefix web run build)
 src/vinylrip/server/static/

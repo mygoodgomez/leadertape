@@ -1,6 +1,4 @@
-"""--lan sign-in, its QR code, and the login item (with launchctl stood in for)."""
-
-import plistlib
+"""--lan sign-in and its QR code."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -56,15 +54,3 @@ def test_qr_code():
     text = launch.qr_text("http://192.168.1.5:8765/?key=TEST-key")
     assert len(text.splitlines()) > 10 and any(c in text for c in "█▀▄")
 
-
-def test_login_item(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(launch.subprocess, "run", lambda cmd, **k: calls.append(cmd) or type("R", (), {"returncode": 0, "stderr": ""})())
-    path = launch.install_login_item(["--folder", "/TEST/in", "--lan"], tmp_path / "serve.log")
-    plist = plistlib.loads(path.read_bytes())
-    assert plist["Label"] == launch.LABEL and plist["RunAtLoad"]
-    assert plist["ProgramArguments"][-5:] == ["serve", "--folder", "/TEST/in", "--lan", "--no-open"]
-    assert [c[:2] for c in calls] == [["launchctl", "bootout"], ["launchctl", "bootstrap"]]
-    assert path.parent == paths.launch_agents()
-    assert launch.remove_login_item() and not path.exists()
-    assert not launch.remove_login_item()

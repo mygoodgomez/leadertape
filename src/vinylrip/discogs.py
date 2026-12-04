@@ -1,7 +1,7 @@
 """Release metadata from the Discogs API, for vinyl-only records.
 
 The API needs a personal access token (free: discogs.com/settings/developers → "Generate new token").
-Put it in the DISCOGS_TOKEN environment variable or in ~/.config/vinylrip/discogs_token.
+Put it in the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the repo's .env file.
 """
 
 import json
@@ -19,24 +19,35 @@ API = "https://api.discogs.com"
 USER_AGENT = "vinylrip/0.1"
 
 
+KEY = "DISCOGS_TOKEN"
+
+
+def _env_lines() -> list[str]:
+    path = paths.env_file()
+    return path.read_text().splitlines() if path.exists() else []
+
+
 def save_token(value: str | None) -> None:
-    """Save the token where `token()` finds it (readable by you only), or remove it."""
-    path = paths.discogs_token_file()
-    if not value:
-        path.unlink(missing_ok=True)
-        return
+    """Save the token in .env, where `token()` finds it (readable by you only), or remove it. Other lines in
+    .env are kept."""
+    path = paths.env_file()
+    lines = [ln for ln in _env_lines() if ln.split("=", 1)[0].strip() != KEY]
+    if value:
+        lines.append(f"{KEY}={value.strip()}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(path.name + ".tmp")
     tmp.touch(mode=0o600)
-    tmp.write_text(value.strip() + "\n")
+    tmp.write_text("".join(ln + "\n" for ln in lines))
     tmp.replace(path)
 
 
 def token() -> str | None:
-    t = os.environ.get("DISCOGS_TOKEN")
-    path = paths.discogs_token_file()
-    if not t and path.exists():
-        t = path.read_text().strip()
+    t = os.environ.get(KEY)
+    if not t:
+        for ln in _env_lines():
+            name, _, val = ln.partition("=")
+            if name.strip() == KEY:
+                t = val.strip().strip("\"'")
     return t or None
 
 
@@ -59,7 +70,7 @@ def _get(path: str, params: dict | None = None) -> dict:
                 time.sleep(20 * (attempt + 1))
                 continue
             if e.code in (401, 403):
-                raise VinylripError("Discogs rejected the token; check DISCOGS_TOKEN or ~/.config/vinylrip/discogs_token.") from e
+                raise VinylripError("Discogs rejected the token; check DISCOGS_TOKEN in your environment or the repo's .env.") from e
             raise VinylripError(f"Discogs API error {e.code} for {path}") from e
         except urllib.error.URLError as e:
             if attempt == 3:
