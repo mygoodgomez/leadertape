@@ -16,7 +16,7 @@ import numpy as np
 
 from . import VinylripError, audio, events, matching, migrate
 from .audio import Segment
-from .clean import CleanSpec, LoudSpec, Stage, TrackCleanStats
+from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
 from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
@@ -38,6 +38,7 @@ class Options:
     refresh: bool = False
     clean: CleanSpec | None = None     # cleanup steps, if asked for
     loud: LoudSpec | None = None       # loudness target, if asked for
+    eq: EqSpec | None = None           # tone, if asked for (applied to every track, before loudness)
     keep_removed: bool = False               # save what the cleanup took out, per track
 
 
@@ -91,6 +92,15 @@ class Item:
 
 
 @dataclass
+class Check:
+    """What a warning or uncertain split is about: its kind (as the page groups them) and its track
+    (index in the plan's items; for a split, the track before it), if it's about one."""
+    kind: str = "other"
+    track: int | None = None
+    made: bool = False      # raised while making the MP3s (so it's only in the plan's result)
+
+
+@dataclass
 class Report:
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -100,10 +110,40 @@ class Report:
     cleanup_notes: list[str] = field(default_factory=list)      # notes from planning the cleanup
     cut_off: dict[int, str] = field(default_factory=dict)       # track index → its cut-off warning
     split_doubts: dict[int, str] = field(default_factory=dict)  # split index → its line in `uncertain`
+    checks: dict[str, Check] = field(default_factory=dict)      # warning or uncertain line → what it's about
 
-    def warn(self, text: str) -> None:
+    def warn(self, text: str, kind: str = "other", track: int | None = None) -> None:
         events.emit("warning", text)
         self.warnings.append(text)
+        self.checks[text] = Check(kind, track)
+
+    def doubt(self, index: int, text: str) -> None:
+        """An uncertain split, after track `index`."""
+        self.uncertain.append(text)
+        self.split_doubts[index] = text
+        self.checks[text] = Check("split", index)
+
+    def drop(self, text: str) -> None:
+        """Take a warning or uncertain split off the list."""
+        for xs in (self.warnings, self.uncertain):
+            if text in xs:
+                xs.remove(text)
+        for d in (self.cut_off, self.split_doubts):
+            for k, v in list(d.items()):
+                if v == text:
+                    del d[k]
+        self.checks.pop(text, None)
+
+    def check(self, text: str) -> Check:
+        """What a line is about. Reports saved before checks were kept say nothing about kind or track."""
+        return self.checks.get(text) or Check("split" if text in self.uncertain else "other")
+
+    def renumber(self, new_index: dict[int, int]) -> None:
+        """The tracks were put in a different order: old index → new."""
+        for c in self.checks.values():
+            if c.track is not None and c.kind != "split":
+                c.track = new_index[c.track]
+        self.cut_off = {new_index[k]: v for k, v in self.cut_off.items()}
 
 
 @dataclass
@@ -132,6 +172,17 @@ class Plan:
     def offset(self) -> float:
         return self.options.start
 
+    @property
+    def report_file(self) -> Path:
+        """The report, named after the release (the first, when there are several), so rips recorded on
+        the same day, which share a folder, each keep theirs."""
+        from .tagging import safe_filename
+        rel = self.releases[self.items[0].release_id] if self.items else None
+        name = f"{rel.artist} - {rel.album}" if rel else self.recording.stem
+        if len(self.releases) > 1:
+            name += f" + {len(self.releases) - 1} more"
+        return self.out_dir / f"{safe_filename(name)} - vinylrip report.md"
+
     def level_db(self) -> np.ndarray:
         return audio.level_db(np.load(self.analysis_file))
 
@@ -148,9 +199,9 @@ class Plan:
         if not before + 1 < t < after - 1:
             raise VinylripError(f"{format_time(time_in_recording)} isn't between the two tracks' music.")
         self.overrides[index] = t
-        line = self.report.split_doubts.pop(index, None)
-        if line in self.report.uncertain:
-            self.report.uncertain.remove(line)
+        line = self.report.split_doubts.get(index)
+        if line:
+            self.report.drop(line)
         self.resegment()
 
     def track_bounds(self, index: int) -> tuple[float, float]:
@@ -207,31 +258,35 @@ class Plan:
         for i, it in enumerate(self.items):
             self._apply_trim(i)
             seg = it.segment
-            old = self.report.cut_off.pop(i, None)
-            if old in self.report.warnings:
-                self.report.warnings.remove(old)
+            old = self.report.cut_off.get(i)
+            if old:
+                self.report.drop(old)
             # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
             warning = audio.cut_off_warning(seg) if it.trim_in is None and it.trim_out is None else None
             if warning:
                 text = f"“{it.out_title}” {warning}."
                 self.report.cut_off[i] = text
                 self.report.warnings.append(text)
+                self.report.checks[text] = Check("cut_off", i)
 
     def dismiss(self, text: str) -> None:
         """Mark a warning or an uncertain split as checked: it's dropped from the list."""
-        r = self.report
-        if text in r.uncertain:
-            r.uncertain.remove(text)
-            for k, v in list(r.split_doubts.items()):
-                if v == text:
-                    del r.split_doubts[k]
-        elif text in r.warnings:
-            r.warnings.remove(text)
-            for k, v in list(r.cut_off.items()):
-                if v == text:
-                    del r.cut_off[k]
-        else:
+        if not any(text == t for t, _ in self.to_check()):
             raise VinylripError("That isn't on the list any more.")
+        self.report.drop(text)
+        if self.result:
+            self.result.drop(text)
+
+    def to_check(self) -> list[tuple[str, Check]]:
+        """The uncertain splits and warnings as they stand, then those from making the MP3s."""
+        r = self.report
+        lines = [(t, r.check(t)) for t in r.uncertain + r.warnings]
+        if self.result:
+            res = self.result
+            seen = set(r.uncertain + r.warnings)
+            lines += [(t, res.check(t)) for t in res.warnings
+                      if t not in seen and (res.check(t).made if res.checks else True)]
+        return lines
 
     def set_cleanup(self, spec: CleanSpec | None, loud: LoudSpec | None) -> None:
         """Change the cleanup and loudness settings; the stages are planned again."""
@@ -242,6 +297,10 @@ class Plan:
         self.stages, self.gap, self.report.chain = plan_chain(
             self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
             self.report.cleanup_notes)
+
+    def set_eq(self, eq: EqSpec | None) -> None:
+        """Change the EQ (None for none). It's applied when encoding, so nothing else needs redoing."""
+        self.options.eq = eq
 
     def set_tags(self, index: int, **tags: str) -> None:
         """Correct a track's title or artist, or its release's album, album artist, year or genre."""

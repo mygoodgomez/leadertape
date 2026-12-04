@@ -158,7 +158,7 @@ export function Waveform(props: Props) {
     return () => clearTimeout(t);
   }, [trimDrag?.saving]);
   const panning = useRef(false);
-  const OVER_H = 88, DETAIL_H = 300, AXIS_H = 18;
+  const OVER_H = 60, DETAIL_H = 232, AXIS_H = 18;
 
   const splits = tracks.flatMap((t) => (t.split_after ? [t.split_after] : []));
   // The tracks as drawn: with a start or end being dragged where it's been dragged to.
@@ -382,19 +382,34 @@ export function Waveform(props: Props) {
     else if (d) props.onDrag(d.split, null);
   };
 
-  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+  // The wheel on the zoomed view: what it uses (zooming, panning) doesn't also scroll or zoom the page;
+  // plain scrolling still scrolls the page.
+  const onWheel = (e: WheelEvent, el: HTMLDivElement) => {
     const span = view.t1 - view.t0;
     if (e.ctrlKey || e.metaKey) {
       // Pinch or ⌘-scroll: zoom around the pointer.
-      const r = e.currentTarget.getBoundingClientRect();
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
       const at = view.t0 + ((e.clientX - r.left) / r.width) * span;
       const next = span * Math.exp(e.deltaY * 0.01);
       props.onView(clampView(at - ((at - view.t0) / span) * next, next));
     } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
-      const d = (e.shiftKey ? e.deltaY : e.deltaX) / (e.currentTarget.clientWidth || 1) * span;
+      e.preventDefault();
+      const d = (e.shiftKey ? e.deltaY : e.deltaX) / (el.clientWidth || 1) * span;
       props.onView(clampView(view.t0 + d, span));
     }
   };
+  // React's wheel listeners are passive, which can't stop the page scrolling, so it's added directly.
+  const wheelBox = useRef<HTMLDivElement>(null);
+  const wheel = useRef(onWheel);
+  wheel.current = onWheel;
+  useEffect(() => {
+    const el = wheelBox.current;
+    if (!el) return;
+    const listener = (e: WheelEvent) => wheel.current(e, el);
+    el.addEventListener("wheel", listener, { passive: false });
+    return () => el.removeEventListener("wheel", listener);
+  }, []);
 
   const centreOn = (e: ReactPointerEvent<HTMLDivElement>) => {
     const span = view.t1 - view.t0;
@@ -410,10 +425,9 @@ export function Waveform(props: Props) {
         <canvas ref={over} className="absolute inset-0" />
         <canvas ref={overPlay} className="pointer-events-none absolute inset-0" />
       </div>
-      <div className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: drag.current || (trimDrag && !trimDrag.saving) || hoverSplit ? "ew-resize" : "text" }}
+      <div ref={wheelBox} className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: drag.current || (trimDrag && !trimDrag.saving) || hoverSplit ? "ew-resize" : "text" }}
         aria-label="Zoomed view: drag a split to move it, click to listen from there"
-        onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}
-        onWheel={onWheel}>
+        onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />
         {props.busy && (

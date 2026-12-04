@@ -46,10 +46,12 @@ def test_plan_survives_saving(job, tmp_path):
 
 def test_edit_then_render(job, tmp_path):
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.uncertain.append("a doubt")
-    plan.report.split_doubts[0] = "a doubt"
+    plan.report.doubt(0, "a doubt")
+    assert ("a doubt", plan.report.checks["a doubt"]) in plan.to_check()
+    assert plan.report.checks["a doubt"].kind == "split" and plan.report.checks["a doubt"].track == 0
     plan.move_split(0, 62.0)                      # 0.5 s before the gap's middle: still in the gap
     assert plan.overrides[0] == pytest.approx(62.0) and not plan.report.uncertain
+    assert "a doubt" not in plan.report.checks
     plan.set_tags(1, title="Second (Edit)", genre="Techno")
     path = tmp_path / "plan.json"
     plan.save(path)
@@ -58,11 +60,13 @@ def test_edit_then_render(job, tmp_path):
     files = sorted(p.name for p in out.glob("*.mp3"))
     assert files == ["TEST Artist - First.mp3", "TEST Artist - Second (Edit).mp3"]
     assert abs(audio.probe(out / files[0])["duration"] - 60.42) < 0.1
-    report = (out / "vinylrip report.md").read_text()
+    # The report is named after the release, so another rip on the same day doesn't replace it.
+    assert plan.report_file == out / "TEST Artist - TEST EP - vinylrip report.md"
+    report = plan.report_file.read_text()
     assert "Second (Edit)" in report and "Techno" in report
     # A second render doesn't pile up warnings or reuse the first one's results.
     out2, _ = quiet(pipeline.render, plan)
-    assert (out2 / "vinylrip report.md").read_text().count("Check these") == report.count("Check these")
+    assert plan.report_file.read_text().count("Check these") == report.count("Check these")
 
 
 def test_trim_sets_where_a_track_starts_and_ends(job, tmp_path):
@@ -101,6 +105,20 @@ def test_moving_a_split_drops_a_trim_that_no_longer_fits(job):
     assert plan.items[1].segment.cut_start == pytest.approx(split + 0.2)
     plan.move_split(0, split + 0.3)                                 # now the second track can't start there
     assert plan.items[1].trim_in is None and plan.items[1].segment.cut_start >= split + 0.3
+
+
+def test_eq_is_applied_and_reported(job, tmp_path):
+    from vinylrip.clean import EqSpec
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.set_eq(EqSpec(high_shelf_hz=5000, high_shelf_db=-4))
+    path = tmp_path / "plan.json"
+    plan.save(path)
+    plan = Plan.load(path)
+    assert plan.options.eq == EqSpec(high_shelf_hz=5000, high_shelf_db=-4)
+    out, _ = quiet(pipeline.render, plan)
+    assert len(list(out.glob("*.mp3"))) == 2
+    assert "EQ: high shelf -4.0 dB above 5.0 kHz" in plan.report_file.read_text()
+    assert not list(plan.cache.glob("*-eq.wav"))                       # its scratch files are gone
 
 
 def test_move_split_outside_the_gap_is_refused(job):
@@ -147,3 +165,28 @@ def test_previews(job, tmp_path):
 def test_slow_child_gets_its_input():
     got = events.run(["sh", "-c", "sleep 0.6; cat"], input="hello", text=True)
     assert got.returncode == 0 and got.stdout == "hello"
+
+
+def test_checks_follow_their_tracks(job, tmp_path):
+    from vinylrip.plan import Report
+    r = Report()
+    r.warn("about the first", "preview", 0)
+    r.warn("about the second", "not_found", 1)
+    r.warn("about nothing", "release")
+    r.renumber({0: 1, 1: 0})                       # the tracks were recorded in the other order
+    assert r.checks["about the first"].track == 1 and r.checks["about the second"].track == 0
+    assert r.checks["about nothing"].track is None
+
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.report.warn("before", "preview", 1)
+    out, _ = quiet(pipeline.render, plan)
+    plan.result.warn("while making", "limit_cap", 0)        # as encode_track would
+    plan.result.checks["while making"].made = True
+    path = tmp_path / "plan.json"
+    plan.save(path)
+    plan = Plan.load(path)
+    lines = dict(plan.to_check())
+    assert lines["before"].track == 1 and lines["while making"].kind == "limit_cap"
+    assert list(lines).count("before") == 1                 # in the report and the result, listed once
+    plan.dismiss("while making")
+    assert "while making" not in dict(plan.to_check()) and "while making" not in plan.result.warnings

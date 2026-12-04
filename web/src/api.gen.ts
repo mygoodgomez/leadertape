@@ -8,6 +8,7 @@ export type Level = "gentle" | "normal" | "strong";
 export type Backend = "auto" | "plugin" | "ffmpeg";
 export type Variant = "original" | "cleaned" | "removed";
 export type EventKind = "stage" | "step" | "log" | "warning" | "error";
+export type CheckKind = "split" | "cut_off" | "not_found" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 export interface AppSettings {
   model: string;
@@ -54,6 +55,16 @@ export interface Clicks {
 
 export interface Deleted {
   deleted: string;
+}
+
+export interface EqEdit {
+  high_shelf_hz?: number;
+  high_shelf_db?: number;
+}
+
+export interface EqSettings {
+  high_shelf_hz: number;
+  high_shelf_db: number;
 }
 
 export interface InboxFile {
@@ -137,8 +148,9 @@ export interface Plan {
   start: number;
   releases: PlanRelease[];
   tracks: PlanTrack[];
-  warnings: string[];
-  uncertain: string[];
+  checks: PlanCheck[];
+  made: boolean;
+  report: string;
   notes: string[];
   unrecorded: string[];
   chain: string[];
@@ -148,6 +160,13 @@ export interface Plan {
   plugin: Plugin;
 }
 
+/** A thing to check: an uncertain split or a warning. */
+export interface PlanCheck {
+  text: string;
+  kind: "split" | "cut_off" | "not_found" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+  track: number | null;
+}
+
 export interface PlanEdit {
   splits?: Record<string, number>;
   tags?: Record<string, Record<string, string>>;
@@ -155,6 +174,7 @@ export interface PlanEdit {
   dismiss?: string[];
   cleanup?: CleanupEdit | null;
   loud?: LoudEdit | null;
+  eq?: EqEdit | null;
 }
 
 export interface PlanRelease {
@@ -173,6 +193,7 @@ export interface PlanRelease {
 export interface PlanSettings {
   clean: CleanSettings | null;
   loud: LoudSettings | null;
+  eq: EqSettings | null;
 }
 
 export interface PlanTrack {
@@ -205,6 +226,7 @@ export interface PlanTrack {
   end_set: boolean;
   min_start: number;
   max_end: number;
+  checks: string[];
   edited: string[];
 }
 

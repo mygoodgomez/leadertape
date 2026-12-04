@@ -8,7 +8,7 @@ vinylrip
 
 Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
 
-Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest `.aif` and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a `vinylrip report.md`. Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
+Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest `.aif` and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
 ## How it works
 
@@ -88,7 +88,7 @@ Without a token, releases that aren't on Apple Music are looked up by Claude on 
 
 1. Put the recording (`.aif`) and the tracklist screenshot in `to-process/`.
 2. Run `vinylrip` (add cleanup options for a dirty record).
-3. Collect the MP3s from `output/Vinyl Rips <date>/` and read `vinylrip report.md` there.
+3. Collect the MP3s from `output/Vinyl Rips <date>/` and read the release's `vinylrip report.md` there.
 
 ```
 vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklist FILE]
@@ -116,18 +116,19 @@ vinylrip serve            # opens http://127.0.0.1:8765/
 
 The same rip, in the browser:
 
-1. Drop the recording and the screenshot onto the page, or pick them from `to-process/`. The newest of each is chosen for you.
-2. Choose a cleanup preset (None, Light, Standard or Heavy) and whether to raise the loudness.
-3. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
-4. Review what was found, with the whole recording as a waveform:
-   - **Splits**: click one to zoom to it and **Listen across** it. Drag it, nudge it by 10 or 100 ms, or click one of the amber marks (other places the gap could be) to move it there.
-   - **Tracks**: lengths against the release, whether each was confirmed by its preview. Click one to correct its title or artist, or to hear how it starts and ends. **Edit** on the release corrects the album, album artist, year and genre.
+1. Drop the recording and the screenshot onto the page, or pick them from `to-process/`. The newest of each is chosen for you. The cleanup and loudness start as set in **Settings**; you change them while reviewing.
+2. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
+3. Review what was found, with the whole recording as a waveform:
+   - Next to **Play**, the playhead's time in the recording and in the track playing (from its in point, as in its MP3).
+   - **Things to check** are grouped by kind (uncertain splits, tracks that may be cut off, tracks with no preview to check against, and so on), each with chips for the tracks it's about: a chip shows the split or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. **Checked** takes the whole group off the list. Tracks with something to check have an amber mark in the track list.
+   - **Splits**: click one to zoom to it. Drag it (or nudge it 10 ms with ← and →, 100 ms with ⇧), or click one of the amber marks (other places the gap could be) to move it there.
+   - **Tracks**: one line each, with lengths against the release and whether each was confirmed by its preview. Click one to correct its title or artist, set its in and out points, or hear how it starts and ends. **Edit** in the page's header corrects the album, album artist, year and genre, next to the link to where the release was found.
+   - **EQ**: a high shelf drawn over a live spectrum of what's playing. Drag the dot sideways for where the shelf starts (1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB) the highs, for a record or cartridge that sounds too bright or dull. You hear it straight away (the page runs the same filter ffmpeg will) on Original and Cleaned; switch it off to compare. It's applied to every track before the loudness, so the loudness target allows for it. It isn't part of the cleanup presets.
    - **In and out points**: each track's start and end are the green brackets on the waveform (dashed while automatic: the music plus 200 ms of silence). Drag one, press I or O to set it at the playhead, or use **Set to playhead** in the track's editor, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the MP3, and the edge fades over at least 200 ms so the cut doesn't click. **Automatic** puts it back. The web app has no start time to skip: set the first track's in point instead (`--start` stays on the command line).
-   - **Cleanup**: switch between **Original**, **Cleaned** and **Removed** at the same spot while it plays, and change any step or the loudness while listening. Zoomed in, the clicks that will be repaired are marked in red. **Listen to** jumps to the intro, the quietest passage (where hiss shows) and the loudest part (where limiting shows). Tick which tracks to clean.
-   - **Things to check**: each can be shown, then marked as checked.
+   - **Cleanup**, beside the EQ: switch between **Original**, **Cleaned** and **Removed** at the same spot while it plays, and change any step or the loudness while listening. Zoomed in, the clicks that will be repaired are marked in red. The **Clean** column of the track list says which tracks get cleaned.
 
    Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
-5. **Make MP3s**, then play them on the page or open the folder in Finder. **Change something** goes back to the review, and the MP3s can be made again.
+4. **Make MP3s**. The page stays as it was, with a bar saying where they are (**Show in Finder**, and the **Report**), and each track gets a play button for its MP3 and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the MP3s are out of date, with **Make them again**. Ticking off things to check doesn't count as a change.
 
 Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the MP3s stay.
 
@@ -208,7 +209,8 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `launch.py`: `--lan` and `--login-item`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
-  - `Review.tsx`: the review screen, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx`.
+  - `JobPage.tsx`: a rip's page: its progress, then the review (which stays after the MP3s are made).
+  - `Review.tsx`: the review, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx` and the EQ in `Eq.tsx`.
   - `player.ts`: the single audio player every Play button shares.
 
 ## Tests

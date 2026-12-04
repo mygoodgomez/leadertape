@@ -120,22 +120,26 @@ export function Segmented<T extends string>({
   options,
   onChange,
   label,
+  small = false,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; disabled?: string }[];   // disabled: why, shown on hover
   onChange: (v: T) => void;
   label: string;
+  small?: boolean;
 }) {
   return (
     <div role="radiogroup" aria-label={label}
       className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-900">
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value}
+          disabled={!!o.disabled} title={o.disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            "h-8 rounded-md px-3 text-sm transition-colors",
+            "rounded-md transition-colors", small ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-sm",
             value === o.value
               ? "bg-white font-medium text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white"
+              : o.disabled ? "cursor-not-allowed text-zinc-400 dark:text-zinc-600"
               : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
           )}>
           {o.label}
@@ -153,6 +157,16 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       <span className={cx("absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform",
         checked && "translate-x-4")} />
     </button>
+  );
+}
+
+/** A label with a dotted underline whose explanation shows on hover. */
+export function Tip({ tip, children, className }: { tip?: string; children: ReactNode; className?: string }) {
+  if (!tip) return <span className={className}>{children}</span>;
+  return (
+    <span title={tip} className={cx("cursor-help underline decoration-zinc-300 decoration-dotted underline-offset-4 dark:decoration-zinc-600", className)}>
+      {children}
+    </span>
   );
 }
 

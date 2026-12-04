@@ -125,11 +125,25 @@ def test_full_rip(client):
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": None}}})
     first = r.json()["tracks"][0]
     assert not first["start_set"] and first["end_set"] and first["starts_at"] == pytest.approx(plan["tracks"][0]["starts_at"])
+    # The length (and vs release) is the MP3's, from the in point to the out point, even past the music.
+    end = plan["tracks"][0]["split_after"]["time"] - 0.05
+    first = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"end": end}}}).json()["tracks"][0]
+    assert first["length"] == pytest.approx(end - first["starts_at"])
+    assert first["length"] > first["music_end"] - first["music_start"] + 0.5
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"1": {"start": 10.0}}})
     assert r.status_code == 400 and "outside" in r.json()["detail"]
     client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"end": None}}})
+    # The EQ.
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 6000, "high_shelf_db": -3}})
+    assert r.json()["settings"]["eq"] == {"high_shelf_hz": 6000, "high_shelf_db": -3}
+    assert "EQ: high shelf -3.0 dB above 6.0 kHz" in r.json()["cleanup"]
+    for db in (-6.5, 4.5):                                   # it cuts up to 6 dB and boosts up to 4
+        assert client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 6000, "high_shelf_db": db}}).status_code == 400
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"eq": None}).json()["settings"]["eq"] is None
     # A track that may be cut off points at its warning, so the page can show which track and its ending.
-    assert all(t["cut_off"] is None or t["cut_off"] in plan["warnings"] for t in plan["tracks"])
+    texts = [c["text"] for c in plan["checks"]]
+    assert all(t["cut_off"] is None or t["cut_off"] in texts for t in plan["tracks"])
+    assert all(c["kind"] != "cut_off" or c["text"] in plan["tracks"][c["track"]]["checks"] for c in plan["checks"])
 
     # The event stream replays everything and ends once the job has stopped.
     with client.stream("GET", f"/api/jobs/{job_id}/events") as r:
@@ -147,7 +161,14 @@ def test_full_rip(client):
     mp3 = client.get(f"/api/jobs/{job_id}/files/{files[0]}")
     assert mp3.status_code == 200 and mp3.headers["content-type"] == "audio/mpeg" and len(mp3.content) > 100_000
     assert client.get(f"/api/jobs/{job_id}/files/..%2Fjob.json").status_code == 404
-    assert "TEST Artist" in client.get(f"/api/jobs/{job_id}/files/vinylrip report.md").text
+    assert plan["made"] and plan["report"] == "TEST Artist - TEST EP - vinylrip report.md"
+    assert "TEST Artist" in client.get(f"/api/jobs/{job_id}/report").text
+    # Ticking off a check leaves the MP3s as they are; changing a track makes them out of date.
+    if plan["checks"]:
+        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [plan["checks"][0]["text"]]})
+        assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}}).json()
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review" and plan["made"]
 
     assert client.delete(f"/api/jobs/{job_id}").status_code == 200
     assert client.get(f"/api/jobs/{job_id}").status_code == 404
@@ -221,9 +242,9 @@ def test_review_edits(client):
     assert plan["tracks"][1]["edited"] == ["title"]
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"splits": {"0": 0.5}}).status_code == 400
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": ["not there"]}).status_code == 400
-    warning = plan["warnings"][0]
+    warning = plan["checks"][0]["text"]
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [warning]}).json()
-    assert warning not in plan["warnings"]
+    assert warning not in [c["text"] for c in plan["checks"]]
 
     peaks = client.get(f"/api/jobs/{job_id}/peaks")
     assert peaks.headers["x-peaks-per-second"] == "100" and len(peaks.content) == 2 * 11100

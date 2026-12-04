@@ -206,9 +206,10 @@ class JobManager:
                 self.cancels[job_id].set()
             return job
 
-    def edit(self, job_id: str, change) -> Plan:
+    def edit(self, job_id: str, change, stale: bool = True) -> Plan:
         """Apply `change(plan)` to a rip that isn't running, and save it. Editing a finished rip puts it
-        back to review, as its MP3s no longer match."""
+        back to review, as its MP3s no longer match, unless the change leaves them as they are (`stale`
+        false: ticking off things to check)."""
         with self.lock:
             job = self.get(job_id)
             if job.status in ACTIVE:
@@ -218,7 +219,8 @@ class JobManager:
                 raise VinylripError("The tracks haven't been found yet.")
             change(plan)
             plan.save(self.folder(job_id) / "plan.json")
-            self.update(job_id, status="review" if job.status in ("review", "done") else job.status,
+            back = stale and job.status == "done"
+            self.update(job_id, status="review" if back else job.status,
                         **self.summary_fields(job_id, plan))
             return plan
 
@@ -279,7 +281,7 @@ class JobManager:
                     plan = self.plan(job.id)
                     out = pipeline.render(plan)
                     plan.save(self.folder(job.id) / "plan.json")
-                    report = out / "vinylrip report.md"
+                    report = plan.report_file
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")
                     self.update(job.id, status="done", step=None, out_dir=str(out), **self.summary_fields(job.id, plan))
@@ -314,10 +316,8 @@ class JobManager:
                  first.artist if first else plan.recording.name)
         if len(rels) > 1:
             title += f" + {len(rels) - 1} more"
-        r = plan.result or plan.report
         return {"title": title, "art_url": f"/api/jobs/{job_id}/art/0" if first and first.art_url else None,
-                "tracks": len(plan.items),
-                "to_check": len(r.warnings) + len(r.uncertain)}
+                "tracks": len(plan.items), "to_check": len(plan.to_check())}
 
     def _notify(self, text: str) -> None:
         if self.notify:

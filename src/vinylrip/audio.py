@@ -103,6 +103,16 @@ class Segment:
     def length_diff(self) -> float:
         return self.length - self.reference if self.reference else 0.0
 
+    # What's shown: the file, from the in point to the out point (the music's length above is for checking
+    # the splits; the two differ when an edge set by hand keeps a quiet tail, or leaves out some music).
+    @property
+    def file_length(self) -> float:
+        return self.cut_end - self.cut_start
+
+    @property
+    def file_diff(self) -> float:
+        return self.file_length - self.reference if self.reference else 0.0
+
 
 def noise_floor(db: np.ndarray) -> float:
     """The quietest half-second that isn't digital silence: the gaps' surface noise or hum."""

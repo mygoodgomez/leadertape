@@ -86,9 +86,10 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             raise VinylripError(f"Claude found no tracks in the screenshot: {answer.get('problem') or 'no reason given'}")
         rows = answer["tracks"]
         screen_app, catno = answer["source_app"], answer["catalog_number"]
-        for r in rows:
+        for i, r in enumerate(rows):
             if r.get("truncated"):
-                report.warn(f"The screenshot cuts off text in “{r['title']}” / “{r['album']}”; check its tags.")
+                report.warn(f"The screenshot cuts off text in “{r['title']}” / “{r['album']}”; check its tags.",
+                            "screenshot", i)
     items = [Item(title=r["title"], artist=discogs.clean_artist(r["artist"]), album=r["album"],
                   screen_time=inputs.parse_time(r["time"]) if r["time"].strip() else None,
                   screen_app=screen_app, catno=catno)
@@ -110,7 +111,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         for it in members:
             it.track = rel.track(it.title)
             if it.track is None:
-                report.warn(f"“{it.title}” isn't in the tracklist found for {rel.album}; it gets no track number.")
+                report.warn(f"“{it.title}” isn't in the tracklist found for {rel.album}; it gets no track number.",
+                            "tracklist", items.index(it))
 
     # 3. Analysis copy and reference clips
     log("Analysing the recording…", step="analyse")
@@ -131,7 +133,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     for i, it in enumerate(items):
         clip_url = it.track.clip_url if it.track else None
         if not clip_url:
-            report.warn(f"No preview audio for “{it.title}”, so its identity and order aren't checked.")
+            report.warn(f"No preview audio for “{it.title}”, so its identity and order aren't checked.", "preview", i)
             continue
         clip_file = cache / f"clip-{i:02d}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
         if not clip_file.exists() or opts.refresh:
@@ -147,7 +149,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         log(f"  {it.title}: {'found' if ok else 'NOT found'} at {format_time(opts.start + it.match.time)} "
             f"(score {it.match.score:.2f})")
         if not ok:
-            report.warn(f"“{it.title}” couldn't be found in the recording by its preview (score {it.match.score:.2f}).")
+            report.warn(f"“{it.title}” couldn't be found in the recording by its preview (score {it.match.score:.2f}).",
+                        "not_found", i)
 
     # 4. Recorded order
     if all(it.found_at is not None for it in items):
@@ -155,6 +158,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         if by_time != items:
             report.notes.append("The tracks were recorded in a different order from the screenshot: "
                                 + ", ".join(f"“{it.title}”" for it in by_time) + ".")
+            report.renumber({i: by_time.index(it) for i, it in enumerate(items)})
             items = by_time
 
     # 5. Split points
@@ -184,23 +188,21 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         a, b = items[f["index"]].title, items[f["index"] + 1].title
         line = f"Split between “{a}” and “{b}” at {format_time(opts.start + t)}: {d['reason']}"
         if not d["confident"]:
-            report.uncertain.append(line)
-            report.split_doubts[f["index"]] = line
+            report.doubt(f["index"], line)
         elif moved:
             report.notes.append(f"Moved by review from {format_time(opts.start + f['proposed'])}. {line}")
     for f in flagged:
         if not any(d["split_id"] == f["split_id"] for d in decisions["splits"]):
             line = (f"Split between “{items[f['index']].title}” and “{items[f['index'] + 1].title}” "
                     f"at {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
-            report.uncertain.append(line)
-            report.split_doubts[f["index"]] = line
+            report.doubt(f["index"], line)
     if overrides:
         segments = audio.find_segments(db, [it.reference for it in items], overrides=overrides)
     for i, (it, seg) in enumerate(zip(items, segments)):
         it.segment = seg
         warning = audio.cut_off_warning(seg)
         if warning:
-            report.warn(f"“{it.title}” {warning}.")
+            report.warn(f"“{it.title}” {warning}.", "cut_off", i)
             report.cut_off[i] = report.warnings[-1]
     report.notes += decisions["notes"]
 
@@ -247,16 +249,16 @@ def render(plan: Plan) -> Path:
             try:
                 art_files[key] = metadata.download_art(rel.art_url, cache / f"art-{len(art_files):02d}.jpg")
             except VinylripError as e:
-                report.warn(f"No cover art for {rel.album}: {e}")
+                report.warn(f"No cover art for {rel.album}: {e}", "art")
         else:
-            report.warn(f"No cover art found for {rel.album}.")
+            report.warn(f"No cover art found for {rel.album}.", "art")
     cleaned = None
     if stages:
         log("Cleaning the recording…", step="clean")
         try:
             cleaned = clean.clean_recording(src, cache, stages, plan.gap, report.notes, log, refresh=opts.refresh)
         except VinylripError as e:
-            report.warn(f"The cleanup failed ({e}), so the tracks were made from the uncleaned recording.")
+            report.warn(f"The cleanup failed ({e}), so the tracks were made from the uncleaned recording.", "cleanup")
     used_names: set[str] = set()
     for pos, it in enumerate(items, 1):
         events.checkpoint()
@@ -278,8 +280,8 @@ def render(plan: Plan) -> Path:
             it.clean_stats = clean.track_stats(src, cleaned, start, end, info, removed,
                                                clean.reference_filter(stages, info))
             for w in clean.stat_warnings(it.clean_stats):
-                report.warn(f"“{title}”: {w}.")
-        encode_track(it, source, start, end, info, opts, cache / f"loud-{pos:02d}.wav", report)
+                report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
+        encode_track(it, source, start, end, info, opts, cache / f"loud-{pos:02d}.wav", report, pos - 1)
         tagging.write_tags(
             it.file, title=title, artist=artist, album_artist=rel.artist, album=rel.album,
             number=it.track.number if it.track else 0, total=rel.total, year=rel.year, genre=rel.genre,
@@ -293,9 +295,11 @@ def render(plan: Plan) -> Path:
     if inputs.sha256(src) != plan.checksum:
         report.warn("The recording's checksum changed during the run. Something else modified it.")
 
+    for text, c in report.checks.items():
+        c.made = c.made or text not in plan.report.checks
     plan.result = report
     text = render_report(plan, dry_run=False, report=report)
-    (out_dir / "vinylrip report.md").write_text(text)
+    plan.report_file.write_text(text)
     log("\n" + text)
     log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
@@ -305,8 +309,15 @@ def render(plan: Plan) -> Path:
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options,
-                 scratch: Path, report: Report) -> None:
-    """Encode one track: gain (and a limiter, for --loud), then check the MP3's true peak, retrying quieter."""
+                 scratch: Path, report: Report, index: int | None = None) -> None:
+    """Encode one track: EQ (if set), gain (and a limiter, for --loud), then check the MP3's true peak,
+    retrying quieter."""
+    eq_file = None
+    if opts.eq:
+        # The EQ comes first, so the loudness and the limiter see the track as it will sound.
+        eq_file = scratch.with_name(f"{scratch.stem}-eq.wav")
+        clean.apply_eq(source, start, end, eq_file, opts.eq)
+        source, start, end = eq_file, 0.0, end - start
     limited = False
     if opts.loud:
         lufs, tp = audio.loudness(source, start, end)
@@ -332,7 +343,8 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         except VinylripError as e:
             if it.limiter == "alimiter":
                 raise
-            report.warn(f"“{it.title}”: {clean.LIMITER_NAMES[it.limiter]} failed ({e}); used ffmpeg's alimiter.")
+            report.warn(f"“{it.title}”: {clean.LIMITER_NAMES[it.limiter]} failed ({e}); used ffmpeg's alimiter.",
+                        "loudness", index)
             it.limiter = "alimiter"
             clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
 
@@ -366,12 +378,14 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             else:
                 it.gain -= over
         else:
-            report.warn(f"{it.file.name} still peaks at {it.out_peak:+.2f} dBTP.")
+            report.warn(f"{it.file.name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", index)
     finally:
         scratch.unlink(missing_ok=True)
+        if eq_file:
+            eq_file.unlink(missing_ok=True)
     if it.cap_hit:
         report.warn(f"“{it.title}” reached the {opts.loud.max_gr_db:g} dB limiting cap, so it's quieter than the target "
-                    f"({it.out_lufs:.1f} LUFS).")
+                    f"({it.out_lufs:.1f} LUFS).", "limit_cap", index)
 
 
 def find_release(members: list[Item], cache: Path, opts: Options, report: Report, services: Services
@@ -393,7 +407,7 @@ def find_release(members: list[Item], cache: Path, opts: Options, report: Report
         report.notes.append("Some releases weren't on Apple Music, and no Discogs token is set. "
                             "A free Discogs token makes vinyl-only lookups faster and more reliable (see the README).")
     if services.judge is None:
-        report.warn(f"{first.album} wasn't found; tagged from the screenshot only.")
+        report.warn(f"{first.album} wasn't found; tagged from the screenshot only.", "release")
         return screenshot_release(members)
     log("  Not on " + " or ".join(c.label for c in searched) + "; asking Claude to find it on the web…")
     rows = [{"title": it.title, "time": format_time(it.screen_time)[:-4] if it.screen_time else "unknown"}
@@ -403,7 +417,7 @@ def find_release(members: list[Item], cache: Path, opts: Options, report: Report
                         lambda: services.judge.resolve_release(first.artist, first.album, rows))
     if not found["found"]:
         report.warn(f"Couldn't find {first.album or first.title} online ({found['notes']}); "
-                    "tagged from the screenshot only.")
+                    "tagged from the screenshot only.", "release")
         return screenshot_release(members)
     rel = None
     pages = {"discogs": found["discogs_url"], "bandcamp": found["bandcamp_url"]}
@@ -413,9 +427,9 @@ def find_release(members: list[Item], cache: Path, opts: Options, report: Report
             try:
                 rel = cat.read(url)
             except VinylripError as e:
-                report.warn(f"Couldn't read the {cat.label} page {url}: {e}")
+                report.warn(f"Couldn't read the {cat.label} page {url}: {e}", "release")
     if rel is not None and not all(rel.track(t) for t in titles):
-        report.warn(f"The page Claude found ({rel.source_url}) doesn't list every recorded track, so it wasn't used.")
+        report.warn(f"The page Claude found ({rel.source_url}) doesn't list every recorded track, so it wasn't used.", "release")
         rel = None
     if rel is None:
         tracks = [metadata.Track(number=t["number"], title=t["title"], artist=first.artist,
@@ -546,11 +560,13 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
             num += f" ({it.track.position})"
         lines.append(
             f"| {artist} - {title}.mp3 | {rel.album} | {num} | {rel.year} | {rel.genre} | "
-            f"{format_time(opts.start + seg.cut_start)} | {format_time(seg.length)[:-4]} | "
-            + (f"{seg.length_diff:+.1f}s |" if seg.reference else "unknown |"))
+            f"{format_time(opts.start + seg.cut_start)} | {format_time(seg.file_length)[:-4]} | "
+            + (f"{seg.file_diff:+.1f}s |" if seg.reference else "unknown |"))
     lines.append("")
     if report.chain:
         lines += cleanup_section(items, report, opts)
+    if opts.eq:
+        lines += ["## EQ", "", f"- {opts.eq.describe()}, on every track", ""]
     sections = [("Check these", report.warnings), ("Uncertain splits", report.uncertain),
                 ("Notes", report.cleanup_notes + report.notes),
                 ("Tracks on these releases that weren't recorded", unrecorded)]

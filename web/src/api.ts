@@ -4,12 +4,12 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit, Spot,
+  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit,
   Status, SystemInfo, Variant,
 } from "./api.gen";
 export type {
-  AppSettings, CleanSettings, CleanStats, Clicks, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
-  PlanTrack, Preset, ProgressEvent, Spot, Split, Status, Variant,
+  AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
+  CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -115,8 +115,8 @@ export const api = {
     `/api/jobs/${id}/audio?start=${start.toFixed(3)}&end=${end.toFixed(3)}&variant=${variant}&v=${encodeURIComponent(version)}`,
   clicks: (id: string, start: number, end: number) =>
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
-  spots: (id: string) => call<Spot[]>("GET", `/api/jobs/${id}/spots`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
+  reportUrl: (id: string) => `/api/jobs/${id}/report`,
   inboxImageUrl: (name: string) => `/api/inbox/${encodeURIComponent(name)}`,
   /** Move a file from the to-process folder to the Trash. */
   removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),

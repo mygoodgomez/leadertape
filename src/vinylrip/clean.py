@@ -63,6 +63,30 @@ class CleanSpec:
 
 
 @dataclass
+class EqSpec:
+    """A tone control for every track, applied before loudness and limiting: a high shelf. It's ffmpeg's
+    highshelf with a slope of 1, which is also the browser's highshelf filter, so the page can play it live."""
+    high_shelf_hz: float = 6000.0
+    high_shelf_db: float = 0.0
+
+    def ffmpeg_filter(self) -> str:
+        return f"highshelf=f={self.high_shelf_hz:.1f}:g={self.high_shelf_db:.2f}:t=s:w=1"
+
+    def describe(self) -> str:
+        return f"EQ: high shelf {self.high_shelf_db:+.1f} dB above {self.high_shelf_hz / 1000:.1f} kHz"
+
+
+EQ_HZ = (1000.0, 16000.0)       # where the shelf can be
+EQ_DB = (-6.0, 4.0)             # and how far it can cut or boost
+
+
+def apply_eq(src: Path, start: float, end: float, dest: Path, eq: EqSpec) -> None:
+    """src from start to end with the EQ, as a float WAV."""
+    audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src),
+                      "-af", eq.ffmpeg_filter(), "-c:a", "pcm_f32le", str(dest)])
+
+
+@dataclass
 class LoudSpec:
     target_lufs: float = -9.5
     ceiling_dbtp: float = -1.0

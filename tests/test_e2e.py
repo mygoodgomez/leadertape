@@ -88,58 +88,75 @@ def test_rip_in_the_browser(server):
         page.goto(server)
 
         expect(page.get_by_role("radio", name="TEST 1-Audio")).to_have_attribute("aria-checked", "true")
-        page.get_by_role("radio", name="Standard").click()
-        expect(page.get_by_text("Removes rumble and clicks.")).to_be_visible()
+        expect(page.get_by_text("Starts with no cleanup")).to_be_visible()      # the defaults from Settings
         shoot(page, "1-home")
         page.get_by_role("button", name="Find tracks").click()
 
         expect(page.get_by_text("Analysing the audio")).to_be_visible()
         expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
         expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
-        expect(page.get_by_text("Split between “First” and “Second”")).to_be_visible()
-        before = page.locator(".text-2xl.tabular").inner_text()
+        plan_url = f"{server.rstrip('/')}/api/jobs/{page.url.split('/rip/')[1]}/plan"
+        split_time = lambda: page.request.get(plan_url).json()["tracks"][0]["split_after"]["time"]
+        before = split_time()
         shoot(page, "2-review")
 
-        # Listen across the split, nudge it, then undo the nudge.
-        page.get_by_role("button", name="Listen across").click()
+        # Play around the split, nudge it with the keyboard, then undo the nudge.
+        page.get_by_role("button", name="Play", exact=True).click()
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
         page.keyboard.press("Space")
-        page.get_by_role("button", name="Later by 100 ms").click()
+        page.keyboard.press("Shift+ArrowRight")
         expect(page.get_by_text("Saved · ⌘Z undoes")).to_be_visible(timeout=10_000)
-        assert page.locator(".text-2xl.tabular").inner_text() != before
+        assert split_time() == pytest.approx(before + 0.1, abs=0.002)
         page.keyboard.press("Meta+z")
-        expect(page.locator(".text-2xl.tabular")).to_have_text(before, timeout=10_000)
+        for _ in range(50):
+            if split_time() == pytest.approx(before, abs=0.002):
+                break
+            page.wait_for_timeout(200)
+        assert split_time() == pytest.approx(before, abs=0.002)
 
-        # Cleanup: hear what it removes, then add hiss reduction.
-        page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed").click()
-        page.get_by_role("button", name="the intro").click()
+        # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
+        # removes, then add hiss reduction.
+        removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
+        expect(removed).to_be_disabled()
+        page.get_by_role("radiogroup", name="Click repair").get_by_role("radio", name="Normal").click()
+        expect(removed).to_be_enabled(timeout=10_000)
+        removed.click()
+        page.get_by_role("button", name="Play", exact=True).click()
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=30_000)
         page.keyboard.press("Space")
         page.get_by_role("radiogroup", name="Hiss reduction").get_by_role("radio", name="6 dB").click()
-        expect(page.get_by_text("Hiss reduction (6 dB)")).to_be_visible(timeout=10_000)
+        expect(page.get_by_role("radiogroup", name="Hiss reduction").get_by_role("radio", name="6 dB")).to_have_attribute(
+            "aria-checked", "true", timeout=10_000)
+        # Which tracks get cleaned is a column of the track list.
+        expect(page.get_by_role("checkbox", name="Clean “First”")).to_be_checked()
         shoot(page, "2c-review-cleanup")
 
         # Correct a title; the MP3 is named after it.
-        page.get_by_role("button", name="Second", exact=False).filter(has_text="TEST Artist").click()
+        page.get_by_role("button", name="Track 2: Second").click()
         page.get_by_label("Title").fill("Second (Edit)")
         page.get_by_label("Title").press("Enter")
         expect(page.get_by_text("edited")).to_be_visible(timeout=10_000)
         shoot(page, "2b-review-editing")
 
         page.get_by_role("button", name="Make MP3s").click()
-        expect(page.get_by_role("button", name="Show in Finder")).to_be_visible(timeout=120_000)
-        expect(page.get_by_text("2 MP3s in")).to_be_visible()
+        expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible(timeout=120_000)
+        expect(page.get_by_text("2 MP3s made in")).to_be_visible()
         expect(page.get_by_text("Second (Edit)").first).to_be_visible()
-        page.get_by_role("button", name="Play").first.click()
-        page.wait_for_function("() => document.querySelector('audio').currentTime > 0.2", timeout=10_000)
-        page.get_by_role("button", name="Pause").click()
+        # The MP3s play from the track list, which stays editable.
+        page.get_by_role("button", name="Play MP3", exact=True).first.click()
+        page.wait_for_function("() => document.querySelector('audio[data-mp3]').currentTime > 0.2", timeout=10_000)
+        page.get_by_role("button", name="Pause MP3", exact=True).click()
+        assert page.request.get(server.rstrip("/") + page.get_by_role("link", name="Report").get_attribute("href")).ok
         shoot(page, "3-done")
-        page.get_by_role("button", name="Change something").click()
-        expect(page.get_by_text("Split between")).to_be_visible(timeout=10_000)
         page.keyboard.press("?")
         expect(page.get_by_text("Previous or next split")).to_be_visible()
-        page.get_by_role("button", name="Back to the MP3s").click()
-        expect(page.get_by_role("button", name="Show in Finder")).to_be_visible()
+        # Changing something after the MP3s are made says they're out of date.
+        page.get_by_role("button", name="Edit", exact=True).click()
+        page.get_by_label("Genre").fill("House")
+        page.get_by_label("Genre").press("Enter")
+        expect(page.get_by_text("The MP3s are out of date")).to_be_visible(timeout=10_000)
+        page.get_by_role("button", name="Make them again").click()
+        expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
 
         page.get_by_role("link", name="Rips").click()
         expect(page.get_by_text("Recent rips")).to_be_visible()
@@ -157,7 +174,7 @@ def test_settings_and_offline(server):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(server)
-        page.get_by_role("link", name="Settings").click()
+        page.get_by_role("banner").get_by_role("link", name="Settings").click()
         expect(page.get_by_role("heading", name="Settings")).to_be_visible()
         page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Standard").click()
         expect(page.get_by_text("Saved", exact=True)).to_be_visible()
@@ -165,11 +182,11 @@ def test_settings_and_offline(server):
 
         # New rips start with the saved default.
         page.get_by_role("link", name="Rips").click()
-        expect(page.get_by_role("radiogroup", name="Cleanup").get_by_role("radio", name="Standard")).to_be_checked()
+        expect(page.get_by_text("Starts with standard cleanup")).to_be_visible()
 
         # With the server unreachable, a banner says so; it goes when the server answers again.
         page.route("**/api/**", lambda route: route.abort())
-        page.get_by_role("link", name="Settings").click()
+        page.get_by_role("banner").get_by_role("link", name="Settings").click()
         expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_visible(timeout=10_000)
         shoot(page, "6-offline")
         expect(page.get_by_text("vinylrip isn't running")).to_have_count(1)   # the banner, not the page too

@@ -1,10 +1,11 @@
-// One rip: progress while it runs, the found tracks to review, then the MP3s.
+// One rip: progress while it runs, then the found tracks to review, which stay editable once the MP3s are
+// made (making them again when something's changed).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
-import { Notes, Review } from "./Review";
+import { ReleaseFields, Review, SourceLink, usePlanEdits } from "./Review";
 import { go } from "./nav";
-import { Button, Callout, Cover, Icon, Section, Spinner, StatusChip, cx, num, signed } from "./ui";
+import { Button, Callout, Cover, Icon, Section, Spinner, StatusChip, cx } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -59,11 +60,12 @@ function useJob(id: string) {
 export function JobPage({ id }: { id: string }) {
   const { job, events, plan, error, reconnect, setJob, setPlan } = useJob(id);
   const [busy, setBusy] = useState<string | null>(null);
-  const [changing, setChanging] = useState(false);
+  const [editingRelease, setEditingRelease] = useState(false);
   const onPlan = useCallback((p: Plan) => {
     setPlan(p);
     api.job(id).then(setJob).catch(() => {});   // editing a finished rip puts it back to review
   }, [id, setPlan, setJob]);
+  const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
 
   async function act(name: string, fn: () => Promise<unknown>, after?: () => void) {
@@ -99,6 +101,9 @@ export function JobPage({ id }: { id: string }) {
 
   const active = ACTIVE.includes(job.status);
   const release = plan?.releases[0];
+  const reviewing = plan && (job.status === "review" || job.status === "done");
+  const single = reviewing && plan.releases.length === 1 ? release : undefined;
+  const make = () => act("render", () => api.render(id));
 
   return (
     <>
@@ -109,8 +114,21 @@ export function JobPage({ id }: { id: string }) {
           <h1 className="text-xl font-semibold tracking-tight">{job.title ?? "New rip"}</h1>
           <p className="mt-1 truncate text-sm text-zinc-500">{subtitle(job, release)}</p>
         </div>
+        {single && (
+          <div className="flex shrink-0 items-center gap-1">
+            <SourceLink release={single} className="mr-2 hidden sm:inline-flex" />
+            <Button variant="ghost" className="h-7 text-xs" aria-expanded={editingRelease}
+              onClick={() => setEditingRelease(!editingRelease)}>{editingRelease ? "Close" : "Edit"}</Button>
+          </div>
+        )}
         <StatusChip status={job.status} />
       </header>
+      {single && editingRelease && plan && (
+        <div className="mt-4"><ReleaseFields plan={plan} release={single} onSave={editor.saveTags} /></div>
+      )}
+      {reviewing && plan.made && (
+        <Made job={job} plan={plan} busy={busy} onMake={make} onReveal={() => act("reveal", () => api.reveal(id), () => {})} />
+      )}
 
       {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
 
@@ -127,8 +145,7 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )}
 
-      {plan && (job.status === "review" || (job.status === "done" && changing)) && <Review job={job} plan={plan} onPlan={onPlan} />}
-      {plan && job.status === "done" && !changing && <Results job={job} plan={plan} />}
+      {reviewing && <Review job={job} plan={plan} editor={editor} />}
 
       <ActionBar>
         {active && (
@@ -148,17 +165,12 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="primary" onClick={() => act("retry", () => api.retry(id))} busy={busy === "retry"}>Try again</Button>
         )}
         {job.status === "review" && (
-          <Button variant="primary" onClick={() => act("render", () => api.render(id))} busy={busy === "render"}>Make MP3s</Button>
+          <Button variant="primary" onClick={make} busy={busy === "render"}>{plan?.made ? "Make MP3s again" : "Make MP3s"}</Button>
         )}
         {job.status === "done" && (
-          <>
-            {changing
-              ? <Button onClick={() => setChanging(false)}>Back to the MP3s</Button>
-              : <Button onClick={() => setChanging(true)}>Change something</Button>}
-            <Button variant="primary" onClick={() => act("reveal", () => api.reveal(id), () => {})} busy={busy === "reveal"}>
-              <Icon name="folder" /> Show in Finder
-            </Button>
-          </>
+          <Button variant="primary" onClick={() => act("reveal", () => api.reveal(id), () => {})} busy={busy === "reveal"}>
+            <Icon name="folder" /> Show in Finder
+          </Button>
         )}
       </ActionBar>
     </>
@@ -329,111 +341,28 @@ function linkify(text: string): React.ReactNode {
     : p);
 }
 
-// --- review ---------------------------------------------------------------------------------------
+// --- the MP3s -------------------------------------------------------------------------------------
 
-function ToCheck({ plan }: { plan: Plan }) {
-  const items = [...plan.uncertain, ...plan.warnings];
-  if (!items.length) {
-    return (
-      <p className="mt-10 flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-        <Icon name="check" className="size-4 text-emerald-600" />
-        Every track was found, every split had a clear gap, and nothing looks cut off.
-      </p>
-    );
-  }
+/** Where the MP3s are, or that they're out of date after a change, with the report. */
+function Made({ job, plan, busy, onMake, onReveal }: {
+  job: Job; plan: Plan; busy: string | null; onMake: () => void; onReveal: () => void;
+}) {
+  const n = plan.tracks.filter((t) => t.file).length;
+  const fresh = job.status === "done";
+  const link = "font-medium underline decoration-current/30 underline-offset-4 hover:decoration-current";
   return (
-    <div className="mt-10">
-      <Callout title={`${items.length} thing${items.length === 1 ? "" : "s"} to check`}>
-        <ul className="list-disc space-y-1 pl-4">
-          {items.map((w, i) => <li key={i}>{w}</li>)}
-        </ul>
-      </Callout>
+    <div className={cx("mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-4 py-2.5 text-sm ring-1",
+      fresh ? "bg-emerald-50 text-emerald-900 ring-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-100 dark:ring-emerald-900/60"
+        : "bg-amber-50 text-amber-900 ring-amber-200/70 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-900/60")}>
+      <Icon name={fresh ? "check" : "alert"} className="size-4 shrink-0" />
+      <span className="mr-auto">
+        {fresh
+          ? <>{n} MP3{n === 1 ? "" : "s"} made in <span className="font-medium">{plan.out_dir.split("/").slice(-1)[0]}</span></>
+          : <>The MP3s are out of date: you've changed things since they were made.</>}
+      </span>
+      {!fresh && <button type="button" className={link} onClick={onMake} disabled={busy === "render"}>Make them again</button>}
+      <button type="button" className={link} onClick={onReveal}>Show in Finder</button>
+      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={link} title={plan.report}>Report</a>
     </div>
-  );
-}
-
-// --- results --------------------------------------------------------------------------------------
-
-function Results({ job, plan }: { job: Job; plan: Plan }) {
-  const made = plan.tracks.filter((t) => t.file);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [progress, setProgress] = useState(0);
-  const audio = useRef<HTMLAudioElement>(null);
-
-  function toggle(file: string) {
-    const a = audio.current!;
-    if (playing === file) {
-      a.pause();
-      setPlaying(null);
-      return;
-    }
-    a.src = api.fileUrl(job.id, file);
-    a.play();
-    setPlaying(file);
-  }
-
-  return (
-    <>
-      <p className="mt-10 text-sm text-zinc-600 dark:text-zinc-400">
-        {made.length} MP3{made.length === 1 ? "" : "s"} in <span className="font-medium text-zinc-900 dark:text-zinc-100">{plan.out_dir.split("/").slice(-1)[0]}</span>
-      </p>
-      <audio ref={audio} onTimeUpdate={(e) => setProgress(e.currentTarget.currentTime / (e.currentTarget.duration || 1))}
-        onEnded={() => setPlaying(null)} />
-      <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800/70">
-        {made.map((t) => (
-          <li key={t.index} className="flex items-center gap-3 py-3">
-            <button type="button" onClick={() => toggle(t.file!)} aria-label={playing === t.file ? "Pause" : "Play"}
-              className="grid size-8 shrink-0 place-items-center rounded-full ring-1 ring-zinc-200 hover:bg-zinc-50 dark:ring-zinc-800 dark:hover:bg-zinc-900">
-              <Icon name={playing === t.file ? "pause" : "play"} className="size-3.5" />
-            </button>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">{t.title}</div>
-              {playing === t.file ? (
-                <div className="mt-1.5 h-0.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-                  <div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} />
-                </div>
-              ) : (
-                <div className="truncate text-xs text-zinc-500">{t.artist}</div>
-              )}
-            </div>
-            <div className="tabular shrink-0 text-right text-xs text-zinc-500">
-              <div>{t.length_text}</div>
-              {t.lufs !== null && <div title="Loudness · highest true peak">{num(t.lufs)} LUFS · {num(t.true_peak ?? 0)} dBTP</div>}
-            </div>
-          </li>
-        ))}
-      </ul>
-      <ToCheck plan={plan} />
-      <CleanupResults plan={plan} />
-      <Notes plan={plan} />
-      <p className="mt-10 text-sm">
-        <a href={api.fileUrl(job.id, "vinylrip report.md")} target="_blank" rel="noreferrer"
-          className="text-zinc-500 underline decoration-zinc-300 underline-offset-4 hover:text-zinc-900 dark:hover:text-zinc-100">
-          Full report
-        </a>
-      </p>
-    </>
-  );
-}
-
-function CleanupResults({ plan }: { plan: Plan }) {
-  const cleaned = plan.tracks.filter((t) => t.clean_stats);
-  if (!cleaned.length) return null;
-  return (
-    <Section title="Cleanup">
-      <ul className="space-y-1.5 text-sm">
-        {cleaned.map((t) => {
-          const s = t.clean_stats!;
-          return (
-            <li key={t.index} className="flex justify-between gap-4">
-              <span className="truncate">{t.title}</span>
-              <span className="tabular shrink-0 text-zinc-500">
-                {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · highs {signed(s.hf_change_db)} dB
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </Section>
   );
 }

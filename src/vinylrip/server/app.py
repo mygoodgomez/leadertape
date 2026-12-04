@@ -363,11 +363,23 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         if plan is None:
             raise HTTPException(404, "Nothing made yet.")
         allowed = {it.file.name: it.file for it in plan.items if it.file}
-        allowed["vinylrip report.md"] = plan.out_dir / "vinylrip report.md"
         p = allowed.get(name)
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
         return FileResponse(p, media_type="audio/mpeg" if p.suffix == ".mp3" else "text/markdown; charset=utf-8")
+
+    @app.get("/api/jobs/{job_id}/report")
+    def job_report(job_id: str):
+        """The report from the last time the MP3s were made: the rip's own copy, as the one in the output
+        folder may since have been replaced."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        p = jobs.folder(job_id) / "report.md"
+        if not p.exists() and plan is not None:
+            p = plan.report_file
+        if not p.exists():
+            raise HTTPException(404, "There's no report yet.")
+        return FileResponse(p, media_type="text/markdown; charset=utf-8")
 
     @app.post("/api/jobs/{job_id}/reveal")
     def reveal(job_id: str) -> schemas.Opened:
@@ -397,7 +409,10 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
                 loud = body.loud.spec() if body.loud else None
                 plan.set_cleanup(spec if "cleanup" in body.model_fields_set else plan.options.clean,
                                  loud if "loud" in body.model_fields_set else plan.options.loud)
-        return summarise(jobs.edit(job_id, change), job_id)
+            if "eq" in body.model_fields_set:
+                plan.set_eq(body.eq.spec() if body.eq else None)
+        stale = bool(body.model_fields_set - {"dismiss"})
+        return summarise(jobs.edit(job_id, change, stale=stale), job_id)
 
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
@@ -488,6 +503,7 @@ def summarise(plan: Plan, job_id: str) -> dict:
             "label": rel.label, "art_url": f"/api/jobs/{job_id}/art/{n}" if rel.art_url else None, "source": rel.source, "source_url": rel.source_url,
             "total": rel.total,
         })
+    checks = plan.to_check()
     tracks = []
     for i, it in enumerate(plan.items):
         seg = it.segment
@@ -498,8 +514,8 @@ def summarise(plan: Plan, job_id: str) -> dict:
             "title": it.out_title, "artist": it.out_artist,
             "starts_at": plan.offset + seg.cut_start, "ends_at": plan.offset + seg.cut_end,
             "starts_at_text": format_time(plan.offset + seg.cut_start),
-            "length": seg.length, "length_text": format_time(seg.length)[:-4],
-            "vs_release": seg.length_diff if seg.reference else None,
+            "length": seg.file_length, "length_text": format_time(seg.file_length)[:-4],
+            "vs_release": seg.file_diff if seg.reference else None,
             "found_by_preview": it.found_at is not None,
             "has_preview": bool(it.track and it.track.clip_url),
             "file": it.file.name if it.file and it.file.exists() else None,
@@ -510,6 +526,7 @@ def summarise(plan: Plan, job_id: str) -> dict:
             "music_start": plan.offset + seg.music_start, "music_end": plan.offset + seg.music_end,
             "split_after": split_info(plan, i),
             "cut_off": plan.report.cut_off.get(i),
+            "checks": [text for text, c in checks if c.track == i and c.kind != "split"],
             "start_set": it.trim_in is not None, "end_set": it.trim_out is not None,
             "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
             "edited": sorted(it.tags),
@@ -518,11 +535,15 @@ def summarise(plan: Plan, job_id: str) -> dict:
     return {
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
-        "warnings": r.warnings, "uncertain": r.uncertain, "notes": r.cleanup_notes + r.notes, "unrecorded": plan.unrecorded,
+        "checks": [{"text": text, "kind": c.kind, "track": c.track} for text, c in checks],
+        "made": plan.result is not None and any(it.file and it.file.exists() for it in plan.items),
+        "report": plan.report_file.name,
+        "notes": r.cleanup_notes + r.notes, "unrecorded": plan.unrecorded,
         "chain": r.chain, "cleanup": plain_cleanup(plan), "out_dir": str(plan.out_dir),
         "settings": {
             "clean": dataclasses.asdict(plan.options.clean) if plan.options.clean else None,
             "loud": dataclasses.asdict(plan.options.loud) if plan.options.loud else None,
+            "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
         },
         "plugin": {"decrackle": clean.plugin_available("decrackle"), "limiter": clean.plugin_available("limiter")},
     }
@@ -590,4 +611,6 @@ def plain_cleanup(plan: Plan) -> list[str]:
     loud = plan.options.loud
     if loud:
         out.append(f"Loudness towards {loud.target_lufs:g} LUFS, at most {loud.max_gr_db:g} dB of limiting")
+    if plan.options.eq:
+        out.append(plan.options.eq.describe())
     return out

@@ -59,6 +59,20 @@ class LoudEdit(BaseModel):
         return clean.LoudSpec(target_lufs=self.target_lufs, max_gr_db=self.max_gr_db)
 
 
+class EqEdit(BaseModel):
+    high_shelf_hz: float = 6000.0
+    high_shelf_db: float = 0.0
+
+    def spec(self) -> clean.EqSpec:
+        lo, hi = clean.EQ_HZ
+        if not lo <= self.high_shelf_hz <= hi:
+            raise VinylripError(f"The high shelf can be between {lo / 1000:g} and {hi / 1000:g} kHz.")
+        lo, hi = clean.EQ_DB
+        if not lo <= self.high_shelf_db <= hi:
+            raise VinylripError(f"The high shelf can cut {-lo:g} dB or boost {hi:g} dB at most.")
+        return clean.EqSpec(high_shelf_hz=self.high_shelf_hz, high_shelf_db=self.high_shelf_db)
+
+
 class TrimEdit(BaseModel):
     """Where a track's file starts or ends, in the recording (s); null goes back to the automatic point.
     Only the edges given change."""
@@ -73,6 +87,7 @@ class PlanEdit(BaseModel):
     dismiss: list[str] = []                     # things to check, ticked off
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
+    eq: EqEdit | None = None                    # given (even as null): the new EQ
 
 
 class Defaults(BaseModel):
@@ -214,9 +229,9 @@ class PlanTrack(Out):
     starts_at: float
     ends_at: float
     starts_at_text: str
-    length: float
+    length: float                    # the MP3's, from starts_at to ends_at
     length_text: str
-    vs_release: float | None
+    vs_release: float | None         # length less the release's
     found_by_preview: bool
     has_preview: bool
     file: str | None
@@ -234,7 +249,19 @@ class PlanTrack(Out):
     end_set: bool                    # likewise ends_at
     min_start: float                 # how far its start and end can go: the splits either side of it
     max_end: float
+    checks: list[str]                # its lines in the plan's checks (not the splits either side of it)
     edited: list[str]
+
+
+CheckKind = Literal["split", "cut_off", "not_found", "preview", "tracklist", "screenshot", "release", "art",
+                    "cleanup", "loudness", "limit_cap", "other"]
+
+
+class PlanCheck(Out):
+    """A thing to check: an uncertain split or a warning."""
+    text: str
+    kind: CheckKind
+    track: int | None                # the track it's about; for a split, the track before it
 
 
 class PlanRelease(Out):
@@ -267,9 +294,15 @@ class LoudSettings(Out):
     backend: Backend
 
 
+class EqSettings(Out):
+    high_shelf_hz: float
+    high_shelf_db: float
+
+
 class PlanSettings(Out):
     clean: CleanSettings | None
     loud: LoudSettings | None
+    eq: EqSettings | None
 
 
 class Plugin(Out):
@@ -285,8 +318,9 @@ class Plan(Out):
     start: float
     releases: list[PlanRelease]
     tracks: list[PlanTrack]
-    warnings: list[str]
-    uncertain: list[str]
+    checks: list[PlanCheck]          # the uncertain splits, then warnings
+    made: bool                       # MP3s have been made (they may since be out of date)
+    report: str                      # the report's name, in the output folder
     notes: list[str]
     unrecorded: list[str]
     chain: list[str]

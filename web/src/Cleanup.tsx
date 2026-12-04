@@ -1,14 +1,8 @@
-// The cleanup panel: what to clean, how loud, and Original / Cleaned / Removed to hear the difference
-// anywhere on the waveform.
+// The cleanup panel: what to clean and how loud, one row each. What to hear (Original / Cleaned / Removed)
+// is with the waveform's controls, and which tracks get cleaned is a column in the track list.
 
-import type { Plan, PlanEdit, Variant } from "./api";
-import { Segmented, Switch, cx } from "./ui";
-
-export interface Spot {
-  label: string;
-  start: number;
-  end: number;
-}
+import type { CleanSettings, Plan, PlanEdit } from "./api";
+import { Segmented, Switch, Tip, cx } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
@@ -21,120 +15,90 @@ export function cleanupKey(plan: Plan) {
   return JSON.stringify([plan.settings.clean, plan.settings.loud]);
 }
 
-export function CleanupPanel({ plan, variant, onVariant, onEdit, spots, onSpot, clicks }: {
-  plan: Plan;
-  variant: Variant;
-  onVariant: (v: Variant) => void;
-  onEdit: (body: PlanEdit) => void;
-  spots: Spot[];
-  onSpot: (s: Spot) => void;
-  clicks: number | null;
-}) {
+/** The cleanup as an edit would send it, with every step spelled out. */
+export function cleanupNow(plan: Plan): CleanSettings {
   const c = plan.settings.clean;
-  const loud = plan.settings.loud;
-  const current = {
+  return {
     derumble: c?.derumble ?? false, declick: c?.declick ?? null, decrackle: c?.decrackle ?? null,
     dehiss: c?.dehiss ?? null, mono_bass: c?.mono_bass ?? null, tracks: c?.tracks ?? null, backend: c?.backend ?? "auto",
   };
-  const set = (change: Partial<typeof current>) => onEdit({ cleanup: { ...current, ...change } });
-  const anyCleanup = !!c;
+}
+
+/** Whether track `index` gets cleaned (when there's any cleanup). */
+export function cleansTrack(plan: Plan, index: number) {
+  const tracks = plan.settings.clean?.tracks;
+  return !tracks || tracks.includes(index + 1);
+}
+
+/** The edit that cleans track `index`, or doesn't; null when it's the only one left (to clean none, turn the
+ * steps off). */
+export function toggleCleaned(plan: Plan, index: number): PlanEdit | null {
+  const all = plan.tracks.map((t) => t.index + 1);
+  const chosen = new Set(plan.settings.clean?.tracks ?? all);
+  if (chosen.has(index + 1)) chosen.delete(index + 1);
+  else chosen.add(index + 1);
+  if (!chosen.size) return null;
+  return { cleanup: { ...cleanupNow(plan), tracks: chosen.size === all.length ? null : [...chosen].sort((a, b) => a - b) } };
+}
+
+export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: PlanEdit) => void }) {
+  const current = cleanupNow(plan);
+  const loud = plan.settings.loud;
+  const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
 
   return (
-    <div className="mt-5 border-t border-zinc-100 pt-5 dark:border-zinc-800/70">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented label="What to hear" value={variant} onChange={onVariant}
-          options={[{ value: "original", label: "Original" },
-            ...(anyCleanup ? [{ value: "cleaned" as Variant, label: "Cleaned" }, { value: "removed" as Variant, label: "Removed" }] : [])]} />
-        {spots.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500">
-            <span className="mr-1">Listen to</span>
-            {spots.map((s) => (
-              <button key={s.label} type="button" onClick={() => onSpot(s)}
-                className="rounded-md px-2 py-1 ring-1 ring-zinc-200 hover:bg-zinc-50 hover:text-zinc-900 dark:ring-zinc-800 dark:hover:bg-zinc-900 dark:hover:text-zinc-100">
-                {s.label.replace(/^The /, "the ")}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-      <p className="mt-2 text-xs text-zinc-500">
-        {variant === "removed" ? "Only what the cleanup takes out: you should hear clicks and hiss, not drums."
-          : variant === "cleaned" ? "As the MP3 will sound."
-          : anyCleanup ? "The recording as it is, at the MP3's level." : "Turn on a cleanup step to hear the difference."}
-        {clicks !== null && anyCleanup && current.declick ? ` ${clicks} click${clicks === 1 ? "" : "s"} to repair in view, marked in red.` : ""}
-      </p>
-
-      <div className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2">
-        <Control label="Clicks">
-          <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
+    <div className="min-w-0">
+      <div className="text-sm font-medium">Cleanup</div>
+      <div className="mt-3 grid grid-cols-[5.5rem_1fr] items-center gap-x-3 gap-y-2.5">
+        <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as red marks when you zoom in to two minutes or less.">
+          <Segmented small label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
-        </Control>
-        <Control label="Crackle" hint={plan.plugin.decrackle ? "a decrackle plugin" : "ffmpeg has no real decrackler; gentle noise reduction stands in"}>
-          <Segmented label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
+        </Row>
+        <Row label="Crackle" tip={plan.plugin.decrackle ? "a decrackle plugin" : "ffmpeg has no real decrackler; gentle noise reduction stands in."}>
+          <Segmented small label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ decrackle: v === "off" ? null : v })} />
-        </Control>
-        <Control label="Hiss" hint="Learned from the quiet groove between tracks. More than 8 dB can dull hats.">
-          <Segmented label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
+        </Row>
+        <Row label="Hiss" tip="Learned from the quiet groove between tracks. More than 8 dB can dull hats.">
+          <Segmented small label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
-        </Control>
-        <div className="flex gap-8">
-          <Control label="Rumble">
-            <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
-          </Control>
-          <Control label="Mono bass">
-            <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
-          </Control>
-        </div>
-        <Control label="Loudness" hint={loud ? "Raised towards the target, with a limiter on the peaks." : "Each track's loudest peak is set to −1 dB."}>
-          <div className="flex flex-wrap items-center gap-3">
+        </Row>
+        <Row label="Filters" tip="Rumble: cuts everything below 20 Hz. Mono bass: makes the bass below 100 Hz mono, which steadies off-centre rumble.">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <label className="flex items-center gap-2">
+              <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} /> Rumble
+            </label>
+            <label className="flex items-center gap-2">
+              <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} /> Mono bass
+            </label>
+          </div>
+        </Row>
+        <Row label="Loudness" tip={loud ? "Each track is raised towards the target loudness, with a limiter on the peaks, limiting at most this much. Most club tracks are around −9 LUFS."
+          : "Each track's loudest peak is set to −1 dB. Switch on to raise the loudness towards a target, with a limiter."}>
+          {/* One line, as tall on as off, so switching it doesn't move the page. */}
+          <div className="flex h-8 items-center gap-3 whitespace-nowrap">
             <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? { target_lufs: -9.5, max_gr_db: 4 } : null })} />
-            {loud && (
+            {loud ? (
               <>
                 <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
                   onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
-                <NumberField label="dB limiting at most" value={loud.max_gr_db} step={0.5} min={0} max={12}
+                <NumberField label="dB max limiting" value={loud.max_gr_db} step={0.5} min={0} max={12}
                   onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
               </>
-            )}
+            ) : <span className="text-sm text-zinc-500">Peaks at −1 dB</span>}
           </div>
-        </Control>
-        {anyCleanup && plan.tracks.length > 1 && (
-          <Control label="Clean these tracks">
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {plan.tracks.map((t) => {
-                const pos = t.index + 1;
-                const on = !current.tracks || current.tracks.includes(pos);
-                return (
-                  <label key={t.index} className="flex items-center gap-1.5 text-sm">
-                    <input type="checkbox" checked={on} className="accent-accent"
-                      onChange={() => {
-                        const all = plan.tracks.map((x) => x.index + 1);
-                        const chosen = new Set(current.tracks ?? all);
-                        if (on) chosen.delete(pos);
-                        else chosen.add(pos);
-                        if (!chosen.size) return;   // at least one track; to clean none, turn the steps off
-                        set({ tracks: chosen.size === all.length ? null : [...chosen].sort((a, b) => a - b) });
-                      }} />
-                    <span className="max-w-40 truncate">{t.title}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </Control>
-        )}
+        </Row>
       </div>
     </div>
   );
 }
 
-function Control({ label, hint, children, className }: { label: string; hint?: string; children: React.ReactNode; className?: string }) {
+function Row({ label, tip, children, className }: { label: string; tip?: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className={cx("min-w-0", className)}>
-      <div className="mb-1.5 text-sm font-medium">{label}</div>
-      {children}
-      {hint && <p className="mt-1.5 text-xs text-zinc-500">{hint}</p>}
-    </div>
+    <>
+      <div className="text-sm text-zinc-600 dark:text-zinc-400"><Tip tip={tip}>{label}</Tip></div>
+      <div className={cx("min-w-0", className)}>{children}</div>
+    </>
   );
 }
 
@@ -149,7 +113,7 @@ function NumberField({ label, value, step, min, max, onCommit }: {
           if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="tabular h-8 w-16 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
+        className="tabular h-7 w-16 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
       {label}
     </label>
   );

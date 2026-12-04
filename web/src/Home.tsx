@@ -3,13 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { api, type InboxFile, type Job, type Settings, type System } from "./api";
 import { go } from "./nav";
-import { Button, Cover, Icon, Section, Segmented, Spinner, StatusChip, Switch, cx, duration, size, when } from "./ui";
+import { Button, Cover, Icon, Section, Spinner, StatusChip, cx, duration, size, when } from "./ui";
 
-const CLEAN_HINTS: Record<Settings["clean"], string> = {
-  none: "The audio is left exactly as recorded.",
-  light: "Removes rumble below 20 Hz and only the most obvious clicks.",
-  standard: "Removes rumble and clicks. Drums are left alone.",
-  heavy: "Also reduces crackle and surface hiss. For worn records.",
+const CLEAN_NAMES: Record<Settings["clean"], string> = {
+  none: "no cleanup", light: "light cleanup", standard: "standard cleanup", heavy: "heavy cleanup",
 };
 
 export function Home() {
@@ -91,9 +88,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
   const screenshots = inbox?.filter((f) => f.kind === "screenshot") ?? [];
   const [recording, setRecording] = useState<string | null>(null);
   const [screenshot, setScreenshot] = useState<string | null>(null);
-  const [cleanup, setCleanup] = useState<Settings["clean"]>("none");
-  const [loud, setLoud] = useState(false);
-  const [target, setTarget] = useState(-9.5);
+  const [defaults, setDefaults] = useState<Pick<Settings, "clean" | "loud" | "loud_target"> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -101,13 +96,9 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  // New rips start with the defaults from Settings.
+  // New rips start with the cleanup and loudness from Settings; they're adjusted while reviewing.
   useEffect(() => {
-    api.settings().then((s) => {
-      setCleanup(s.clean);
-      setLoud(s.loud);
-      setTarget(s.loud_target);
-    }).catch(() => {});
+    api.settings().then((s) => setDefaults({ clean: s.clean, loud: s.loud, loud_target: s.loud_target })).catch(() => {});
   }, []);
 
   // The newest of each is chosen until you pick another, as the CLI does.
@@ -172,7 +163,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
     try {
       const job = await api.start({
         recording: rec.name, screenshot: shot.name, start: "0",
-        clean: cleanup, loud, loud_target: target,
+        ...(defaults ?? { clean: "none", loud: false, loud_target: -9.5 }),
       });
       go(`/rip/${job.id}`);
     } catch (e) {
@@ -259,47 +250,19 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
         </div>
       </div>
 
-      <div className="mt-8 space-y-6 border-t border-zinc-100 px-5 pt-6 sm:px-6 dark:border-zinc-800/70">
-        <Row label="Cleanup" hint={CLEAN_HINTS[cleanup]}>
-          <Segmented label="Cleanup" value={cleanup} onChange={setCleanup}
-            options={[{ value: "none", label: "None" }, { value: "light", label: "Light" },
-              { value: "standard", label: "Standard" }, { value: "heavy", label: "Heavy" }]} />
-        </Row>
-        <Row label="Loudness" hint={loud ? "Raised towards the target, with a limiter on the peaks. Most club tracks are around −9 LUFS."
-          : "Each track is set so its loudest peak is at −1 dB."}>
-          <div className="flex items-center gap-3">
-            <Switch label="Raise loudness" checked={loud} onChange={setLoud} />
-            {loud && (
-              <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-                <input type="number" step={0.5} min={-20} max={-5} value={target}
-                  onChange={(e) => setTarget(Number(e.target.value))}
-                  className="tabular h-8 w-20 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
-                LUFS
-              </label>
-            )}
-          </div>
-        </Row>
-      </div>
-
       <div className="mt-8 flex items-center justify-end gap-4 rounded-b-2xl bg-zinc-50 px-5 py-4 sm:px-6 dark:bg-zinc-900/60">
-        {error && <p className="mr-auto text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {error ? <p className="mr-auto text-sm text-red-600 dark:text-red-400">{error}</p> : defaults && (
+          <p className="mr-auto text-xs text-zinc-500">
+            Starts with {CLEAN_NAMES[defaults.clean]} and {defaults.loud ? `loudness raised to ${defaults.loud_target} LUFS` : "peaks at −1 dB"},
+            as in <a href="#/settings" className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">Settings</a>.
+            You can change both while reviewing.
+          </p>
+        )}
         <Button variant="primary" onClick={startRip} busy={busy} disabled={!rec || !shot}>
           Find tracks
         </Button>
       </div>
     </section>
-  );
-}
-
-function Row({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-[7rem_1fr] sm:items-start">
-      <div className="pt-1.5 text-sm font-medium">{label}</div>
-      <div>
-        {children}
-        <p className="mt-1.5 text-xs text-zinc-500">{hint}</p>
-      </div>
-    </div>
   );
 }
 
