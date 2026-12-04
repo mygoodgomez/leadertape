@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
 import { FLAT, player } from "./player";
-import { Button, Switch, Tip, cx } from "./ui";
+import { Button, Icon, Switch, Tip, cx } from "./ui";
 
 const F_LO = 20, F_HI = 20000;          // the graph's frequency range (logarithmic)
 const DB = [-6, 4] as const;            // how far each band can cut or boost (as the server allows)
@@ -15,10 +15,14 @@ const SHOWN = [5, -7] as const;         // the curve's scale (dB), top to bottom
 const PAD_TOP = 10, PAD_BOTTOM = 22;    // room above, and below for the frequencies
 const SPECTRUM = [-100, -10] as const;  // the spectrum's scale (dBFS), bottom to top
 const HEIGHT = 190;
+// What switching it on starts from: a high shelf cutting 4 dB above 11 kHz, the brightness two records
+// had on this turntable that their Bandcamp masters didn't.
+const START: EqSettings = { ...FLAT, high_shelf_hz: 11000, high_shelf_db: -4 };
 const TIP = "A low shelf, a bell and a high shelf over a live spectrum of what's playing. Drag a dot sideways for its "
   + "frequency, and up or down to boost or cut; scroll over the middle dot to make the bell wider or narrower; "
-  + "double-click a dot to make its band flat. You hear it straight away on Original and Cleaned; switch it off to "
-  + "compare. It's applied to every track, before the loudness, when the MP3s are made.";
+  + "double-click a dot to make its band flat. You hear it straight away on Cleaned (changing it switches to Cleaned); "
+  + "Original is the recording without it, to compare. Reset goes back to where it starts. It's applied to every "
+  + "track, before the loudness, when the MP3s are made.";
 
 type Band = "low" | "bell" | "high";
 const BANDS: Record<Band, { hz: keyof EqSettings; db: keyof EqSettings; range: readonly [number, number]; name: string }> = {
@@ -80,24 +84,32 @@ function describe(band: Band, e: EqSettings) {
   return `${b.name} ${dbText(db)} at ${hzText(hz)}, Q ${e.bell_q.toFixed(1)}`;
 }
 
+/** The bands in use, short, as the graph labels them: "Low −1.5 @ 50 · Bell +1 @ 4.3k · High −6 @ 11k". */
 function summary(e: EqSettings) {
+  const num = (v: number) => String(Math.round(v * 10) / 10);
   const parts = ORDER.filter((b) => e[BANDS[b].db]).map((b) => {
     const db = e[BANDS[b].db] as number, hz = e[BANDS[b].hz] as number;
-    return `${b === "bell" ? "Bell" : b === "low" ? "Low" : "High"} ${dbText(db)} ${b === "bell" ? "at" : b === "low" ? "below" : "above"} ${hzText(hz)}`;
+    const name = b === "bell" ? "Bell" : b === "low" ? "Low" : "High";
+    return `${name} ${db > 0 ? "+" : "−"}${num(Math.abs(db))} @ ${hz >= 1000 ? `${num(hz / 1000)}k` : num(hz)}`;
   });
   return parts.join(" · ") || "Flat";
 }
 
-export function EqPanel({ eq, live, onChange }: {
+/** The bands in use, in full, for hovering over the short version. */
+const fullSummary = (e: EqSettings) => ORDER.filter((b) => e[BANDS[b].db]).map((b) => describe(b, e)).join("; ") || "Flat";
+
+export function EqPanel({ eq, live, onChange, onListen }: {
   eq: EqSettings | null;            // as saved (null: off)
-  live: boolean;                    // whether what's playing is heard with the EQ (not for Removed)
+  live: boolean;                    // whether what's playing is heard with the EQ (Cleaned only)
   onChange: (eq: EqSettings | null) => void;
+  onListen: () => void;             // starting to change it: switch to hearing it
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
-  // The EQ as shown: the saved one, or as it's being changed, or (while off) as it was last.
-  const [draft, setDraft] = useState<EqSettings>(eq ?? FLAT);
+  // The EQ as shown: the saved one, or as it's being changed, or (while off) as it was last, or where
+  // switching it on starts.
+  const [draft, setDraft] = useState<EqSettings>(eq ?? START);
   const [dragging, setDragging] = useState<Band | null>(null);
   const [hover, setHover] = useState<Band | null>(null);
   const [wheeling, setWheeling] = useState(false);
@@ -122,6 +134,7 @@ export function EqPanel({ eq, live, onChange }: {
   // Drawn every frame: the spectrum moves while something plays.
   const state = useRef({ draft, on, active: dragging ?? hover });
   state.current = { draft, on, active: dragging ?? hover };
+  const cursor = useRef<{ x: number; y: number } | null>(null);   // the pointer over the graph, for the readout
   useEffect(() => {
     const el = canvas.current;
     if (!el || !width) return;
@@ -207,6 +220,21 @@ export function EqPanel({ eq, live, onChange }: {
         ctx.strokeStyle = dark ? "#18181b" : "#ffffff";
         ctx.stroke();
       }
+      // Under the pointer: a faint line, and where the pointer is: its frequency and its height on the dB scale.
+      const at = cursor.current;
+      if (at !== null) {
+        const f = fOf(at.x, width), db = dbOfY(at.y);
+        ctx.fillStyle = dark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.14)";
+        ctx.fillRect(Math.round(at.x), 0, 1, HEIGHT - PAD_BOTTOM);
+        const hz = f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 1 : 2)} kHz` : `${Math.round(f)} Hz`;
+        const text = `${hz} · ${db >= 0.05 ? "+" : db <= -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
+        ctx.font = "10px -apple-system, system-ui, sans-serif";
+        const tw = ctx.measureText(text).width, ty = HEIGHT - PAD_BOTTOM - 16;
+        ctx.fillStyle = dark ? "rgba(24,24,27,0.85)" : "rgba(255,255,255,0.85)";
+        ctx.fillRect(4, ty - 2, tw + 8, 14);
+        ctx.fillStyle = dark ? "#d4d4d8" : "#52525b";
+        ctx.fillText(text, 8, ty);
+      }
       raf = requestAnimationFrame(draw);
     };
     draw();
@@ -232,8 +260,8 @@ export function EqPanel({ eq, live, onChange }: {
 
   // Scrolling over the bell's dot changes its width; it's saved once the scrolling stops. (A native listener,
   // as React's wheel events can't stop the page scrolling.)
-  const latest = useRef({ draft, on, bandAt, hear, save });
-  latest.current = { draft, on, bandAt, hear, save };
+  const latest = useRef({ draft, on, bandAt, hear, save, onListen });
+  latest.current = { draft, on, bandAt, hear, save, onListen };
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
@@ -242,6 +270,7 @@ export function EqPanel({ eq, live, onChange }: {
       const { draft: d, bandAt: at, hear: h } = latest.current;
       if (at(e, el) !== "bell") return;
       e.preventDefault();
+      latest.current.onListen();
       const next = { ...d, bell_q: Math.round(clamp(d.bell_q * 2 ** (e.deltaY / 400), Q) * 10) / 10 };
       latest.current.draft = next;
       setDraft(next);
@@ -261,17 +290,27 @@ export function EqPanel({ eq, live, onChange }: {
   }, [width]);
 
   const active = dragging ?? hover;
-  const anyGain = ORDER.some((b) => draft[BANDS[b].db]);
+  const changed = ORDER.some((b) => draft[BANDS[b].hz] !== START[BANDS[b].hz] || draft[BANDS[b].db] !== START[BANDS[b].db])
+    || draft.bell_q !== START.bell_q;
   return (
     <div className="min-w-0">
-      {/* One fixed-height row, with Flat always taking its space, so nothing below moves as it comes and goes. */}
+      {/* One fixed-height row, with Reset always taking its space, so nothing below moves as it comes and goes. */}
       <div className="flex h-7 items-center gap-3">
         <Tip tip={TIP} className="text-sm font-medium">EQ</Tip>
-        <Switch label="EQ" checked={eq !== null} onChange={(v) => save(v ? draft : null)} />
-        {on && <span className="tabular truncate text-sm">{active ? describe(active, draft) : summary(draft)}</span>}
-        <Button variant="ghost" className={cx("ml-auto h-7 shrink-0 text-xs", !(eq && anyGain) && "invisible")}
-          onClick={() => save({ ...draft, low_shelf_db: 0, bell_db: 0, high_shelf_db: 0 })}
-          tabIndex={eq && anyGain ? 0 : -1}>Flat</Button>
+        <Switch label="EQ" checked={eq !== null} onChange={(v) => {
+          if (v) onListen();
+          save(v ? draft : null);
+        }} />
+        {on && (
+          <span className="tabular truncate text-sm" title={active ? undefined : fullSummary(draft)}>
+            {active ? describe(active, draft) : summary(draft)}
+          </span>
+        )}
+        <Button variant="ghost" className={cx("ml-auto h-7 shrink-0 gap-1.5 text-xs", !(eq && changed) && "invisible")}
+          title="Back to where it starts: a 4 dB cut above 11 kHz" onClick={() => {
+            setDraft(START);
+            save(START);
+          }} tabIndex={eq && changed ? 0 : -1}><Icon name="reset" className="size-3.5" />Reset</Button>
       </div>
       <div ref={box} className="mt-3">
         <canvas ref={canvas}
@@ -282,8 +321,11 @@ export function EqPanel({ eq, live, onChange }: {
             if (!band) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             setDragging(band);
+            onListen();
           }}
           onPointerMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            cursor.current = { x: e.clientX - r.left, y: e.clientY - r.top };
             if (!dragging) {
               setHover(bandAt(e, e.currentTarget, e.pointerType === "touch"));
               return;
@@ -292,7 +334,10 @@ export function EqPanel({ eq, live, onChange }: {
             setDraft(d);
             hear(d);
           }}
-          onPointerLeave={() => !dragging && setHover(null)}
+          onPointerLeave={() => {
+            cursor.current = null;
+            if (!dragging) setHover(null);
+          }}
           onPointerUp={() => {
             if (!dragging) return;
             setDragging(null);

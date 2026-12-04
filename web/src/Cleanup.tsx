@@ -69,13 +69,18 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
         </Row>
-        <Row label="Filters" tip="Rumble: cuts everything below 20 Hz, leaving the kick and bass as they were. Mono bass: makes the bass below 100 Hz mono, which steadies off-centre rumble.">
+        <Row label="Filters" tip="Filters for the lowest frequencies. Hover over each for what it does.">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
-              <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} /> Rumble
+              <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
+              <Tip tip={"Cuts everything below 20 Hz: the low rumble of the turntable's motor and bearings and of warped "
+                + "records, which you feel more than hear and which makes speaker cones pump. The kick and bass are left "
+                + "as they were, in shape as well as level (25 Hz and up are untouched), so it doesn't raise the peaks."}>Rumble</Tip>
             </label>
             <label className="flex items-center gap-2">
-              <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} /> Mono bass
+              <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
+              <Tip tip={"Makes the bass below 100 Hz mono. A warped record moves the stylus up and down, which comes out as "
+                + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass</Tip>
             </label>
           </div>
         </Row>

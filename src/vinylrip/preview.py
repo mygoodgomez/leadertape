@@ -82,8 +82,8 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
     start, end = max(0.0, start), min(duration, end)
     if not 0 < end - start <= MAX_SECONDS:
         raise VinylripError(f"A preview must be between 0 and {MAX_SECONDS:g} s long.")
-    if variant != "original" and not plan.stages:
-        raise VinylripError("This rip has no cleanup steps, so there's nothing cleaned to preview.")
+    if variant == "removed" and not plan.stages:
+        raise VinylripError("This rip has no cleanup steps, so nothing is removed.")
     gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0
     lo = max(0.0, start - PRE_ROLL)

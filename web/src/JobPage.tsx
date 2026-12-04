@@ -114,14 +114,16 @@ export function JobPage({ id }: { id: string }) {
           <h1 className="text-xl font-semibold tracking-tight">{job.title ?? "New rip"}</h1>
           <p className="mt-1 truncate text-sm text-zinc-500">{subtitle(job, release)}</p>
         </div>
-        {single && (
-          <div className="flex shrink-0 items-center gap-1">
-            <SourceLink release={single} className="mr-2 hidden sm:inline-flex" />
-            <Button variant="ghost" className="h-7 text-xs" aria-expanded={editingRelease}
-              onClick={() => setEditingRelease(!editingRelease)}>{editingRelease ? "Close" : "Edit"}</Button>
-          </div>
-        )}
-        <StatusChip status={job.status} />
+        <div className="flex shrink-0 items-center gap-4">
+          {single && (
+            <div className="flex items-center gap-1">
+              <SourceLink release={single} className="mr-2 hidden sm:inline-flex" />
+              <Button variant="ghost" className="h-7 text-xs" aria-expanded={editingRelease}
+                onClick={() => setEditingRelease(!editingRelease)}>{editingRelease ? "Close" : "Edit"}</Button>
+            </div>
+          )}
+          <StatusChip status={job.status} />
+        </div>
       </header>
       {single && editingRelease && plan && (
         <div className="mt-4"><ReleaseFields plan={plan} release={single} onSave={editor.saveTags} /></div>
@@ -362,7 +364,7 @@ function Made({ job, plan, busy, onMake, onReveal }: {
       </span>
       {!fresh && <button type="button" className={link} onClick={onMake} disabled={busy === "render"}>Make them again</button>}
       <button type="button" className={link} onClick={onReveal}>Show in Finder</button>
-      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={link} title={plan.report}>Report</a>
+      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={link} title={plan.report}>View Report</a>
     </div>
   );
 }

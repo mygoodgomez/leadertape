@@ -61,6 +61,7 @@ const paths = {
   external: "M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5",
   dot: "M8 8h.01",
   close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
+  reset: "M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.8L2 5.3M2 2v3.3h3.3",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
@@ -123,7 +124,7 @@ export function Segmented<T extends string>({
   small = false,
 }: {
   value: T;
-  options: { value: T; label: string; disabled?: string }[];   // disabled: why, shown on hover
+  options: { value: T; label: string; hint?: string; disabled?: string }[];   // hint: what it is; disabled: why not. On hover
   onChange: (v: T) => void;
   label: string;
   small?: boolean;
@@ -133,7 +134,7 @@ export function Segmented<T extends string>({
       className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-900">
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value}
-          disabled={!!o.disabled} title={o.disabled}
+          disabled={!!o.disabled} title={o.disabled ?? o.hint}
           onClick={() => onChange(o.value)}
           className={cx(
             "rounded-md transition-colors", small ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-sm",

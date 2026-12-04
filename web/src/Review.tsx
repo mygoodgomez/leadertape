@@ -76,15 +76,17 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     if (playerState.playing) mp3.stop();
   }, [playerState.playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // With nothing to clean there's only the original to hear.
+  // With nothing to clean there's nothing removed, and with no EQ either, nothing but the original to hear.
   useEffect(() => {
-    if (!plan.settings.clean && variant !== "original") setVariant("original");
-  }, [plan.settings.clean, variant]);
+    if (variant === "removed" && !plan.settings.clean) setVariant("original");
+    if (variant === "cleaned" && !plan.settings.clean && !plan.settings.eq) setVariant("original");
+  }, [plan.settings.clean, plan.settings.eq, variant]);
 
-  // The EQ is played in the page (not baked into the audio from the server), on everything but Removed.
+  // The EQ is played in the page (not baked into the audio from the server), on Cleaned only: Original is
+  // the recording without the cleanup or the EQ.
   const eq = plan.settings.eq;
   useEffect(() => {
-    player.setEq(variant !== "removed" ? eq : null);
+    player.setEq(variant === "cleaned" ? eq : null);
   }, [JSON.stringify(eq), variant]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The clicks declick would repair in view (when zoomed in to two minutes or less).
@@ -240,7 +242,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 
   const s = split(selected);
   const cleaning = !!plan.settings.clean;
-  const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear the difference";
+  const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
+  const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
   return (
     <>
       <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onTrack={openTrack}
@@ -277,12 +280,10 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
                 onClick={() => setView(around((view.t0 + view.t1) / 2, Math.max(2, (view.t1 - view.t0) / 2), plan.duration))}>+</Button>
             </div>
           )}
-          <span title={variantHint(variant, cleaning)}>
-            <Segmented small label="What to hear" value={variant} onChange={setVariant}
-              options={[{ value: "original", label: "Original" },
-                { value: "cleaned", label: "Cleaned", disabled: noCleanup },
-                { value: "removed", label: "Removed", disabled: noCleanup }]} />
-          </span>
+          <Segmented small label="What to hear" value={variant} onChange={setVariant}
+            options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
+              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
+              { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
           {marks !== null && cleaning && (
             <span className={cx("tabular text-xs", marks.length ? "text-red-600 dark:text-red-400" : "text-zinc-500")}
               title="Clicks the cleanup would repair in view, marked in red">
@@ -302,7 +303,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 
         <div className="mt-4 grid gap-x-10 gap-y-6 border-t border-zinc-100 pt-4 lg:grid-cols-2 dark:border-zinc-800/70">
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
-          <EqPanel eq={eq} live={variant !== "removed"} onChange={(next) => edit({ eq: next }, { eq })} />
+          <EqPanel eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
+            onListen={() => setVariant("cleaned")} />
         </div>
       </section>
 
@@ -375,8 +377,9 @@ function loadingText(variant: Variant) {
 
 function variantHint(variant: Variant, cleaning: boolean) {
   if (variant === "removed") return "Only what the cleanup takes out: you should hear clicks and hiss, not drums.";
-  if (variant === "cleaned") return "As the MP3 will sound.";
-  return cleaning ? "The recording as it is, at the MP3's level." : "The recording, at the MP3's level.";
+  if (variant === "cleaned") return "As the MP3 will sound, with the cleanup and the EQ.";
+  return cleaning ? "The recording as it is, without the cleanup or the EQ, at the MP3's level."
+    : "The recording, without the EQ, at the MP3's level.";
 }
 
 function round3(t: number) {
@@ -554,7 +557,7 @@ function columns(mp3s: boolean, cleaning: boolean): Column[] {
     ["Starts", "4rem", "Where the track starts in the recording", "right"],
     ["Length", "4rem", "The track's length as it will be cut", "right"],
     ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Amber means more than 6 s off: a split may be in the wrong place.", "right"],
-    ["Checked", "7rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place."],
+    ["Checked", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place."],
     ...(mp3s ? [["MP3", "7rem", "Play the MP3 as it was made, and its loudness (LUFS)."] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
     ["", "1rem", ""],
@@ -619,9 +622,10 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, on
                 <span className={cx(cell(cols[2]), "tabular text-zinc-500")}>{clock(t.starts_at)}</span>
                 <span className={cx(cell(cols[3]), "tabular")}>{t.length_text}</span>
                 <span className={cell(cols[4])}><VsRelease diff={t.vs_release} /></span>
-                <span className="hidden pl-3 whitespace-nowrap text-zinc-500 sm:block">{checked(t)}</span>
+                <span className="hidden min-w-0 truncate pl-3 whitespace-nowrap text-zinc-500 sm:block"
+                  title={t.found_by_preview ? "Found by its preview" : t.has_preview ? "Preview not found" : "No preview"}>{checked(t)}</span>
                 {mp3s && (
-                  <span className="hidden items-center gap-2 sm:flex">
+                  <span className="hidden min-w-0 items-center gap-2 sm:flex">
                     {t.file && (
                       <>
                         <button type="button" aria-label={mp3.playing === t.file ? "Pause MP3" : "Play MP3"}
@@ -629,7 +633,7 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, on
                           className="grid size-6 shrink-0 place-items-center rounded-full ring-1 ring-zinc-200 hover:bg-white dark:ring-zinc-700 dark:hover:bg-zinc-800">
                           <Icon name={mp3.playing === t.file ? "pause" : "play"} className="size-3" />
                         </button>
-                        <span className="tabular text-xs text-zinc-500"
+                        <span className="tabular min-w-0 truncate text-xs text-zinc-500"
                           title={t.lufs !== null ? `${num(t.lufs)} LUFS · ${num(t.true_peak ?? 0)} dBTP true peak` : undefined}>
                           {mp3.playing === t.file ? clock(mp3.at) : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                         </span>

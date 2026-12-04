@@ -261,7 +261,9 @@ def test_review_edits(client):
     wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66})
     assert wav.status_code == 200 and wav.content[:4] == b"RIFF"
     assert abs(len(wav.content) - 44 - 6 * 48000 * 2 * 2) < 4096
-    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "cleaned"}).status_code == 400
+    # With no cleanup, Cleaned is the recording (the page adds the EQ to it), and nothing is removed.
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "cleaned"}).status_code == 200
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "removed"}).status_code == 400
 
 
 def test_cleanup_edits(client):
