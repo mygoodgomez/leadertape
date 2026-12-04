@@ -54,7 +54,7 @@ def test_plan_ffmpeg_order_and_merge():
     stages = clean.plan(spec, notes)
     assert [s.step for s in stages] == ["declick", "derumble", "mono_bass", "dehiss"]
     assert stages[-1].params["nr"] == 8            # the decrackle stand-in merged into dehiss
-    assert stages[0].engine == "targeted" and all(s.engine == "ffmpeg" for s in stages[1:]) and notes
+    assert [s.engine for s in stages] == ["targeted", "fir", "ffmpeg", "ffmpeg"] and notes
 
 
 def test_plan_without_plugins_falls_back(monkeypatch):
@@ -64,9 +64,47 @@ def test_plan_without_plugins_falls_back(monkeypatch):
     assert stages[0].engine == "ffmpeg" and stages[0].params["nr"] == 4 and notes
 
 
-def test_ffmpeg_filters():
-    assert clean.ffmpeg_filter(clean.Stage("derumble", "ffmpeg", {"cutoff_hz": 20, "order": 10})) == \
-        "asubcut=cutoff=20:order=10"
+@pytest.mark.parametrize("sr", [44100, 96000])
+def test_derumble_filter_is_as_sharp_at_any_rate(sr):
+    h = clean.derumble_fir(sr, clean.DERUMBLE_HZ, clean.DERUMBLE_ORDER)
+    assert np.allclose(h, h[::-1])                                   # symmetric: no phase shift
+    f = np.fft.rfftfreq(8 * len(h), 1 / sr)
+    db = 20 * np.log10(np.abs(np.fft.rfft(h, 8 * len(h))) + 1e-12)
+    at = lambda hz: db[np.argmin(np.abs(f - hz))]
+    assert at(10) < -40 and at(20) == pytest.approx(-3, abs=0.5) and at(25) > -0.2
+    assert all(abs(at(hz)) < 0.01 for hz in (40, 100, 1000, 10000))
+
+
+def test_derumble_removes_rumble_and_leaves_the_kick(tmp_path):
+    """On a recording longer than a chunk: rumble out, the kick's waveform and peaks as they were, in step."""
+    from scipy.signal import butter, oaconvolve, sosfiltfilt
+    sr, n = 44100, 44100 * 45
+    t = np.arange(n) / sr
+    music = np.zeros(n)
+    for s in range(sr // 4, n - sr, sr // 2):                      # kicks: a 55 Hz body and a click
+        k = np.arange(int(0.3 * sr))
+        music[s:s + len(k)] += 0.6 * np.sin(2 * np.pi * 55 * k / sr) * np.exp(-k / (0.07 * sr))
+        music[s:s + 20] += 0.2
+    music += 0.05 * np.sin(2 * np.pi * 1000 * t)
+    rumble = 0.05 * np.sin(2 * np.pi * 8 * t)
+    x = np.stack([music + rumble, music - rumble]).astype(np.float32)    # warp rumble is mostly vertical
+    src, out = tmp_path / "TEST rumble.aif", tmp_path / "out.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_s24be", str(src)], input=x.T.tobytes(), check=True)
+    info = audio.probe(src)
+    clean.run_fir_pass(src, out, clean.plan(clean.CleanSpec(derumble=True), [])[0], info)
+    y = clean.read_segment(out, None, None, info).astype(np.float64)
+    x = clean.read_segment(src, None, None, info).astype(np.float64)
+    assert y.shape == x.shape
+    h = clean.derumble_fir(sr, clean.DERUMBLE_HZ, clean.DERUMBLE_ORDER)
+    whole = oaconvolve(x, h[None, :], mode="full", axes=1)[:, len(h) // 2:len(h) // 2 + n]
+    assert np.abs(y - whole).max() < 1e-4                         # chunked: the same as in one go
+    level = lambda z, band: 10 * np.log10((sosfiltfilt(butter(4, band, "bandpass", fs=sr, output="sos"), z, axis=1)[:, sr:-sr] ** 2).mean())
+    assert level(y, [5, 12]) < level(x, [5, 12]) - 30
+    kick = lambda z: sosfiltfilt(butter(4, [30, 150], "bandpass", fs=sr, output="sos"), z, axis=1)[:, sr:-sr]
+    assert 10 * np.log10(((kick(y) - kick(x)) ** 2).sum() / (kick(x) ** 2).sum()) < -40
+    assert np.abs(y).max() <= np.abs(x).max()
+    assert clean.alignment_lag(src, out, info) == 0
 
 
 @pytest.mark.parametrize("lufs,tp,expect", [
@@ -102,7 +140,7 @@ def test_ffmpeg_pass_stays_aligned(tmp_path):
     src = tmp_path / "TEST tone.aif"
     sine_file(src)
     info = audio.probe(src)
-    stages = clean.plan(clean.CleanSpec(derumble=True, dehiss=8, backend="ffmpeg"), [])
+    stages = clean.plan(clean.CleanSpec(mono_bass=100, dehiss=8, backend="ffmpeg"), [])
     out = tmp_path / "out.wav"
     clean.run_ffmpeg_pass(src, out, stages, (0.5, 2.0), info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 0.001

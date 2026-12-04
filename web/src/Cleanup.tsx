@@ -69,7 +69,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
         </Row>
-        <Row label="Filters" tip="Rumble: cuts everything below 20 Hz. Mono bass: makes the bass below 100 Hz mono, which steadies off-centre rumble.">
+        <Row label="Filters" tip="Rumble: cuts everything below 20 Hz, leaving the kick and bass as they were. Mono bass: makes the bass below 100 Hz mono, which steadies off-centre rumble.">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
               <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} /> Rumble

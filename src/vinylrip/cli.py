@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
                     help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
                          "heavy (standard + decrackle + 8 dB dehiss)")
-    cl.add_argument("--derumble", action="store_true", help="steep 20 Hz subsonic filter")
+    cl.add_argument("--derumble", action="store_true", help="removes rumble below 20 Hz, without shifting the bass")
     cl.add_argument("--declick", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
     cl.add_argument("--decrackle", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
     cl.add_argument("--dehiss", nargs="?", const="8", metavar="DB", help="surface-noise reduction, 3–12 dB (default 8)")

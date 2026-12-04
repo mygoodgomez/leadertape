@@ -53,7 +53,9 @@ def clean_window(plan: Plan, src: Path, dest: Path, workdir: Path) -> None:
             groups.append([st])
     for i, group in enumerate(groups):
         out = workdir / f"pass{i}.wav"
-        if group[0].engine == "targeted":
+        if group[0].engine == "fir":
+            clean.run_fir_pass(current, out, group[0], info)
+        elif group[0].engine == "targeted":
             clean.run_targeted_pass(current, out, group[0], info)
         elif group[0].engine == "plugin":
             try:

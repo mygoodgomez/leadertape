@@ -11,7 +11,9 @@ Backends:
 - Decrackle and the limiter use plugins (a decrackle plugin, a limiter plugin), hosted headless by
   pedalboard in a child process (clean_worker), when they're installed; otherwise ffmpeg (afftdn as a
   stand-in decrackler; pedalboard's BrickwallLimiter or ffmpeg's alimiter).
-- Derumble, mono bass and dehiss always use ffmpeg (asubcut, a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
+- Derumble is vinylrip's own: a zero-phase high-pass (a long symmetric FIR), so it takes rumble out
+  without shifting the bass in time, which would change the kick's shape and raise the peaks.
+- Mono bass and dehiss always use ffmpeg (a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
   and it can't be taught a noise profile, and its adaptive mode treats sustained notes as noise.
 """
 
@@ -37,6 +39,7 @@ LEVELS = ("gentle", "normal", "strong")
 
 # Starting points, to be checked on a genuinely dirty record by listening to the "(removed)" files.
 # Declick levels (how far a spike must stand above its surroundings) are in clicks.LEVELS.
+DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 20 Hz, 48 dB/octave below
 PLUGIN_DECRACKLE = {"gentle": 2.0, "normal": 3.5, "strong": 5.0}    # a decrackle plugin strength (1–10)
 FFMPEG_DECRACKLE_NR = {"gentle": 4, "normal": 6, "strong": 8}        # afftdn dB: ffmpeg has no real decrackler
 
@@ -131,7 +134,7 @@ class Stage:
 
     def describe(self) -> str:
         p = ", ".join(f"{k} {v}" for k, v in self.params.items() if k != "vst3")
-        engine = {"plugin": Path(self.params.get("vst3", "")).stem, "targeted": "vinylrip"}.get(self.engine, "ffmpeg")
+        engine = {"plugin": Path(self.params.get("vst3", "")).stem, "targeted": "vinylrip", "fir": "vinylrip"}.get(self.engine, "ffmpeg")
         return f"{self.step.replace('_', ' ')} ({engine}{': ' + p if p else ''})"
 
 
@@ -169,7 +172,7 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
             else:
                 stages.append(Stage("decrackle", "ffmpeg", {"nr": stand_in, "gs": 8}))
     if spec.derumble:
-        stages.append(Stage("derumble", "ffmpeg", {"cutoff_hz": 20, "order": 10}))
+        stages.append(Stage("derumble", "fir", {"cutoff_hz": DERUMBLE_HZ, "order": DERUMBLE_ORDER}))
     if spec.mono_bass:
         stages.append(Stage("mono_bass", "ffmpeg", {"below_hz": spec.mono_bass}))
     if dehiss_db:
@@ -194,8 +197,6 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
 
 def ffmpeg_filter(stage: Stage) -> str:
     p = stage.params
-    if stage.step == "derumble":
-        return f"asubcut=cutoff={p['cutoff_hz']}:order={p['order']}"
     if stage.step == "mono_bass":
         hz = p["below_hz"]
         # To mid/side, two 2-pole high-passes on the side channel only, back to left/right.
@@ -256,6 +257,60 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
         audio.run_ffmpeg(["-v", "error", "-y", *args], cwd=dest.parent)
     finally:
         dest.with_suffix(".cmds").unlink(missing_ok=True)
+
+
+# --- derumble -----------------------------------------------------------------------------------------
+
+@functools.lru_cache
+def derumble_fir(sample_rate: int, cutoff_hz: float, order: int) -> np.ndarray:
+    """A zero-phase high-pass: a Butterworth's magnitude (−3 dB at the cutoff) with no phase shift, as a
+    symmetric FIR a second long, so it's as sharp at any sample rate. Its only cost is that it rings a
+    little before a sudden sound, at the frequencies it removes."""
+    n = sample_rate | 1                                   # odd: symmetric about the middle tap
+    f = np.fft.rfftfreq(n, 1 / sample_rate)
+    with np.errstate(divide="ignore"):
+        mag = 1 / np.sqrt(1 + (cutoff_hz / f) ** (2 * order))
+    mag[0] = 0.0
+    return np.fft.fftshift(np.fft.irfft(mag, n)) * np.blackman(n)
+
+
+def run_fir_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
+    """Derumble the whole file, a chunk at a time, with half the filter's length of context either side,
+    so it comes out the same as filtering it in one go: in step and the same length."""
+    from scipy.signal import oaconvolve
+    h = derumble_fir(info["sample_rate"], stage.params["cutoff_hz"], stage.params["order"])
+    half = len(h) // 2
+    run_chunked(src, dest, info, half,
+                lambda x, lead, keep: oaconvolve(x, h[None, :], mode="full", axes=1)[:, half + lead:half + lead + keep])
+
+
+def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: float = 20.0) -> None:
+    """Rewrite the whole file a chunk at a time. `process(x, lead, keep)` gets a chunk with up to `margin`
+    samples of context either side (`lead` of them before) and returns its `keep` samples from `lead` on."""
+    sr, ch = info["sample_rate"], info["channels"]
+    step = int(chunk * sr)
+    total = int(round(info["duration"] * sr))
+    writer = subprocess.Popen(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
+         "-i", "pipe:0", "-c:a", "pcm_f32le", "-rf64", "auto", str(dest)], stdin=subprocess.PIPE)
+    try:
+        first = 0
+        while first < total:
+            events.checkpoint()
+            lo = max(0, first - margin)
+            x = read_segment(src, lo / sr, (first + step + margin) / sr, info)
+            if x.shape[1] <= first - lo:
+                break
+            lead = first - lo
+            keep = min(step, x.shape[1] - lead)
+            y = process(x, lead, keep)
+            writer.stdin.write(np.ascontiguousarray(y.T, dtype=np.float32).tobytes())
+            first += keep
+    finally:
+        writer.stdin.close()
+        writer.wait()
+    if writer.returncode != 0:
+        raise VinylripError(f"ffmpeg couldn't write {dest.name}")
 
 
 # --- plugin stages ------------------------------------------------------------------------------------
@@ -355,7 +410,9 @@ def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[fl
     for i, group in enumerate(passes):
         out = workdir / f"clean-part{i}.wav"
         log("  " + " → ".join(s.describe() for s in group))
-        if group[0].engine == "targeted":
+        if group[0].engine == "fir":
+            run_fir_pass(current, out, group[0], info)
+        elif group[0].engine == "targeted":
             found = run_targeted_pass(current, out, group[0], info)
             notes.append(f"Declick repaired {found} click{'s' if found != 1 else ''} in the whole recording.")
         elif group[0].engine == "plugin":
@@ -379,36 +436,21 @@ def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[fl
     return dest
 
 
-def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict, chunk: float = 20.0) -> int:
+def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
     """Declick the whole file a chunk at a time (with 50 ms of overlap for context). Returns the count."""
-    sr, ch = info["sample_rate"], info["channels"]
-    step, margin = int(chunk * sr), int(0.05 * sr)
-    total = int(round(info["duration"] * sr))
-    writer = subprocess.Popen(
-        ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
-         "-i", "pipe:0", "-c:a", "pcm_f32le", "-rf64", "auto", str(dest)], stdin=subprocess.PIPE)
-    found = written = 0
+    sr = info["sample_rate"]
+    found = 0
+
+    def process(x, lead, keep):
+        nonlocal found
+        spots = clicks.detect(x, sr, stage.params["threshold_db"])
+        found += sum(1 for c in spots if lead <= c.start < lead + keep)
+        return clicks.repair(x, spots)[:, lead:lead + keep]
+
     try:
-        first = 0
-        while first < total:
-            events.checkpoint()
-            lo = max(0, first - margin)
-            x = read_segment(src, lo / sr, (first + step + margin) / sr, info)
-            if x.shape[1] <= first - lo:
-                break
-            lead = first - lo
-            keep = min(step, x.shape[1] - lead)
-            spots = clicks.detect(x, sr, stage.params["threshold_db"])
-            y = clicks.repair(x, spots)
-            found += sum(1 for c in spots if lead <= c.start < lead + keep)
-            writer.stdin.write(np.ascontiguousarray(y[:, lead:lead + keep].T, dtype=np.float32).tobytes())
-            written += keep
-            first += keep
-    finally:
-        writer.stdin.close()
-        writer.wait()
-    if writer.returncode != 0:
-        raise VinylripError("ffmpeg couldn't write the declicked audio")
+        run_chunked(src, dest, info, int(0.05 * sr), process)
+    except VinylripError:
+        raise VinylripError("ffmpeg couldn't write the declicked audio") from None
     return found
 
 
@@ -437,16 +479,17 @@ def read_segment(path: Path, start: float | None, end: float | None, info: dict,
 
 
 def reference_filter(stages: list[Stage], info: dict) -> str | None:
-    """The plain filters in the chain (derumble, mono bass). Applied to the original before comparing,
-    so their phase shift of the bass isn't mistaken for something removed."""
-    linear = [ffmpeg_filter(s) for s in stages if s.step == "derumble" or (s.step == "mono_bass" and info["channels"] == 2)]
+    """The plain filters in the chain that shift the phase of the bass (mono bass). Applied to the original
+    before comparing, so the shift isn't mistaken for something removed. (Derumble shifts nothing: what it
+    takes out is rumble, and counts as removed.)"""
+    linear = [ffmpeg_filter(s) for s in stages if s.step == "mono_bass" and info["channels"] == 2]
     return ",".join(linear) or None
 
 
 def alignment_lag(original: Path, cleaned: Path, info: dict) -> int:
     """How many samples the cleaned file is shifted from the original (0 when aligned).
 
-    Phase-only correlation above 500 Hz: the derumble filter shifts the phase of bass notes, which
+    Phase-only correlation above 500 Hz: the mono-bass filter shifts the phase of bass notes, which
     would fool a plain correlation of bass-heavy music into seeing a delay."""
     lags = []
     for frac in (0.2, 0.5, 0.8):
