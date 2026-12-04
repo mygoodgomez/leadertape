@@ -127,6 +127,27 @@ def test_rip_in_the_browser(server):
         page.get_by_role("radiogroup", name="Hiss reduction").get_by_role("radio", name="6 dB").click()
         expect(page.get_by_role("radiogroup", name="Hiss reduction").get_by_role("radio", name="6 dB")).to_have_attribute(
             "aria-checked", "true", timeout=10_000)
+        # Switching while a stretch is still loading plays the one asked for last, not the one loading.
+        what = page.get_by_role("radiogroup", name="What to hear")
+        what.get_by_role("radio", name="Original").click()
+        held = []
+        cleaned = lambda url: "/audio?" in url and "variant=cleaned" in url
+        page.route(cleaned, lambda route: held.append(route))
+        page.get_by_role("button", name="Play", exact=True).click()
+        expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+        what.get_by_role("radio", name="Cleaned").click()
+        page.wait_for_function("() => document.body.textContent.includes('Cleaning this stretch')", timeout=5_000)
+        with page.expect_request(lambda r: "/audio?" in r.url and "variant=original" in r.url, timeout=5_000):
+            what.get_by_role("radio", name="Original").click()
+        page.unroute(cleaned)
+        for route in held:
+            try:
+                route.continue_()
+            except Exception:  # noqa: BLE001  (the page gave up on it)
+                pass
+        expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+        expect(what.get_by_role("radio", name="Original")).to_have_attribute("aria-checked", "true")
+        page.keyboard.press("Space")
         # Which tracks get cleaned is a column of the track list.
         expect(page.get_by_role("checkbox", name="Clean “First”")).to_be_checked()
         shoot(page, "2c-review-cleanup")

@@ -277,7 +277,7 @@ def test_review_edits(client):
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "removed"}).status_code == 400
 
 
-def test_cleanup_edits(client):
+def test_cleanup_edits(client, monkeypatch, tmp_path):
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     assert client.get(f"/api/jobs/{job_id}/clicks", params={"start": 10, "end": 20}).json() == {"times": []}
@@ -291,6 +291,21 @@ def test_cleanup_edits(client):
     for v in ("cleaned", "removed"):
         wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 30, "end": 36, "variant": v})
         assert wav.status_code == 200 and wav.content[:4] == b"RIFF"
+    # Switching quickly between Original, Cleaned and Removed asks for slices side by side, the same one
+    # again while it's still being made: each is made once, and every answer is whole.
+    from concurrent.futures import ThreadPoolExecutor
+    from vinylrip import preview
+    made, real = [], preview.preview
+    monkeypatch.setattr(preview, "preview", lambda plan, a, b, v, dest, **kw: (made.append(v), time.sleep(0.3), real(plan, a, b, v, dest, **kw))[2])
+    asks = ["cleaned", "original", "cleaned", "removed", "cleaned", "original", "removed"]
+    get = lambda v: client.get(f"/api/jobs/{job_id}/audio", params={"start": 40, "end": 46, "variant": v})
+    with ThreadPoolExecutor(len(asks)) as pool:
+        answers = list(pool.map(get, asks))
+    assert all(r.status_code == 200 for r in answers), [r.text for r in answers if r.status_code != 200]
+    assert sorted(made) == ["cleaned", "original", "removed"]
+    for v in set(asks):
+        assert len({r.content for r, a in zip(answers, asks) if a == v}) == 1
+    assert not [p for p in (tmp_path / "home" / "jobs" / job_id / "previews").iterdir() if p.name.startswith(".")]
     # Only the loudness changes; the cleanup stays.
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"loud": None}).json()
     assert plan["settings"]["loud"] is None and plan["settings"]["clean"]["dehiss"] == 6

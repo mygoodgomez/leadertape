@@ -104,13 +104,14 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     return () => clearTimeout(t);
   }, [job.id, view?.t0, view?.t1, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Changing what to hear, or the settings, carries on from the same moment.
+  // Changing what to hear, or the settings, carries on from the same moment, also while the stretch
+  // is still loading (else the one asked for before would start once ready, under the wrong button).
   const lastKey = useRef(`${variant}|${version}`);
   useEffect(() => {
     const key = `${variant}|${version}`;
     if (key === lastKey.current) return;
     lastKey.current = key;
-    if (player.state.playing) {
+    if (player.state.playing || player.state.loading) {
       const { start, end } = player.state;
       player.play(api.audioUrl(job.id, start, end, variant, version), start, end, player.lastPosition);
     }

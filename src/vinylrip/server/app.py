@@ -43,6 +43,7 @@ class PreviewCache:
         self.jobs = jobs
         self.gains: dict[tuple, tuple[float, str]] = {}
         self.lock = threading.Lock()
+        self.making: dict[str, threading.Lock] = {}    # one per slice being made, so it's made once
 
     def get(self, job_id: str, plan: Plan, start: float, end: float, variant: str) -> Path:
         from .. import preview
@@ -61,12 +62,25 @@ class PreviewCache:
         folder = self.jobs.folder(job_id) / "previews"
         folder.mkdir(exist_ok=True)
         dest = folder / f"{key}.wav"
-        if not dest.exists():
-            tmp = folder / f".{key}.tmp.wav"
-            preview.preview(plan, start, end, variant, tmp, gain=gain)
-            tmp.replace(dest)
-            for old in sorted(folder.glob("*.wav"), key=lambda p: p.stat().st_mtime)[:-40]:
-                old.unlink(missing_ok=True)
+        # Switching back and forth between Original, Cleaned and Removed can ask for a slice again while
+        # it's still being made: the second request waits for the first instead of writing the same file.
+        with self.lock:
+            making = self.making.setdefault(key, threading.Lock())
+        try:
+            with making:
+                if not dest.exists():
+                    tmp = folder / f".{key}.{secrets.token_hex(4)}.tmp.wav"
+                    try:
+                        preview.preview(plan, start, end, variant, tmp, gain=gain)
+                        tmp.replace(dest)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                    kept = [p for p in folder.glob("*.wav") if not p.name.startswith(".")]
+                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-40]:
+                        old.unlink(missing_ok=True)
+        finally:
+            with self.lock:
+                self.making.pop(key, None)
         return dest
 
 

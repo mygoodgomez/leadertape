@@ -24,21 +24,28 @@ class Player {
   private ctx: AudioContext | null = null;
   private bands: { low: BiquadFilterNode; bell: BiquadFilterNode; high: BiquadFilterNode } | null = null;
   private eq: EqSettings = FLAT;
+  private pending = false;      // a new stretch is loading, to play once it can
   /** The spectrum of what's playing, after the EQ; there once something has played. */
   analyser: AnalyserNode | null = null;
   state: PlayerState = { playing: false, loading: false, start: 0, end: 0, error: null };
 
   constructor() {
     this.audio.preload = "auto";
-    this.audio.onplaying = () => this.set({ playing: true, loading: false });
-    this.audio.onpause = () => this.set({ playing: false, loading: false });
-    this.audio.onended = () => this.set({ playing: false, loading: false });
-    this.audio.onerror = () => this.set({ playing: false, loading: false, error: "Couldn't play this stretch." });
+    this.audio.onplaying = () => this.settle({ playing: true });
+    // Swapping the stretch can pause the old one (Safari says so; Chrome doesn't): still loading, then.
+    this.audio.onpause = () => this.set({ playing: false, loading: this.pending });
+    this.audio.onended = () => this.settle({ playing: false });
+    this.audio.onerror = () => this.settle({ playing: false, error: "Couldn't play this stretch." });
   }
 
   private set(change: Partial<PlayerState>) {
     this.state = { ...this.state, ...change };
     this.listeners.forEach((l) => l());
+  }
+
+  private settle(change: Partial<PlayerState>) {
+    this.pending = false;
+    this.set({ ...change, loading: false });
   }
 
   subscribe = (l: () => void) => {
@@ -85,6 +92,7 @@ class Player {
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     const same = this.audio.src.endsWith(url);
     if (!same) {
+      this.pending = true;
       this.audio.src = url;
       this.set({ start, end, loading: true, playing: false, error: null });
     }
@@ -93,10 +101,13 @@ class Player {
   }
 
   pause() {
+    this.pending = false;
     this.audio.pause();
+    this.set({ loading: false });     // a stretch still loading won't start
   }
 
   stop() {
+    this.pending = false;
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();
