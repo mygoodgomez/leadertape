@@ -1,6 +1,6 @@
 # vinylrip
 
-Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using its tracklist: a screenshot (usually from Apple Music, but a Discogs or Bandcamp page works too) or text (see [Tracklist as text](#tracklist-as-text)).
+Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged 320 kbps MP3s, using its tracklist: a screenshot (usually from Apple Music, but a Discogs or Bandcamp page works too) or text (see [Tracklist as text](#tracklist-as-text)).
 
 ```
 vinylrip
@@ -8,7 +8,7 @@ vinylrip
 
 Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
 
-Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest `.aif` and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
+Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest recording and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
 ## How it works
 
@@ -86,7 +86,7 @@ Without a token, releases that aren't on Apple Music are looked up by Claude on 
 
 ## Usage
 
-1. Put the recording (`.aif`) and the tracklist screenshot in `to-process/`.
+1. Put the recording (`.aif`, `.wav`, `.flac` or `.mp3`) and the tracklist screenshot in `to-process/`. A lossless recording is best: an MP3 recording is decoded and encoded to MP3 again, which loses a little more.
 2. Run `vinylrip` (add cleanup options for a dirty record).
 3. Collect the MP3s from `output/Vinyl Rips <date>/` and read the release's `vinylrip report.md` there.
 

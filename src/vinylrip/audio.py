@@ -32,7 +32,8 @@ def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = N
 
 def probe(path: Path) -> dict:
     proc = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate,channels:format=duration",
+        # The first audio stream: an MP3 or FLAC can also carry its cover art as a picture stream.
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels:format=duration",
          "-of", "default=nw=1", str(path)],
         capture_output=True, text=True,
     )

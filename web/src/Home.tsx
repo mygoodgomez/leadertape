@@ -99,7 +99,8 @@ const FORMAT_TIP = "Artist: and Album: apply to the tracks below them; a new Alb
   "For a compilation, leave out Artist: and write each track as “Artist – Title”. Cat: gives the catalogue number. " +
   "Lines starting with # are ignored.";
 
-const ACCEPT = { all: ".aif,.aiff,.png,.jpg,.jpeg,.heic,.txt", recording: ".aif,.aiff", screenshot: ".png,.jpg,.jpeg,.heic" };
+const RECORDING = ".aif,.aiff,.wav,.flac,.mp3";
+const ACCEPT = { all: `${RECORDING},.png,.jpg,.jpeg,.heic,.txt`, recording: RECORDING, screenshot: ".png,.jpg,.jpeg,.heic" };
 
 type Source = "screenshot" | "text";
 
@@ -172,7 +173,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
         setNotice(`${already.map((n) => `“${n}”`).join(" and ")} ${already.length === 1 ? "was" : "were"} already in the to-process folder, so ${already.length === 1 ? "it's" : "they're"} chosen rather than added again.`);
       }
       for (const name of saved) {
-        if (/\.(aiff?)$/i.test(name)) setRecording(name);
+        if (/\.(aiff?|wav|flac|mp3)$/i.test(name)) setRecording(name);
         else if (/\.(png|jpe?g|heic)$/i.test(name)) {
           setScreenshot(name);
           setSource("screenshot");
@@ -339,7 +340,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
               )}
             </>
           ) : (
-            <DropSlot onClick={() => choose("recording")}>Drop the recording (.aif) here, or click to choose it</DropSlot>
+            <DropSlot onClick={() => choose("recording")}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
           )}
         </div>
 

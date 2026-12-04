@@ -195,7 +195,7 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("Recent rips")).to_be_visible()
         expect(page.get_by_text("Done", exact=True)).to_be_visible()
         # The rip's files have left the New rip box.
-        expect(page.get_by_text("Drop the recording (.aif) here")).to_be_visible()
+        expect(page.get_by_text("Drop the recording here")).to_be_visible()
         expect(page.get_by_text("Drop a screenshot of the tracklist here")).to_be_visible()
         shoot(page, "4-home-with-history")
         assert not errors, errors

@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Split a vinyl recording into tagged 320 kbps MP3s, using an Apple Music screenshot of the "
                     "tracklist. With no files given, it uses the newest AIFF and the newest screenshot in the repo's to-process/ folder.",
     )
-    ap.add_argument("files", nargs="*", type=Path, help="the recording (.aif) and/or the screenshot (.png), in any order")
+    ap.add_argument("files", nargs="*", type=Path, help="the recording (.aif, .wav, .flac or .mp3) and/or the screenshot (.png), in any order")
     ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
     ap.add_argument("--folder", type=Path, default=INBOX, help="where to look for the newest files (default: the repo's to-process/ folder)")
     ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' is created (default: the repo's output/ folder)")
@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
             args.folder.mkdir(parents=True, exist_ok=True)
             audio_file = inputs.newest(args.folder, inputs.AUDIO_EXTS)
             if audio_file is None:
-                raise VinylripError(f"No .aif/.aiff file in {args.folder}. Put the recording there, or give its path.")
+                raise VinylripError(f"No recording (.aif, .wav, .flac or .mp3) in {args.folder}. Put it there, or give its path.")
         if image_file is None and args.tracklist is None:
             image_file = inputs.newest(args.folder, inputs.IMAGE_EXTS)
             if image_file is None:

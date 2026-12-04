@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import VinylripError
 
-AUDIO_EXTS = {".aif", ".aiff"}
+AUDIO_EXTS = {".aif", ".aiff", ".wav", ".flac", ".mp3"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".heic"}
 
 
@@ -22,7 +22,7 @@ def find_inputs(folder: Path) -> tuple[Path, Path]:
     """The newest AIFF and the newest screenshot in a folder."""
     audio = newest(folder, AUDIO_EXTS)
     if audio is None:
-        raise VinylripError(f"No .aif/.aiff file in {folder}.")
+        raise VinylripError(f"No recording (.aif, .wav, .flac or .mp3) in {folder}.")
     image = newest(folder, IMAGE_EXTS)
     if image is None:
         raise VinylripError(f"No screenshot (.png/.jpg) in {folder}.")

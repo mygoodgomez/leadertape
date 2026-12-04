@@ -315,9 +315,23 @@ def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: 
 
 # --- plugin stages ------------------------------------------------------------------------------------
 
+PLUGIN_HOST_READS = {".wav", ".aif", ".aiff"}   # the rest is decoded by ffmpeg first, as everything else reads it
+
+
 def run_worker(src: Path, dest: Path, plugins: list[dict], *, start=None, end=None, gain_db=0.0,
                timeout: int = 6 * 3600) -> dict:
     """Run audio through plugins in a child process, so a crashing plugin can't take the run down."""
+    if src.suffix.lower() not in PLUGIN_HOST_READS:
+        # The plugin host could open an MP3 or FLAC itself, but its decoder may not trim an MP3's
+        # encoder delay as ffmpeg does, which would shift the audio against the splits.
+        wav = dest.with_name(f"{dest.stem}-source.wav")
+        span = [*(["-ss", f"{start:.6f}"] if start is not None else []), *(["-to", f"{end:.6f}"] if end is not None else [])]
+        audio.run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map", "0:a:0",
+                          "-c:a", "pcm_f32le", "-rf64", "auto", str(wav)])
+        try:
+            return run_worker(wav, dest, plugins, gain_db=gain_db, timeout=timeout)
+        finally:
+            wav.unlink(missing_ok=True)
     job = {"input": str(src), "output": str(dest), "start": start, "end": end, "chunk_seconds": 10,
            "gain_db": gain_db, "plugins": plugins}
     job_file = dest.with_suffix(".job.json")

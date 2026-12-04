@@ -232,3 +232,42 @@ def test_a_tracklist_not_in_the_format_is_read_by_claude(job, tmp_path):
     with pytest.raises(VinylripError, match="Without Claude, the tracklist has to be in vinylrip's format"):
         quiet(pipeline.analyse, job, offline())
 
+
+@pytest.mark.parametrize("ext, codec", [(".wav", ["-c:a", "pcm_s24le"]), (".flac", ["-c:a", "flac"]),
+                                        (".mp3", ["-c:a", "libmp3lame", "-b:a", "320k"])])
+def test_other_recording_formats(job, tmp_path, ext, codec):
+    """A WAV, FLAC or MP3 recording splits where the AIFF does, cover art and all, and makes MP3s."""
+    import subprocess
+    cover = tmp_path / "cover.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x64:d=1", "-frames:v", "1", str(cover)], check=True)
+    other = tmp_path / f"TEST recording{ext}"
+    art = ["-i", str(cover), "-map", "0:a", "-map", "1:v", "-c:v", "png", "-disposition:v", "attached_pic"] if ext != ".wav" else []
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(job.audio), *art, *codec, str(other)], check=True)
+    assert audio.probe(other)["channels"] == 2
+
+    aiff, _ = quiet(pipeline.analyse, job, offline())
+    job.audio = other
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    for a, b in zip(aiff.items, plan.items, strict=True):
+        for f in ("music_start", "music_end", "cut_start", "cut_end"):
+            assert getattr(b.segment, f) == pytest.approx(getattr(a.segment, f), abs=0.02)
+    out, _ = quiet(pipeline.render, plan)
+    assert len(list(out.glob("*.mp3"))) == 2
+
+
+def test_the_plugin_host_lines_up_an_mp3(job, tmp_path):
+    """The plugin host is given an MP3 decoded by ffmpeg, so what it returns lines up with everything else."""
+    pytest.importorskip("pedalboard")
+    import subprocess
+    from vinylrip import clean
+    mp3 = tmp_path / "TEST recording.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(job.audio), "-c:a", "libmp3lame", "-b:a", "320k", str(mp3)], check=True)
+    out = tmp_path / "limited.wav"
+    clean.run_worker(mp3, out, [{"builtin": "BrickwallLimiter", "params": {"ceiling_db": 0.0, "true_peak": False}}],
+                     start=10.0, end=20.0, timeout=120)       # the TEST tone peaks well under 0 dB: nothing is limited
+    info = audio.probe(mp3)
+    want = clean.read_segment(mp3, 10.0, 20.0, info)
+    got = clean.read_segment(out, None, None, audio.probe(out))
+    assert got.shape == want.shape
+    assert np.abs(got - want).max() < 1e-3
+    assert not (tmp_path / "limited-source.wav").exists()
