@@ -22,6 +22,7 @@ from .metadata import Release, Track
 from .inputs import format_time
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
+LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 
 
 @dataclass
@@ -276,6 +277,25 @@ class Plan:
         self.report.drop(text)
         if self.result:
             self.result.drop(text)
+
+    def length_note(self) -> str | None:
+        """When every track comes out longer than the release says (or every one shorter), by more than
+        LENGTH_NOTE_S: a sign the turntable's speed is off, or the release's times are. Lengths are the
+        files', from each track's in point to its out point, so it follows them as they're set."""
+        diffs = [it.segment.file_diff for it in self.items if it.segment.reference]
+        if len(diffs) < 2 or not (all(d > LENGTH_NOTE_S for d in diffs) or all(d < -LENGTH_NOTE_S for d in diffs)):
+            return None
+        lo, hi = sorted((abs(min(diffs, key=abs)), abs(max(diffs, key=abs))))
+        span = f"{lo:.0f}–{hi:.0f} s" if round(lo) != round(hi) else f"{lo:.0f} s"
+        longer = diffs[0] > 0
+        return (f"Every track is {span} {'longer' if longer else 'shorter'} than the release says, from its in point "
+                f"to its out point. The release's times may be off, or the turntable may run a little "
+                f"{'slow' if longer else 'fast'}: check the pitch if it matters.")
+
+    def notes(self, report: Report | None = None) -> list[str]:
+        """The notes to show: the report's, and the lengths compared as they stand."""
+        r = report or self.report
+        return r.cleanup_notes + r.notes + [n for n in [self.length_note()] if n]
 
     def to_check(self) -> list[tuple[str, Check]]:
         """The uncertain splits and warnings as they stand, then those from making the MP3s."""

@@ -577,7 +577,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
         "made": plan.result is not None and any(it.file and it.file.exists() for it in plan.items),
         "revertible": revertible,
         "report": plan.report_file.name,
-        "notes": r.cleanup_notes + r.notes, "unrecorded": plan.unrecorded,
+        "notes": plan.notes(r), "unrecorded": plan.unrecorded,
         "chain": r.chain, "cleanup": plain_cleanup(plan), "out_dir": str(plan.out_dir),
         "settings": {
             "clean": dataclasses.asdict(plan.options.clean) if plan.options.clean else None,

@@ -593,7 +593,7 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
     if opts.eq:
         lines += ["## EQ", "", f"- {opts.eq.describe()}, on every track", ""]
     sections = [("Check these", report.warnings), ("Uncertain splits", report.uncertain),
-                ("Notes", report.cleanup_notes + report.notes),
+                ("Notes", plan.notes(report)),
                 ("Tracks on these releases that weren't recorded", unrecorded)]
     for heading, entries in sections:
         if entries:

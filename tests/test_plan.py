@@ -289,3 +289,20 @@ def test_the_waveform_keeps_a_fade():
     _, noise = pipeline.waveform_for_page(peaks, [])              # no gaps: the quietest half-second
     assert noise == pytest.approx(-60, abs=1)
 
+
+def test_the_length_note_follows_the_in_and_out_points(job):
+    """Every track longer than the release says gets a note, worked out from the in and out points as
+    they stand, so setting them changes it."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    assert plan.length_note() is None                            # each within half a second of 1:00 and 0:45
+    for it, ref in zip(plan.items, (55.0, 40.0)):                # as if the release said 0:55 and 0:40
+        it.screen_time = ref
+        if it.track:                                             # the release made from the tracklist
+            it.track.duration = ref
+    plan.resegment()
+    note = plan.length_note()
+    assert note and note.startswith("Every track is 5 s longer") and note in plan.notes()
+    assert note in pipeline.render_report(plan, dry_run=True)
+    first = plan.items[0].segment
+    plan.set_trim(0, end=plan.offset + first.cut_start + 56.0)    # the first track ends 1 s past 0:55
+    assert plan.length_note() is None and not any("Every track" in n for n in plan.notes())
