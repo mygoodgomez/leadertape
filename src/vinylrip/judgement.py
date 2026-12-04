@@ -50,6 +50,11 @@ def read_tracklist(image: Path, *, model: str) -> dict:
     return claude_cli.ask("tracklist", task, TRACKLIST_SCHEMA, model=model, files=[image], tools=["Read"])
 
 
+def read_tracklist_text(text: str, *, model: str) -> dict:
+    task = "The tracklist, as it was pasted:\n\n" + text
+    return claude_cli.ask("tracklist_text", task, TRACKLIST_SCHEMA, model=model)
+
+
 def resolve_release(artist: str, album: str, rows: list[dict], *, model: str) -> dict:
     lines = [f"Artist: {artist}", f"Album (as Apple Music shows it): {album}", "Recorded tracks:"]
     lines += [f"- {r['title']} ({r['time']})" for r in rows]

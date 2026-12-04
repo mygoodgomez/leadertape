@@ -5,11 +5,11 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
   AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit,
-  Status, SystemInfo, Variant,
+  Status, SystemInfo, TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
-  CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status, Variant,
+  CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status, TracklistCheck, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -119,6 +119,13 @@ export const api = {
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
   inboxImageUrl: (name: string) => `/api/inbox/${encodeURIComponent(name)}`,
+  async inboxText(name: string): Promise<string> {
+    const res = await fetch(`/api/inbox/${encodeURIComponent(name)}`);
+    if (!res.ok) throw new ApiError(`Couldn't read ${name}.`);
+    return res.text();
+  },
+  /** Whether vinylrip reads a text tracklist itself (else Claude reads it). */
+  checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
   /** Move a file from the to-process folder to the Trash. */
   removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),
 

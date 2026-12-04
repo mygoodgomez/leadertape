@@ -62,6 +62,9 @@ const paths = {
   dot: "M8 8h.01",
   close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
   reset: "M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.8L2 5.3M2 2v3.3h3.3",
+  note: "M6 11.5V3.5l7-1.5v8M6 11.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM13 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
+  text: "M3 4h10M3 8h10M3 12h6",
+  image: "M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.5v.01",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {

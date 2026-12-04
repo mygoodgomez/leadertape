@@ -88,6 +88,7 @@ export interface InboxFile {
   sample_rate?: number | null;
   channels?: number | null;
   date?: string | null;
+  used_by?: string | null;
 }
 
 export interface Plugin {
@@ -142,6 +143,7 @@ export interface NewJob {
   recording: string;
   screenshot?: string | null;
   tracklist?: string | null;
+  tracklist_text?: string | null;
   start?: string;
   clean?: "none" | "light" | "standard" | "heavy";
   loud?: boolean;
@@ -294,6 +296,18 @@ export interface SystemInfo {
   inbox: string;
   output: string;
   running: string | null;
+}
+
+/** Whether vinylrip reads the text itself; if not, Claude reads it. */
+export interface TracklistCheck {
+  readable: boolean;
+  tracks: number;
+  releases: string[];
+  problem: string;
+}
+
+export interface TracklistText {
+  text: string;
 }
 
 /** Where a track's file starts or ends, in the recording (s); null goes back to the automatic point. Only the edges given change. */

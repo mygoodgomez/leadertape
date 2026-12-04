@@ -1,7 +1,8 @@
 """Rips run as jobs: one folder each, one at a time, in a background thread.
 
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
-opens later can replay them) and, once the tracks are found, `plan.json`. The MP3s go to the output
+opens later can replay them), `tracklist/` (the screenshot or text it was given, moved out of the
+to-process folder) and, once the tracks are found, `plan.json`. The MP3s go to the output
 folder, as with the CLI; `plan-made.json` is the plan they were made from, to go back to.
 """
 
@@ -18,12 +19,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import VinylripError, clean, events, inputs, migrate, pipeline
+from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..plan import Options, Plan
 from ..services import Services
 
 ACTIVE = ("queued", "analysing", "rendering")
 MADE = "plan-made.json"     # the plan as it was when the MP3s were made
+TRACKLIST = "tracklist"     # the folder in a job's folder with the screenshot or text it was given
+PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
 STEPS = {   # what each pipeline step is called on the page
     "checksum": "Reading the recording",
     "tracklist": "Reading the tracklist",
@@ -68,8 +72,8 @@ class Job:
     id: str
     created: str
     recording: str                   # file name in the inbox
-    screenshot: str | None = None
-    tracklist: str | None = None     # a 'Title | Artist | Album | m:ss' text file, instead of a screenshot
+    screenshot: str | None = None    # its name; the file is in the job's tracklist/ folder (once in the inbox)
+    tracklist: str | None = None     # a text tracklist (see vinylrip.tracklist), instead of a screenshot
     settings: Settings = field(default_factory=Settings)
     status: str = "queued"           # queued | analysing | review | rendering | done | failed | cancelled | interrupted
     step: str | None = None
@@ -172,24 +176,58 @@ class JobManager:
 
     # --- actions -----------------------------------------------------------------------------------
 
-    def create(self, recording: str, screenshot: str | None, tracklist: str | None, settings: Settings) -> Job:
+    def create(self, recording: str, screenshot: str | None, tracklist: str | None, settings: Settings,
+               text: str | None = None) -> Job:
+        """A rip of `recording`, with its tracklist as a `screenshot` or a `tracklist` text file (both in the
+        to-process folder), or as `text`. The screenshot or text file moves into the rip's folder."""
         for name in (recording, screenshot, tracklist):
             if name is not None and not (self.inbox / name).is_file():
                 raise VinylripError(f"{name} isn't in the to-process folder.")
-        if not screenshot and not tracklist:
-            raise VinylripError("Choose a screenshot of the tracklist.")
-        if not settings.claude and not tracklist:
-            raise VinylripError("Without Claude, a tracklist file is needed.")
+        text = text if text and text.strip() else None
+        given = [x for x in (screenshot, tracklist, text) if x]
+        if not given:
+            raise VinylripError("Add a screenshot of the tracklist, or the tracklist as text.")
+        if len(given) > 1:
+            raise VinylripError("Give one tracklist: a screenshot or text.")
+        if not settings.claude:
+            if screenshot:
+                raise VinylripError("Without Claude, the tracklist has to be text.")
+            try:
+                vinylrip_tracklist.parse(text or (self.inbox / tracklist).read_text())
+            except vinylrip_tracklist.Unreadable as e:
+                raise VinylripError(f"Without Claude, the tracklist has to be in vinylrip's format. {e}") from None
         settings.specs()                                 # checks the settings
         from ..inputs import parse_time
         parse_time(settings.start)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         job = Job(id=f"{stamp}-{uuid.uuid4().hex[:6]}", created=now(), recording=recording, screenshot=screenshot,
                   tracklist=tracklist, settings=settings)
+        kept = self.folder(job.id) / TRACKLIST
+        kept.mkdir(parents=True)
+        if text:
+            (kept / PASTED).write_text(text if text.endswith("\n") else text + "\n")
+            job.tracklist = PASTED
+        else:
+            name = screenshot or tracklist
+            # An older rip may still read the same file from the to-process folder: copy it, then.
+            needed = any(not self.kept(j, name) and name in (j.screenshot, j.tracklist) for j in self.list())
+            (shutil.copy2 if needed else shutil.move)(self.inbox / name, kept / name)
         self.save(job)
         self.events_file(job.id).touch()
         self._queue(job.id, "analyse")
         return job
+
+    def kept(self, job: Job, name: str | None) -> bool:
+        """Whether the job keeps this file of its tracklist in its own folder (rips from before it did
+        read it from the to-process folder)."""
+        return bool(name) and (self.folder(job.id) / TRACKLIST / name).is_file()
+
+    def source(self, job: Job, name: str) -> Path:
+        return (self.folder(job.id) / TRACKLIST / name if self.kept(job, name) else self.inbox / name).resolve()
+
+    def uses(self, job: Job, name: str) -> bool:
+        """Whether the job reads this file from the to-process folder."""
+        return name == job.recording or (name in (job.screenshot, job.tracklist) and not self.kept(job, name))
 
     def render(self, job_id: str) -> Job:
         job = self.get(job_id)
@@ -326,8 +364,8 @@ class JobManager:
         spec, loud = s.specs()
         return Options(
             audio=(self.inbox / job.recording).resolve(),
-            image=(self.inbox / job.screenshot).resolve() if job.screenshot else None,
-            tracklist_file=(self.inbox / job.tracklist).resolve() if job.tracklist else None,
+            image=self.source(job, job.screenshot) if job.screenshot else None,
+            tracklist_file=self.source(job, job.tracklist) if job.tracklist else None,
             start=parse_time(s.start), out_root=self.output, model=s.model, use_claude=s.claude,
             notify=False, clean=spec, loud=loud,
         )

@@ -203,3 +203,32 @@ def test_checks_follow_their_tracks(job, tmp_path):
     assert list(lines).count("before") == 1                 # in the report and the result, listed once
     plan.dismiss("while making")
     assert "while making" not in dict(plan.to_check()) and "while making" not in plan.result.warnings
+
+
+def test_a_tracklist_not_in_the_format_is_read_by_claude(job, tmp_path):
+    """Text copied from a page goes to Claude; without Claude it's an error that says what the format is."""
+    pasted = tmp_path / "pasted.txt"
+    pasted.write_text("Tracklist\nA1 First 1:00\nA2 Second 0:45\n")
+    asked = []
+
+    class Judge:
+        def read_tracklist_text(self, text):
+            asked.append(text)
+            return {"source_app": "discogs", "catalog_number": "TEST001", "problem": "",
+                    "tracks": [{"position": p, "title": t, "artist": "TEST Artist", "album": "TEST EP", "time": d,
+                                "truncated": False} for p, t, d in (("A1", "First", "1:00"), ("A2", "Second", "0:45"))]}
+
+        def resolve_release(self, artist, album, rows):
+            return {"found": False, "notes": ""}
+
+        def review(self, findings):
+            return {"releases": [], "splits": [], "notes": []}
+
+    job.tracklist_file = pasted
+    plan, got = quiet(pipeline.analyse, job, offline(judge=Judge()))
+    assert asked == [pasted.read_text()] and [it.title for it in plan.items] == ["First", "Second"]
+    assert plan.items[0].catno == "TEST001"
+    assert any("Claude is reading it instead" in e.text for e in got)
+    with pytest.raises(VinylripError, match="Without Claude, the tracklist has to be in vinylrip's format"):
+        quiet(pipeline.analyse, job, offline())
+

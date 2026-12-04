@@ -1,6 +1,6 @@
 # vinylrip
 
-Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using a screenshot of the tracklist. The screenshot is usually from Apple Music, but a Discogs or Bandcamp page works too.
+Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using its tracklist: a screenshot (usually from Apple Music, but a Discogs or Bandcamp page works too) or text (see [Tracklist as text](#tracklist-as-text)).
 
 ```
 vinylrip
@@ -14,7 +14,7 @@ Put the recording and the screenshot in this repo's `to-process/` folder (git-ig
 
 The script does everything that can be measured. Claude, through `claude -p` (Claude Code's print mode), does the three things that need judgement. That uses your Claude subscription, so there's no API key to set up.
 
-1. **Tracklist (Claude).** Claude reads the screenshot: title, artist, album, length and vinyl position of each row, plus a catalogue number if one is shown.
+1. **Tracklist (Claude).** Claude reads the screenshot: title, artist, album, length and vinyl position of each row, plus a catalogue number if one is shown. A text tracklist in vinylrip's format is read without Claude; other text goes to Claude.
 2. **Release lookup**, first match wins:
    1. **Apple Music.** The iTunes Search API gives each release's tracklist, numbering, year, genre, 1400×1400 artwork and 30 s previews. It tries several storefronts.
    2. **Discogs**, for vinyl-only records. It needs a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
@@ -101,12 +101,32 @@ vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklis
 
 - `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
 - `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
-- `--tracklist FILE`: use a text file of `Title | Artist | Album | m:ss` lines instead of a screenshot.
-- `--no-claude`: no Claude calls. You need `--tracklist`, Apple's genres are kept, and flagged splits stay as detected.
+- `--tracklist FILE`: the tracklist as a text file instead of a screenshot (see below).
+- `--no-claude`: no Claude calls. You need `--tracklist` in vinylrip's format, Apple's genres are kept, and flagged splits stay as detected.
 - `--model`: any model name `claude --model` accepts. The default is `opus`.
 - `--refresh`: redo the tracklist reading, lookups and analysis instead of using the cache. The cache is in `data/cache/` in the repo (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
 
 Running it again on the same recording overwrites the MP3s it made before, with the same names.
+
+### Tracklist as text
+
+Instead of a screenshot, the tracklist can be text: pasted into the web page, or a file given with `--tracklist`.
+
+```
+Artist: DJ Chupacabra
+Album: Modem
+Cat: HAWS009
+
+A1  Modem            5:41
+A2  Second Track     6:02
+B1  Another One      4:30
+```
+
+- `Artist:` and `Album:` apply to the tracks below them. A new `Album:` partway down starts another release.
+- One track per line, in the order they were recorded. The vinyl position (`A1`, `B2`, `1.`) and the length (`m:ss`) are optional; lengths help when a track has no preview to match against.
+- For a compilation, leave out `Artist:` and write each track as `Artist – Title`.
+- `Cat:` (the catalogue number) is optional. Lines starting with `#` are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, still works.
+- Text that isn't in this form, such as a tracklist copied from Discogs or Bandcamp, is read by Claude, as a screenshot is.
 
 ## Web app
 
@@ -116,7 +136,7 @@ vinylrip serve            # opens http://127.0.0.1:8765/
 
 The same rip, in the browser:
 
-1. Drop the recording and the screenshot onto the page, or pick them from `to-process/`. The newest of each is chosen for you. The cleanup and loudness start as set in **Settings**; you change them while reviewing.
+1. Drop the recording and its tracklist onto the page: a screenshot, or switch to **Text** and paste it (the page says whether vinylrip reads it itself or Claude will). The newest recording and screenshot in `to-process/` that no rip has used are chosen for you; other files wait under **other files**. When a rip starts, its screenshot or text moves into the rip's own folder, and its files leave the New rip box. The cleanup and loudness start as set in **Settings**; you change them while reviewing.
 2. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
 3. Review what was found, with the whole recording as a waveform:
    - Next to **Play**, the playhead's time in the recording and in the track playing (from its in point, as in its MP3).
@@ -199,12 +219,13 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
 - `services.py`: what the analysis asks the outside world. That's Claude's judgement calls (a `Judge`) and the catalogs that know releases (Apple Music, then Discogs with a token, then Bandcamp pages Claude finds), tried in order. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg, the plugin host or `claude`).
+- `tracklist.py`: the text tracklist format.
 - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
   - `app.py`: the API.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
-  - `jobs.py`: the rips, one at a time in a background thread, each in its own folder.
+  - `jobs.py`: the rips, one at a time in a background thread, each in its own folder (with the screenshot or text it was given).
   - `launch.py`: `--lan`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).

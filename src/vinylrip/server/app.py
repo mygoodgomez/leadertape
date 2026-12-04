@@ -24,7 +24,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, pipeline
+from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, pipeline, tracklist
 from ..inputs import format_time
 from ..plan import Plan
 from ..services import Services
@@ -191,7 +191,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.get("/api/inbox")
     def list_inbox() -> list[schemas.InboxFile]:
-        out = []
+        out, rips = [], jobs.list()
         for p in sorted(inbox.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
             ext = p.suffix.lower()
             if not p.is_file() or p.name.startswith("."):
@@ -200,7 +200,8 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
                     else "tracklist" if ext in TEXT_EXTS else None)
             if kind is None:
                 continue
-            entry = {"name": p.name, "kind": kind, "size": p.stat().st_size, "modified": p.stat().st_mtime}
+            entry = {"name": p.name, "kind": kind, "size": p.stat().st_size, "modified": p.stat().st_mtime,
+                     "used_by": next((j.id for j in rips if jobs.uses(j, p.name)), None)}
             if kind == "recording":
                 try:
                     info = audio.probe(p)
@@ -250,17 +251,28 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         if not p.is_file():
             raise HTTPException(404, "Not in the to-process folder.")
         for j in jobs.list():
-            if name in (j.recording, j.screenshot, j.tracklist) and j.status in (*ACTIVE, "review"):
+            if jobs.uses(j, name) and j.status in (*ACTIVE, "review"):
                 raise VinylripError(f"“{j.title or j.recording}” is using {name}. Finish or delete that rip first.")
         inputs.trash(p)
         return {"deleted": name}
 
     @app.get("/api/inbox/{name}")
     def inbox_preview(name: str):
-        p = inbox_file(name, inputs.IMAGE_EXTS)
+        """A screenshot, or a text tracklist, in the to-process folder."""
+        p = inbox_file(name, inputs.IMAGE_EXTS | TEXT_EXTS)
         if not p.exists():
             raise HTTPException(404, "Not in the to-process folder.")
-        return FileResponse(p)
+        return FileResponse(p, media_type="text/plain; charset=utf-8" if p.suffix.lower() in TEXT_EXTS else None)
+
+    @app.post("/api/tracklist/check")
+    def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
+        """Whether a text tracklist is in vinylrip's format (see vinylrip.tracklist), and what it reads."""
+        try:
+            rows = tracklist.parse(body.text)["tracks"]
+        except tracklist.Unreadable as e:
+            return {"readable": False, "tracks": 0, "releases": [], "problem": str(e)}
+        releases = list(dict.fromkeys(f"{r['artist']} – {r['album']}" if r["album"] else r["artist"] for r in rows))
+        return {"readable": True, "tracks": len(rows), "releases": releases, "problem": ""}
 
     # --- jobs -------------------------------------------------------------------------------------
 
@@ -277,7 +289,8 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             inbox_file(body.tracklist, TEXT_EXTS)
         settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
                             loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db, claude=body.claude, model=defaults().model)
-        return dataclasses.asdict(jobs.create(body.recording, body.screenshot, body.tracklist, settings))
+        return dataclasses.asdict(jobs.create(body.recording, body.screenshot, body.tracklist, settings,
+                                              text=body.tracklist_text))
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> schemas.Job:

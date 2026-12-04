@@ -1,4 +1,4 @@
-"""From one long AIFF and a tracklist screenshot to tagged MP3s and a report.
+"""From one long AIFF and its tracklist (a screenshot, or text) to tagged MP3s and a report.
 
 `analyse` finds the tracks and makes a `Plan`; `render` makes the MP3s from it. The CLI runs both;
 the web app shows the plan for review in between.
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, clean, discogs, events, inputs, matching, metadata, paths, tagging
+from . import VinylripError, audio, clean, discogs, events, inputs, matching, metadata, paths, tagging, tracklist
 from .inputs import format_time
 from .plan import Item, Options, Plan, Report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
@@ -34,18 +34,18 @@ def cached_json(path: Path, refresh: bool, make):
     return value
 
 
-def parse_tracklist_file(path: Path) -> list[dict]:
-    """Lines of 'Title | Artist | Album | m:ss'."""
-    rows = []
-    for line in path.read_text().splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        parts = [p.strip() for p in line.split("|")]
-        if len(parts) != 4:
-            raise VinylripError(f"Tracklist lines need 'Title | Artist | Album | m:ss': {line!r}")
-        rows.append({"position": "", "title": parts[0], "artist": parts[1], "album": parts[2], "time": parts[3],
-                     "truncated": False})
-    return rows
+def read_text_tracklist(text: str, cache: Path, opts: Options, services: Services) -> dict:
+    """A tracklist given as text: read here if it's in vinylrip's format (see `tracklist`), else by Claude."""
+    log("Reading the tracklist…", step="tracklist")
+    try:
+        return tracklist.parse(text)
+    except tracklist.Unreadable as e:
+        if services.judge is None:
+            raise VinylripError(f"{e} Without Claude, the tracklist has to be in vinylrip's format: "
+                                "Artist: and Album: lines, then one track per line.") from None
+        log(f"{e} Claude is reading it instead…")
+    return cached_json(cache / f"tracklist-text-{inputs.sha256_text(text)[:16]}.json", opts.refresh,
+                       lambda: services.judge.read_tracklist_text(text))
 
 
 def run(opts: Options, services: Services | None = None) -> Path | None:
@@ -72,24 +72,25 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     cache.mkdir(parents=True, exist_ok=True)
 
     # 1. Tracklist
-    screen_app, catno = "other", ""
     if opts.tracklist_file:
-        rows = parse_tracklist_file(opts.tracklist_file)
+        answer = read_text_tracklist(opts.tracklist_file.read_text(), cache, opts, services)
+        what = "the tracklist"
     else:
         if services.judge is None:
-            raise VinylripError("Reading the screenshot needs Claude; without it, pass --tracklist.")
+            raise VinylripError("Reading the screenshot needs Claude; without it, give the tracklist as text.")
         log(f"Reading the tracklist from {opts.image.name} with Claude…", step="tracklist")
         image_sum = inputs.sha256(opts.image)[:16]
         answer = cached_json(cache / f"tracklist-{image_sum}.json", opts.refresh,
                              lambda: services.judge.read_tracklist(opts.image))
-        if not answer["tracks"]:
-            raise VinylripError(f"Claude found no tracks in the screenshot: {answer.get('problem') or 'no reason given'}")
-        rows = answer["tracks"]
-        screen_app, catno = answer["source_app"], answer["catalog_number"]
-        for i, r in enumerate(rows):
-            if r.get("truncated"):
-                report.warn(f"The screenshot cuts off text in “{r['title']}” / “{r['album']}”; check its tags.",
-                            "screenshot", i)
+        what = "the screenshot"
+    if not answer["tracks"]:
+        raise VinylripError(f"Claude found no tracks in {what}: {answer.get('problem') or 'no reason given'}")
+    rows = answer["tracks"]
+    screen_app, catno = answer["source_app"], answer["catalog_number"]
+    for i, r in enumerate(rows):
+        if r.get("truncated"):
+            report.warn(f"The screenshot cuts off text in “{r['title']}” / “{r['album']}”; check its tags.",
+                        "screenshot", i)
     items = [Item(title=r["title"], artist=discogs.clean_artist(r["artist"]), album=r["album"],
                   screen_time=inputs.parse_time(r["time"]) if r["time"].strip() else None,
                   screen_app=screen_app, catno=catno)

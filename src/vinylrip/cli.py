@@ -20,9 +20,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
     ap.add_argument("--folder", type=Path, default=INBOX, help="where to look for the newest files (default: the repo's to-process/ folder)")
     ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' is created (default: the repo's output/ folder)")
-    ap.add_argument("--tracklist", type=Path, help="a text file of 'Title | Artist | Album | m:ss' lines, instead of a screenshot")
+    ap.add_argument("--tracklist", type=Path, help="the tracklist as a text file, instead of a screenshot: 'Artist:' and 'Album:' lines, then one track "
+                         "per line ('A1  Title  5:41'; position and length optional). Other text is read by Claude")
     ap.add_argument("--model", default="opus", help="model for the judgement calls (any name `claude --model` accepts)")
-    ap.add_argument("--no-claude", action="store_true", help="skip Claude: needs --tracklist, keeps Apple's genres, leaves flagged splits as detected")
+    ap.add_argument("--no-claude", action="store_true", help="skip Claude: needs --tracklist in the format above, keeps Apple's genres, leaves flagged splits as detected")
     ap.add_argument("--dry-run", action="store_true", help="find the tracks and print the plan, without encoding")
     ap.add_argument("--refresh", action="store_true", help="ignore cached results (tracklist, lookups, analysis)")
     ap.add_argument("--no-notify", action="store_true", help="no macOS notification when done")

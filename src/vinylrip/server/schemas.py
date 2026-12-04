@@ -7,7 +7,7 @@ Responses are built as these models, not as dicts, so a misspelled or missing fi
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import VinylripError, clean
 
@@ -117,7 +117,8 @@ class SettingsEdit(Defaults):
 class NewJob(BaseModel):
     recording: str
     screenshot: str | None = None
-    tracklist: str | None = None
+    tracklist: str | None = None                 # a text file in the to-process folder
+    tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted
     start: str = "0"
     clean: Preset = "none"
     loud: bool = False
@@ -161,6 +162,19 @@ class InboxFile(Out):
     sample_rate: int | None = None
     channels: int | None = None
     date: str | None = None
+    used_by: str | None = None       # the rip that reads it from the to-process folder, if one does
+
+
+class TracklistText(BaseModel):
+    text: str = Field(max_length=100_000)
+
+
+class TracklistCheck(Out):
+    """Whether vinylrip reads the text itself; if not, Claude reads it."""
+    readable: bool
+    tracks: int
+    releases: list[str]              # "Artist – Album", in order
+    problem: str                     # why not, if not
 
 
 class Saved(Out):

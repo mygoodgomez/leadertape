@@ -87,9 +87,21 @@ def test_rip_in_the_browser(server):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(server)
 
-        expect(page.get_by_role("radio", name="TEST 1-Audio")).to_have_attribute("aria-checked", "true")
+        # The newest recording and screenshot are the pair to rip.
+        expect(page.get_by_text("TEST 1-Audio 0001 [2026-12-03 121950].aif")).to_be_visible()
+        expect(page.get_by_role("img", name="Tracklist screenshot TEST tracklist.png")).to_be_visible()
         expect(page.get_by_text("Starts with no cleanup")).to_be_visible()      # the defaults from Settings
         shoot(page, "1-home")
+        # Or the tracklist as text, which says whether vinylrip reads it itself.
+        tracklist_as = page.get_by_role("radiogroup", name="Tracklist as")
+        tracklist_as.get_by_role("radio", name="Text").click()
+        expect(page.get_by_role("button", name="Find tracks")).to_be_disabled()
+        page.get_by_label("Tracklist as text").fill("Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
+        expect(page.get_by_text("2 tracks · TEST Artist – TEST EP")).to_be_visible()
+        page.get_by_label("Tracklist as text").fill("1. First\n2. Second")
+        expect(page.get_by_text("Claude will read this")).to_be_visible()
+        shoot(page, "1b-home-text")
+        tracklist_as.get_by_role("radio", name="Screenshot").click()
         page.get_by_role("button", name="Find tracks").click()
 
         expect(page.get_by_text("Analysing the audio")).to_be_visible()
@@ -182,6 +194,9 @@ def test_rip_in_the_browser(server):
         page.get_by_role("link", name="Rips").click()
         expect(page.get_by_text("Recent rips")).to_be_visible()
         expect(page.get_by_text("Done", exact=True)).to_be_visible()
+        # The rip's files have left the New rip box.
+        expect(page.get_by_text("Drop the recording (.aif) here")).to_be_visible()
+        expect(page.get_by_text("Drop a screenshot of the tracklist here")).to_be_visible()
         shoot(page, "4-home-with-history")
         assert not errors, errors
         browser.close()

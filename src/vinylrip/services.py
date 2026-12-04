@@ -4,7 +4,7 @@
 front end) can pass its own: a judge that answers from a fixture, no catalogs, a fetch that refuses.
 `Services.default(opts)` is what the CLI and the web app use.
 
-Catalogs are tried in order to find a release from the screenshot's artist, album and titles. When none
+Catalogs are tried in order to find a release from the tracklist's artist, album and titles. When none
 has it, Claude searches the web and names pages (a Discogs release, a Bandcamp album); each catalog
 then reads the page it knows. Adding a catalog is a class with `find` and `read`, added to `catalogs()`.
 """
@@ -20,6 +20,7 @@ from .metadata import Release
 
 class Judge(Protocol):
     def read_tracklist(self, image: Path) -> dict: ...
+    def read_tracklist_text(self, text: str) -> dict: ...
     def resolve_release(self, artist: str, album: str, rows: list[dict]) -> dict: ...
     def review(self, findings: dict) -> dict: ...
 
@@ -31,6 +32,9 @@ class ClaudeJudge:
 
     def read_tracklist(self, image: Path) -> dict:
         return judgement.read_tracklist(image, model=self.model)
+
+    def read_tracklist_text(self, text: str) -> dict:
+        return judgement.read_tracklist_text(text, model=self.model)
 
     def resolve_release(self, artist: str, album: str, rows: list[dict]) -> dict:
         return judgement.resolve_release(artist, album, rows, model=self.model)

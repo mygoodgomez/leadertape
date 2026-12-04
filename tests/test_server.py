@@ -46,10 +46,46 @@ def wait(client, job_id, until, timeout=120):
     raise AssertionError(f"still {job['status']}")
 
 
-def start(client):
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt", "claude": False})
+TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\nA2  Second  0:45\n"
+
+
+def start(client, **given):
+    given = given or {"tracklist_text": TRACKLIST}
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False, **given})
     assert r.status_code == 200, r.text
     return r.json()["id"]
+
+
+def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
+    """The to-process folder keeps only what's waiting: a rip's tracklist moves into the rip's folder,
+    and the recording it reads is marked as used."""
+    inbox = tmp_path / "inbox"
+    job_id = start(client, tracklist="tracklist.txt")
+    assert not (inbox / "tracklist.txt").exists()
+    assert (tmp_path / "home" / "jobs" / job_id / "tracklist" / "tracklist.txt").exists()
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    files = {f["name"]: f for f in client.get("/api/inbox").json()}
+    assert set(files) == {"TEST recording.aif"} and files["TEST recording.aif"]["used_by"] == job_id
+    # A new file with an old rip's screenshot's name isn't that rip's any more.
+    client.post("/api/inbox", files=[("files", ("tracklist.txt", b"Artist: A\nAlbum: B\nC", "text/plain"))])
+    files = {f["name"]: f for f in client.get("/api/inbox").json()}
+    assert files["tracklist.txt"]["used_by"] is None
+    assert client.get("/api/inbox/tracklist.txt").text.startswith("Artist: A")
+    # Pasted text is kept the same way; a rip needs exactly one tracklist.
+    job2 = start(client)
+    assert client.get(f"/api/jobs/{job2}").json()["tracklist"] == "tracklist.txt"
+    assert wait(client, job2, ("review", "failed"))["status"] == "review"
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False})
+    assert r.status_code == 400 and "screenshot of the tracklist, or the tracklist as text" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False, "tracklist_text": "1. A\n2. B"})
+    assert r.status_code == 400 and "Without Claude" in r.json()["detail"]
+
+
+def test_tracklist_check(client):
+    r = client.post("/api/tracklist/check", json={"text": TRACKLIST}).json()
+    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP"], "problem": ""}
+    r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
+    assert not r["readable"] and "Artist: and Album:" in r["problem"]
 
 
 def test_inbox_lists_files(client):
@@ -106,7 +142,7 @@ def test_guards(client):
     assert client.post("/api/jobs", json={}, headers={"x-vinylrip-token": "wrong"}).status_code == 403
     assert client.get("/api/system", headers={"host": "evil.example:8765"}).status_code == 403
     assert client.get("/api/jobs/..%2F..%2Fetc").status_code == 404
-    r = client.post("/api/jobs", json={"recording": "../TEST recording.aif", "tracklist": "tracklist.txt"})
+    r = client.post("/api/jobs", json={"recording": "../TEST recording.aif", "tracklist_text": TRACKLIST})
     assert r.status_code == 400
 
 
