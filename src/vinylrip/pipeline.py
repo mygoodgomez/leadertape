@@ -231,6 +231,30 @@ def waveform_peaks(x: np.ndarray, sr: int = audio.ANALYSIS_SR) -> np.ndarray:
     return np.stack([frames.min(axis=1), frames.max(axis=1)], axis=1).astype(np.float16)
 
 
+PEAK_DB_RANGE = 96.0     # the page gets each peak as a level in dB, down to this far below full scale
+
+
+def waveform_for_page(peaks: np.ndarray, gaps: list[tuple[float, float]]) -> tuple[bytes, float]:
+    """The peaks as the page draws them: int8 (min, max) pairs, each a level in dB (0 is −96 dB or
+    less, ±127 full scale, with the sample's sign), so a fade keeps its shape down to the noise. And the
+    surface noise's peak level (dB): the median in `gaps` (s, analysed audio; the stretches between
+    tracks' music), else the quietest half-second that isn't digital silence."""
+    p = peaks.astype(np.float32)
+    db = 20 * np.log10(np.maximum(np.abs(p), 1e-9))
+    code = np.sign(p) * np.round(127 * np.clip((db + PEAK_DB_RANGE) / PEAK_DB_RANGE, 0, 1))
+    level = db.max(axis=1)
+    quiet = np.concatenate([level[int(a * PEAKS_PER_SECOND):int(b * PEAKS_PER_SECOND)] for a, b in gaps] or [np.empty(0)])
+    quiet = quiet[quiet > -PEAK_DB_RANGE]
+    if len(quiet) >= PEAKS_PER_SECOND // 2:
+        noise = float(np.median(quiet))
+    else:
+        half = PEAKS_PER_SECOND // 2
+        smooth = np.convolve(level, np.ones(half) / half, mode="valid") if len(level) >= half else level
+        audible = smooth[smooth > -PEAK_DB_RANGE]
+        noise = float(audible.min()) if len(audible) else -PEAK_DB_RANGE
+    return code.astype(np.int8).tobytes(), round(noise, 1)
+
+
 def render(plan: Plan) -> Path:
     """Clean (if asked), encode, tag and report. Returns the output folder."""
     opts, items, releases = plan.options, plan.items, plan.releases

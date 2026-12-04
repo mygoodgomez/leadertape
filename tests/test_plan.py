@@ -271,3 +271,21 @@ def test_the_plugin_host_lines_up_an_mp3(job, tmp_path):
     assert got.shape == want.shape
     assert np.abs(got - want).max() < 1e-3
     assert not (tmp_path / "limited-source.wav").exists()
+
+
+def test_the_waveform_keeps_a_fade():
+    """The page gets peak levels in dB, so a fade to −60 dB is still there to draw, and the noise level
+    comes from the gaps between tracks."""
+    t = np.arange(10 * pipeline.PEAKS_PER_SECOND) / pipeline.PEAKS_PER_SECOND
+    level = 10 ** (-6 * t / 20)                                  # 0 dB falling 6 dB a second, to −60 dB
+    peaks = np.stack([-level, level], axis=1)
+    peaks[300:400] = [-0.001, 0.001]                             # a −60 dB "gap" from 3 s to 4 s
+    data, noise = pipeline.waveform_for_page(peaks, [(3.0, 4.0)])
+    codes = np.frombuffer(data, dtype=np.int8).reshape(-1, 2)
+    db = codes[:, 1] / 127 * pipeline.PEAK_DB_RANGE - pipeline.PEAK_DB_RANGE
+    fade = np.r_[0:300, 400:1000]
+    assert np.abs(db[fade] - 20 * np.log10(level[fade])).max() < 0.5
+    assert (codes[:, 0] == -codes[:, 1]).all() and noise == pytest.approx(-60, abs=0.1)
+    _, noise = pipeline.waveform_for_page(peaks, [])              # no gaps: the quietest half-second
+    assert noise == pytest.approx(-60, abs=1)
+

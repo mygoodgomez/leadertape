@@ -477,16 +477,19 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.get("/api/jobs/{job_id}/peaks")
     def peaks(job_id: str):
-        """The waveform: int8 (min, max) pairs scaled to ±127, PEAKS_PER_SECOND of them a second, from the
-        start point."""
+        """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
+        PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level."""
         job_or_404(job_id)
         plan = jobs.plan(job_id)
         if plan is None or not plan.peaks_file or not plan.peaks_file.exists():
             raise HTTPException(404, "No waveform yet.")
         import numpy as np
-        data = np.clip(np.round(np.load(plan.peaks_file).astype(np.float32) * 127), -127, 127).astype(np.int8).tobytes()
+        segs = [it.segment for it in plan.items]
+        gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
+        data, noise = pipeline.waveform_for_page(np.load(plan.peaks_file), gaps)
         return Response(data, media_type="application/octet-stream", headers={
             "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(plan.offset),
+            "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
             "Cache-Control": "no-cache"})
 
     @app.get("/api/jobs/{job_id}/audio")

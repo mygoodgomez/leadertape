@@ -304,6 +304,8 @@ def test_review_edits(client):
 
     peaks = client.get(f"/api/jobs/{job_id}/peaks")
     assert peaks.headers["x-peaks-per-second"] == "100" and len(peaks.content) == 2 * 11100
+    # The TEST recording's surface noise is measured in the gap between its two tracks.
+    assert -66 < float(peaks.headers["x-peaks-noise-db"]) < -50 and peaks.headers["x-peaks-range-db"] == "96.0"
 
     wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66})
     assert wav.status_code == 200 and wav.content[:4] == b"RIFF"

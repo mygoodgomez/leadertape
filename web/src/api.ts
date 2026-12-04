@@ -17,9 +17,11 @@ export type System = SystemInfo;
 export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];
 
 export interface Peaks {
-  data: Int8Array;      // min, max, min, max… scaled to ±127
+  data: Int8Array;      // min, max, min, max…, each a level in dB: 0 is −rangeDb or less, ±127 full scale
   perSecond: number;
   offset: number;       // the recording time of the first pair (the start point)
+  rangeDb: number;
+  noiseDb: number;      // the surface noise's peak level, measured between tracks
 }
 
 export class ApiError extends Error {}
@@ -109,6 +111,8 @@ export const api = {
       data: new Int8Array(await res.arrayBuffer()),
       perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
       offset: Number(res.headers.get("x-peaks-offset") ?? 0),
+      rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
+      noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
     };
   },
   /** `version` changes whenever the settings that shape the audio do, so the player fetches it again. */

@@ -84,25 +84,36 @@ function regionAt(tracks: PlanTrack[], t: number): "music" | "pad" | "outside" {
   return "outside";
 }
 
-/** The loudest peak in the recording (1–127), so a quiet rip still fills the height. */
-const loudest = new WeakMap<Int8Array, number>();
-function fullScale(p: Peaks) {
-  let m = loudest.get(p.data);
-  if (m === undefined) {
-    m = 1;
-    for (let i = 0; i < p.data.length; i++) m = Math.max(m, Math.abs(p.data[i]));
-    loudest.set(p.data, m);
+/** Each peak's height (−1 to 1), by its code (−127 to 127, at index code + 127), two ways. `linear`: in
+ * proportion to the loudest peak, so the beat keeps its shape. `db`: on a dB scale from just above the
+ * surface noise up to the loudest peak, so fades and quiet intros show (and the gaps stay nearly flat). */
+const heights = new WeakMap<Int8Array, { linear: Float32Array; db: Float32Array }>();
+function heightTables(p: Peaks) {
+  let tables = heights.get(p.data);
+  if (tables) return tables;
+  let loudest = 1;
+  for (let i = 0; i < p.data.length; i++) loudest = Math.max(loudest, Math.abs(p.data[i]));
+  const dbOf = (code: number) => (code / 127) * p.rangeDb - p.rangeDb;
+  const top = dbOf(loudest);
+  const bottom = Math.min(Math.max(p.noiseDb + 3, top - 72), top - 24);   // at least 24 dB of range, at most 72
+  tables = { linear: new Float32Array(255), db: new Float32Array(255) };
+  for (let code = -127; code <= 127; code++) {
+    const level = code === 0 ? -Infinity : dbOf(Math.abs(code));
+    tables.linear[code + 127] = Math.sign(code) * Math.min(1, 10 ** ((level - top) / 20));
+    tables.db[code + 127] = Math.sign(code) * Math.min(1, Math.max(0, (level - bottom) / (top - bottom)));
   }
-  return m;
+  heights.set(p.data, tables);
+  return tables;
 }
 
+/** The waveform: in proportion to the peaks, with the quiet detail (the dB scale) as a lighter shape behind. */
 function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], t0: number, t1: number,
                   width: number, top: number, height: number) {
   const c = palette();
   const n = p.data.length / 2;
   const mid = top + height / 2;
   const half = height / 2 - 1;
-  const scale = fullScale(p);
+  const { linear, db } = heightTables(p);
   const perPx = (t1 - t0) / width;
   for (let x = 0; x < width; x++) {
     const ta = t0 + x * perPx;
@@ -120,10 +131,14 @@ function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], 
     }
     const region = regionAt(tracks, ta + perPx / 2);
     ctx.fillStyle = region === "music" ? c.wave : region === "pad" ? c.pad : c.outside;
-    const y0 = mid - (hi / scale) * half;
-    const y1 = mid - (lo / scale) * half;
-    ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+    for (const [table, alpha] of [[db, 0.3], [linear, 1]] as const) {
+      ctx.globalAlpha = alpha;
+      const y0 = mid - Math.max(0, table[hi + 127]) * half;
+      const y1 = mid - Math.min(0, table[lo + 127]) * half;
+      ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+    }
   }
+  ctx.globalAlpha = 1;
 }
 
 function niceStep(span: number, width: number) {
