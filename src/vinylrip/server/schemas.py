@@ -60,17 +60,28 @@ class LoudEdit(BaseModel):
 
 
 class EqEdit(BaseModel):
+    """The EQ's bands; any left out are flat."""
+    low_shelf_hz: float = 100.0
+    low_shelf_db: float = 0.0
+    bell_hz: float = 3000.0
+    bell_db: float = 0.0
+    bell_q: float = 1.0
     high_shelf_hz: float = 6000.0
     high_shelf_db: float = 0.0
 
     def spec(self) -> clean.EqSpec:
-        lo, hi = clean.EQ_HZ
-        if not lo <= self.high_shelf_hz <= hi:
-            raise VinylripError(f"The high shelf can be between {lo / 1000:g} and {hi / 1000:g} kHz.")
-        lo, hi = clean.EQ_DB
-        if not lo <= self.high_shelf_db <= hi:
-            raise VinylripError(f"The high shelf can cut {-lo:g} dB or boost {hi:g} dB at most.")
-        return clean.EqSpec(high_shelf_hz=self.high_shelf_hz, high_shelf_db=self.high_shelf_db)
+        def check(value: float, bounds: tuple[float, float], what: str) -> None:
+            if not bounds[0] <= value <= bounds[1]:
+                raise VinylripError(what.format(lo=bounds[0], hi=bounds[1], cut=-bounds[0]))
+        check(self.low_shelf_hz, clean.LOW_SHELF_HZ, "The low shelf can be between {lo:g} and {hi:g} Hz.")
+        check(self.bell_hz, clean.BELL_HZ, f"The bell can be between {clean.hz_text(clean.BELL_HZ[0])} and "
+                                          f"{clean.hz_text(clean.BELL_HZ[1])}.")
+        check(self.bell_q, clean.BELL_Q, "The bell's Q can be between {lo:g} and {hi:g}.")
+        check(self.high_shelf_hz, clean.HIGH_SHELF_HZ, f"The high shelf can be between {clean.hz_text(clean.HIGH_SHELF_HZ[0])} "
+                                                      f"and {clean.hz_text(clean.HIGH_SHELF_HZ[1])}.")
+        for name, db in (("low shelf", self.low_shelf_db), ("bell", self.bell_db), ("high shelf", self.high_shelf_db)):
+            check(db, clean.EQ_DB, f"The {name} can cut {{cut:g}} dB or boost {{hi:g}} dB at most.")
+        return clean.EqSpec(**self.model_dump())
 
 
 class TrimEdit(BaseModel):
@@ -299,6 +310,11 @@ class LoudSettings(Out):
 
 
 class EqSettings(Out):
+    low_shelf_hz: float
+    low_shelf_db: float
+    bell_hz: float
+    bell_db: float
+    bell_q: float
     high_shelf_hz: float
     high_shelf_db: float
 

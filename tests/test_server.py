@@ -135,10 +135,19 @@ def test_full_rip(client):
     client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"end": None}}})
     # The EQ.
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 6000, "high_shelf_db": -3}})
-    assert r.json()["settings"]["eq"] == {"high_shelf_hz": 6000, "high_shelf_db": -3}
+    assert r.json()["settings"]["eq"] == {"low_shelf_hz": 100, "low_shelf_db": 0, "bell_hz": 3000, "bell_db": 0,
+                                          "bell_q": 1, "high_shelf_hz": 6000, "high_shelf_db": -3}   # the rest flat
     assert "EQ: high shelf -3.0 dB above 6.0 kHz" in r.json()["cleanup"]
     for db in (-6.5, 4.5):                                   # it cuts up to 6 dB and boosts up to 4
         assert client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 6000, "high_shelf_db": db}}).status_code == 400
+    eq = {"low_shelf_hz": 50, "low_shelf_db": -1.5, "bell_hz": 4300, "bell_db": 1, "bell_q": 1.4,
+          "high_shelf_hz": 11000, "high_shelf_db": -6}
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"eq": eq})
+    assert r.json()["settings"]["eq"] == eq
+    assert "EQ: low shelf -1.5 dB below 50 Hz, bell +1.0 dB at 4.3 kHz (Q 1.4), high shelf -6.0 dB above 11.0 kHz" \
+        in r.json()["cleanup"]
+    for bad in ({"low_shelf_hz": 600}, {"bell_hz": 50}, {"bell_q": 5}, {"bell_db": 4.5}, {"low_shelf_db": -7}):
+        assert client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {**eq, **bad}}).status_code == 400
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"eq": None}).json()["settings"]["eq"] is None
     # A track that may be cut off points at its warning, so the page can show which track and its ending.
     texts = [c["text"] for c in plan["checks"]]
@@ -284,9 +293,14 @@ def test_settings(client, tmp_path, monkeypatch):
     from vinylrip import paths
     s = client.get("/api/settings").json()
     assert s["model"] == "opus" and s["clean"] == "none" and not s["discogs_token_set"]
+    assert s["loud_max_gr_db"] == 4
     s = client.put("/api/settings", json={"model": "sonnet", "clean": "light", "loud": True, "loud_target": -10,
-                                          "discogs_token": "TEST-token"}).json()
-    assert s["model"] == "sonnet" and s["clean"] == "light" and s["discogs_token_set"]
+                                          "loud_max_gr_db": 5, "discogs_token": "TEST-token"}).json()
+    assert s["model"] == "sonnet" and s["clean"] == "light" and s["discogs_token_set"] and s["loud_max_gr_db"] == 5
+    assert client.put("/api/settings", json={"loud_max_gr_db": 12.5}).status_code == 400
+    # A rip started with it limits at most that much.
+    from vinylrip.server.jobs import Settings
+    assert Settings(loud=True, loud_max_gr_db=5).specs()[1].max_gr_db == 5
     assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
     assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()
     s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()

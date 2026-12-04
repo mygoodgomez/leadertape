@@ -64,20 +64,49 @@ class CleanSpec:
 
 @dataclass
 class EqSpec:
-    """A tone control for every track, applied before loudness and limiting: a high shelf. It's ffmpeg's
-    highshelf with a slope of 1, which is also the browser's highshelf filter, so the page can play it live."""
+    """A tone control for every track, applied before loudness and limiting: a low shelf, a bell and a high
+    shelf, each flat at 0 dB. They're ffmpeg's lowshelf and highshelf with a slope of 1 and its equalizer
+    with a Q, which are the browser's lowshelf, highshelf and peaking filters (the RBJ cookbook's), so the
+    page can play the EQ live."""
+    low_shelf_hz: float = 100.0
+    low_shelf_db: float = 0.0
+    bell_hz: float = 3000.0
+    bell_db: float = 0.0
+    bell_q: float = 1.0
     high_shelf_hz: float = 6000.0
     high_shelf_db: float = 0.0
 
     def ffmpeg_filter(self) -> str:
-        return f"highshelf=f={self.high_shelf_hz:.1f}:g={self.high_shelf_db:.2f}:t=s:w=1"
+        bands = []
+        if self.low_shelf_db:
+            bands.append(f"lowshelf=f={self.low_shelf_hz:.1f}:g={self.low_shelf_db:.2f}:t=s:w=1")
+        if self.bell_db:
+            bands.append(f"equalizer=f={self.bell_hz:.1f}:g={self.bell_db:.2f}:t=q:w={self.bell_q:.3f}")
+        if self.high_shelf_db:
+            bands.append(f"highshelf=f={self.high_shelf_hz:.1f}:g={self.high_shelf_db:.2f}:t=s:w=1")
+        return ",".join(bands) or "anull"
 
     def describe(self) -> str:
-        return f"EQ: high shelf {self.high_shelf_db:+.1f} dB above {self.high_shelf_hz / 1000:.1f} kHz"
+        bands = []
+        if self.low_shelf_db:
+            bands.append(f"low shelf {self.low_shelf_db:+.1f} dB below {self.low_shelf_hz:.0f} Hz")
+        if self.bell_db:
+            bands.append(f"bell {self.bell_db:+.1f} dB at {hz_text(self.bell_hz)} (Q {self.bell_q:.1f})")
+        if self.high_shelf_db:
+            bands.append(f"high shelf {self.high_shelf_db:+.1f} dB above {self.high_shelf_hz / 1000:.1f} kHz")
+        return "EQ: " + (", ".join(bands) or "flat")
 
 
-EQ_HZ = (1000.0, 16000.0)       # where the shelf can be
-EQ_DB = (-6.0, 4.0)             # and how far it can cut or boost
+def hz_text(hz: float) -> str:
+    return f"{hz / 1000:.1f} kHz" if hz >= 1000 else f"{hz:.0f} Hz"
+
+
+# Where each band can be, and how far it can cut or boost.
+LOW_SHELF_HZ = (20.0, 500.0)
+BELL_HZ = (100.0, 10000.0)
+BELL_Q = (0.3, 4.0)              # wide to narrow
+HIGH_SHELF_HZ = (1000.0, 16000.0)
+EQ_DB = (-6.0, 4.0)
 
 
 def apply_eq(src: Path, start: float, end: float, dest: Path, eq: EqSpec) -> None:

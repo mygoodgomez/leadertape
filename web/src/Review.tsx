@@ -84,8 +84,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   // The EQ is played in the page (not baked into the audio from the server), on everything but Removed.
   const eq = plan.settings.eq;
   useEffect(() => {
-    player.setEq(eq?.high_shelf_hz ?? 6000, eq && variant !== "removed" ? eq.high_shelf_db : 0);
-  }, [eq?.high_shelf_hz, eq?.high_shelf_db, variant]); // eslint-disable-line react-hooks/exhaustive-deps
+    player.setEq(variant !== "removed" ? eq : null);
+  }, [JSON.stringify(eq), variant]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The clicks declick would repair in view (when zoomed in to two minutes or less).
   useEffect(() => {

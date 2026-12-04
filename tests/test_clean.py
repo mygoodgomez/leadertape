@@ -167,21 +167,43 @@ def test_kick_attack_is_not_a_click():
     assert clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["strong"]) == []
 
 
-def test_eq_is_the_browsers_high_shelf(tmp_path):
-    """The page previews the EQ with the Web Audio highshelf (RBJ cookbook, slope 1); ffmpeg's must match it."""
+def rbj(kind: str, hz: float, db: float, q: float, sr: int):
+    """The RBJ cookbook biquad, as the Web Audio lowshelf, highshelf (slope 1) and peaking filters define it."""
+    A, w0 = 10 ** (db / 40), 2 * np.pi * hz / sr
+    cw, sw = np.cos(w0), np.sin(w0)
+    if kind == "peaking":
+        alpha = sw / (2 * q)
+        return [1 + alpha * A, -2 * cw, 1 - alpha * A], [1 + alpha / A, -2 * cw, 1 - alpha / A]
+    alpha = sw / 2 * np.sqrt(2)
+    r = 2 * np.sqrt(A) * alpha
+    if kind == "highshelf":
+        return ([A * ((A + 1) + (A - 1) * cw + r), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - r)],
+                [(A + 1) - (A - 1) * cw + r, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - r])
+    return ([A * ((A + 1) - (A - 1) * cw + r), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - r)],
+            [(A + 1) + (A - 1) * cw + r, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - r])
+
+
+def test_eq_is_the_browsers_filters():
+    """The page previews the EQ with Web Audio's lowshelf, peaking and highshelf filters; ffmpeg's must match."""
     from scipy.signal import freqz
-    sr, eq = 48000, clean.EqSpec(high_shelf_hz=6000, high_shelf_db=-3)
-    A, w0 = 10 ** (eq.high_shelf_db / 40), 2 * np.pi * eq.high_shelf_hz / sr
-    cw, alpha = np.cos(w0), np.sin(w0) / 2 * np.sqrt(2)
-    b = [A * ((A + 1) + (A - 1) * cw + 2 * np.sqrt(A) * alpha), -2 * A * ((A - 1) + (A + 1) * cw),
-         A * ((A + 1) + (A - 1) * cw - 2 * np.sqrt(A) * alpha)]
-    a = [(A + 1) - (A - 1) * cw + 2 * np.sqrt(A) * alpha, 2 * ((A - 1) - (A + 1) * cw),
-         (A + 1) - (A - 1) * cw - 2 * np.sqrt(A) * alpha]
+    sr = 48000
+    eq = clean.EqSpec(low_shelf_hz=60, low_shelf_db=-1.5, bell_hz=4000, bell_db=2, bell_q=1.4,
+                      high_shelf_hz=6000, high_shelf_db=-3)
     x = np.zeros(sr, np.float32)
     x[0] = 1.0
     y = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
                         "-af", eq.ffmpeg_filter(), "-f", "f32le", "-"], input=x.tobytes(), capture_output=True).stdout
     H = np.abs(np.fft.rfft(np.frombuffer(y, np.float32).astype(np.float64)))
-    for f in (1000, 3000, 6000, 10000, 16000):
-        _, h = freqz(b, a, worN=[2 * np.pi * f / sr])
-        assert 20 * np.log10(H[f]) == pytest.approx(20 * np.log10(abs(h[0])), abs=0.05)
+    bands = [rbj("lowshelf", 60, -1.5, 0, sr), rbj("peaking", 4000, 2, 1.4, sr), rbj("highshelf", 6000, -3, 0, sr)]
+    for f in (30, 60, 200, 1000, 3000, 4000, 6000, 10000, 16000):
+        want = sum(20 * np.log10(abs(freqz(b, a, worN=[2 * np.pi * f / sr])[1][0])) for b, a in bands)
+        assert 20 * np.log10(H[f]) == pytest.approx(want, abs=0.05)
+
+
+def test_eq_leaves_flat_bands_out():
+    assert clean.EqSpec().ffmpeg_filter() == "anull"
+    assert clean.EqSpec().describe() == "EQ: flat"
+    eq = clean.EqSpec(high_shelf_hz=11000, high_shelf_db=-6)
+    assert eq.ffmpeg_filter().startswith("highshelf") and "," not in eq.ffmpeg_filter()
+    assert clean.EqSpec(low_shelf_hz=50, low_shelf_db=-1.3, bell_hz=4300, bell_db=0.8, bell_q=1.4).describe() == \
+        "EQ: low shelf -1.3 dB below 50 Hz, bell +0.8 dB at 4.3 kHz (Q 1.4)"

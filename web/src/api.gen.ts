@@ -58,12 +58,23 @@ export interface Deleted {
   deleted: string;
 }
 
+/** The EQ's bands; any left out are flat. */
 export interface EqEdit {
+  low_shelf_hz?: number;
+  low_shelf_db?: number;
+  bell_hz?: number;
+  bell_db?: number;
+  bell_q?: number;
   high_shelf_hz?: number;
   high_shelf_db?: number;
 }
 
 export interface EqSettings {
+  low_shelf_hz: number;
+  low_shelf_db: number;
+  bell_hz: number;
+  bell_db: number;
+  bell_q: number;
   high_shelf_hz: number;
   high_shelf_db: number;
 }

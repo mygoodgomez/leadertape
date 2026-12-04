@@ -1,5 +1,6 @@
 """analyse → Plan → (save, load, edit) → render, on a synthetic TEST recording, offline (no Claude, no lookups)."""
 
+import json
 import threading
 
 import numpy as np
@@ -118,6 +119,18 @@ def test_eq_is_applied_and_reported(job, tmp_path):
     out, _ = quiet(pipeline.render, plan)
     assert len(list(out.glob("*.mp3"))) == 2
     assert "EQ: high shelf -4.0 dB above 5.0 kHz" in plan.report_file.read_text()
+
+
+def test_eq_saved_before_the_low_shelf_and_bell_loads_flat_for_them(job, tmp_path):
+    """Plans saved when the EQ was only a high shelf."""
+    from vinylrip.clean import EqSpec
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    path = tmp_path / "plan.json"
+    plan.save(path)
+    d = json.loads(path.read_text())
+    d["options"]["eq"] = {"high_shelf_hz": 5000, "high_shelf_db": -4}
+    path.write_text(json.dumps(d))
+    assert Plan.load(path).options.eq == EqSpec(high_shelf_hz=5000, high_shelf_db=-4)
     assert not list(plan.cache.glob("*-eq.wav"))                       # its scratch files are gone
 
 

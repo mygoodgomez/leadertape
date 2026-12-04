@@ -1,9 +1,14 @@
 // One audio player for the whole page: it plays a stretch of the recording (a WAV slice from the server)
-// and knows where in the recording it is. The sound goes through the EQ (a high shelf, the same filter
-// ffmpeg applies when the MP3s are made) and an analyser, so the page can change the EQ live and draw
-// the spectrum.
+// and knows where in the recording it is. The sound goes through the EQ (a low shelf, a bell and a high
+// shelf, the same filters ffmpeg applies when the MP3s are made) and an analyser, so the page can change
+// the EQ live and draw the spectrum.
 
 import { useSyncExternalStore } from "react";
+import type { EqSettings } from "./api";
+
+export const FLAT: EqSettings = {
+  low_shelf_hz: 100, low_shelf_db: 0, bell_hz: 3000, bell_db: 0, bell_q: 1, high_shelf_hz: 6000, high_shelf_db: 0,
+};
 
 export interface PlayerState {
   playing: boolean;
@@ -17,8 +22,8 @@ class Player {
   private audio = new Audio();
   private listeners = new Set<() => void>();
   private ctx: AudioContext | null = null;
-  private shelf: BiquadFilterNode | null = null;
-  private eq = { hz: 6000, db: 0 };
+  private bands: { low: BiquadFilterNode; bell: BiquadFilterNode; high: BiquadFilterNode } | null = null;
+  private eq: EqSettings = FLAT;
   /** The spectrum of what's playing, after the EQ; there once something has played. */
   analyser: AnalyserNode | null = null;
   state: PlayerState = { playing: false, loading: false, start: 0, end: 0, error: null };
@@ -46,22 +51,32 @@ class Player {
     if (this.ctx) return this.ctx;
     this.ctx = new AudioContext();
     const source = this.ctx.createMediaElementSource(this.audio);
-    this.shelf = this.ctx.createBiquadFilter();
-    this.shelf.type = "highshelf";
+    const band = (type: BiquadFilterType) => {
+      const f = this.ctx!.createBiquadFilter();
+      f.type = type;
+      return f;
+    };
+    const { low, bell, high } = this.bands = { low: band("lowshelf"), bell: band("peaking"), high: band("highshelf") };
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 8192;
     this.analyser.smoothingTimeConstant = 0.85;
-    source.connect(this.shelf).connect(this.analyser).connect(this.ctx.destination);
-    this.setEq(this.eq.hz, this.eq.db);
+    source.connect(low).connect(bell).connect(high).connect(this.analyser).connect(this.ctx.destination);
+    this.setEq(this.eq);
     return this.ctx;
   }
 
-  /** The high shelf to hear: 0 dB is flat. Takes effect at once, even mid-play. */
-  setEq(hz: number, db: number) {
-    this.eq = { hz, db };
-    if (!this.shelf || !this.ctx) return;
-    this.shelf.frequency.setTargetAtTime(hz, this.ctx.currentTime, 0.01);
-    this.shelf.gain.setTargetAtTime(db, this.ctx.currentTime, 0.01);
+  /** The EQ to hear (null: flat). Takes effect at once, even mid-play. */
+  setEq(eq: EqSettings | null) {
+    this.eq = eq ?? FLAT;
+    if (!this.bands || !this.ctx) return;
+    const t = this.ctx.currentTime, { low, bell, high } = this.bands, e = this.eq;
+    low.frequency.setTargetAtTime(e.low_shelf_hz, t, 0.01);
+    low.gain.setTargetAtTime(e.low_shelf_db, t, 0.01);
+    bell.frequency.setTargetAtTime(e.bell_hz, t, 0.01);
+    bell.gain.setTargetAtTime(e.bell_db, t, 0.01);
+    bell.Q.setTargetAtTime(e.bell_q, t, 0.01);
+    high.frequency.setTargetAtTime(e.high_shelf_hz, t, 0.01);
+    high.gain.setTargetAtTime(e.high_shelf_db, t, 0.01);
   }
 
   /** Play `url`, which holds the recording from `start` to `end`, beginning `from` (recording time). */
