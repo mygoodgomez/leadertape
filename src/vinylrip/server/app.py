@@ -379,7 +379,8 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.patch("/api/jobs/{job_id}/plan")
     def edit_plan(job_id: str, body: schemas.PlanEdit) -> schemas.Plan:
-        """Move splits, correct tags, or tick off things to check. Returns the updated plan."""
+        """Move splits, set where tracks start and end, correct tags, or tick off things to check. Returns the
+        updated plan."""
         job_or_404(job_id)
 
         def change(plan: Plan) -> None:
@@ -387,6 +388,8 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
                 plan.move_split(int(index), t)
             for index, tags in body.tags.items():
                 plan.set_tags(int(index), **tags)
+            for index, trim in body.trims.items():
+                plan.set_trim(int(index), **{k: getattr(trim, k) for k in trim.model_fields_set})
             for text in body.dismiss:
                 plan.dismiss(text)
             if {"cleanup", "loud"} & body.model_fields_set:
@@ -507,6 +510,8 @@ def summarise(plan: Plan, job_id: str) -> dict:
             "music_start": plan.offset + seg.music_start, "music_end": plan.offset + seg.music_end,
             "split_after": split_info(plan, i),
             "cut_off": plan.report.cut_off.get(i),
+            "start_set": it.trim_in is not None, "end_set": it.trim_out is not None,
+            "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
             "edited": sorted(it.tags),
         })
     r = plan.result or plan.report

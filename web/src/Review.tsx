@@ -6,7 +6,7 @@ import { api, problem, type Job, type Peaks, type Plan, type PlanEdit, type Plan
 import { CleanupPanel, cleanupKey, type Spot } from "./Cleanup";
 import { player, usePlayer } from "./player";
 import { Button, Callout, Cover, Icon, Section, Spinner, cx, signed } from "./ui";
-import { Waveform, clock, type View } from "./Waveform";
+import { Waveform, clock, type Edge, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a split
 
@@ -105,6 +105,23 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
     });
   }, [edit, splits]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
+  const setTrim = (i: number, edge: Edge, t: number | null) => {
+    const tr = plan.tracks[i];
+    const before = edge === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
+    edit({ trims: { [i]: { [edge]: t === null ? null : round3(t) } } }, { trims: { [i]: { [edge]: before } } });
+  };
+  /** Start or end the track the playhead is in, at the playhead. */
+  const trimAtPlayhead = (edge: Edge, i?: number) => {
+    if (!player.state.end) {
+      setError("Play the track first, then set its start or end where the playhead is.");
+      return;
+    }
+    const at = player.lastPosition;
+    const tr = i !== undefined ? plan.tracks[i] : plan.tracks.find((t) => at >= t.min_start && at <= t.max_end);
+    if (tr) setTrim(tr.index, edge, at);
+  };
+
   const waveformBox = useRef<HTMLElement>(null);
   const showWaveform = () => waveformBox.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
@@ -171,6 +188,8 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
         const next = splits[Math.min(splits.length - 1, Math.max(0, at + (e.key === "k" ? 1 : -1)))];
         select(next.index);
         setView(around(next.time, view ? view.t1 - view.t0 : SPAN, plan.duration));
+      } else if ((e.key === "i" || e.key === "o") && !e.metaKey && !e.ctrlKey) {
+        trimAtPlayhead(e.key === "i" ? "start" : "end");
       } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && selected !== null) {
         e.preventDefault();
         nudgeSplit((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
@@ -203,6 +222,7 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
               return n;
             })}
             onMove={(i, t) => moveSplit(i, t)} onSeek={playFrom} marks={marks ?? undefined}
+            onTrim={(i, edge, t) => setTrim(i, edge, t)}
             busy={playerState.loading ? loadingText(variant) : null} />
         ) : (
           <div className="flex h-[418px] items-center justify-center text-zinc-400">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
@@ -248,7 +268,8 @@ export function Review({ job, plan, onPlan }: { job: Job; plan: Plan; onPlan: (p
             showWaveform();
             playRange(a, b);
           }}
-          loading={playerState.loading ? loadingText(variant) : null} />
+          loading={playerState.loading ? loadingText(variant) : null}
+          onTrim={(i, edge, t) => (t === "playhead" ? trimAtPlayhead(edge, i) : setTrim(i, edge, t))} />
       </Section>
       <Releases plan={plan} onSave={(i, tags, before) => edit({ tags: { [i]: tags } }, { tags: { [i]: before } })} />
       <Notes plan={plan} />
@@ -392,10 +413,13 @@ const TRACK_COLUMNS: [name: string, help: string, right: boolean][] = [
   ["Checked", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place.", false],
 ];
 
-function TrackList({ plan, editing, onEdit, onSave, onPlay, loading }: {
+type TrimTo = number | null | "playhead";
+
+function TrackList({ plan, editing, onEdit, onSave, onPlay, loading, onTrim }: {
   plan: Plan; editing: number | null; onEdit: (i: number | null) => void;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; loading: string | null;
+  onTrim: (i: number, edge: Edge, t: TrimTo) => void;
 }) {
   const multi = plan.releases.length > 1;
   return (
@@ -417,7 +441,7 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, loading }: {
             aria-expanded={editing === t.index}>
             <span className="text-zinc-500">{trackNumber(t)}</span>
             <span className="min-w-0">
-              <span className="block truncate font-medium">{t.title}{t.edited.length > 0 && <span className="ml-1.5 text-xs font-normal text-zinc-400">edited</span>}</span>
+              <span className="block truncate font-medium">{t.title}{t.edited.length > 0 && <span className="ml-1.5 text-xs font-normal text-zinc-400">edited</span>}{(t.start_set || t.end_set) && <span className="ml-1.5 text-xs font-normal text-emerald-700 dark:text-emerald-400">trimmed</span>}</span>
               <span className="block truncate text-zinc-500">{t.artist}{multi ? ` · ${plan.releases.find((r) => r.id === t.release)?.album}` : ""}</span>
               <span className="mt-0.5 block text-xs text-zinc-500 sm:hidden">{t.length_text} · <VsRelease diff={t.vs_release} /> · {checked(t)}</span>
             </span>
@@ -427,7 +451,7 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, loading }: {
             <span className="hidden pl-3 whitespace-nowrap text-zinc-500 sm:block">{checked(t)}</span>
             <Icon name="back" className={cx("size-3.5 self-center text-zinc-400 transition-transform", editing === t.index ? "rotate-90" : "-rotate-90")} />
           </button>
-          {editing === t.index && <TrackEditor track={t} onSave={onSave} onPlay={onPlay} loading={loading} onClose={() => onEdit(null)} />}
+          {editing === t.index && <TrackEditor track={t} onSave={onSave} onPlay={onPlay} loading={loading} onTrim={onTrim} onClose={() => onEdit(null)} />}
         </li>
       ))}
       {plan.unrecorded.length > 0 && (
@@ -457,15 +481,40 @@ function Field({ label, value, onCommit, className }: {
   );
 }
 
-function TrackEditor({ track, onSave, onPlay, loading, onClose }: {
+function EdgeControl({ label, at, set, onPlayhead, onAuto }: {
+  label: string; at: number; set: boolean; onPlayhead: () => void; onAuto: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="w-8 text-xs text-zinc-500">{label}</span>
+      <span className="tabular w-20 text-sm font-medium">{clock(at, 2)}</span>
+      <span className={cx("w-24 text-xs", set ? "text-emerald-700 dark:text-emerald-400" : "text-zinc-400")}>{set ? "set by hand" : "automatic"}</span>
+      <Button variant="secondary" className="h-7 text-xs" onClick={onPlayhead}>Set to playhead</Button>
+      {set && <Button variant="ghost" className="h-7 text-xs" onClick={onAuto}>Automatic</Button>}
+    </div>
+  );
+}
+
+function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
   track: PlanTrack; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
-  onPlay: (a: number, b: number) => void; loading: string | null; onClose: () => void;
+  onPlay: (a: number, b: number) => void; loading: string | null;
+  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onClose: () => void;
 }) {
   return (
     <div className="mb-3 rounded-xl bg-zinc-50 p-4 dark:bg-zinc-900/60">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Title" value={track.title} onCommit={(v) => onSave(track.index, { title: v }, { title: track.edited.includes("title") ? track.title : "" })} />
         <Field label="Artist" value={track.artist} onCommit={(v) => onSave(track.index, { artist: v }, { artist: track.edited.includes("artist") ? track.artist : "" })} />
+      </div>
+      <div className="mt-4 space-y-2 border-t border-zinc-200/70 pt-4 dark:border-zinc-800">
+        <EdgeControl label="In" at={track.starts_at} set={track.start_set}
+          onPlayhead={() => onTrim(track.index, "start", "playhead")} onAuto={() => onTrim(track.index, "start", null)} />
+        <EdgeControl label="Out" at={track.ends_at} set={track.end_set}
+          onPlayhead={() => onTrim(track.index, "end", "playhead")} onAuto={() => onTrim(track.index, "end", null)} />
+        <p className="text-xs text-zinc-500">
+          Or drag the green brackets on the waveform, or press I or O to set the in or out point at the playhead.
+          Anything outside them is left out of the MP3.
+        </p>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button variant="secondary" className="h-8 text-xs" onClick={() => onPlay(track.starts_at, track.starts_at + 8)}>
@@ -558,6 +607,7 @@ const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
   ["J / K", "Previous or next split"],
   ["← / →", "Move the split 10 ms (⇧ for 100 ms)"],
+  ["I / O", "Set the track's in or out point at the playhead"],
   ["⌘Z", "Undo the last change"],
   ["⌘ scroll", "Zoom the waveform"],
   ["?", "Show or hide these"],

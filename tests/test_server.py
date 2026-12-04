@@ -116,6 +116,18 @@ def test_full_rip(client):
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
     assert plan["tracks"][1]["starts_at"] == pytest.approx(63.8, abs=0.05)
+    # In and out points set by hand, and reset.
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 50.0}}})
+    assert r.status_code == 200, r.text
+    first = r.json()["tracks"][0]
+    assert (first["starts_at"], first["ends_at"], first["start_set"], first["end_set"]) == (5.0, 50.0, True, True)
+    assert first["min_start"] == 0.0 and first["max_end"] == pytest.approx(plan["tracks"][0]["split_after"]["time"])
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": None}}})
+    first = r.json()["tracks"][0]
+    assert not first["start_set"] and first["end_set"] and first["starts_at"] == pytest.approx(plan["tracks"][0]["starts_at"])
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"1": {"start": 10.0}}})
+    assert r.status_code == 400 and "outside" in r.json()["detail"]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"end": None}}})
     # A track that may be cut off points at its warning, so the page can show which track and its ending.
     assert all(t["cut_off"] is None or t["cut_off"] in plan["warnings"] for t in plan["tracks"])
 

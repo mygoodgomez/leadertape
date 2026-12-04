@@ -21,6 +21,7 @@ from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
 
+MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 
 
 @dataclass
@@ -66,6 +67,8 @@ class Item:
     limiter: str = ""               # which limiter ran, if one did
     limiting_db: float = 0.0        # roughly how much it took off the peaks
     cap_hit: bool = False
+    trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
+    trim_out: float | None = None   # where it ends, likewise
 
     @property
     def reference(self) -> float | None:
@@ -150,14 +153,65 @@ class Plan:
             self.report.uncertain.remove(line)
         self.resegment()
 
+    def track_bounds(self, index: int) -> tuple[float, float]:
+        """Where track `index`'s file may start and end (s, analysed audio): between the splits either side
+        of it, or the start or end of the recording."""
+        segs = [it.segment for it in self.items]
+        lo = segs[index - 1].split_after.time if index and segs[index - 1].split_after else 0.0
+        hi = segs[index].split_after.time if segs[index].split_after else self.info["duration"] - self.offset
+        return lo, hi
+
+    def set_trim(self, index: int, **edges: float | None) -> None:
+        """Set where track `index`'s file starts (`start`) or ends (`end`), in seconds from the start of the
+        recording file, or None to go back to the automatic point (the music ± a little silence)."""
+        if not 0 <= index < len(self.items):
+            raise VinylripError(f"There's no track {index}.")
+        it = self.items[index]
+        before = (it.trim_in, it.trim_out)
+        lo, hi = self.track_bounds(index)
+        for edge, t in edges.items():
+            if edge not in ("start", "end"):
+                raise VinylripError(f"Unknown edge {edge!r}.")
+            if t is not None and not lo - 0.001 <= t - self.offset <= hi + 0.001:
+                raise VinylripError(f"{format_time(t)} is outside “{it.out_title}”: it has to be between "
+                                    f"{format_time(lo + self.offset)} and {format_time(hi + self.offset)}.")
+            setattr(it, "trim_in" if edge == "start" else "trim_out", None if t is None else t - self.offset)
+        wanted = (it.trim_in, it.trim_out)
+        self.resegment()
+        if (it.trim_in, it.trim_out) != wanted:
+            it.trim_in, it.trim_out = before
+            self.resegment()
+            raise VinylripError(f"“{it.out_title}” would be shorter than {MIN_TRACK:g} s.")
+
+    def _apply_trim(self, index: int) -> None:
+        """Put track `index`'s file edges where they were set by hand, dropping any that no longer fit (after
+        a split moved). The music is clamped to the file, so its length and fades follow."""
+        it = self.items[index]
+        seg = it.segment
+        lo, hi = self.track_bounds(index)
+        if it.trim_in is not None and not lo - 0.001 <= it.trim_in <= seg.cut_end - MIN_TRACK:
+            it.trim_in = None
+        if it.trim_in is not None:
+            seg.cut_start = it.trim_in
+        if it.trim_out is not None and not seg.cut_start + MIN_TRACK <= it.trim_out <= hi + 0.001:
+            it.trim_out = None
+        if it.trim_out is not None:
+            seg.cut_end = it.trim_out
+        seg.music_start = min(max(seg.music_start, seg.cut_start), seg.cut_end)
+        seg.music_end = min(max(seg.music_end, seg.music_start), seg.cut_end)
+
     def resegment(self) -> None:
         segments = audio.find_segments(self.level_db(), [it.reference for it in self.items], overrides=self.overrides)
-        for i, (it, seg) in enumerate(zip(self.items, segments)):
+        for it, seg in zip(self.items, segments):
             it.segment = seg
+        for i, it in enumerate(self.items):
+            self._apply_trim(i)
+            seg = it.segment
             old = self.report.cut_off.pop(i, None)
             if old in self.report.warnings:
                 self.report.warnings.remove(old)
-            warning = audio.cut_off_warning(seg)
+            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
+            warning = audio.cut_off_warning(seg) if it.trim_in is None and it.trim_out is None else None
             if warning:
                 text = f"“{it.out_title}” {warning}."
                 self.report.cut_off[i] = text

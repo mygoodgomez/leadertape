@@ -91,7 +91,6 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
   const screenshots = inbox?.filter((f) => f.kind === "screenshot") ?? [];
   const [recording, setRecording] = useState<string | null>(null);
   const [screenshot, setScreenshot] = useState<string | null>(null);
-  const [start, setStart] = useState("");
   const [cleanup, setCleanup] = useState<Settings["clean"]>("none");
   const [loud, setLoud] = useState(false);
   const [target, setTarget] = useState(-9.5);
@@ -172,7 +171,7 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
     setError(null);
     try {
       const job = await api.start({
-        recording: rec.name, screenshot: shot.name, start: start.trim() || "0",
+        recording: rec.name, screenshot: shot.name, start: "0",
         clean: cleanup, loud, loud_target: target,
       });
       go(`/rip/${job.id}`);
@@ -279,10 +278,6 @@ function NewRip({ inbox, jobs, onChanged }: { inbox: InboxFile[] | null; jobs: J
               </label>
             )}
           </div>
-        </Row>
-        <Row label="Start at" hint="Skip a false start. Leave empty to use the whole recording.">
-          <input value={start} onChange={(e) => setStart(e.target.value)} placeholder="0:00.000"
-            className="tabular h-8 w-28 rounded-md bg-white px-2 text-sm ring-1 ring-zinc-200 placeholder:text-zinc-400 dark:bg-zinc-900 dark:ring-zinc-700" />
         </Row>
       </div>
 

@@ -122,6 +122,7 @@ The same rip, in the browser:
 4. Review what was found, with the whole recording as a waveform:
    - **Splits**: click one to zoom to it and **Listen across** it. Drag it, nudge it by 10 or 100 ms, or click one of the amber marks (other places the gap could be) to move it there.
    - **Tracks**: lengths against the release, whether each was confirmed by its preview. Click one to correct its title or artist, or to hear how it starts and ends. **Edit** on the release corrects the album, album artist, year and genre.
+   - **In and out points**: each track's start and end are the green brackets on the waveform (dashed while automatic: the music plus 200 ms of silence). Drag one, press I or O to set it at the playhead, or use **Set to playhead** in the track's editor, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the MP3, and the edge fades over at least 200 ms so the cut doesn't click. **Automatic** puts it back. The web app has no start time to skip: set the first track's in point instead (`--start` stays on the command line).
    - **Cleanup**: switch between **Original**, **Cleaned** and **Removed** at the same spot while it plays, and change any step or the loudness while listening. Zoomed in, the clicks that will be repaired are marked in red. **Listen to** jumps to the intro, the quietest passage (where hiss shows) and the loudest part (where limiting shows). Tick which tracks to clean.
    - **Things to check**: each can be shown, then marked as checked.
 

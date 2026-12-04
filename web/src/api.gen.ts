@@ -151,6 +151,7 @@ export interface Plan {
 export interface PlanEdit {
   splits?: Record<string, number>;
   tags?: Record<string, Record<string, string>>;
+  trims?: Record<string, TrimEdit>;
   dismiss?: string[];
   cleanup?: CleanupEdit | null;
   loud?: LoudEdit | null;
@@ -200,6 +201,10 @@ export interface PlanTrack {
   music_end: number;
   split_after: Split | null;
   cut_off?: string | null;
+  start_set: boolean;
+  end_set: boolean;
+  min_start: number;
+  max_end: number;
   edited: string[];
 }
 
@@ -251,4 +256,10 @@ export interface SystemInfo {
   inbox: string;
   output: string;
   running: string | null;
+}
+
+/** Where a track's file starts or ends, in the recording (s); null goes back to the automatic point. Only the edges given change. */
+export interface TrimEdit {
+  start?: number | null;
+  end?: number | null;
 }

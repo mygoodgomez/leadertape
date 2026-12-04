@@ -320,6 +320,11 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     ceiling = opts.loud.ceiling_dbtp if opts.loud else 0.0
     seg = it.segment
     fades = dict(fade_in=seg.music_start - seg.cut_start, fade_out=seg.cut_end - seg.music_end, duration=end - start)
+    # An edge set by hand may be inside the music: fade it anyway, so the cut doesn't click.
+    if it.trim_in is not None:
+        fades["fade_in"] = max(fades["fade_in"], audio.PAD)
+    if it.trim_out is not None:
+        fades["fade_out"] = max(fades["fade_out"], audio.PAD)
 
     def render() -> None:
         try:

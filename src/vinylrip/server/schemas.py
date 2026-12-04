@@ -59,9 +59,17 @@ class LoudEdit(BaseModel):
         return clean.LoudSpec(target_lufs=self.target_lufs, max_gr_db=self.max_gr_db)
 
 
+class TrimEdit(BaseModel):
+    """Where a track's file starts or ends, in the recording (s); null goes back to the automatic point.
+    Only the edges given change."""
+    start: float | None = None
+    end: float | None = None
+
+
 class PlanEdit(BaseModel):
     splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
+    trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
     dismiss: list[str] = []                     # things to check, ticked off
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
@@ -222,6 +230,10 @@ class PlanTrack(Out):
     music_end: float
     split_after: Split | None
     cut_off: str | None = None       # its line in the warnings when it may be cut off or run into the next track
+    start_set: bool                  # starts_at was set by hand (else it's the music less a little silence)
+    end_set: bool                    # likewise ends_at
+    min_start: float                 # how far its start and end can go: the splits either side of it
+    max_end: float
     edited: list[str]
 
 

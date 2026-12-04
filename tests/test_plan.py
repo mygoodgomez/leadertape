@@ -65,6 +65,44 @@ def test_edit_then_render(job, tmp_path):
     assert (out2 / "vinylrip report.md").read_text().count("Check these") == report.count("Check these")
 
 
+def test_trim_sets_where_a_track_starts_and_ends(job, tmp_path):
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    auto = plan.items[0].segment.cut_start
+    plan.set_trim(0, start=5.0, end=50.0)
+    seg = plan.items[0].segment
+    assert (seg.cut_start, seg.cut_end) == (pytest.approx(5.0), pytest.approx(50.0))
+    assert seg.length == pytest.approx(45.0, abs=0.05)              # the music is clamped to the file
+    assert 0 not in plan.report.cut_off                             # cut short on purpose, so not flagged
+    path = tmp_path / "plan.json"
+    plan.save(path)
+    plan = Plan.load(path)
+    assert (plan.items[0].trim_in, plan.items[0].trim_out) == (5.0, 50.0)
+    out, _ = quiet(pipeline.render, plan)
+    assert audio.probe(out / "TEST Artist - First.mp3")["duration"] == pytest.approx(45.0, abs=0.1)
+
+    plan.set_trim(0, start=None)                                    # back to automatic; the end stays
+    assert plan.items[0].segment.cut_start == pytest.approx(auto) and plan.items[0].trim_out == 50.0
+
+
+def test_trim_is_refused_outside_the_track_or_too_short(job):
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    with pytest.raises(VinylripError, match="outside"):
+        plan.set_trim(1, start=10.0)                                # before the split, in the first track
+    plan.set_trim(0, end=50.0)
+    with pytest.raises(VinylripError, match="shorter than"):
+        plan.set_trim(0, start=49.5)
+    assert (plan.items[0].trim_in, plan.items[0].trim_out) == (None, 50.0)
+
+
+def test_moving_a_split_drops_a_trim_that_no_longer_fits(job):
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    split = plan.items[0].segment.split_after.time
+    plan.set_trim(1, start=split + 0.2)
+    assert plan.items[1].segment.cut_start == pytest.approx(split + 0.2)
+    plan.move_split(0, split + 0.3)                                 # now the second track can't start there
+    assert plan.items[1].trim_in is None and plan.items[1].segment.cut_start >= split + 0.3
+
+
 def test_move_split_outside_the_gap_is_refused(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
     with pytest.raises(VinylripError):
