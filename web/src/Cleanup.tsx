@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
-import { Segmented, Switch, Tip, cx } from "./ui";
+import { Group, Segmented, Switch, Tip, cx } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
@@ -53,24 +53,24 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   }, []);
 
   return (
-    <div className="min-w-0">
-      <div className="text-sm font-medium">Cleanup</div>
-      <div className="mt-3 grid grid-cols-[5.5rem_1fr] items-center gap-x-3 gap-y-2.5">
+    <Group legend="Cleanup" id="cleanup" className="flex flex-col">
+      {/* The rows spread over the box's height, which the EQ beside it sets; on a phone, each label is above its row. */}
+      <div className="mt-1 grid flex-1 content-between gap-y-4 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
         <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as red marks when you zoom in to two minutes or less.">
-          <Segmented small label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
+          <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
         </Row>
         <Row label="Crackle" tip={plan.plugin.decrackle ? "a decrackle plugin" : "ffmpeg has no real decrackler; gentle noise reduction stands in."}>
-          <Segmented small label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
+          <Segmented label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ decrackle: v === "off" ? null : v })} />
         </Row>
         <Row label="Hiss" tip="Learned from the quiet groove between tracks. More than 8 dB can dull hats.">
-          <Segmented small label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
+          <Segmented label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
         </Row>
         <Row label="Filters" tip="Filters for the lowest frequencies. Hover over each for what it does.">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          <div className="flex min-h-[calc(2rem-2px)] flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
               <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
               <Tip tip={"Cuts everything below 20 Hz: the low rumble of the turntable's motor and bearings and of warped "
@@ -86,8 +86,8 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
         </Row>
         <Row label="Loudness" tip={loud ? "Each track is raised towards the target loudness, with a limiter on the peaks, limiting at most this much. Most club tracks are around −9 LUFS."
           : "Each track's loudest peak is set to −1 dB. Switch on to raise the loudness towards a target, with a limiter."}>
-          {/* One line, as tall on as off, so switching it doesn't move the page. */}
-          <div className="flex h-8 items-center gap-3 whitespace-nowrap">
+          {/* One line, as tall on as off, so switching it doesn't move the page (on a phone it may need two). */}
+          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap sm:h-8 sm:flex-nowrap">
             <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? start : null })} />
             {loud ? (
               <>
@@ -96,19 +96,21 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
                 <NumberField label="dB max limiting" value={loud.max_gr_db} step={0.5} min={0} max={12}
                   onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
               </>
-            ) : <span className="text-sm text-zinc-500">Peaks at −1 dB</span>}
+            ) : <span className="text-sm text-mute">Peaks at −1 dB</span>}
           </div>
         </Row>
       </div>
-    </div>
+    </Group>
   );
 }
 
 function Row({ label, tip, children, className }: { label: string; tip?: string; children: React.ReactNode; className?: string }) {
   return (
     <>
-      <div className="text-sm text-zinc-600 dark:text-zinc-400"><Tip tip={tip}>{label}</Tip></div>
-      <div className={cx("min-w-0", className)}>{children}</div>
+      <div className="grid gap-1.5 sm:contents">
+        <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
+        <div className={cx("min-w-0", className)}>{children}</div>
+      </div>
     </>
   );
 }
@@ -117,15 +119,15 @@ function NumberField({ label, value, step, min, max, onCommit }: {
   label: string; value: number; step: number; min: number; max: number; onCommit: (v: number) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+    <label className="flex h-8 items-stretch border border-ink text-xs">
       <input type="number" defaultValue={value} key={value} step={step} min={min} max={max}
         onBlur={(e) => {
           const v = Number(e.target.value);
           if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="tabular h-7 w-16 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
-      {label}
+        className="tabular w-14 bg-panel px-2 text-right text-sm focus:bg-paper focus:outline-none" />
+      <span className="grid place-items-center border-l border-ink px-2 text-mute">{label}</span>
     </label>
   );
 }

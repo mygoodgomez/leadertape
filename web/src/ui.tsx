@@ -9,6 +9,19 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
+/** Text in brackets, [ like this ]: under the pointer the text and brackets turn orange, with no background.
+ * For buttons and links that aren't Buttons, with `Brackets` inside. */
+const BRACKET_SHAPE = "group/b inline-flex items-center gap-2 whitespace-nowrap transition-colors hover:text-accent-ink";
+export const BRACKETED = cx(BRACKET_SHAPE, "text-ink-2");
+
+/** The brackets around a bracketed button's text, faint until the pointer is over it. */
+export function Brackets({ children }: { children: ReactNode }) {
+  const bracket = "text-faint transition-colors group-hover/b:text-accent-ink";
+  return <><span aria-hidden className={bracket}>[</span>{children}<span aria-hidden className={bracket}>]</span></>;
+}
+
+/** Primary: ink, orange under the pointer. Secondary: an ink outline that inverts. Ghost and danger: text in
+ * brackets, [ like this ], that turns orange under the pointer. */
 export function Button({
   variant = "secondary",
   busy = false,
@@ -17,36 +30,31 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
   const styles: Record<Variant, string> = {
-    primary: "bg-accent text-white hover:bg-accent-hover disabled:bg-zinc-300 dark:disabled:bg-zinc-700",
-    secondary:
-      "bg-white text-zinc-800 ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:text-zinc-100 dark:ring-zinc-800 dark:hover:bg-zinc-800",
-    ghost: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100",
-    danger: "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50",
+    primary: "border border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-white disabled:border-faint disabled:bg-faint disabled:text-paper",
+    secondary: "border border-ink bg-panel text-ink hover:bg-ink hover:text-paper",
+    ghost: cx(BRACKETED, "px-1.5"),
+    danger: cx(BRACKET_SHAPE, "px-1.5 text-accent-ink"),
   };
+  const bracketed = variant === "ghost" || variant === "danger";
   return (
     <button
       className={cx(
-        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-medium transition-colors",
-        "disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-flex h-8 shrink-0 items-center justify-center gap-2 px-3 text-sm whitespace-nowrap transition-colors select-none",
+        "disabled:cursor-not-allowed disabled:opacity-50",
         styles[variant],
         className,
       )}
       disabled={busy || rest.disabled}
       {...rest}
     >
-      {busy && <Spinner className="size-3.5" />}
-      {children}
+      {bracketed ? <Brackets>{busy && <Spinner />}{children}</Brackets> : <>{busy && <Spinner />}{children}</>}
     </button>
   );
 }
 
-export function Spinner({ className = "size-4" }: { className?: string }) {
-  return (
-    <svg className={cx("animate-spin", className)} viewBox="0 0 16 16" fill="none" aria-hidden>
-      <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-      <path d="M14.5 8A6.5 6.5 0 0 0 8 1.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
+/** Braille dots turning, as in a terminal. */
+export function Spinner({ className }: { className?: string }) {
+  return <span aria-hidden className={cx("spin inline-block w-[1ch] shrink-0 text-center leading-none", className)} />;
 }
 
 const paths = {
@@ -55,9 +63,9 @@ const paths = {
   back: "M10 3L5 8l5 5",
   play: "M5 3.5v9l7.5-4.5z",
   pause: "M5 3.5v9M11 3.5v9",
-  folder: "M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z",
+  folder: "M2 3h4.5l1.5 1.5h6V13H2z",
   upload: "M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10",
-  alert: "M8 5.5v3.5M8 11.5v.01M7.1 2.5L1.6 12a1 1 0 0 0 .9 1.5h11a1 1 0 0 0 .9-1.5L8.9 2.5a1 1 0 0 0-1.8 0z",
+  alert: "M8 6v3.5M8 11.5v.01M8 2L1.5 13.5h13z",
   external: "M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5",
   dot: "M8 8h.01",
   close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
@@ -72,79 +80,94 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
   return (
     <svg className={className} viewBox="0 0 16 16" aria-hidden
       fill={filled ? "currentColor" : "none"} stroke="currentColor"
-      strokeWidth={name === "dot" ? 4 : 1.6} strokeLinecap="round" strokeLinejoin="round">
+      strokeWidth={name === "dot" ? 4 : 1.25} strokeLinecap="square" strokeLinejoin="miter">
       <path d={paths[name]} />
     </svg>
   );
 }
 
-/** A record, for a release without cover art. */
-export function Disc({ className = "size-12" }: { className?: string }) {
+/** A record, in line, for a release without cover art. */
+export function Disc({ className = "size-12", bare = false }: { className?: string; bare?: boolean }) {
   return (
-    <div className={cx("grid place-items-center rounded-md bg-zinc-100 dark:bg-zinc-900", className)}>
-      <svg viewBox="0 0 32 32" className="size-3/5 text-zinc-300 dark:text-zinc-700" aria-hidden>
-        <circle cx="16" cy="16" r="15" fill="currentColor" />
-        <circle cx="16" cy="16" r="10" fill="none" stroke="white" strokeOpacity="0.25" />
-        <circle cx="16" cy="16" r="3.5" className="fill-zinc-100 dark:fill-zinc-900" />
+    <div className={cx("grid shrink-0 place-items-center bg-panel", !bare && "border border-ink", className)}>
+      <svg viewBox="0 0 32 32" className="size-4/5 text-ink" aria-hidden fill="none" stroke="currentColor" strokeWidth="0.6">
+        <circle cx="16" cy="16" r="14" />
+        <circle cx="16" cy="16" r="11" strokeDasharray="1 1.5" />
+        <circle cx="16" cy="16" r="8" strokeDasharray="1 1.5" />
+        <circle cx="16" cy="16" r="5" />
+        <circle cx="16" cy="16" r="1" fill="currentColor" />
       </svg>
     </div>
   );
 }
 
-export function Cover({ url, className = "size-12" }: { url: string | null; className?: string }) {
+/** A release's cover, or a drawn record where there's none. `bare`: without its border, as in a grid of them. */
+export function Cover({ url, className = "size-12", bare = false }: { url: string | null; className?: string; bare?: boolean }) {
   const [failed, setFailed] = useState<string | null>(null);
-  if (!url || failed === url) return <Disc className={className} />;
+  if (!url || failed === url) return <Disc className={className} bare={bare} />;
   return <img src={url} alt="" onError={() => setFailed(url)}
-    className={cx("rounded-md bg-zinc-100 object-cover ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10", className)} />;
+    className={cx("shrink-0 bg-panel object-cover", !bare && "border border-ink", className)} />;
 }
 
 const statusLook: Record<Status, [string, string]> = {
-  queued: ["Waiting", "bg-zinc-100 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400"],
-  analysing: ["Finding tracks", "bg-accent-soft text-accent dark:bg-accent/15 dark:text-blue-300"],
-  review: ["Ready to review", "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"],
-  rendering: ["Making MP3s", "bg-accent-soft text-accent dark:bg-accent/15 dark:text-blue-300"],
-  done: ["Done", "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"],
-  failed: ["Failed", "bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300"],
-  cancelled: ["Stopped", "bg-zinc-100 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400"],
-  interrupted: ["Interrupted", "bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"],
+  queued: ["Waiting", "border-dashed border-line-strong text-mute"],
+  analysing: ["Finding tracks", "border-accent text-accent-ink"],
+  review: ["Ready to review", "border-ink bg-ink text-paper"],
+  rendering: ["Making MP3s", "border-accent text-accent-ink"],
+  done: ["Done", "border-ink text-ink"],
+  failed: ["Failed", "border-accent bg-accent text-white"],
+  cancelled: ["Stopped", "border-dashed border-line-strong text-mute"],
+  interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
 };
 
 export function StatusChip({ status }: { status: Status }) {
   const [label, look] = statusLook[status];
   return (
-    <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium", look)}>
-      {(status === "analysing" || status === "rendering") && <Spinner className="size-3" />}
-      {label}
+    <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
+      {(status === "analysing" || status === "rendering") && <Spinner />}
+      <span>{label}</span>
     </span>
   );
 }
 
+/** A small label in its own cell at the start of a boxed control, such as POS before the playhead's time. */
+export function Tag({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <span aria-hidden className={cx("grid shrink-0 place-items-center border-r border-ink px-1.5 text-[0.62rem] tracking-[0.15em] text-mute uppercase", className)}>
+      {children}
+    </span>
+  );
+}
+
+/** Options side by side in an ink box, the chosen one inverted; with `tag`, a label cell before them. */
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   label,
   small = false,
+  tag,
 }: {
   value: T;
   options: { value: T; label: string; hint?: string; disabled?: string }[];   // hint: what it is; disabled: why not. On hover
   onChange: (v: T) => void;
   label: string;
   small?: boolean;
+  tag?: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label}
-      className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-900">
-      {options.map((o) => (
+    <div role="radiogroup" aria-label={label} className="inline-flex items-stretch border border-ink bg-panel">
+      {tag && <Tag>{tag}</Tag>}
+      {options.map((o, i) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value}
           disabled={!!o.disabled} title={o.disabled ?? o.hint}
           onClick={() => onChange(o.value)}
           className={cx(
-            "rounded-md transition-colors", small ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-sm",
-            value === o.value
-              ? "bg-white font-medium text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white"
-              : o.disabled ? "cursor-not-allowed text-zinc-400 dark:text-zinc-600"
-              : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
+            "whitespace-nowrap transition-colors", small ? "h-6 px-2 text-xs" : "h-[calc(2rem-2px)] px-3 text-sm",   // as tall as a Button, border and all
+            i > 0 && "border-l border-ink",
+            value === o.value ? "bg-ink text-paper"
+              : o.disabled ? "cursor-not-allowed text-faint"
+              : "text-ink-2 hover:bg-ink/[0.07] hover:text-ink",
           )}>
           {o.label}
         </button>
@@ -153,13 +176,14 @@ export function Segmented<T extends string>({
   );
 }
 
+/** On or off: a square that slides along a hairline box, the box filled in ink when on. */
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={cx("relative h-6 w-10 shrink-0 rounded-full transition-colors",
-        checked ? "bg-accent" : "bg-zinc-200 dark:bg-zinc-700")}>
-      <span className={cx("absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform",
-        checked && "translate-x-4")} />
+      className={cx("relative h-[1.125rem] w-9 shrink-0 border border-ink transition-colors",
+        checked ? "bg-ink" : "bg-panel hover:bg-ink/[0.07]")}>
+      <span className={cx("absolute top-[2px] left-[2px] size-3 transition-transform",
+        checked ? "translate-x-[1.125rem] bg-paper" : "border border-ink bg-panel")} />
     </button>
   );
 }
@@ -168,46 +192,108 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 export function Tip({ tip, children, className }: { tip?: string; children: ReactNode; className?: string }) {
   if (!tip) return <span className={className}>{children}</span>;
   return (
-    <span title={tip} className={cx("cursor-help underline decoration-zinc-300 decoration-dotted underline-offset-4 dark:decoration-zinc-600", className)}>
+    <span title={tip} className={cx("cursor-help underline decoration-line-strong decoration-dotted underline-offset-4", className)}>
       {children}
     </span>
   );
 }
 
-export function Section({ title, aside, children, className }: {
-  title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string;
+/** Hairlines stacked, either side of a title. */
+export function Stripes({ className }: { className?: string }) {
+  return (
+    <span aria-hidden className={cx("h-[13px] min-w-3 flex-1", className)}
+      style={{ backgroundImage: "repeating-linear-gradient(to bottom, var(--ink) 0 1px, transparent 1px 3px)" }} />
+  );
+}
+
+/** A window's title bar: a box, hairlines either side of the spaced-out title, and anything else at the end. */
+export function TitleBar({ title, aside, className }: { title: ReactNode; aside?: ReactNode; className?: string }) {
+  return (
+    <div className={cx("flex h-8 items-center gap-2 border-b border-ink px-2", className)}>
+      <span aria-hidden className="grid size-3 shrink-0 place-items-center border border-ink"><span className="size-1 bg-ink" /></span>
+      <Stripes className="max-w-24 sm:max-w-none" />
+      <h2 className="shrink-0 px-1 text-xs font-medium tracking-[0.3em] uppercase">{title}</h2>
+      <Stripes />
+      {aside && <div className="flex min-w-0 shrink-0 items-center gap-2 pl-1 text-xs text-mute">{aside}</div>}
+    </div>
+  );
+}
+
+/** A window on the page: a hairline box with a title bar. */
+export function Section({ title, aside, children, className, bodyClassName, id }: {
+  title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; id?: string;
 }) {
   return (
-    <section className={cx("mt-10", className)}>
-      {(title || aside) && (
-        <div className="mb-3 flex items-baseline justify-between gap-4">
-          {title && <h2 className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{title}</h2>}
-          {aside}
-        </div>
-      )}
-      {children}
+    <section id={id} className={cx("mt-8 scroll-mt-14 scroll-mb-20 border border-ink bg-panel", className)}>
+      {title && <TitleBar title={title} aside={aside} />}
+      <div className={bodyClassName ?? "p-4 sm:p-5"}>{children}</div>
     </section>
   );
 }
 
-export function Callout({ tone = "amber", title, children }: { tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode }) {
-  const look = {
-    amber: "bg-amber-50 text-amber-900 ring-amber-200/70 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-900/60",
-    red: "bg-red-50 text-red-900 ring-red-200/70 dark:bg-red-950/40 dark:text-red-100 dark:ring-red-900/60",
-    zinc: "bg-zinc-50 text-zinc-800 ring-zinc-200 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-zinc-800",
-  }[tone];
+/** Controls that belong together, in a dashed box with its name set into the top edge. */
+export function Group({ legend, aside, children, className, id }: {
+  legend: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; id?: string;
+}) {
   return (
-    <div className={cx("rounded-xl p-4 ring-1", look)}>
-      <div className="flex items-start gap-2.5">
-        {tone !== "zinc" && <Icon name="alert" className="mt-0.5 size-4 shrink-0 opacity-80" />}
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium">{title}</div>
-          {children && <div className="mt-2 text-sm opacity-90">{children}</div>}
-        </div>
+    <div id={id} className={cx("relative min-w-0 scroll-mt-14 scroll-mb-20 border border-dashed border-line-strong px-3 pt-5 pb-3 sm:px-4", className)}>
+      <div className="absolute inset-x-2 top-0 flex -translate-y-1/2 items-center justify-between gap-2 leading-5">
+        <span className="bg-panel px-1.5 text-xs tracking-[0.2em] uppercase">{legend}</span>
+        {aside && <span className="min-w-0 bg-panel px-1.5 text-xs text-mute">{aside}</span>}
       </div>
+      {children}
     </div>
   );
 }
+
+/** A small label, spaced out in capitals. */
+export function Label({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx("text-[0.68rem] tracking-[0.18em] text-mute uppercase", className)}>{children}</div>;
+}
+
+/** Something to know: amber (orange) to look at, red (orange, filled) gone wrong, zinc (grey) just so. */
+export function Callout({ tone = "amber", title, children }: { tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode }) {
+  const look = {
+    amber: ["border-accent", "text-accent-ink", "border-accent"],
+    red: ["border-accent", "bg-accent text-white", "border-accent"],
+    zinc: ["border-dashed border-line-strong", "text-ink", "border-line-strong"],
+  }[tone];
+  return (
+    <div className={cx("border bg-panel", look[0])}>
+      <div className={cx("flex items-start gap-2.5 px-3 py-2 text-sm", look[1], !!children && cx("border-b border-dashed", look[2]))}>
+        {tone !== "zinc" && <Icon name="alert" className="mt-0.5 size-4 shrink-0" />}
+        <div className="min-w-0 flex-1 font-medium">{title}</div>
+      </div>
+      {children && <div className="px-3 py-3 text-sm">{children}</div>}
+    </div>
+  );
+}
+
+/** Scroll to an element and outline it in orange for a moment, to show where a button has taken you. */
+export function showAndFlash(el: Element | null | undefined, block: ScrollLogicalPosition = "center") {
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block });
+  el.classList.remove("flash");
+  // After the scroll has mostly happened, so it's seen.
+  window.setTimeout(() => {
+    el.classList.remove("flash");
+    void (el as HTMLElement).offsetWidth;   // restarts the animation if it's still running
+    el.classList.add("flash");
+    el.addEventListener("animationend", () => el.classList.remove("flash"), { once: true });
+  }, 250);
+}
+
+/** The page's colours, from its CSS, for drawing on canvases (light or dark as the page is). */
+export function colours() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    ink: v("--ink"), ink2: v("--ink-2"), mute: v("--mute"), faint: v("--faint"), line: v("--line"),
+    lineStrong: v("--line-strong"), accent: v("--accent"), panel: v("--panel"), paper: v("--paper"),
+  };
+}
+
+export const CANVAS_FONT = `10px "JetBrains Mono Variable", ui-monospace, Menlo, monospace`;
 
 // --- formatting -----------------------------------------------------------------------------------
 

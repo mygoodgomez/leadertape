@@ -221,13 +221,17 @@ class Plan:
         it = self.items[index]
         before = (it.trim_in, it.trim_out)
         lo, hi = self.track_bounds(index)
+        # Splits sit on the 10 ms level frames, so an edge put where a split was just moved to can be a few ms
+        # past it: within a frame, it goes to the split.
+        slack = 1 / audio.FPS + 0.001
         for edge, t in edges.items():
             if edge not in ("start", "end"):
                 raise VinylripError(f"Unknown edge {edge!r}.")
-            if t is not None and not lo - 0.001 <= t - self.offset <= hi + 0.001:
+            if t is not None and not lo - slack <= t - self.offset <= hi + slack:
                 raise VinylripError(f"{format_time(t)} is outside “{it.out_title}”: it has to be between "
                                     f"{format_time(lo + self.offset)} and {format_time(hi + self.offset)}.")
-            setattr(it, "trim_in" if edge == "start" else "trim_out", None if t is None else t - self.offset)
+            setattr(it, "trim_in" if edge == "start" else "trim_out",
+                    None if t is None else min(max(t - self.offset, lo), hi))
         wanted = (it.trim_in, it.trim_out)
         self.resegment()
         if (it.trim_in, it.trim_out) != wanted:

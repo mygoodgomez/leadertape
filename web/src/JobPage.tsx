@@ -3,9 +3,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
-import { ReleaseFields, Review, SourceLink, usePlanEdits } from "./Review";
+import { Review, usePlanEdits } from "./Review";
 import { go } from "./nav";
-import { Button, Callout, Cover, Icon, Section, Spinner, StatusChip, cx } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -60,7 +60,6 @@ function useJob(id: string) {
 export function JobPage({ id }: { id: string }) {
   const { job, events, plan, error, reconnect, setJob, setPlan } = useJob(id);
   const [busy, setBusy] = useState<string | null>(null);
-  const [editingRelease, setEditingRelease] = useState(false);
   const onPlan = useCallback((p: Plan) => {
     setPlan(p);
     api.job(id).then(setJob).catch(() => {});   // editing a finished rip puts it back to review
@@ -85,16 +84,14 @@ export function JobPage({ id }: { id: string }) {
   if (error) {
     return (
       <>
-        <Back />
-        <p className="mt-10 text-sm text-zinc-500">{error === "No such rip." ? "This rip has been deleted." : error}</p>
+        <p className="mt-10 text-sm text-mute">{error === "No such rip." ? "This rip has been deleted." : error}</p>
       </>
     );
   }
   if (!job) {
     return (
       <>
-        <Back />
-        <div className="mt-16 flex justify-center text-zinc-400"><Spinner className="size-5" /></div>
+        <div className="mt-16 flex justify-center text-mute"><Spinner /></div>
       </>
     );
   }
@@ -102,46 +99,41 @@ export function JobPage({ id }: { id: string }) {
   const active = ACTIVE.includes(job.status);
   const release = plan?.releases[0];
   const reviewing = plan && (job.status === "review" || job.status === "done");
-  const single = reviewing && plan.releases.length === 1 ? release : undefined;
+  const several = reviewing && plan.releases.length > 1 ? plan : undefined;
   const make = () => act("render", () => api.render(id));
+  const revert = () => act("revert", async () => {
+    const p = await api.revert(id);
+    editor.forget();
+    onPlan(p);
+  }, () => {});
+  const reveal = () => act("reveal", () => api.reveal(id), () => {});
 
   return (
     <>
-      <Back />
-      <header className="mt-6 flex items-start gap-4">
-        <Cover url={release?.art_url ?? job.art_url} className="size-16" />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold tracking-tight">{job.title ?? "New rip"}</h1>
-          <p className="mt-1 truncate text-sm text-zinc-500">{subtitle(job, release)}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-4">
-          {single && (
-            <div className="flex items-center gap-1">
-              <SourceLink release={single} className="mr-2 hidden sm:inline-flex" />
-              <Button variant="ghost" className="h-7 text-xs" aria-expanded={editingRelease}
-                onClick={() => setEditingRelease(!editingRelease)}>{editingRelease ? "Close" : "Edit"}</Button>
+      {/* The box and the cover are one height (every line beside it truncates), so the cover fills it. */}
+      <div className="flex h-[6.5rem] items-stretch border border-ink bg-panel">
+        {several ? <Covers plan={several} className="-my-px -ml-px size-[6.5rem]" />
+          : <Cover url={release?.art_url ?? job.art_url} className="-my-px -ml-px size-[6.5rem]" />}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 items-center gap-4 px-4">
+            <div className="min-w-0 flex-1">
+              <Label className="truncate">Rip <span className="text-faint">//</span> {job.id}</Label>
+              <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{job.title ?? "New rip"}</h1>
             </div>
-          )}
-          <StatusChip status={job.status} />
+            <StatusChip status={job.status} />
+          </div>
+          <div className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-t border-dashed border-line-strong px-4">
+            <p className="min-w-0 flex-1 truncate text-xs text-mute">{reviewing ? recordingLine(job, plan) : job.recording}</p>
+          </div>
         </div>
-      </header>
-      {single && editingRelease && plan && (
-        <div className="mt-4"><ReleaseFields plan={plan} release={single} onSave={editor.saveTags} /></div>
-      )}
-      {reviewing && plan.made && (
-        <Made job={job} plan={plan} busy={busy} onMake={make} onRevert={() => act("revert", async () => {
-          const p = await api.revert(id);
-          editor.forget();
-          onPlan(p);
-        }, () => {})} />
-      )}
+      </div>
 
       {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
 
       {active && <Progress job={job} events={events} />}
 
       {(job.status === "failed" || job.status === "cancelled" || job.status === "interrupted") && (
-        <div className="mt-10">
+        <div className="mt-8">
           <Callout tone={job.status === "failed" ? "red" : "zinc"}
             title={job.status === "failed" ? `It didn't finish: ${job.error}`
               : job.status === "interrupted" ? "vinylrip stopped while this was running." : "Stopped."}>
@@ -167,6 +159,7 @@ export function JobPage({ id }: { id: string }) {
             Delete
           </Button>
         )}
+        {reviewing && plan.made && <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal} />}
         {(job.status === "failed" || job.status === "cancelled" || job.status === "interrupted") && (
           <Button variant="primary" onClick={() => act("retry", () => api.retry(id))} busy={busy === "retry"}>Try again</Button>
         )}
@@ -174,7 +167,7 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="primary" onClick={make} busy={busy === "render"}>{plan?.made ? "Make MP3s again" : "Make MP3s"}</Button>
         )}
         {job.status === "done" && (
-          <Button variant="primary" onClick={() => act("reveal", () => api.reveal(id), () => {})} busy={busy === "reveal"}>
+          <Button variant="primary" onClick={reveal} busy={busy === "reveal"}>
             <Icon name="folder" /> Show in Finder
           </Button>
         )}
@@ -183,29 +176,36 @@ export function JobPage({ id }: { id: string }) {
   );
 }
 
-function subtitle(job: Job, release?: Plan["releases"][number]) {
-  const bits: string[] = [];
-  if (release) {
-    if (release.label) bits.push(release.label);
-    if (release.year) bits.push(release.year);
-    if (release.genre) bits.push(release.genre);
-  }
-  bits.push(job.recording);
-  return bits.join(" · ");
+/** The header is about the recording: what's on it, how long, which file. Each release's own details are on
+ * its heading in the tracks. */
+function recordingLine(job: Job, plan: Plan) {
+  const n = plan.tracks.length, r = plan.releases.length;
+  return [`${r} release${r === 1 ? "" : "s"}`, `${n} track${n === 1 ? "" : "s"}`, duration(plan.duration), job.recording].join(" · ");
 }
 
-function Back() {
+/** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
+ * the last square says how many more. */
+function Covers({ plan, className }: { plan: Plan; className?: string }) {
+  const rels = plan.releases;
+  const cells = rels.length === 2 ? [rels[0], null, null, rels[1]]
+    : rels.length > 4 ? [...rels.slice(0, 3), "more" as const]
+    : [...rels, ...Array(4 - rels.length).fill(null)];
   return (
-    <a href="#/" className="-ml-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
-      <Icon name="back" className="size-3.5" /> Rips
-    </a>
+    <div className={cx("grid shrink-0 grid-cols-2 grid-rows-2 gap-px border border-ink bg-ink", className)} aria-hidden>
+      {cells.map((c, i) => (
+        <div key={i} className="min-h-0 min-w-0 overflow-hidden bg-panel">
+          {c === "more" ? <span className="tabular grid size-full place-items-center text-xs text-mute">+{rels.length - 3}</span>
+            : c && <Cover url={c.art_url} bare className="size-full" />}
+        </div>
+      ))}
+    </div>
   );
 }
 
 function ActionBar({ children }: { children: React.ReactNode }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 border-t border-zinc-200/80 bg-white/85 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85">
-      <div className="flex items-center justify-end gap-2 px-5 py-3 sm:px-8">{children}</div>
+    <div className="fixed inset-x-0 bottom-0 z-10 border-t border-ink bg-panel/90 backdrop-blur">
+      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-2.5 sm:px-8">{children}</div>
     </div>
   );
 }
@@ -275,29 +275,35 @@ function plainDetail(step: string, text: string, count: number, where: string): 
 
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
+  const done = list.filter((s) => s.state === "done").length;
   return (
-    <Section title={job.status === "queued" ? "Waiting for the rip before it to finish…" : undefined}>
-      <ol className="space-y-0">
+    <Section title={job.status === "queued" ? "Waiting" : "Progress"}
+      aside={<span className="tabular">{String(done).padStart(2, "0")}/{String(list.length).padStart(2, "0")}</span>}>
+      {job.status === "queued" && <p className="mb-4 text-sm text-mute">Waiting for the rip before it to finish…</p>}
+      <ol>
         {list.map((s, i) => (
           <li key={s.key} className="flex gap-3">
             <div className="flex flex-col items-center">
-              <span className={cx("grid size-6 place-items-center rounded-full",
-                s.state === "done" && "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900",
-                s.state === "current" && "bg-accent-soft text-accent dark:bg-accent/20 dark:text-blue-300",
-                s.state === "pending" && "ring-1 ring-zinc-200 dark:ring-zinc-800")}>
-                {s.state === "done" && <Icon name="check" className="size-3.5" />}
-                {s.state === "current" && <Spinner className="size-3.5" />}
+              <span className={cx("grid size-5 shrink-0 place-items-center text-xs",
+                s.state === "done" && "bg-ink text-paper",
+                s.state === "current" && "border border-accent text-accent-ink",
+                s.state === "pending" && "border border-dashed border-line-strong")}>
+                {s.state === "done" && <Icon name="check" className="size-3" />}
+                {s.state === "current" && <Spinner />}
               </span>
-              {i < list.length - 1 && <span className="my-1 w-px flex-1 bg-zinc-200 dark:bg-zinc-800" />}
+              {i < list.length - 1 && <span className="my-1 w-0 flex-1 border-l border-dotted border-line-strong" />}
             </div>
-            <div className="min-w-0 pb-6">
-              <div className={cx("text-sm leading-6", s.state === "pending" ? "text-zinc-400" : "font-medium")}>{s.label}</div>
+            <div className="min-w-0 flex-1 pb-5">
+              <div className="flex items-baseline gap-3 text-sm leading-5">
+                <span className="tabular text-xs text-faint">{String(i + 1).padStart(2, "0")}</span>
+                <span className={cx(s.state === "pending" ? "text-faint" : s.state === "current" ? "font-medium text-accent-ink" : "font-medium")}>{s.label}</span>
+              </div>
               {s.detail && s.state !== "pending" && (
-                <div className="truncate text-sm text-zinc-500">
+                <div className="truncate pl-8 text-xs text-mute">
                   {s.url ? (
                     <a href={s.url} target="_blank" rel="noreferrer noopener"
-                      className="inline-flex items-center gap-1 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900 dark:decoration-zinc-600 dark:hover:text-zinc-100">
-                      {s.detail} <Icon name="external" className="size-3.5" />
+                      className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
+                      {s.detail} <Icon name="external" className="size-3" />
                     </a>
                   ) : s.detail}
                 </div>
@@ -306,7 +312,7 @@ function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
           </li>
         ))}
       </ol>
-      <p className="text-sm text-zinc-500">You can close this page; it keeps going, and you'll get a notification.</p>
+      <p className="border-t border-dashed border-line-strong pt-3 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
       <Log events={events} />
     </Section>
   );
@@ -321,15 +327,16 @@ function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen
   const lines = events.filter((e) => e.kind !== "stage");
   if (!lines.length) return null;
   return (
-    <div className="mt-6">
-      <button type="button" onClick={() => setOpen(!open)} className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
+    <div className="mt-4">
+      <Button variant="ghost" className="-ml-1.5 h-7 text-xs" onClick={() => setOpen(!open)}>
         {open ? "Hide details" : "Show details"}
-      </button>
+      </Button>
       {open && (
-        <div className="mt-2 max-h-80 overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs leading-5 whitespace-pre-wrap dark:bg-zinc-900">
+        <div className="mt-2 max-h-80 overflow-auto border border-line bg-paper p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
           {lines.map((e, i) => (
-            <div key={i} className={cx(e.kind === "warning" && "text-amber-700 dark:text-amber-300",
-              e.kind === "error" && "text-red-600 dark:text-red-400")}>
+            <div key={i} className={cx(e.kind === "warning" && "text-accent-ink",
+              e.kind === "error" && "bg-accent-soft text-accent-ink")}>
+              <span aria-hidden className="mr-2 text-faint select-none">{String(i + 1).padStart(3, "0")}</span>
               {linkify(e.kind === "warning" ? `! ${e.text}` : e.text)}
             </div>
           ))}
@@ -347,38 +354,49 @@ function linkify(text: string): React.ReactNode {
   const parts = text.split(new RegExp(`(${URL_RE.source})`, "g"));
   if (parts.length === 1) return text;
   return parts.map((p, i) => i % 2
-    ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">{p}</a>
+    ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="underline decoration-dotted underline-offset-4 hover:text-ink">{p}</a>
     : p);
 }
 
 // --- the MP3s -------------------------------------------------------------------------------------
 
-/** Where the MP3s are, or that they're out of date after a change (and going back to what they were made
- * with), with the report. */
-function Made({ job, plan, busy, onMake, onRevert }: {
-  job: Job; plan: Plan; busy: string | null; onMake: () => void; onRevert: () => void;
+/** In the bar at the bottom, beside the button it's about: where the MP3s are (Show in Finder is the button),
+ * or that they're out of date after a change (Make MP3s again is the button, or going back to what they were
+ * made with), with the report. Narrower than a desktop, it has a line of its own. */
+function Made({ job, plan, busy, onRevert, onReveal }: {
+  job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void;
 }) {
   const n = plan.tracks.filter((t) => t.file).length;
   const fresh = job.status === "done";
-  const link = "font-medium underline decoration-current/30 underline-offset-4 hover:decoration-current";
+  const folder = plan.out_dir.split("/").slice(-1)[0];
   return (
-    <div className={cx("mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-4 py-2.5 text-sm ring-1",
-      fresh ? "bg-emerald-50 text-emerald-900 ring-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-100 dark:ring-emerald-900/60"
-        : "bg-amber-50 text-amber-900 ring-amber-200/70 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-900/60")}>
-      <Icon name={fresh ? "check" : "alert"} className="size-4 shrink-0" />
-      <span className="mr-auto">
-        {fresh
-          ? <>{n} MP3{n === 1 ? "" : "s"} made in <span className="font-medium">{plan.out_dir.split("/").slice(-1)[0]}</span></>
-          : <>The MP3s are out of date: you've changed things since they were made.</>}
+    <div className="order-first flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm xl:order-none xl:w-auto xl:flex-1 xl:flex-nowrap xl:justify-end">
+      <span className="flex w-full min-w-0 items-center gap-3 xl:w-auto">
+        <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
+          <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
+        </span>
+        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : "The MP3s are out of date: you've changed things since they were made."}>
+          {fresh
+            ? <>{n} MP3{n === 1 ? "" : "s"} made in <span className="font-medium">{folder}</span></>
+            : <>The MP3s are out of date: changed since they were made</>}
+        </span>
       </span>
-      {!fresh && <button type="button" className={link} onClick={onMake} disabled={busy === "render"}>Make them again</button>}
       {!fresh && plan.revertible && (
-        <button type="button" className={link} onClick={onRevert} disabled={busy === "revert"}
+        <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
           title="Go back to the settings, splits and tags the MP3s were made with, so they're up to date again. The changes since are dropped.">
-          Revert settings
+          <Brackets>Revert settings</Brackets>
         </button>
       )}
-      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={link} title={plan.report}>View Report</a>
+      {!fresh && (
+        <span className="hidden md:contents">
+          <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${plan.out_dir}`}>
+            <Brackets>Show in Finder</Brackets>
+          </button>
+        </span>
+      )}
+      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={cx(BRACKETED, "shrink-0")} title={plan.report}>
+        <Brackets>View Report</Brackets>
+      </a>
     </div>
   );
 }

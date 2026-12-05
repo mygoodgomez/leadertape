@@ -1,30 +1,154 @@
 @import "tailwindcss";
+@import "@fontsource-variable/jetbrains-mono";
 
-/* Minimal: neutral greys, one accent, amber and red only for things that need attention. */
+/* Monochrome and digital: ink on a dotted page, hairlines (solid, dashed, dotted), square corners, one
+ * monospaced face, and one colour, signal orange, for what's live or needs attention. */
+:root {
+  --paper: #f2f2f0;          /* the page, under its dots */
+  --panel: #fafaf9;          /* boxes on it */
+  --ink: #111111;
+  --ink-2: #3d3d3d;
+  --mute: #6b6b6b;           /* secondary text */
+  --faint: #a6a6a6;          /* tertiary text, disabled */
+  --line: #d9d9d6;           /* hairlines */
+  --line-strong: #9e9e9b;    /* dashed and dotted borders */
+  --dot: rgb(0 0 0 / 0.14);
+  --accent: #ff4f00;
+  --accent-ink: #d63c00;     /* the accent as text, dark enough to read */
+  --accent-soft: rgb(255 79 0 / 0.07);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0b0b0b;
+    --panel: #121212;
+    --ink: #ececea;
+    --ink-2: #c2c2c0;
+    --mute: #8e8e8c;
+    --faint: #5a5a58;
+    --line: #2a2a29;
+    --line-strong: #5b5b59;
+    --dot: rgb(255 255 255 / 0.09);
+    --accent: #ff5a1a;
+    --accent-ink: #ff7b47;
+    --accent-soft: rgb(255 90 26 / 0.12);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --color-paper: var(--paper);
+  --color-panel: var(--panel);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-mute: var(--mute);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+}
+
+/* No rounded corners anywhere. */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
-  --color-accent: oklch(0.52 0.16 258);
-  --color-accent-hover: oklch(0.46 0.16 258);
-  --color-accent-soft: oklch(0.95 0.03 258);
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
 }
 
 @layer base {
   html {
-    @apply bg-white text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
-    font-feature-settings: "tnum" 0;
+    @apply bg-paper text-ink antialiased;
+    font-size: 15px;
+    font-variant-ligatures: none;
   }
   body {
     @apply min-h-screen;
+    background-image: radial-gradient(var(--dot) 0.75px, transparent 1px);
+    background-size: 16px 16px;
+    background-position: 8px 8px;
   }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-accent;
+    @apply outline-1 outline-offset-2 outline-accent;
   }
   ::selection {
-    @apply bg-accent/20;
+    @apply bg-accent text-white;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
   }
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* A square checkbox: an outline, filled with ink and a tick when on. */
+.check {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  cursor: pointer;
+}
+.check:hover {
+  border-color: var(--ink);
+}
+.check:checked {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.check:checked::after {
+  content: "";
+  width: 0.5rem;
+  height: 0.28rem;
+  border: solid var(--paper);
+  border-width: 0 0 1.5px 1.5px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+/* Where a button has taken you: an orange outline that fades. */
+.flash {
+  animation: flash 1.6s ease-out;
+}
+@keyframes flash {
+  0%, 40% { outline: 2px solid var(--accent); outline-offset: 3px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; }
+}
+
+/* The spinner: braille dots turning, as a terminal does. (Not called "spin": Tailwind has a spin of its own, which would win.) */
+.spin::after {
+  content: "⠋";
+  animation: braille 0.8s steps(1) infinite;
+}
+@keyframes braille {
+  0% { content: "⠋"; }
+  10% { content: "⠙"; }
+  20% { content: "⠹"; }
+  30% { content: "⠸"; }
+  40% { content: "⠼"; }
+  50% { content: "⠴"; }
+  60% { content: "⠦"; }
+  70% { content: "⠧"; }
+  80% { content: "⠇"; }
+  90% { content: "⠏"; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin::after {
+    animation: none;
+    content: "⠿";
+  }
 }

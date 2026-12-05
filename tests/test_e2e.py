@@ -184,11 +184,11 @@ def test_rip_in_the_browser(server):
         page.keyboard.press("?")
         expect(page.get_by_text("Previous or next split")).to_be_visible()
         # Changing something after the MP3s are made says they're out of date.
-        page.get_by_role("button", name="Edit", exact=True).click()
+        page.get_by_role("button", name="Edit release info").click()          # on its heading in the tracks
         page.get_by_label("Genre").fill("House")
         page.get_by_label("Genre").press("Enter")
         expect(page.get_by_text("The MP3s are out of date")).to_be_visible(timeout=10_000)
-        page.get_by_role("button", name="Make them again").click()
+        page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
         expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
 
         page.get_by_role("link", name="Rips").click()

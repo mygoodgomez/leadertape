@@ -99,6 +99,22 @@ def test_trim_is_refused_outside_the_track_or_too_short(job):
     assert (plan.items[0].trim_in, plan.items[0].trim_out) == (None, 50.0)
 
 
+def test_an_edge_pushed_with_its_split_lands_on_it(job):
+    """Dragging a track's end past the split moves the split there, then the end; the split snaps to the
+    10 ms frames, so the end, a few ms past it, goes to the split instead of being refused."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    to = plan.offset + plan.items[0].segment.split_after.time + 0.304
+    plan.move_split(0, to)
+    split = plan.items[0].segment.split_after.time
+    assert split + plan.offset != pytest.approx(to, abs=0.001)      # snapped
+    plan.set_trim(0, end=to)
+    plan.set_trim(1, start=to)
+    assert plan.items[0].segment.cut_end == pytest.approx(split)
+    assert plan.items[1].segment.cut_start == pytest.approx(to - plan.offset)
+    with pytest.raises(VinylripError, match="outside"):
+        plan.set_trim(0, end=to + 0.05)                             # more than a frame past: still refused
+
+
 def test_moving_a_split_drops_a_trim_that_no_longer_fits(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
     split = plan.items[0].segment.split_after.time

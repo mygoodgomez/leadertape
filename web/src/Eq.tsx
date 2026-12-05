@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
 import { FLAT, player } from "./player";
-import { Button, Icon, Switch, Tip, cx } from "./ui";
+import { Button, CANVAS_FONT, Group, Icon, Switch, Tip, colours, cx } from "./ui";
 
 const F_LO = 20, F_HI = 20000;          // the graph's frequency range (logarithmic)
 const DB = [-6, 4] as const;            // how far each band can cut or boost (as the server allows)
@@ -148,92 +148,96 @@ export function EqPanel({ eq, live, onChange, onListen }: {
     let raf = 0;
     const draw = () => {
       const { draft: d, on: isOn, active } = state.current;
-      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const c = colours();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, HEIGHT);
-      ctx.font = "10px -apple-system, system-ui, sans-serif";
+      ctx.font = CANVAS_FONT;
       ctx.textBaseline = "top";
-      // Grid: frequencies across, the curve's dB up the right.
+      const plot = HEIGHT - PAD_BOTTOM;
+      // Grid: dotted lines, frequencies across, the curve's dB up the right.
+      ctx.fillStyle = c.lineStrong;
+      for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+        const x = Math.round(xOf(f, width));
+        for (let y = 0; y < plot; y += 3) ctx.fillRect(x, y, 1, 1);
+      }
+      for (const db of [4, 2, -2, -4, -6]) {
+        const y = Math.round(yOfDb(db));
+        for (let x = 0; x < width; x += 3) ctx.fillRect(x, y, 1, 1);
+      }
+      ctx.fillStyle = c.mute;
       for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
-        const x = Math.round(xOf(f, width)) + 0.5;
-        ctx.fillStyle = dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
-        if (f < F_HI) ctx.fillRect(x, 0, 1, HEIGHT);
-        ctx.fillStyle = dark ? "#71717a" : "#a1a1aa";
+        const x = Math.round(xOf(f, width));
         const label = f >= 1000 ? `${f / 1000}k` : `${f}`;
-        if (f < F_HI) ctx.fillText(label, x + 3, HEIGHT - 13);
-        else {
+        if (f < F_HI) {
+          ctx.fillRect(x, plot, 1, 4);
+          ctx.fillText(label, x + 3, plot + 6);
+        } else {
           ctx.textAlign = "right";
-          ctx.fillText(label, width - 4, HEIGHT - 13);
+          ctx.fillText(label, width - 4, plot + 6);
           ctx.textAlign = "left";
         }
       }
-      for (const db of [4, 2, 0, -2, -4, -6]) {
-        const y = Math.round(yOfDb(db)) + 0.5;
-        ctx.fillStyle = db === 0 ? (dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)") : (dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)");
-        ctx.fillRect(0, y, width, 1);
-        ctx.fillStyle = dark ? "#71717a" : "#a1a1aa";
-        ctx.textAlign = "right";
-        ctx.fillText(`${db > 0 ? "+" : ""}${db} dB`, width - 4, y + 2);
-        ctx.textAlign = "left";
-      }
-      // The spectrum of what's playing, after the EQ.
+      ctx.textAlign = "right";
+      for (const db of [4, 2, 0, -2, -4, -6]) ctx.fillText(`${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db)}`, width - 4, Math.round(yOfDb(db)) + 2);
+      ctx.textAlign = "left";
+      // The 0 dB line, and the axis.
+      ctx.fillStyle = c.ink;
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(0, Math.round(yOfDb(0)), width, 1);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(0, plot, width, 1);
+      // The spectrum of what's playing, after the EQ: a hairline for every other pixel.
       const an = player.analyser;
       if (an) {
         if (!bins || bins.length !== an.frequencyBinCount) bins = new Float32Array(an.frequencyBinCount);
         an.getFloatFrequencyData(bins);
         const perBin = an.context.sampleRate / an.fftSize;
-        ctx.beginPath();
-        ctx.moveTo(0, HEIGHT);
+        ctx.fillStyle = c.faint;
         for (let x = 0; x <= width; x += 2) {
           const a = Math.max(1, Math.floor(fOf(x, width) / perBin));
           const b = Math.max(a + 1, Math.ceil(fOf(x + 2, width) / perBin));
           let level = -Infinity;
           for (let k = a; k < Math.min(b, bins.length); k++) level = Math.max(level, bins[k]);
           const t = (clamp(level, SPECTRUM) - SPECTRUM[0]) / (SPECTRUM[1] - SPECTRUM[0]);
-          ctx.lineTo(x, HEIGHT - t * HEIGHT);
+          const top = Math.max(0, plot - t * HEIGHT);
+          ctx.fillRect(x, top, 1, plot - top);
         }
-        ctx.lineTo(width, HEIGHT);
-        ctx.closePath();
-        ctx.fillStyle = dark ? "rgba(161,161,170,0.25)" : "rgba(82,82,91,0.16)";
-        ctx.fill();
       }
-      // The EQ's curve, and a dot for each band.
-      const colour = isOn ? (dark ? "#34d399" : "#059669") : (dark ? "#52525b" : "#a1a1aa");
+      // The EQ's curve, and a square for each band.
       ctx.beginPath();
       for (let x = 0; x <= width; x += 2) {
         const y = yOfDb(isOn ? eqDb(fOf(x, width), d) : 0);
         if (x) ctx.lineTo(x, y);
         else ctx.moveTo(x, y);
       }
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = 2;
-      ctx.setLineDash(isOn ? [] : [4, 4]);
+      ctx.strokeStyle = isOn ? c.ink : c.faint;
+      ctx.lineWidth = isOn ? 1.5 : 1;
+      ctx.setLineDash(isOn ? [] : [3, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
       for (const band of ORDER) {
         const h = handle(band, d, isOn, width);
-        ctx.beginPath();
-        ctx.arc(h.x, h.y, band === active ? 8 : 6, 0, 2 * Math.PI);
-        ctx.fillStyle = colour;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = dark ? "#18181b" : "#ffffff";
-        ctx.stroke();
+        const r = band === active ? 5.5 : 4;
+        ctx.fillStyle = c.panel;
+        ctx.fillRect(Math.round(h.x - r) - 1, Math.round(h.y - r) - 1, 2 * r + 2, 2 * r + 2);
+        // Ink where the band changes the sound, light grey where it's flat (or the EQ is off), orange under the pointer.
+        const shaping = isOn && (d[BANDS[band].db] as number) !== 0;
+        ctx.fillStyle = band === active ? c.accent : shaping ? c.ink : c.faint;
+        ctx.fillRect(Math.round(h.x - r), Math.round(h.y - r), 2 * r, 2 * r);
       }
-      // Under the pointer: a faint line, and where the pointer is: its frequency and its height on the dB scale.
+      // Under the pointer: a dotted crosshair, and where the pointer is: its frequency and its height on the dB scale.
       const at = cursor.current;
       if (at !== null) {
         const f = fOf(at.x, width), db = dbOfY(at.y);
-        ctx.fillStyle = dark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.14)";
-        ctx.fillRect(Math.round(at.x), 0, 1, HEIGHT - PAD_BOTTOM);
+        ctx.fillStyle = c.ink;
+        for (let y = 0; y < plot; y += 2) ctx.fillRect(Math.round(at.x), y, 1, 1);
         const hz = f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 1 : 2)} kHz` : `${Math.round(f)} Hz`;
         const text = `${hz} · ${db >= 0.05 ? "+" : db <= -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
-        ctx.font = "10px -apple-system, system-ui, sans-serif";
-        const tw = ctx.measureText(text).width, ty = HEIGHT - PAD_BOTTOM - 16;
-        ctx.fillStyle = dark ? "rgba(24,24,27,0.85)" : "rgba(255,255,255,0.85)";
-        ctx.fillRect(4, ty - 2, tw + 8, 14);
-        ctx.fillStyle = dark ? "#d4d4d8" : "#52525b";
-        ctx.fillText(text, 8, ty);
+        const tw = ctx.measureText(text).width, ty = plot - 18;
+        ctx.fillStyle = c.ink;
+        ctx.fillRect(4, ty - 3, tw + 10, 15);
+        ctx.fillStyle = c.paper;
+        ctx.fillText(text, 9, ty);
       }
       raf = requestAnimationFrame(draw);
     };
@@ -293,28 +297,29 @@ export function EqPanel({ eq, live, onChange, onListen }: {
   const changed = ORDER.some((b) => draft[BANDS[b].hz] !== START[BANDS[b].hz] || draft[BANDS[b].db] !== START[BANDS[b].db])
     || draft.bell_q !== START.bell_q;
   return (
-    <div className="min-w-0">
-      {/* One fixed-height row, with Reset always taking its space, so nothing below moves as it comes and goes. */}
-      <div className="flex h-7 items-center gap-3">
-        <Tip tip={TIP} className="text-sm font-medium">EQ</Tip>
+    <Group legend={<Tip tip={TIP}>EQ</Tip>} aside={
+      <span className="flex items-center gap-2">
+        <span className="text-[0.65rem] tracking-[0.15em] uppercase">{eq !== null ? "On" : "Off"}</span>
         <Switch label="EQ" checked={eq !== null} onChange={(v) => {
           if (v) onListen();
           save(v ? draft : null);
         }} />
-        {on && (
-          <span className="tabular truncate text-sm" title={active ? undefined : fullSummary(draft)}>
-            {active ? describe(active, draft) : summary(draft)}
-          </span>
-        )}
+      </span>
+    }>
+      {/* One fixed-height row, with Reset always taking its space, so nothing below moves as it comes and goes. */}
+      <div className="mt-1 flex h-7 items-center gap-3">
+        <span className={cx("tabular truncate text-sm", !on && "text-faint")} title={on && !active ? fullSummary(draft) : undefined}>
+          {!on ? "Off: the recording as it is" : active ? describe(active, draft) : summary(draft)}
+        </span>
         <Button variant="ghost" className={cx("ml-auto h-7 shrink-0 gap-1.5 text-xs", !(eq && changed) && "invisible")}
           title="Back to where it starts: a 4 dB cut above 11 kHz" onClick={() => {
             setDraft(START);
             save(START);
           }} tabIndex={eq && changed ? 0 : -1}><Icon name="reset" className="size-3.5" />Reset</Button>
       </div>
-      <div ref={box} className="mt-3">
+      <div ref={box} className="mt-2">
         <canvas ref={canvas}
-          className={cx("block touch-none rounded-lg bg-zinc-50 dark:bg-zinc-900/60", dragging ? "cursor-grabbing" : hover ? "cursor-grab" : "cursor-default")}
+          className={cx("block touch-none", dragging ? "cursor-grabbing" : hover ? "cursor-grab" : "cursor-crosshair")}
           aria-label="EQ: drag a dot sideways for its frequency, up or down to boost or cut; scroll over the middle one to change the bell's width"
           onPointerDown={(e) => {
             const band = bandAt(e, e.currentTarget, e.pointerType === "touch");
@@ -348,6 +353,6 @@ export function EqPanel({ eq, live, onChange, onListen }: {
             if (band && eq) save({ ...draft, [BANDS[band].db]: 0 });
           }} />
       </div>
-    </div>
+    </Group>
   );
 }

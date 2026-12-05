@@ -30,15 +30,12 @@ export function SettingsPage() {
 
   return (
     <>
-      <a href="#/" className="-ml-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
-        <Icon name="back" className="size-3.5" /> Rips
-      </a>
-      <div className="mt-6 flex items-baseline justify-between">
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <span className="text-xs text-zinc-500" aria-live="polite">{saved ? "Saved" : ""}</span>
+      <div className="flex items-end justify-between border-b border-ink pb-2">
+        <h1 className="text-lg font-bold tracking-tight">Settings</h1>
+        <span className="text-xs" aria-live="polite">{saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}</span>
       </div>
-      {error && <p className="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
-      {!s ? <div className="mt-16 flex justify-center text-zinc-400"><Spinner /></div> : (
+      {error && <p className="mt-4 text-sm text-accent-ink">{error}</p>}
+      {!s ? <div className="mt-16 flex justify-center text-mute"><Spinner /></div> : (
         <>
           <Section title="New rips start with">
             <div className="space-y-6">
@@ -70,17 +67,17 @@ export function SettingsPage() {
           <Section title="Discogs">
             <Row label="Token" hint="Finds vinyl-only releases that aren't on Apple Music. Free, from discogs.com/settings/developers.">
               {s.discogs_from_env ? (
-                <p className="pt-1.5 text-sm text-zinc-600 dark:text-zinc-400">Set by the DISCOGS_TOKEN environment variable.</p>
+                <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
               ) : s.discogs_token_set ? (
                 <div className="flex items-center gap-3 pt-0.5">
-                  <span className="inline-flex items-center gap-1.5 text-sm"><Icon name="check" className="size-4 text-emerald-600" /> Saved</span>
+                  <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
                   <Button variant="ghost" className="h-8 text-xs" onClick={() => save({ discogs_token: "" })}>Remove</Button>
                 </div>
               ) : (
                 <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
                   <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
                     aria-label="Discogs token"
-                    className="h-9 min-w-0 flex-1 rounded-md bg-white px-2.5 text-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
+                    className="h-8 min-w-0 flex-1 border border-line-strong bg-paper px-2.5 text-sm placeholder:text-faint hover:border-ink focus:border-ink focus:outline-none" />
                   <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
                 </form>
               )}
@@ -92,7 +89,7 @@ export function SettingsPage() {
               <Folder label="To process" path={s.inbox} onOpen={() => api.openFolder("inbox")} />
               <Folder label="MP3s" path={s.output} onOpen={() => api.openFolder("output")} />
             </div>
-            <p className="mt-3 text-xs text-zinc-500">To use other folders, start vinylrip with <code className="font-mono">--folder</code> and <code className="font-mono">--out</code>.</p>
+            <p className="mt-4 border-t border-dotted border-line-strong pt-3 text-xs text-mute">To use other folders, start vinylrip with <code className="font-mono">--folder</code> and <code className="font-mono">--out</code>.</p>
           </Section>
         </>
       )}
@@ -102,11 +99,11 @@ export function SettingsPage() {
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div className="grid gap-2 sm:grid-cols-[8rem_1fr] sm:items-start">
-      <div className="pt-1.5 text-sm font-medium">{label}</div>
+    <div className="grid gap-2 sm:grid-cols-[9rem_1fr] sm:items-start">
+      <div className="pt-1.5 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
       <div>
         {children}
-        {hint && <p className="mt-1.5 text-xs text-zinc-500">{hint}</p>}
+        {hint && <p className="mt-1.5 text-xs text-mute">{hint}</p>}
       </div>
     </div>
   );
@@ -115,9 +112,9 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 function Folder({ label, path, onOpen }: { label: string; path: string; onOpen: () => void }) {
   return (
     <div className="flex items-center gap-3">
-      <div className="w-24 shrink-0 text-sm font-medium">{label}</div>
-      <code className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-500" title={path}>{path}</code>
-      <Button variant="ghost" className="h-8 text-xs" onClick={onOpen}><Icon name="folder" className="size-3.5" /> Open</Button>
+      <div className="w-[9rem] shrink-0 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
+      <code className="min-w-0 flex-1 truncate border border-dashed border-line-strong bg-paper px-2 py-1 font-mono text-xs" title={path}>{path}</code>
+      <Button variant="ghost" className="h-7 text-xs" onClick={onOpen}><Icon name="folder" className="size-3.5" /> Open</Button>
     </div>
   );
 }
@@ -126,15 +123,15 @@ function NumberField({ label, value, min, max, onCommit }: {
   label: string; value: number; min: number; max: number; onCommit: (v: number) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+    <label className="flex h-8 items-stretch border border-ink text-xs">
       <input type="number" step={0.5} min={min} max={max} defaultValue={value} key={value} aria-label={label}
         onBlur={(e) => {
           const v = Number(e.target.value);
           if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="tabular h-8 w-20 rounded-md bg-white px-2 text-right ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700" />
-      {label}
+        className="tabular w-16 bg-panel px-2 text-right text-sm focus:bg-paper focus:outline-none" />
+      <span className="grid place-items-center border-l border-ink px-2 text-mute">{label}</span>
     </label>
   );
 }

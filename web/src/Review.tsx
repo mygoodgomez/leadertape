@@ -2,13 +2,13 @@
 // the tracks, all editable before (and after) the MP3s are made. Every change is saved straight away and
 // can be undone with ⌘Z.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
 import { player, usePlayer } from "./player";
-import { Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tip, cx, num, signed } from "./ui";
-import { Waveform, clock, type Edge, type View } from "./Waveform";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
+import { Waveform, clock, pushed, type Edge, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a split
 
@@ -57,6 +57,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const [selected, setSelected] = useState<number | null>(null);
   const [dragTimes, setDragTimes] = useState<Record<number, number>>({});
   const [editing, setEditing] = useState<number | null>(null);
+  const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open
   const nudge = useRef<{ split: number; from: number; timer: number } | null>(null);
   const playerState = usePlayer();
   const [help, setHelp] = useState(false);
@@ -143,9 +144,24 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 
   /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
   const setTrim = (i: number, edge: Edge, t: number | null) => {
-    const tr = plan.tracks[i];
-    const before = edge === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
-    edit({ trims: { [i]: { [edge]: t === null ? null : round3(t) } } }, { trims: { [i]: { [edge]: before } } });
+    const was = (tr: PlanTrack, e: Edge) => e === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
+    const trims: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: t === null ? null : round3(t) } };
+    const before: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: was(plan.tracks[i], edge) } };
+    // Past the split beside it: the split moves there too, and the other track's edge if it's in the way.
+    // The split goes first (the server moves splits before trims), so the new edges fit between it.
+    const p = t === null ? null : pushed(plan.tracks, i, edge, t);
+    if (!p || t === null) {
+      edit({ trims }, { trims: before });
+      return;
+    }
+    // Splits sit on 10 ms frames (counted from the start point), so all three go on the same one.
+    const at = round3(plan.start + Math.round((t - plan.start) * 100) / 100);
+    trims[i] = { [edge]: at };
+    if (p.moves) {
+      trims[p.neighbour] = { [p.edge]: at };
+      before[p.neighbour] = { [p.edge]: was(plan.tracks[p.neighbour], p.edge) };
+    }
+    edit({ splits: { [p.split]: at }, trims }, { splits: { [p.split]: round3(split(p.split)!.time) }, trims: before });
   };
   /** Start or end the track the playhead is in, at the playhead. */
   const trimAtPlayhead = (edge: Edge, i?: number) => {
@@ -196,21 +212,24 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     playFrom(view && last > view.t0 && last < view.t1 ? last : view?.t0 ?? 0);
   };
 
+  // Where the things to check take you, outlined for a moment when you get there.
+  const flashWaveform = () => showAndFlash(waveformBox.current, "nearest");
   const showSplit = (sp: Split) => {
     select(sp.index);
     setView(around(sp.time, SPAN, plan.duration));
-    showWaveform();
+    flashWaveform();
   };
   const showEnding = (t: PlanTrack) => {
     // The last 15 s of the track and the start of the next, with the split after it selected to move.
     if (t.split_after) setSelected(t.split_after.index);
     setView({ t0: Math.max(0, t.ends_at - 15), t1: Math.min(plan.duration, t.ends_at + 5) });
-    showWaveform();
+    flashWaveform();
   };
   const openTrack = (i: number) => {
     setEditing(i);
-    setTimeout(() => document.getElementById(`track-${i}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0);
+    setTimeout(() => showAndFlash(document.getElementById(`track-${i}`)), 0);   // once it's open
   };
+  const showCleanup = () => showAndFlash(document.getElementById("cleanup"));
 
   // Keyboard: space plays, J/K go between splits, arrows nudge the selected split, ⌘Z undoes.
   useEffect(() => {
@@ -244,6 +263,14 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** A check about a release: the release it names (by its album; else the first), its details open on its
+   * heading in the tracks, outlined for a moment. */
+  const showRelease = (c: PlanCheck) => {
+    const n = Math.max(0, plan.releases.findIndex((r) => r.album && c.text.includes(r.album)));
+    setEditingRelease(plan.releases[n].id);
+    setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
+  };
+
   const s = split(selected);
   const cleaning = !!plan.settings.clean;
   const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
@@ -251,9 +278,19 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   return (
     <>
       <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onTrack={openTrack}
-        onDismiss={(texts) => edit({ dismiss: texts })} />
+        onCleanup={showCleanup} onRelease={showRelease} onDismiss={(texts) => edit({ dismiss: texts })} />
 
-      <section ref={waveformBox} className="mt-6 scroll-mt-6 rounded-2xl p-4 ring-1 ring-zinc-200 sm:p-5 dark:ring-zinc-800">
+      <section ref={waveformBox} className="mt-6 scroll-mt-14 scroll-mb-20 border border-ink bg-panel">
+        <TitleBar title="Recording" aside={
+          <>
+            <span className="truncate">{saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · ⌘Z undoes" : <><span className="hidden sm:inline">Drag in/out points to adjust · click waveform to preview audio</span></>}</span>
+            <button type="button" onClick={() => setHelp((h) => !h)} aria-expanded={help} aria-label="Keyboard shortcuts"
+              className={cx("hidden size-5 items-center justify-center border text-xs sm:flex",
+                help ? "border-ink bg-ink text-paper" : "border-ink text-ink hover:bg-ink hover:text-paper")}>?</button>
+          </>
+        } />
+        <div className="relative p-4 sm:p-5">
+        {help && <Shortcuts onClose={() => setHelp(false)} />}
         {peaks && view ? (
           <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
             dragTimes={dragTimes} onView={setView} onSelect={select}
@@ -266,64 +303,56 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
             onTrim={(i, edge, t) => setTrim(i, edge, t)}
             busy={playerState.loading ? loadingText(variant) : null} />
         ) : (
-          <div className="flex h-[322px] items-center justify-center text-zinc-400">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
+          <div className="flex h-[322px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
         )}
 
         {/* Transport: play and zoom, what to hear, and the selected split. */}
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Button variant="secondary" className="w-24" aria-label={playerState.playing ? "Pause" : "Play"} onClick={playOrPause}>
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button variant={playerState.playing ? "primary" : "secondary"} className="w-24" aria-label={playerState.playing ? "Pause" : "Play"} onClick={playOrPause}>
             <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
             {playerState.playing ? "Pause" : "Play"}
           </Button>
           <Timecode tracks={plan.tracks} />
           {view && (
-            <div className="flex">
-              <Button variant="ghost" aria-label="Zoom out" className="px-2.5"
-                onClick={() => setView(around((view.t0 + view.t1) / 2, Math.min(plan.duration, (view.t1 - view.t0) * 2), plan.duration))}>−</Button>
-              <Button variant="ghost" aria-label="Zoom in" className="px-2.5"
-                onClick={() => setView(around((view.t0 + view.t1) / 2, Math.max(2, (view.t1 - view.t0) / 2), plan.duration))}>+</Button>
+            <div className="flex border border-ink">
+              <Tag>Zoom</Tag>
+              <button type="button" aria-label="Zoom out" title="Zoom out" className="grid h-[calc(2rem-2px)] w-8 place-items-center hover:bg-ink hover:text-paper"
+                onClick={() => setView(around((view.t0 + view.t1) / 2, Math.min(plan.duration, (view.t1 - view.t0) * 2), plan.duration))}>−</button>
+              <span className="tabular grid place-items-center border-x border-ink px-2 text-xs text-mute" title="Seconds in view">
+                {Math.round(view.t1 - view.t0)}s
+              </span>
+              <button type="button" aria-label="Zoom in" title="Zoom in" className="grid h-[calc(2rem-2px)] w-8 place-items-center hover:bg-ink hover:text-paper"
+                onClick={() => setView(around((view.t0 + view.t1) / 2, Math.max(2, (view.t1 - view.t0) / 2), plan.duration))}>+</button>
             </div>
           )}
-          <Segmented small label="What to hear" value={variant} onChange={setVariant}
+          <Segmented label="What to hear" tag="Audio" value={variant} onChange={setVariant}
             options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
               { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
               { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
           {marks !== null && cleaning && (
-            <span className={cx("tabular text-xs", marks.length ? "text-red-600 dark:text-red-400" : "text-zinc-500")}
-              title="Clicks the cleanup would repair in view, marked in red">
+            <span className={cx("tabular text-xs", marks.length ? "text-accent-ink" : "text-mute")}
+              title="Clicks the cleanup would repair in view, marked in orange">
               {marks.length} click{marks.length === 1 ? "" : "s"}
             </span>
           )}
-          <span className="ml-auto text-xs text-zinc-500">
-            {saving ? "Saving…" : editor.canUndo ? "Saved · ⌘Z undoes" : "Drag a split to move it · click to listen"}
-          </span>
-          <button type="button" onClick={() => setHelp((h) => !h)} aria-expanded={help} aria-label="Keyboard shortcuts"
-            className="hidden size-6 items-center justify-center rounded-md text-xs text-zinc-500 ring-1 ring-zinc-200 hover:text-zinc-900 sm:flex dark:ring-zinc-800 dark:hover:text-zinc-100">?</button>
         </div>
-        {help && <Shortcuts />}
-        {error && peaks && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {error && peaks && <p className="mt-3 text-sm text-accent-ink">{error}</p>}
         {s?.flagged && <FlaggedSplit split={s} onMove={(t) => moveSplit(s.index, t)}
           onDismiss={() => s.doubt && edit({ dismiss: [s.doubt] })} />}
 
-        <div className="mt-4 grid gap-x-10 gap-y-6 border-t border-zinc-100 pt-4 lg:grid-cols-2 dark:border-zinc-800/70">
+        <div className="mt-8 grid gap-x-5 gap-y-8 lg:grid-cols-2">
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
           <EqPanel eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
         </div>
+        </div>
       </section>
 
       <Section title="Tracks" aside={
-        <span className="flex items-center gap-4 text-xs text-zinc-500">
-          <span className="hidden sm:inline">Click a track to correct it, or set where it starts and ends</span>
-          {plan.tracks.some((t) => t.file) && (
-            <Button variant="ghost" className="h-7 gap-1.5 text-xs" title={`Open ${plan.out_dir}`}
-              onClick={() => api.reveal(job.id).catch((e) => setError(problem(e)))}>
-              <Icon name="folder" className="size-3.5" />Show in Finder
-            </Button>
-          )}
-        </span>
+        <span className="hidden text-xs md:inline">Click a track to correct its metadata</span>
       }>
         <TrackList plan={plan} editing={editing} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
+          editingRelease={editingRelease} onEditRelease={setEditingRelease}
           onPlay={(a, b) => {
             // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.
             setView({ t0: Math.max(0, a - 2), t1: Math.min(plan.duration, b + 2) });
@@ -340,7 +369,6 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           loading={playerState.loading ? loadingText(variant) : null}
           onTrim={(i, edge, t) => (t === "playhead" ? trimAtPlayhead(edge, i) : setTrim(i, edge, t))} />
       </Section>
-      {plan.releases.length > 1 && <Releases plan={plan} onSave={editor.saveTags} />}
       <Notes plan={plan} />
     </>
   );
@@ -370,14 +398,15 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
   const inTrack = track ? t - track.starts_at : 0;
   const outside = !track || t < track.starts_at || t >= track.ends_at;
   return (
-    <div className={cx("tabular flex items-baseline gap-3 text-sm", at === null && "text-zinc-400")}>
-      <span title="Where the playhead is in the whole recording" className="w-[4.5rem]">{clock(t, 2)}</span>
+    <div className={cx("tabular flex h-8 items-stretch border border-ink text-sm", at === null && "text-faint")}>
+      <Tag>Pos</Tag>
+      <span title="Where the playhead is in the whole recording" className="grid w-[5.5rem] place-items-center">{clock(t, 2)}</span>
       {track && at !== null && (
         <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its in point, as in its MP3`
           + (outside ? ". It's outside the track now: before its in point or after its out point." : "")}
-          className={cx("flex items-baseline gap-1.5", outside && at !== null && "text-zinc-400")}>
-          <span className="text-xs text-zinc-500">{trackNumber(track)}</span>
-          <span className="w-[4.5rem]">{inTrack < 0 ? "−" : ""}{clock(Math.abs(inTrack), 2)}</span>
+          className={cx("flex items-stretch border-l border-ink", outside && "text-faint")}>
+          <Tag>{trackNumber(track)}</Tag>
+          <span className="grid w-[5.5rem] place-items-center">{inTrack < 0 ? "−" : ""}{clock(Math.abs(inTrack), 2)}</span>
         </span>
       )}
     </div>
@@ -386,7 +415,7 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
 
 /** What's being waited for before a stretch plays: the cleaned and removed versions are made on the spot. */
 function loadingText(variant: Variant) {
-  return variant === "original" ? "Loading the audio…" : variant === "cleaned" ? "Cleaning this stretch…" : "Working out what's removed…";
+  return variant === "original" ? "Loading the audio…" : variant === "cleaned" ? "Cleaning this stretch…" : "Working out what's been removed…";
 }
 
 function variantHint(variant: Variant, cleaning: boolean) {
@@ -454,9 +483,15 @@ const KINDS: Record<CheckKind, [string, string, string?]> = {
   other: ["Other", "Other"],
 };
 
-function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onDismiss }: {
+/** Where a thing to check takes you, to look at it or put it right. */
+interface Destination {
+  label: string;
+  go: () => void;
+}
+
+function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onRelease, onDismiss }: {
   plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void;
-  onTrack: (i: number) => void; onDismiss: (texts: string[]) => void;
+  onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
 }) {
   const [open, setOpen] = useState<CheckKind | null>(null);
   const groups = (Object.keys(KINDS) as CheckKind[])
@@ -464,55 +499,91 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onDismiss }: {
     .filter((g) => g.checks.length);
   if (!groups.length) {
     return (
-      <p className="mt-6 flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-        <Icon name="check" className="size-4 text-emerald-600" />
+      <p className="mt-3 flex items-center gap-2 border border-dashed border-line-strong bg-panel px-3 py-2 text-sm text-ink-2">
+        <span className="grid size-5 shrink-0 place-items-center bg-ink text-paper"><Icon name="check" className="size-3.5" /></span>
         Every track was found, every split had a clear gap, and nothing looks cut off.
       </p>
     );
   }
   const n = plan.checks.length;
-  const chip = (c: PlanCheck) => {
-    const t = c.track !== null ? plan.tracks[c.track] : undefined;
+  const trackOf = (c: PlanCheck) => (c.track !== null ? plan.tracks[c.track] : undefined);
+  const splitOf = (c: PlanCheck) => (c.kind === "split" ? splits.find((x) => x.index === c.track) : undefined);
+
+  /** Splits and endings are on the waveform; loudness is set under Cleanup; a track's own things are in its
+   * row; the release's in its details. */
+  const destination = (c: PlanCheck): Destination | null => {
+    const t = trackOf(c), sp = splitOf(c);
+    if (sp) return { label: "Show on waveform", go: () => onShow(sp) };
+    if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
+    if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Loudness", go: onCleanup };
+    if (c.kind === "release" || c.kind === "art") return { label: "Release details", go: () => onRelease(c) };
+    if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
+    if (c.kind === "cleanup") return { label: "Cleanup", go: onCleanup };
+    return null;
+  };
+
+  /** A check's text without the track's title it starts with, where its tag already shows the title:
+   * "“Gaze”: 57% of …" reads "57% of …", "“Gaze” reached the cap …" reads "Reached the cap …". */
+  const said = (c: PlanCheck) => {
+    const t = trackOf(c);
+    const quoted = t && `“${t.title}”`;
+    if (!t || splitOf(c) || !quoted || !c.text.startsWith(quoted)) return c.text;
+    const rest = c.text.slice(quoted.length).replace(/^:?\s+/, "");
+    return rest ? rest[0].toUpperCase() + rest.slice(1) : c.text;
+  };
+
+  /** Which track (or which split, between two tracks) a check is about. */
+  const tag = (c: PlanCheck) => {
+    const t = trackOf(c);
     if (!t) return null;
-    const sp = c.kind === "split" ? splits.find((x) => x.index === c.track) : undefined;
-    const next = plan.tracks[t.index + 1];
-    const go = sp ? () => onShow(sp) : c.kind === "cut_off" ? () => onShowEnd(t) : () => onTrack(t.index);
+    const next = splitOf(c) && plan.tracks[t.index + 1];
     return (
-      <button key={c.text} type="button" onClick={go} title={`${c.text}\n\n${sp ? "Show it on the waveform" : c.kind === "cut_off" ? "Show its ending" : "Open the track"}`}
-        className="tabular inline-flex max-w-56 items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-900">
-        {sp && next ? `${trackNumber(t)} → ${trackNumber(next)}` : <><span>{trackNumber(t)}</span><span className="truncate font-normal">{t.title}</span></>}
-      </button>
+      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
+        {next ? `${trackNumber(t)} → ${trackNumber(next)}` : <><span className="font-medium">{trackNumber(t)}</span><span className="truncate">{t.title}</span></>}
+      </span>
     );
   };
+
   return (
-    <div className="mt-6">
+    <div className="mt-3">
       <Callout title={`${n} thing${n === 1 ? "" : "s"} to check`}>
-        <ul className="space-y-2">
+        <ul className="divide-y divide-dotted divide-line-strong">
           {groups.map(({ kind, checks }) => {
             const [one, many, tip] = KINDS[kind];
-            const tracked = checks.filter((c) => c.track !== null);
-            const loose = checks.filter((c) => c.track === null);
-            const details = open === kind || (checks.length === 1 && tracked.length === 1);
+            const tracked = checks.filter((c) => c.track !== null).length;
+            // With several tracks, the explanations take room: each says the same thing, so they're on request.
+            const details = open === kind || tracked <= 1;
             return (
-              <li key={kind} className="grid gap-x-3 gap-y-1 sm:grid-cols-[13rem_1fr_auto]">
-                <Tip tip={tip} className="font-medium">{checks.length > 1 ? `${many} (${checks.length})` : one}</Tip>
-                <div className="min-w-0">
-                  {tracked.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {tracked.map(chip)}
-                      {tracked.length > 1 && (
-                        <button type="button" className="text-xs underline underline-offset-2 opacity-70 hover:opacity-100"
-                          onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? "Less" : "Details"}</button>
-                      )}
-                    </div>
+              <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[13rem_1fr_auto]">
+                <div>
+                  <Tip tip={tip} className="font-medium">{checks.length > 1 ? `${many} (${checks.length})` : one}</Tip>
+                  {tracked > 1 && (
+                    <button type="button" className="ml-2 text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink"
+                      onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? "Less" : "Details"}</button>
                   )}
-                  {details && tracked.map((c) => <p key={c.text} className="mt-1 opacity-80">{c.text}</p>)}
-                  {loose.map((c) => <p key={c.text} className={cx(tracked.length > 0 && "mt-1")}>{c.text}</p>)}
                 </div>
-                <button type="button" className="self-start justify-self-start text-sm opacity-70 hover:opacity-100 sm:justify-self-end"
+                <ul className="min-w-0 space-y-1.5">
+                  {checks.map((c) => {
+                    const d = destination(c);
+                    const t = tag(c);
+                    return (
+                      <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1">
+                        {t}
+                        {details || !t ? <p className="min-w-0 flex-1 basis-60 text-ink-2">{said(c)}</p> : <span className="flex-1" />}
+                        {d && (
+                          <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5")}
+                            title={c.text}>
+                            <Brackets>{d.label}</Brackets>
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm sm:justify-self-end")}
                   onClick={() => onDismiss(checks.map((c) => c.text))}
                   title={checks.length > 1 ? "Take all of these off the list" : "Take this off the list"}>
-                  {kind === "split" ? "Looks right" : "Checked"}
+                  <Brackets>{kind === "split" ? "Looks right" : "Checked"}</Brackets>
                 </button>
               </li>
             );
@@ -527,13 +598,14 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onDismiss }: {
 
 function FlaggedSplit({ split, onMove, onDismiss }: { split: Split; onMove: (t: number) => void; onDismiss: () => void }) {
   return (
-    <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+    <div className="mt-3 border border-dashed border-accent bg-accent-soft px-3 py-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto">{split.reasons.length ? split.reasons.join("; ") : split.doubt}.</p>
-        {split.candidates.length > 0 && <span className="text-xs opacity-80">Other quiet points:</span>}
+        <Icon name="alert" className="size-4 shrink-0 text-accent-ink" />
+        <p className="mr-auto text-accent-ink">{split.reasons.length ? split.reasons.join("; ") : split.doubt}.</p>
+        {split.candidates.length > 0 && <span className="text-xs text-mute">Other quiet points:</span>}
         {split.candidates.map((c) => (
           <button key={c} type="button" onClick={() => onMove(c)}
-            className="tabular rounded-md bg-white px-2 py-1 text-xs ring-1 ring-amber-200 hover:ring-amber-400 dark:bg-amber-950 dark:ring-amber-800">
+            className="tabular border border-accent bg-panel px-2 py-0.5 text-xs hover:bg-accent hover:text-white">
             {clock(c, 2)}
           </button>
         ))}
@@ -551,14 +623,14 @@ function trackNumber(t: PlanTrack) {
 }
 
 function VsRelease({ diff }: { diff: number | null }) {
-  if (diff === null) return <span className="text-zinc-400">unknown</span>;
+  if (diff === null) return <span className="text-faint">unknown</span>;
   const off = Math.abs(diff) > 6;
-  return <span className={cx("tabular", off ? "font-medium text-amber-700 dark:text-amber-400" : "text-zinc-500")}>{signed(diff)} s</span>;
+  return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
 function checked(t: PlanTrack) {
-  if (t.found_by_preview) return <span className="inline-flex items-center gap-1"><Icon name="check" className="size-3.5 text-emerald-600" />By preview</span>;
-  if (t.has_preview) return <span className="text-amber-700 dark:text-amber-400">Preview not found</span>;
+  if (t.found_by_preview) return <span className="inline-flex items-center gap-1 text-ink"><Icon name="check" className="size-3.5" />By preview</span>;
+  if (t.has_preview) return <span className="text-accent-ink">Preview not found</span>;
   return "No preview";
 }
 
@@ -570,7 +642,7 @@ function columns(mp3s: boolean, cleaning: boolean): Column[] {
     ["Track", "minmax(0,1fr)", ""],
     ["Starts", "4rem", "Where the track starts in the recording", "right"],
     ["Length", "4rem", "The track's length as it will be cut", "right"],
-    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Amber means more than 6 s off: a split may be in the wrong place.", "right"],
+    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: a split may be in the wrong place.", "right"],
     ["Checked", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place."],
     ...(mp3s ? [["MP3", "7rem", "Play the MP3 as it was made, and its loudness (LUFS)."] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
@@ -580,13 +652,22 @@ function columns(mp3s: boolean, cleaning: boolean): Column[] {
 
 type TrimTo = number | null | "playhead";
 
-function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, onTrim, mp3 }: {
+/** Whether a track's artist is already in its release's album artist, so the heading says it: the same, or
+ * one of the names in it ("Joe Koshin" in "Joe Koshin & A For Alpha"). A compilation's tracks, under
+ * "Various", aren't. */
+function creditedIn(artist: string, albumArtist: string) {
+  const norm = (a: string) => a.trim().toLowerCase();
+  const names = norm(albumArtist).split(/\s*(?:&|,|\+|\/|\bx\b|\band\b|\bwith\b|\bfeat\.?|\bft\.?|\bvs\.?)\s*/);
+  return norm(artist) === norm(albumArtist) || names.includes(norm(artist));
+}
+
+function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSave, onPlay, onClean, loading, onTrim, mp3 }: {
   plan: Plan; editing: number | null; onEdit: (i: number | null) => void;
+  editingRelease: string | null; onEditRelease: (id: string | null) => void;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; onClean: (i: number) => void; loading: string | null;
   onTrim: (i: number, edge: Edge, t: TrimTo) => void; mp3: Mp3;
 }) {
-  const multi = plan.releases.length > 1;
   const mp3s = plan.tracks.some((t) => t.file);
   const cleaning = !!plan.settings.clean;
   const cols = columns(mp3s, cleaning);
@@ -598,45 +679,54 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, on
   return (
     <>
       {mp3.element}
-      <div {...grid} className={cx(grid.className, "hidden border-b border-zinc-200 pb-2 text-xs text-zinc-500 sm:grid dark:border-zinc-800")}>
+      <div {...grid} className={cx(grid.className, "-mx-3 hidden border-b border-ink px-3 pb-2 text-[0.68rem] tracking-[0.12em] text-mute uppercase sm:grid")}>
         {cols.map(([name, , help, align]) => (
           <span key={name} className={cx(align === "right" && "text-right", align === "center" && "text-center", name === "Checked" && "pl-3")}>
             <Tip tip={help}>{name}</Tip>
           </span>
         ))}
       </div>
-      <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-        {plan.tracks.map((t) => {
+      <ul>
+        {plan.tracks.map((t, i) => {
           const rel = plan.releases.find((r) => r.id === t.release);
-          const sub = [t.artist !== rel?.artist ? t.artist : "", multi ? rel?.album : ""].filter(Boolean).join(" · ");
+          const sub = rel && !creditedIn(t.artist, rel.artist) ? t.artist : "";
           const open = editing === t.index;
           const toggle = () => onEdit(open ? null : t.index);
+          // Each release's tracks come under its heading, where its details are edited: in recording order, so
+          // a release whose tracks aren't together (rare) has a heading at each run of them.
+          const heading = rel && (i === 0 || plan.tracks[i - 1].release !== t.release);
           return (
-            <li key={t.index} id={`track-${t.index}`} className="scroll-mt-6">
+            <Fragment key={t.index}>
+            {heading && (
+              <ReleaseHeading plan={plan} release={rel} first={i === 0} open={editingRelease === rel.id}
+                onToggle={() => onEditRelease(editingRelease === rel.id ? null : rel.id)} onSave={onSave} />
+            )}
+            {/* Open, the row and its panel are one grey block, the full width of the table. */}
+            <li id={`track-${t.index}`} className={cx("-mx-3 scroll-mt-14 scroll-mb-20", !heading && i > 0 && "border-t border-dotted border-line-strong", open && "bg-ink/[0.04]")}>
               <div role="button" tabIndex={0} onClick={toggle} aria-expanded={open} aria-label={`Track ${trackNumber(t)}: ${t.title}`}
                 onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
                 title={open ? "Close" : "Correct the title or artist, or set where it starts and ends"}
                 {...grid}
-                className={cx(grid.className, "-mx-3 w-[calc(100%+1.5rem)] cursor-pointer rounded-lg px-3 py-2 text-left text-sm hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none dark:hover:bg-zinc-900/60")}>
-                <span className="text-zinc-500">{trackNumber(t)}</span>
+                className={cx(grid.className, "cursor-pointer px-3 py-2 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent",
+                  !open && "hover:bg-ink/[0.04]")}>
+                <span className="tabular text-mute">{trackNumber(t)}</span>
                 <span className="min-w-0">
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate font-medium">{t.title}</span>
-                    {sub && <span className="truncate text-zinc-500">{sub}</span>}
-                    {t.edited.length > 0 && <span className="shrink-0 text-xs text-zinc-400">edited</span>}
-                    {(t.start_set || t.end_set) && <span className="shrink-0 text-xs text-emerald-700 dark:text-emerald-400">trimmed</span>}
+                    {sub && <span className="truncate text-mute">{sub}</span>}
+                    {t.edited.length > 0 && <span className="shrink-0 border border-dashed border-line-strong px-1 text-[0.65rem] text-mute">edited</span>}
                     {t.checks.length > 0 && (
-                      <span className="shrink-0 text-amber-600 dark:text-amber-400" title={t.checks.join("\n")} aria-label="Something to check">
+                      <span className="shrink-0 text-accent-ink" title={t.checks.join("\n")} aria-label="Something to check">
                         <Icon name="alert" className="size-3.5" />
                       </span>
                     )}
                   </span>
-                  <span className="mt-0.5 block text-xs text-zinc-500 sm:hidden">{t.length_text} · <VsRelease diff={t.vs_release} /> · {checked(t)}</span>
+                  <span className="mt-0.5 block text-xs text-mute sm:hidden">{t.length_text} · <VsRelease diff={t.vs_release} /> · {checked(t)}</span>
                 </span>
-                <span className={cx(cell(cols[2]), "tabular text-zinc-500")}>{clock(t.starts_at)}</span>
+                <span className={cx(cell(cols[2]), "tabular text-mute")}>{clock(t.starts_at)}</span>
                 <span className={cx(cell(cols[3]), "tabular")}>{t.length_text}</span>
                 <span className={cell(cols[4])}><VsRelease diff={t.vs_release} /></span>
-                <span className="hidden min-w-0 truncate pl-3 whitespace-nowrap text-zinc-500 sm:block"
+                <span className="hidden min-w-0 truncate pl-3 whitespace-nowrap text-mute sm:block"
                   title={t.found_by_preview ? "Found by its preview" : t.has_preview ? "Preview not found" : "No preview"}>{checked(t)}</span>
                 {mp3s && (
                   <span className="hidden min-w-0 items-center gap-2 sm:flex">
@@ -644,10 +734,11 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, on
                       <>
                         <button type="button" aria-label={mp3.playing === t.file ? "Pause MP3" : "Play MP3"}
                           onClick={(e) => { e.stopPropagation(); mp3.toggle(t.file!); }}
-                          className="grid size-6 shrink-0 place-items-center rounded-full ring-1 ring-zinc-200 hover:bg-white dark:ring-zinc-700 dark:hover:bg-zinc-800">
+                          className={cx("grid size-6 shrink-0 place-items-center border border-ink",
+                            mp3.playing === t.file ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
                           <Icon name={mp3.playing === t.file ? "pause" : "play"} className="size-3" />
                         </button>
-                        <span className="tabular min-w-0 truncate text-xs text-zinc-500"
+                        <span className="tabular min-w-0 truncate text-xs text-mute"
                           title={t.lufs !== null ? `${num(t.lufs)} LUFS · ${num(t.true_peak ?? 0)} dBTP true peak` : undefined}>
                           {mp3.playing === t.file ? clock(mp3.at) : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                         </span>
@@ -657,15 +748,16 @@ function TrackList({ plan, editing, onEdit, onSave, onPlay, onClean, loading, on
                 )}
                 {cleaning && (
                   <span className="hidden justify-center sm:flex">
-                    <input type="checkbox" className="accent-accent" checked={cleansTrack(plan, t.index)}
+                    <input type="checkbox" className="check" checked={cleansTrack(plan, t.index)}
                       aria-label={`Clean “${t.title}”`}
                       onClick={(e) => e.stopPropagation()} onChange={() => onClean(t.index)} />
                   </span>
                 )}
-                <Icon name="back" className={cx("size-3.5 justify-self-end text-zinc-400 transition-transform", open ? "rotate-90" : "-rotate-90")} />
+                <Icon name="back" className={cx("size-3.5 justify-self-end text-mute transition-transform", open ? "rotate-90" : "-rotate-90")} />
               </div>
               {open && <TrackEditor track={t} onSave={onSave} onPlay={onPlay} loading={loading} onTrim={onTrim} onClose={() => onEdit(null)} />}
             </li>
+            </Fragment>
           );
         })}
       </ul>
@@ -680,14 +772,14 @@ export function Field({ label, value, onCommit, className }: {
   useEffect(() => setV(value), [value]);
   return (
     <label className={cx("block", className)}>
-      <span className="text-xs text-zinc-500">{label}</span>
+      <span className="text-[0.68rem] tracking-[0.15em] text-mute uppercase">{label}</span>
       <input value={v} onChange={(e) => setV(e.target.value)}
         onBlur={() => v.trim() !== value && onCommit(v.trim())}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "Escape") { setV(value); (e.target as HTMLInputElement).blur(); }
         }}
-        className="mt-1 h-9 w-full rounded-md bg-white px-2.5 text-sm ring-1 ring-zinc-200 focus:ring-2 focus:ring-accent focus:outline-none dark:bg-zinc-900 dark:ring-zinc-700" />
+        className="mt-1 h-8 w-full border border-line-strong bg-panel px-2.5 text-sm hover:border-ink focus:border-ink focus:outline-1 focus:outline-offset-0 focus:outline-ink" />
     </label>
   );
 }
@@ -697,11 +789,13 @@ function EdgeControl({ label, at, set, onPlayhead, onAuto }: {
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="w-8 text-xs text-zinc-500">{label}</span>
-      <span className="tabular w-20 text-sm font-medium">{clock(at, 2)}</span>
-      <span className={cx("w-24 text-xs", set ? "text-emerald-700 dark:text-emerald-400" : "text-zinc-400")}>{set ? "set by hand" : "automatic"}</span>
-      <Button variant="secondary" className="h-7 text-xs" onClick={onPlayhead}>Set to playhead</Button>
-      {set && <Button variant="ghost" className="h-7 text-xs" onClick={onAuto}>Automatic</Button>}
+      <span className="flex h-7 items-stretch border border-ink">
+        <span className="grid w-9 place-items-center border-r border-ink text-[0.65rem] tracking-[0.15em] text-mute uppercase">{label}</span>
+        <span className="tabular grid w-20 place-items-center text-sm font-medium">{clock(at, 2)}</span>
+      </span>
+      <span className={cx("w-24 text-xs", set ? "text-ink" : "text-faint")}>{set ? "set by hand" : "auto-detected"}</span>
+      <Button variant="ghost" className="h-7 text-xs" onClick={onPlayhead}>Set to playhead</Button>
+      {set && <Button variant="ghost" className="h-7 text-xs" onClick={onAuto}>Revert to auto-detected point</Button>}
     </div>
   );
 }
@@ -713,9 +807,9 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
 }) {
   const s = track.clean_stats;
   return (
-    <div className="mb-3 rounded-xl bg-zinc-50 p-4 dark:bg-zinc-900/60">
+    <div className="border-t border-dotted border-line-strong px-3 pt-4 pb-4">
       {track.checks.length > 0 && (
-        <ul className="mb-4 space-y-1 text-sm text-amber-800 dark:text-amber-300">
+        <ul className="mb-4 space-y-1 text-sm text-accent-ink">
           {track.checks.map((c) => (
             <li key={c} className="flex gap-2"><Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />{c}</li>
           ))}
@@ -725,30 +819,30 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
         <Field label="Title" value={track.title} onCommit={(v) => onSave(track.index, { title: v }, { title: track.edited.includes("title") ? track.title : "" })} />
         <Field label="Artist" value={track.artist} onCommit={(v) => onSave(track.index, { artist: v }, { artist: track.edited.includes("artist") ? track.artist : "" })} />
       </div>
-      <div className="mt-4 space-y-2 border-t border-zinc-200/70 pt-4 dark:border-zinc-800">
+      <div className="mt-4 space-y-2 border-t border-dotted border-line-strong pt-4">
         <EdgeControl label="In" at={track.starts_at} set={track.start_set}
           onPlayhead={() => onTrim(track.index, "start", "playhead")} onAuto={() => onTrim(track.index, "start", null)} />
         <EdgeControl label="Out" at={track.ends_at} set={track.end_set}
           onPlayhead={() => onTrim(track.index, "end", "playhead")} onAuto={() => onTrim(track.index, "end", null)} />
-        <p className="text-xs text-zinc-500">
-          Or drag the green brackets on the waveform, or press I or O to set the in or out point at the playhead.
+        <p className="text-xs text-mute">
+          Or drag the IN and OUT flags on the waveform, or press I or O to set the in or out point at the playhead.
           Anything outside them is left out of the MP3.
         </p>
       </div>
       {(track.file || s) && (
-        <dl className="mt-4 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 border-t border-zinc-200/70 pt-4 text-xs dark:border-zinc-800">
+        <dl className="mt-4 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 border-t border-dotted border-line-strong pt-4 text-xs">
           {track.file && track.lufs !== null && (
             <>
-              <dt className="text-zinc-500">MP3</dt>
+              <dt className="tracking-[0.12em] text-mute uppercase">MP3</dt>
               <dd className="tabular">
                 {num(track.lufs)} LUFS · {num(track.true_peak ?? 0)} dBTP true peak{track.gain !== null && ` · gain ${signed(track.gain)} dB`}
-                {track.cap_hit && <span className="text-amber-700 dark:text-amber-400"> · reached the limiting cap</span>}
+                {track.cap_hit && <span className="text-accent-ink"> · reached the limiting cap</span>}
               </dd>
             </>
           )}
           {s && (
             <>
-              <dt className="text-zinc-500">Cleanup</dt>
+              <dt className="tracking-[0.12em] text-mute uppercase">Cleanup</dt>
               <dd className="tabular">
                 {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · highs {signed(s.hf_change_db)} dB
               </dd>
@@ -763,10 +857,10 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
         <Button variant="secondary" className="h-8 text-xs" onClick={() => onPlay(track.ends_at - 8, track.ends_at)}>
           <Icon name="play" className="size-3" /> End
         </Button>
-        <span className="tabular text-xs text-zinc-500">{clock(track.starts_at, 2)} – {clock(track.ends_at, 2)}</span>
+        <span className="tabular text-xs text-mute">{clock(track.starts_at, 2)} – {clock(track.ends_at, 2)}</span>
         {loading && (
-          <span className="ml-2 inline-flex items-center gap-2 text-sm font-medium" role="status">
-            <Spinner className="size-4 text-accent" /> {loading}
+          <span className="ml-2 inline-flex items-center gap-2 text-sm font-medium text-accent-ink" role="status">
+            <Spinner /> {loading}
           </span>
         )}
         <Button variant="ghost" className="ml-auto h-8 text-xs" onClick={onClose}>Done</Button>
@@ -775,15 +869,47 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
   );
 }
 
+/** A release's heading over its tracks: its cover, what it is, and how many of its tracks were recorded.
+ * "Edit release info" opens its album, album artist, year and genre (the only place they're edited). */
+function ReleaseHeading({ plan, release, first, open, onToggle, onSave }: {
+  plan: Plan; release: PlanRelease; first: boolean; open: boolean; onToggle: () => void;
+  onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+}) {
+  const n = plan.releases.indexOf(release);
+  const recorded = plan.tracks.filter((t) => t.release === release.id).length;
+  const count = release.total > recorded ? `${recorded} of ${release.total} tracks recorded` : `${recorded} track${recorded === 1 ? "" : "s"}`;
+  return (
+    <li id={`release-${n}`} className={cx("-mx-3 scroll-mt-14 scroll-mb-20", !first && "mt-5 border-t border-ink", open && "bg-ink/[0.04]")}>
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <Cover url={release.art_url} className="size-9" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{release.artist} – {release.album}</div>
+          <div className="truncate text-xs text-mute">{[labelName(release.label), release.year, release.genre, count].filter(Boolean).join(" · ")}</div>
+        </div>
+        <SourceLink release={release} className="hidden sm:inline-flex" />
+        <Button variant="ghost" className="h-7 text-xs" aria-expanded={open} onClick={onToggle}>{open ? "Done" : "Edit release info"}</Button>
+      </div>
+      {open && <div className="border-t border-dotted border-line-strong px-3 pt-4 pb-4"><ReleaseFields plan={plan} release={release} onSave={onSave} bare /></div>}
+    </li>
+  );
+}
+
+/** The label's name without the copyright line it can come with (Apple Music gives "℗ 2025 Neptune Discs"). */
+function labelName(label: string | null) {
+  const name = label?.replace(/^\s*(?:[℗©]|\([PC]\))\s*(?:\d{4}(?:\s*[-–]\s*\d{4})?\s+)?/i, "").trim();
+  return name && !/^\d{4}$/.test(name) ? name : null;   // only a year: nothing to show
+}
+
 /** A release's album, album artist, year and genre, saved through its first track. */
-export function ReleaseFields({ plan, release, onSave }: {
+export function ReleaseFields({ plan, release, onSave, bare = false }: {
   plan: Plan; release: PlanRelease; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  bare?: boolean;   // without its own box: in the tracks table
 }) {
   const first = plan.tracks.find((t) => t.release === release.id);
   if (!first) return null;
   const save = (key: string, before: string) => (v: string) => onSave(first.index, { [key]: v }, { [key]: before });
   return (
-    <div className="grid gap-3 rounded-xl bg-zinc-50 p-4 sm:grid-cols-4 dark:bg-zinc-900/60">
+    <div className={cx("grid gap-3 sm:grid-cols-4", !bare && "border border-dashed border-line-strong bg-panel p-4")}>
       <Field label="Album" value={release.album} onCommit={save("album", release.album)} />
       <Field label="Album artist" value={release.artist} onCommit={save("album_artist", release.artist)} />
       <Field label="Year" value={release.year} onCommit={save("year", release.year)} />
@@ -792,45 +918,18 @@ export function ReleaseFields({ plan, release, onSave }: {
   );
 }
 
-export function SourceLink({ release, className }: { release: PlanRelease; className?: string }) {
+/** Where the release's details came from. `className` sets its display too (such as "hidden sm:inline-flex"). */
+export function SourceLink({ release, className = "inline-flex" }: { release: PlanRelease; className?: string }) {
   if (!release.source_url) return null;
   return (
     <a href={release.source_url} target="_blank" rel="noreferrer noopener"
-      className={cx("inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100", className)}>
+      className={cx("items-center gap-1 text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-ink", className)}>
       {sourceName(release.source, release.source_url)} <Icon name="external" className="size-3.5" />
     </a>
   );
 }
 
 /** For rips of several releases: each one, with its tags to edit. A single release is edited in the header. */
-function Releases({ plan, onSave }: {
-  plan: Plan; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
-}) {
-  const [open, setOpen] = useState<string | null>(null);
-  return (
-    <Section title="Releases">
-      <div className="space-y-4">
-        {plan.releases.map((r) => (
-          <div key={r.id}>
-            <div className="flex items-center gap-4">
-              <Cover url={r.art_url} className="size-12" />
-              <div className="min-w-0 flex-1 text-sm">
-                <div className="truncate font-medium">{r.artist} – {r.album}</div>
-                <div className="truncate text-zinc-500">{[r.label, r.year, r.genre, r.total ? `${r.total} tracks` : ""].filter(Boolean).join(" · ")}</div>
-              </div>
-              <SourceLink release={r} className="hidden sm:inline-flex" />
-              <Button variant="ghost" className="h-8 text-xs" onClick={() => setOpen(open === r.id ? null : r.id)}>
-                {open === r.id ? "Done" : "Edit"}
-              </Button>
-            </div>
-            {open === r.id && <div className="mt-3"><ReleaseFields plan={plan} release={r} onSave={onSave} /></div>}
-          </div>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
 export function sourceName(source: string, url: string) {
   if (source === "apple") return "Apple Music";
   if (url.includes("discogs.com")) return "Discogs";
@@ -845,18 +944,24 @@ export function sourceName(source: string, url: string) {
 export function Notes({ plan }: { plan: Plan }) {
   if (!plan.notes.length) return null;
   return (
-    <details className="group mt-8">
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">
-        <Icon name="back" className="size-3.5 -rotate-180 transition-transform group-open:-rotate-90" />
-        Notes ({plan.notes.length})
+    <details className="group mt-8 border border-dashed border-line-strong bg-panel">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs tracking-[0.2em] text-mute uppercase hover:text-ink">
+        <span aria-hidden className="inline-block w-2 tracking-normal">
+          <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span>
+        </span>
+        Notes <span className="tabular text-faint">({plan.notes.length})</span>
       </summary>
-      <ul className="mt-3 space-y-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-        {plan.notes.map((n, i) => <li key={i}>{n}</li>)}
-      </ul>
+      <ol className="space-y-1.5 border-t border-dotted border-line-strong px-3 py-3 text-sm text-ink-2">
+        {plan.notes.map((n, i) => (
+          <li key={i} className="flex gap-3">
+            <span className="tabular shrink-0 text-xs leading-5 text-faint">{String(i + 1).padStart(2, "0")}</span>
+            <span>{n}</span>
+          </li>
+        ))}
+      </ol>
     </details>
   );
 }
-
 
 const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
@@ -868,15 +973,25 @@ const SHORTCUTS: [string, string][] = [
   ["?", "Show or hide these"],
 ];
 
-function Shortcuts() {
+/** The keyboard shortcuts, over the top of the waveforms, just under the ? that shows them. */
+function Shortcuts({ onClose }: { onClose: () => void }) {
   return (
-    <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-lg bg-zinc-50 p-3 text-xs sm:grid-cols-[auto_1fr_auto_1fr] dark:bg-zinc-900">
-      {SHORTCUTS.map(([k, what]) => (
-        <div key={k} className="contents">
-          <dt><kbd className="rounded bg-white px-1.5 py-0.5 font-sans ring-1 ring-zinc-200 dark:bg-zinc-800 dark:ring-zinc-700">{k}</kbd></dt>
-          <dd className="text-zinc-600 dark:text-zinc-400">{what}</dd>
-        </div>
-      ))}
-    </dl>
+    <div className="absolute inset-x-4 top-3 z-20 border border-ink bg-panel sm:inset-x-5 sm:top-4" role="dialog" aria-label="Keyboard shortcuts">
+      <div className="flex h-7 items-center justify-between border-b border-dashed border-line-strong pl-3">
+        <span className="text-[0.65rem] tracking-[0.15em] text-mute uppercase">Keyboard shortcuts</span>
+        <button type="button" onClick={onClose} aria-label="Close the shortcuts" title="Close (Esc)"
+          className="grid h-full w-8 place-items-center text-mute transition-colors hover:text-accent-ink">
+          <Icon name="close" className="size-3" />
+        </button>
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1.5 p-3 text-xs sm:grid-cols-[auto_1fr_auto_1fr]">
+        {SHORTCUTS.map(([k, what]) => (
+          <div key={k} className="contents">
+            <dt><kbd className="inline-block min-w-8 border border-ink bg-panel px-1.5 py-0.5 text-center font-sans">{k}</kbd></dt>
+            <dd className="text-ink-2">{what}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }

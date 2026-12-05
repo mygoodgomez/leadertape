@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanTrack } from "./api";
 import { player } from "./player";
-import { Spinner } from "./ui";
+import { CANVAS_FONT, Spinner, colours } from "./ui";
 
 export interface View {
   t0: number;
@@ -30,24 +30,56 @@ interface Props {
 
 export type Edge = "start" | "end";
 
-/** Where a track's start or end can be dragged to: between the splits either side, and 1 s from its other edge. */
-function edgeRange(t: PlanTrack, edge: Edge): [number, number] {
-  return edge === "start" ? [t.min_start, t.ends_at - 1] : [t.starts_at + 1, t.max_end];
+/** Where a track's start or end can be dragged to: 1 s from its other edge, and up to the split beside it or
+ * past it, pushing the split and the next track's start (or the one before's end) along, as far as they can go. */
+function edgeRange(tracks: PlanTrack[], i: number, edge: Edge): [number, number] {
+  const t = tracks[i];
+  if (edge === "start") {
+    const prev = tracks[i - 1];
+    return [prev?.split_after ? Math.max(prev.music_start, prev.starts_at) + 1.05 : t.min_start, t.ends_at - 1];
+  }
+  const next = tracks[i + 1];
+  return [t.starts_at + 1, t.split_after && next ? Math.min(next.music_end, next.ends_at) - 1.05 : t.max_end];
+}
+
+/** A track's start or end put at t, past the split beside it: the split goes to t, and the track on the
+ * other side starts (or ends) there too if it would otherwise overlap. Null when nothing is pushed. */
+export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
+  const tr = tracks[i];
+  if (edge === "end" && tr.split_after && tracks[i + 1] && t > tr.max_end)
+    return { split: tr.split_after.index, neighbour: i + 1, edge: "start" as Edge, moves: tracks[i + 1].starts_at < t };
+  const prev = tracks[i - 1];
+  if (edge === "start" && prev?.split_after && t < tr.min_start)
+    return { split: prev.split_after.index, neighbour: i - 1, edge: "end" as Edge, moves: prev.ends_at > t };
+  return null;
 }
 
 const HANDLE_PX = 9;
+// The IN and OUT flags on each track's start and end, near the bottom of the zoomed view.
+const DETAIL_H = 232;
+const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 23, end: 30 };
 const MIN_SPAN = 2;
 
-/** Colours read from CSS, so light and dark mode both work. */
+/** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
 function palette() {
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  return dark
-    ? { trim: "#34d399", wave: "#a1a1aa", pad: "#52525b", outside: "#3f3f46", split: "#a1a1aa", flagged: "#fbbf24", selected: "#60a5fa",
-        candidate: "#fbbf24", play: "#60a5fa", mark: "#f87171", window: "rgba(96,165,250,0.14)", windowEdge: "rgba(96,165,250,0.6)",
-        text: "#a1a1aa", grid: "rgba(255,255,255,0.06)", label: "#18181b" }
-    : { trim: "#059669", wave: "#52525b", pad: "#a1a1aa", outside: "#d4d4d8", split: "#71717a", flagged: "#d97706", selected: "#2563eb",
-        candidate: "#d97706", play: "#2563eb", mark: "#dc2626", window: "rgba(37,99,235,0.08)", windowEdge: "rgba(37,99,235,0.5)",
-        text: "#71717a", grid: "rgba(0,0,0,0.05)", label: "#ffffff" };
+  const c = colours();
+  return { edge: c.ink, dragging: c.accent, excluded: c.line, wave: c.ink, pad: c.mute, outside: c.lineStrong, split: c.ink, flagged: c.accent, selected: c.accent,
+    candidate: c.accent, play: c.accent, mark: c.accent, veil: c.panel, windowEdge: c.ink, text: c.mute, grid: c.lineStrong,
+    axis: c.ink };
+}
+
+/** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
+function hatch(ctx: CanvasRenderingContext2D, colour: string) {
+  const dpr = window.devicePixelRatio || 1;
+  const tile = document.createElement("canvas");
+  tile.width = 1;
+  tile.height = 3;
+  const t = tile.getContext("2d")!;
+  t.fillStyle = colour;
+  t.fillRect(0, 0, 1, 1);
+  const pattern = ctx.createPattern(tile, "repeat")!;
+  pattern.setTransform(new DOMMatrix().scale(1 / dpr));
+  return pattern;
 }
 
 function useWidth(ref: React.RefObject<HTMLElement | null>) {
@@ -106,7 +138,7 @@ function heightTables(p: Peaks) {
   return tables;
 }
 
-/** The waveform: in proportion to the peaks, with the quiet detail (the dB scale) as a lighter shape behind. */
+/** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines. */
 function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], t0: number, t1: number,
                   width: number, top: number, height: number) {
   const c = palette();
@@ -115,6 +147,9 @@ function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], 
   const half = height / 2 - 1;
   const { linear, db } = heightTables(p);
   const perPx = (t1 - t0) / width;
+  const fills = {
+    music: [hatch(ctx, c.wave), c.wave], pad: [hatch(ctx, c.pad), c.pad], outside: [hatch(ctx, c.outside), c.outside],
+  } as const;
   for (let x = 0; x < width; x++) {
     const ta = t0 + x * perPx;
     const tb = ta + perPx;
@@ -130,15 +165,13 @@ function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], 
       if (mx > hi) hi = mx;
     }
     const region = regionAt(tracks, ta + perPx / 2);
-    ctx.fillStyle = region === "music" ? c.wave : region === "pad" ? c.pad : c.outside;
-    for (const [table, alpha] of [[db, 0.3], [linear, 1]] as const) {
-      ctx.globalAlpha = alpha;
+    for (const [table, i] of [[db, 0], [linear, 1]] as const) {
+      ctx.fillStyle = fills[region][i];
       const y0 = mid - Math.max(0, table[hi + 127]) * half;
       const y1 = mid - Math.min(0, table[lo + 127]) * half;
       ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
     }
   }
-  ctx.globalAlpha = 1;
 }
 
 function niceStep(span: number, width: number) {
@@ -173,16 +206,20 @@ export function Waveform(props: Props) {
     return () => clearTimeout(t);
   }, [trimDrag?.saving]);
   const panning = useRef(false);
-  const OVER_H = 60, DETAIL_H = 232, AXIS_H = 18;
+  const OVER_H = 60, AXIS_H = 18;
 
   const splits = tracks.flatMap((t) => (t.split_after ? [t.split_after] : []));
   // The tracks as drawn: with a start or end being dragged where it's been dragged to.
+  // Pushed past the split beside it, the split and the other track's edge go along.
+  const push = trimDrag ? pushed(tracks, trimDrag.track, trimDrag.edge, trimDrag.t) : null;
+  const moveEdge = (t: PlanTrack, edge: Edge, at: number): PlanTrack => edge === "start"
+    ? { ...t, starts_at: at, music_start: Math.max(t.music_start, at) }
+    : { ...t, ends_at: at, music_end: Math.min(t.music_end, at) };
   const shown = trimDrag
-    ? tracks.map((t) => t.index !== trimDrag.track ? t
-      : trimDrag.edge === "start" ? { ...t, starts_at: trimDrag.t, music_start: Math.max(t.music_start, trimDrag.t) }
-      : { ...t, ends_at: trimDrag.t, music_end: Math.min(t.music_end, trimDrag.t) })
+    ? tracks.map((t) => t.index === trimDrag.track ? moveEdge(t, trimDrag.edge, trimDrag.t)
+      : push?.moves && t.index === push.neighbour ? moveEdge(t, push.edge, trimDrag.t) : t)
     : tracks;
-  const splitTime = (i: number) => dragTimes[i] ?? splits.find((s) => s.index === i)!.time;
+  const splitTime = (i: number) => dragTimes[i] ?? (push?.split === i ? trimDrag!.t : splits.find((s) => s.index === i)!.time);
 
   // The overview: the whole recording, with the zoomed window marked.
   useEffect(() => {
@@ -191,15 +228,21 @@ export function Waveform(props: Props) {
     const ctx = setup(over.current, width, OVER_H);
     drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_H - 4);
     for (const s of splits) {
-      const x = Math.round((splitTime(s.index) / duration) * width) + 0.5;
+      const x = Math.round((splitTime(s.index) / duration) * width);
       ctx.fillStyle = s.flagged ? c.flagged : s.index === selected ? c.selected : c.split;
-      ctx.fillRect(x - 0.5, 0, 1, OVER_H);
+      ctx.fillRect(x, 0, 1, OVER_H);
+      ctx.fillRect(x - 2, 0, 5, 3);
     }
-    const x0 = (view.t0 / duration) * width, x1 = (view.t1 / duration) * width;
-    ctx.fillStyle = c.window;
-    ctx.fillRect(x0, 0, Math.max(2, x1 - x0), OVER_H);
+    // The zoomed window: the rest veiled, the window outlined.
+    const x0 = Math.round((view.t0 / duration) * width), x1 = Math.max(x0 + 3, Math.round((view.t1 / duration) * width));
+    ctx.fillStyle = c.veil;
+    ctx.globalAlpha = 0.4;
+    ctx.fillRect(0, 0, x0, OVER_H);
+    ctx.fillRect(x1, 0, width - x1, OVER_H);
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = c.windowEdge;
-    ctx.strokeRect(x0 + 0.5, 0.5, Math.max(2, x1 - x0) - 1, OVER_H - 1);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 0.5, 0.5, x1 - x0 - 1, OVER_H - 1);
   });
 
   // The zoomed view: waveform, time axis, splits with handles, and other places a split could go.
@@ -210,56 +253,107 @@ export function Waveform(props: Props) {
     const { t0, t1 } = view;
     const tx = (t: number) => ((t - t0) / (t1 - t0)) * width;
     const step = niceStep(t1 - t0, width);
-    ctx.font = "11px -apple-system, system-ui, sans-serif";
+    ctx.font = CANVAS_FONT;
     ctx.textBaseline = "top";
     for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
-      const x = Math.round(tx(t)) + 0.5;
+      const x = Math.round(tx(t));
       ctx.fillStyle = c.grid;
-      ctx.fillRect(x - 0.5, 0, 1, DETAIL_H);
+      for (let y = 0; y < DETAIL_H; y += 3) ctx.fillRect(x, y, 1, 1);
+      ctx.fillStyle = c.axis;
+      ctx.fillRect(x, DETAIL_H, 1, 4);
       ctx.fillStyle = c.text;
-      ctx.fillText(clock(t, step < 1 ? 2 : step < 5 ? 1 : 0), x + 3, DETAIL_H + 4);
+      ctx.fillText(clock(t, step < 1 ? 2 : step < 5 ? 1 : 0), x + 3, DETAIL_H + 5);
     }
+    // The centre line, dotted, and the time axis.
+    ctx.fillStyle = c.grid;
+    for (let x = 0; x < width; x += 3) ctx.fillRect(x, Math.round(6 + (DETAIL_H - 12) / 2), 1, 1);
+    ctx.fillStyle = c.axis;
+    ctx.fillRect(0, DETAIL_H, width, 1);
+    // What no track keeps, between one's end and the next's start: hatched, so the edges read as edges.
+    ctx.save();
+    ctx.strokeStyle = c.excluded;
+    ctx.lineWidth = 1;
+    const kept = shown.map((tr) => [tx(tr.starts_at), tx(tr.ends_at)] as const);
+    const gaps: [number, number][] = [];
+    let from = tx(0);
+    for (const [a, b] of kept) {
+      if (a > from) gaps.push([from, a]);
+      from = Math.max(from, b);
+    }
+    if (from < tx(duration)) gaps.push([from, tx(duration)]);
+    for (const [a, b] of gaps) {
+      const lo = Math.max(0, a), hi = Math.min(width, b);
+      if (hi <= lo) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(lo, 0, hi - lo, DETAIL_H);
+      ctx.clip();
+      ctx.beginPath();
+      for (let x = Math.floor(lo / 6) * 6 - DETAIL_H; x < hi; x += 6) {
+        ctx.moveTo(x + 0.5, DETAIL_H);
+        ctx.lineTo(x + 0.5 + DETAIL_H, 0);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
     drawWave(ctx, peaks, shown, t0, t1, width, 6, DETAIL_H - 12);
-    // Each track's start and end: a bracket, solid where set by hand, dashed where automatic.
-    ctx.strokeStyle = c.trim;
+    // Each track's start and end: a line the height of the view, solid where set by hand and dashed where
+    // automatic, with an IN or OUT flag on the track's side (filled where set by hand); orange while dragged.
+    ctx.lineWidth = 1;
+    ctx.save();
+    ctx.letterSpacing = "1px";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
     for (const tr of shown) {
       for (const [edge, at, set] of [["start", tr.starts_at, tr.start_set], ["end", tr.ends_at, tr.end_set]] as const) {
-        if (at < t0 || at > t1) continue;
-        const x = Math.round(tx(at)) + 0.5;
-        const dir = edge === "start" ? 1 : -1;
-        const dragging = trimDrag?.track === tr.index && trimDrag.edge === edge;
-        ctx.lineWidth = set || dragging ? 1.5 : 1;
-        ctx.setLineDash(set || dragging ? [] : [3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x, 20);
-        ctx.lineTo(x, DETAIL_H - 12);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(x + 8 * dir, DETAIL_H - 46);
-        ctx.lineTo(x, DETAIL_H - 46);
-        ctx.lineTo(x, DETAIL_H - 14);
-        ctx.lineTo(x + 8 * dir, DETAIL_H - 14);
-        ctx.stroke();
+        const w = FLAG_W[edge];
+        if (at < t0 - w * (t1 - t0) / width || at > t1 + w * (t1 - t0) / width) continue;
+        const x = Math.round(tx(at));
+        const dragging = trimDrag?.track === tr.index && trimDrag.edge === edge
+          || (push?.moves && push.neighbour === tr.index && push.edge === edge);
+        const colour = dragging ? c.dragging : c.edge;
+        ctx.fillStyle = colour;
+        if (set || dragging) ctx.fillRect(x, 0, 1, DETAIL_H);
+        else for (let y = 0; y < DETAIL_H; y += 6) ctx.fillRect(x, y, 1, 4);
+        const fx = edge === "start" ? x : x - w + 1;
+        if (set || dragging) {
+          ctx.fillRect(fx, FLAG_Y, w, FLAG_H);
+          ctx.fillStyle = dragging ? "#fff" : c.veil;
+        } else {
+          ctx.fillStyle = c.veil;
+          ctx.fillRect(fx, FLAG_Y, w, FLAG_H);
+          ctx.strokeStyle = colour;
+          ctx.strokeRect(fx + 0.5, FLAG_Y + 0.5, w - 1, FLAG_H - 1);
+          ctx.fillStyle = colour;
+        }
+        ctx.fillText(edge === "start" ? "IN" : "OUT", fx + w / 2 + 0.5, FLAG_Y + FLAG_H / 2 + 0.5);
       }
     }
+    ctx.restore();
     ctx.lineWidth = 1;
     ctx.fillStyle = c.mark;
     for (const m of props.marks ?? []) {
       if (m < t0 || m > t1) continue;
-      ctx.fillRect(Math.round(tx(m)) - 1, DETAIL_H - 8, 2, 8);
+      ctx.fillRect(Math.round(tx(m)), DETAIL_H - 9, 1, 9);
     }
     for (const s of splits) {
       const t = splitTime(s.index);
       if (t < t0 || t > t1) continue;
-      const x = Math.round(tx(t)) + 0.5;
+      const x = Math.round(tx(t));
       const colour = s.index === selected ? c.selected : s.flagged ? c.flagged : c.split;
       ctx.fillStyle = colour;
-      ctx.fillRect(x - 0.75, 0, 1.5, DETAIL_H);
-      ctx.beginPath();
-      ctx.roundRect(x - 4, 0, 8, 16, 3);
-      ctx.fill();
+      if (s.flagged && s.index !== selected) {
+        for (let y = 0; y < DETAIL_H; y += 4) ctx.fillRect(x, y, 1, 2);
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = 1;
+        ctx.fillStyle = c.veil;
+        ctx.fillRect(x - 4, 0, 9, 15);
+        ctx.strokeRect(x - 3.5, 0.5, 8, 14);
+      } else {
+        ctx.fillRect(x, 0, 1, DETAIL_H);
+        ctx.fillRect(x - 4, 0, 9, 15);
+      }
       if (s.index === selected && s.flagged) {
         for (const ct of s.candidates) {
           if (ct < t0 || ct > t1) continue;
@@ -287,7 +381,9 @@ export function Waveform(props: Props) {
         const ctx = setup(canvas, width, h);
         if (pos !== null && pos >= a && pos <= b) {
           ctx.fillStyle = c.play;
-          ctx.fillRect(Math.round(((pos - a) / (b - a)) * width), 0, 2, h);
+          const x = Math.round(((pos - a) / (b - a)) * width);
+          ctx.fillRect(x, 0, 2, h);
+          ctx.fillRect(x - 2, 0, 6, 4);
         }
       }
       raf = requestAnimationFrame(draw);
@@ -316,7 +412,7 @@ export function Waveform(props: Props) {
   };
 
   /** The track start or end under the pointer, if any. Where a split is just as close, the lower half of
-   * the view goes to the start or end (its bracket is down there) and the upper half to the split. */
+   * the view goes to the start or end (its IN or OUT flag is down there) and the upper half to the split. */
   const nearEdge = (e: ReactPointerEvent<HTMLElement>): { track: number; edge: Edge } | null => {
     if (!props.onTrim) return null;
     const r = e.currentTarget.getBoundingClientRect();
@@ -325,8 +421,17 @@ export function Waveform(props: Props) {
       { track: tr.index, edge: "start" as Edge, d: Math.abs(((tr.starts_at - view.t0) / (view.t1 - view.t0)) * r.width - x) },
       { track: tr.index, edge: "end" as Edge, d: Math.abs(((tr.ends_at - view.t0) / (view.t1 - view.t0)) * r.width - x) },
     ]);
+    // On an IN or OUT flag: that edge.
+    const y = e.clientY - r.top;
+    if (y >= FLAG_Y && y <= FLAG_Y + FLAG_H) {
+      const flag = edges.find((c) => {
+        const at = (((c.edge === "start" ? tracks[c.track].starts_at : tracks[c.track].ends_at) - view.t0) / (view.t1 - view.t0)) * r.width;
+        return c.edge === "start" ? x >= at && x <= at + FLAG_W.start : x <= at && x >= at - FLAG_W.end;
+      });
+      if (flag) return { track: flag.track, edge: flag.edge };
+    }
     const best = edges.filter((c) => c.d <= HANDLE_PX * (e.pointerType === "touch" ? 2.5 : 1)).sort((a, b) => a.d - b.d)[0];
-    if (!best || (nearSplit(e) !== null && e.clientY - r.top < DETAIL_H / 2)) return null;
+    if (!best || (nearSplit(e) !== null && y < DETAIL_H / 2)) return null;
     return { track: best.track, edge: best.edge };
   };
 
@@ -370,7 +475,7 @@ export function Waveform(props: Props) {
 
   const onDetailMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (trimDrag && !trimDrag.saving) {
-      const [lo, hi] = edgeRange(tracks[trimDrag.track], trimDrag.edge);
+      const [lo, hi] = edgeRange(tracks, trimDrag.track, trimDrag.edge);
       setTrimDrag({ ...trimDrag, t: Math.min(Math.max(timeAt(e, view.t0, view.t1), lo), hi), moved: true });
       return;
     }
@@ -448,8 +553,8 @@ export function Waveform(props: Props) {
         {props.busy && (
           <div className="pointer-events-none absolute inset-x-0 top-0 grid place-items-center" style={{ height: DETAIL_H }}
             role="status" aria-live="polite">
-            <div className="flex items-center gap-3 rounded-full bg-white/90 px-5 py-2.5 text-sm font-medium shadow-lg ring-1 ring-zinc-200 backdrop-blur dark:bg-zinc-900/90 dark:ring-zinc-700">
-              <Spinner className="size-5 text-accent" /> {props.busy}
+            <div className="flex items-center gap-3 border border-ink bg-panel px-4 py-2 text-sm">
+              <Spinner className="text-accent-ink" /> {props.busy}
             </div>
           </div>
         )}

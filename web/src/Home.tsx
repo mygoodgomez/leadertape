@@ -1,9 +1,9 @@
 // Home: start a rip from a recording and its tracklist, and see recent rips.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ACTIVE, api, type InboxFile, type Job, type Settings, type System, type TracklistCheck } from "./api";
+import { ACTIVE, api, type InboxFile, type Job, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { Button, Cover, Icon, Section, Segmented, Spinner, StatusChip, Tip, cx, duration, size, when } from "./ui";
+import { Button, Cover, Icon, Label, Section, Segmented, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
   none: "no cleanup", light: "light cleanup", standard: "standard cleanup", heavy: "heavy cleanup",
@@ -12,7 +12,6 @@ const CLEAN_NAMES: Record<Settings["clean"], string> = {
 export function Home() {
   const [inbox, setInbox] = useState<InboxFile[] | null>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
-  const [system, setSystem] = useState<System | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -27,21 +26,13 @@ export function Home() {
 
   useEffect(() => {
     refresh();
-    api.system().then(setSystem).catch(() => {});
     const t = setInterval(() => api.jobs().then(setJobs).catch(() => {}), 3000);
     return () => clearInterval(t);
   }, [refresh]);
 
   return (
     <>
-      <header className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold tracking-tight">vinylrip</h1>
-        <div className="flex items-center gap-4">
-          {system && <Health system={system} />}
-          <a href="#/settings" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">Settings</a>
-        </div>
-      </header>
-      {error && <p className="mt-6 text-sm text-red-600">{error}</p>}
+      {error && <p className="mb-4 text-sm text-accent-ink">{error}</p>}
       <NewRip inbox={inbox} onChanged={refresh} />
       <Recent jobs={jobs} onDelete={async (j) => {
         try {
@@ -55,26 +46,6 @@ export function Home() {
   );
 }
 
-function Health({ system }: { system: System }) {
-  const missing = [
-    !system.ffmpeg && "ffmpeg isn't installed (brew install ffmpeg)",
-    !system.claude && "Claude Code isn't installed or isn't on the PATH",
-  ].filter(Boolean) as string[];
-  const plugin = system.pedalboard && Object.values(system.plugins).every(Boolean);
-  const title = [
-    `ffmpeg ${system.ffmpeg ? "✓" : "missing"}`,
-    `Claude ${system.claude ? "✓" : "missing"}`,
-    `the plugins ${plugin ? "✓" : "not found, ffmpeg is used instead"}`,
-    `${system.free_gb} GB free`,
-  ].join(" · ");
-  return (
-    <div className="flex items-center gap-2 text-xs text-zinc-500" title={title}>
-      <span className={cx("size-1.5 rounded-full", missing.length ? "bg-red-500" : "bg-emerald-500")} />
-      {missing.length ? missing.join("; ") : `Ready · ${system.free_gb} GB free`}
-    </div>
-  );
-}
-
 function RemoveFile({ name, onRemove, className }: { name: string; onRemove: (name: string) => void; className?: string }) {
   return <RemoveButton label={`Remove ${name}`} title="Remove (moves it to the Trash)" onClick={() => onRemove(name)} className={className} />;
 }
@@ -82,7 +53,7 @@ function RemoveFile({ name, onRemove, className }: { name: string; onRemove: (na
 function RemoveButton({ label, title, onClick, className }: { label: string; title: string; onClick: () => void; className?: string }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} title={title}
-      className={cx("grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:hover:bg-zinc-800 dark:hover:text-red-400", className)}>
+      className={cx("grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink", className)}>
       <Icon name="close" className="size-3.5" />
     </button>
   );
@@ -100,7 +71,7 @@ const FORMAT_TIP = "Artist: and Album: apply to the tracks below them; a new Alb
   "Lines starting with # are ignored.";
 
 const RECORDING = ".aif,.aiff,.wav,.flac,.mp3";
-const ACCEPT = { all: `${RECORDING},.png,.jpg,.jpeg,.heic,.txt`, recording: RECORDING, screenshot: ".png,.jpg,.jpeg,.heic" };
+const ACCEPT = { recording: RECORDING, screenshot: ".png,.jpg,.jpeg,.heic" };
 
 type Source = "screenshot" | "text";
 
@@ -246,118 +217,119 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
 
   return (
     <section
-      className={cx("relative mt-10 rounded-2xl ring-1 transition-colors",
-        dragging ? "bg-accent-soft/60 ring-2 ring-accent dark:bg-accent/10" : "ring-zinc-200 dark:ring-zinc-800")}
+      className={cx("border bg-panel transition-colors", dragging ? "border-accent outline outline-accent" : "border-ink")}
       onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
       onDrop={onDrop}
     >
-      <div className="flex items-center justify-between gap-4 px-5 pt-5 sm:px-6">
-        <h2 className="text-base font-semibold">New rip</h2>
-        <input ref={fileInput} type="file" multiple hidden
-          onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-        <Button variant="ghost" onClick={() => choose("all")} disabled={upload !== null}>
-          <Icon name="upload" /> Add files
-        </Button>
-      </div>
-      <p className="px-5 text-sm text-zinc-500 sm:px-6">
-        Drop a recording and its tracklist here, or put them in the to-process folder.
-      </p>
-      {notice && <p className="mx-5 mt-3 rounded-lg bg-zinc-50 px-3 py-2 text-sm text-zinc-600 sm:mx-6 dark:bg-zinc-900 dark:text-zinc-400">{notice}</p>}
+      <input ref={fileInput} type="file" multiple hidden
+        onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+      <TitleBar title="New rip" />
+      <div className="p-4 sm:p-5">
+        <p className="text-sm text-mute">
+          Drop a recording and its tracklist here, or put them in the to-process folder.
+        </p>
+        {notice && <p className="mt-3 border border-dashed border-line-strong px-3 py-2 text-sm text-ink-2">{notice}</p>}
 
-      {upload !== null && (
-        <div className="mx-5 mt-4 sm:mx-6">
-          <div className="flex justify-between text-xs text-zinc-500"><span>Adding files…</span><span className="tabular">{Math.round(upload * 100)}%</span></div>
-          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-            <div className="h-full bg-accent transition-[width]" style={{ width: `${upload * 100}%` }} />
+        {upload !== null && (
+          <div className="mt-4">
+            <div className="flex justify-between text-xs text-mute"><span>Adding files<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>
+            <div className="mt-1.5 h-2.5 border border-ink p-px">
+              <div className="h-full transition-[width]" style={{ width: `${upload * 100}%`,
+                backgroundImage: "repeating-linear-gradient(to right, var(--ink) 0 2px, transparent 2px 4px)" }} />
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="mt-6 space-y-6 px-5 sm:px-6">
-        <div>
-          <div className="mb-2 flex items-center justify-between gap-4">
-            <Label className="mb-0">Tracklist</Label>
-            <Segmented small label="Tracklist as" value={source} onChange={setSource} options={[
-              { value: "screenshot", label: "Screenshot", hint: "A screenshot of the tracklist, read by Claude" },
-              { value: "text", label: "Text", hint: "The tracklist as text, typed or pasted" },
-            ]} />
-          </div>
-          {inbox === null ? <Loading /> : source === "screenshot" ? (
-            shot ? (
-              <div className="relative overflow-hidden rounded-xl bg-zinc-50 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-                <a href={api.inboxImageUrl(shot.name)} target="_blank" rel="noreferrer" title={`${shot.name} (opens full size)`}>
-                  <img src={api.inboxImageUrl(shot.name)} alt={`Tracklist screenshot ${shot.name}`}
-                    className="mx-auto block max-h-[28rem] max-w-full object-contain" />
-                </a>
-                <RemoveFile name={shot.name} onRemove={remove}
-                  className="absolute top-2 right-2 bg-white/90 shadow-sm ring-1 ring-zinc-200 hover:bg-white dark:bg-zinc-900/90 dark:ring-zinc-700 dark:hover:bg-zinc-900" />
-              </div>
+        <div className="mt-6 space-y-6">
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <Label>Tracklist</Label>
+              <Segmented small label="Tracklist as" value={source} onChange={setSource} options={[
+                { value: "screenshot", label: "Screenshot", hint: "A screenshot of the tracklist, read by Claude" },
+                { value: "text", label: "Text", hint: "The tracklist as text, typed or pasted" },
+              ]} />
+            </div>
+            {inbox === null ? <Loading /> : source === "screenshot" ? (
+              shot ? (
+                <div className="relative border border-line bg-white">
+                  <a href={api.inboxImageUrl(shot.name)} target="_blank" rel="noreferrer" title={`${shot.name} (opens full size)`}>
+                    <img src={api.inboxImageUrl(shot.name)} alt={`Tracklist screenshot ${shot.name}`}
+                      className="mx-auto block max-h-[28rem] max-w-full object-contain" />
+                  </a>
+                  <div className="flex items-center gap-3 border-t border-line bg-panel py-1 pr-1 pl-3 text-xs text-mute">
+                    <Icon name="image" className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{shot.name}</span>
+                    <span className="tabular hidden shrink-0 sm:inline">{meta(shot)}</span>
+                    <RemoveFile name={shot.name} onRemove={remove} />
+                  </div>
+                </div>
+              ) : (
+                <DropSlot tall onClick={() => choose("screenshot")}>
+                  <Icon name="image" className="size-5 text-mute" />
+                  <span>Drop a screenshot of the tracklist here, or click to choose one</span>
+                  <span className="text-xs text-faint">No screenshot? Switch to Text and paste the tracklist.</span>
+                </DropSlot>
+              )
             ) : (
-              <DropSlot tall onClick={() => choose("screenshot")}>
-                <Icon name="image" className="size-5 text-zinc-400" />
-                <span>Drop a screenshot of the tracklist here, or click to choose one</span>
-                <span className="text-xs text-zinc-400">No screenshot? Switch to Text and paste the tracklist.</span>
-              </DropSlot>
-            )
-          ) : (
-            <>
-              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} spellCheck={false}
-                aria-label="Tracklist as text" rows={9}
-                className="block w-full resize-y rounded-xl bg-white px-3.5 py-3 font-mono text-[13px] leading-relaxed ring-1 ring-zinc-200 placeholder:text-zinc-400 focus:ring-2 focus:ring-accent focus:outline-none dark:bg-zinc-950 dark:ring-zinc-800 dark:placeholder:text-zinc-600" />
-              <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs text-zinc-500">
-                <span>
-                  <Tip tip={FORMAT_TIP}>Artist: and Album: lines, then one track per line</Tip>; the position and length are optional.
-                  {" "}Anything else, such as a tracklist copied from Discogs, is read by Claude.
-                </span>
-                {check && (check.readable ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                    <Icon name="check" className="size-3.5" />
-                    {check.tracks} track{check.tracks === 1 ? "" : "s"} · {check.releases.join(", ")}
+              <>
+                <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} spellCheck={false}
+                  aria-label="Tracklist as text" rows={9}
+                  className="block w-full resize-y border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed placeholder:text-faint focus:border-ink focus:outline-none" />
+                <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs text-mute">
+                  <span>
+                    <Tip tip={FORMAT_TIP}>Artist: and Album: lines, then one track per line</Tip>; the position and length are optional.
+                    {" "}Anything else, such as a tracklist copied from Discogs, is read by Claude.
                   </span>
-                ) : (
-                  <span title={check.problem}>Claude will read this</span>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+                  {check && (check.readable ? (
+                    <span className="inline-flex items-center gap-1 text-ink">
+                      <Icon name="check" className="size-3.5" />
+                      {check.tracks} track{check.tracks === 1 ? "" : "s"} · {check.releases.join(", ")}
+                    </span>
+                  ) : (
+                    <span title={check.problem}>Claude will read this</span>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
 
-        <div>
-          <Label>Recording</Label>
-          {inbox === null ? <Loading /> : rec ? (
-            <>
-              <div className="flex items-center gap-3 rounded-xl py-2 pr-1.5 pl-3.5 ring-1 ring-zinc-200 dark:ring-zinc-800">
-                <Icon name="note" className="size-4 shrink-0 text-zinc-400" />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
-                <span className="tabular shrink-0 text-xs text-zinc-500">{meta(rec)}</span>
-                <RemoveFile name={rec.name} onRemove={remove} />
-              </div>
-              {rec.used_by && (
-                <p className="mt-1.5 text-xs text-zinc-500">
-                  There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">a rip of this recording</a>; this starts another.
-                </p>
-              )}
-            </>
-          ) : (
-            <DropSlot onClick={() => choose("recording")}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
-          )}
-        </div>
+          <div>
+            <Label className="mb-2">Recording</Label>
+            {inbox === null ? <Loading /> : rec ? (
+              <>
+                <div className="flex items-center gap-3 border border-line bg-paper py-1 pr-1 pl-3">
+                  <Icon name="note" className="size-4 shrink-0 text-mute" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
+                  <span className="tabular shrink-0 text-xs text-mute">{meta(rec)}</span>
+                  <RemoveFile name={rec.name} onRemove={remove} />
+                </div>
+                {rec.used_by && (
+                  <p className="mt-2 text-xs text-mute">
+                    There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-ink">a rip of this recording</a>; this starts another.
+                  </p>
+                )}
+              </>
+            ) : (
+              <DropSlot onClick={() => choose("recording")}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
+            )}
+          </div>
 
-        {others.length > 0 && <Others files={others} onUse={use} onRemove={remove} />}
+          {others.length > 0 && <Others files={others} onUse={use} onRemove={remove} />}
+        </div>
       </div>
 
-      <div className="mt-8 flex items-center justify-end gap-4 rounded-b-2xl bg-zinc-50 px-5 py-4 sm:px-6 dark:bg-zinc-900/60">
-        {error ? <p className="mr-auto text-sm text-red-600 dark:text-red-400">{error}</p> : defaults && (
-          <p className="mr-auto text-xs text-zinc-500">
+      <div className="flex items-center justify-end gap-4 border-t border-ink px-4 py-3 sm:px-5">
+        {error ? <p className="mr-auto text-sm text-accent-ink">{error}</p> : defaults && (
+          <p className="mr-auto text-xs text-mute">
             Starts with {CLEAN_NAMES[defaults.clean]} and {defaults.loud ? `loudness raised to ${defaults.loud_target} LUFS (at most ${defaults.loud_max_gr_db} dB of limiting)` : "peaks at −1 dB"},
-            as in <a href="#/settings" className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">Settings</a>.
+            as in <a href="#/settings" className="underline decoration-dotted underline-offset-4 hover:text-ink">Settings</a>.
             You can change both while reviewing.
           </p>
         )}
         <span title={missing || undefined} className="shrink-0">
           <Button variant="primary" onClick={startRip} busy={busy} disabled={!!missing}>
-            Find tracks
+            Find tracks <span aria-hidden>→</span>
           </Button>
         </span>
       </div>
@@ -374,8 +346,8 @@ function meta(f: InboxFile): string {
 function DropSlot({ children, onClick, tall = false }: { children: React.ReactNode; onClick: () => void; tall?: boolean }) {
   return (
     <button type="button" onClick={onClick}
-      className={cx("flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 px-4 text-center text-sm text-zinc-500",
-        "hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:border-zinc-600 dark:hover:bg-zinc-900", tall ? "h-48" : "h-12")}>
+      className={cx("relative flex w-full flex-col items-center justify-center gap-1.5 border border-dotted border-line-strong bg-paper px-4 text-center text-sm text-mute",
+        "hover:border-ink hover:text-ink", tall ? "h-48" : "h-12")}>
       {children}
     </button>
   );
@@ -387,19 +359,20 @@ function Others({ files, onUse, onRemove }: { files: InboxFile[]; onUse: (f: Inb
   return (
     <div>
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-        className="text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
-        {files.length} other file{files.length === 1 ? "" : "s"} in the to-process folder · <span className="underline underline-offset-2">{open ? "Hide" : "Show"}</span>
+        className="text-xs text-mute hover:text-ink">
+        <span aria-hidden className="mr-1.5 inline-block w-2">{open ? "▾" : "▸"}</span>
+        {files.length} other file{files.length === 1 ? "" : "s"} in the to-process folder · <span className="underline decoration-dotted underline-offset-4">{open ? "Hide" : "Show"}</span>
       </button>
       {open && (
-        <ul className="mt-2 divide-y divide-zinc-100 rounded-xl ring-1 ring-zinc-200 dark:divide-zinc-800/70 dark:ring-zinc-800">
+        <ul className="mt-2 divide-y divide-dotted divide-line-strong border border-line">
           {files.map((f) => (
-            <li key={f.name} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3">
+            <li key={f.name} className="flex items-center gap-3 py-1 pr-1 pl-2">
               {f.kind === "screenshot"
-                ? <img src={api.inboxImageUrl(f.name)} alt="" className="h-8 w-12 shrink-0 rounded bg-zinc-50 object-cover object-top ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10" />
-                : <span className="grid h-8 w-12 shrink-0 place-items-center text-zinc-400"><Icon name={f.kind === "recording" ? "note" : "text"} /></span>}
+                ? <img src={api.inboxImageUrl(f.name)} alt="" className="h-8 w-12 shrink-0 border border-line bg-white object-cover object-top" />
+                : <span className="grid h-8 w-12 shrink-0 place-items-center text-mute"><Icon name={f.kind === "recording" ? "note" : "text"} /></span>}
               <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
-              <span className="tabular hidden shrink-0 text-xs text-zinc-500 sm:inline">{meta(f)}</span>
-              <Button variant="ghost" className="h-7 px-2.5 text-xs" aria-label={`Use ${f.name}`} onClick={() => onUse(f)}>Use</Button>
+              <span className="tabular hidden shrink-0 text-xs text-mute sm:inline">{meta(f)}</span>
+              <Button variant="ghost" className="h-7 text-xs" aria-label={`Use ${f.name}`} onClick={() => onUse(f)}>Use</Button>
               <RemoveFile name={f.name} onRemove={onRemove} />
             </li>
           ))}
@@ -409,29 +382,27 @@ function Others({ files, onUse, onRemove }: { files: InboxFile[]; onUse: (f: Inb
   );
 }
 
-function Label({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cx("mb-2 text-xs font-medium tracking-wide text-zinc-500 uppercase", className)}>{children}</div>;
-}
-
 function Loading() {
-  return <div className="flex h-12 items-center text-zinc-400"><Spinner /></div>;
+  return <div className="flex h-12 items-center text-mute"><Spinner /></div>;
 }
 
 function Recent({ jobs, onDelete }: { jobs: Job[] | null; onDelete: (j: Job) => void }) {
   if (!jobs?.length) return null;
+  const shown = jobs.slice(0, 30);
   return (
-    <Section title="Recent rips">
-      <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-        {jobs.slice(0, 30).map((j) => (
-          <li key={j.id} className="flex items-center gap-1">
-            <a href={`#/rip/${j.id}`} className="-ml-3 flex min-w-0 flex-1 items-center gap-4 rounded-lg px-3 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-900/60">
+    <Section title="Recent rips" bodyClassName="p-0">
+      <ul className="divide-y divide-dotted divide-line-strong">
+        {shown.map((j, i) => (
+          <li key={j.id} className="flex items-center gap-1 pr-2">
+            <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pr-2 pl-4 hover:bg-ink/[0.04]">
+              <span className="tabular hidden w-5 shrink-0 text-xs text-faint sm:inline">{String(i + 1).padStart(2, "0")}</span>
               <Cover url={j.art_url} className="size-10" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">{j.title ?? j.recording}</div>
-                <div className="truncate text-xs text-zinc-500">
+                <div className="truncate text-xs text-mute">
                   {when(j.created)}
                   {j.tracks ? ` · ${j.tracks} track${j.tracks === 1 ? "" : "s"}` : ""}
-                  {j.to_check ? ` · ${j.to_check} to check` : ""}
+                  {j.to_check ? <span className="text-accent-ink"> · {j.to_check} to check</span> : ""}
                 </div>
               </div>
               <StatusChip status={j.status} />
