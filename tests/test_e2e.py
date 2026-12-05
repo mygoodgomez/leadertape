@@ -99,7 +99,7 @@ def test_rip_in_the_browser(server):
         page.get_by_label("Tracklist as text").fill("Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
         expect(page.get_by_text("2 tracks · TEST Artist – TEST EP")).to_be_visible()
         page.get_by_label("Tracklist as text").fill("1. First\n2. Second")
-        expect(page.get_by_text("Claude will read this")).to_be_visible()
+        expect(page.get_by_text("Not in the simple format; Claude will read it")).to_be_visible()
         shoot(page, "1b-home-text")
         tracklist_as.get_by_role("radio", name="Screenshot").click()
         page.get_by_role("button", name="Find tracks").click()
@@ -184,10 +184,10 @@ def test_rip_in_the_browser(server):
         page.keyboard.press("?")
         expect(page.get_by_text("Previous or next split")).to_be_visible()
         # Changing something after the MP3s are made says they're out of date.
-        page.get_by_role("button", name="Edit release info").click()          # on its heading in the tracks
+        page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
         page.get_by_label("Genre").fill("House")
         page.get_by_label("Genre").press("Enter")
-        expect(page.get_by_text("The MP3s are out of date")).to_be_visible(timeout=10_000)
+        expect(page.get_by_text("MP3s out of date")).to_be_visible(timeout=10_000)
         page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
         expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
 
@@ -212,13 +212,13 @@ def test_settings_and_offline(server):
         page.goto(server)
         page.get_by_role("banner").get_by_role("link", name="Settings").click()
         expect(page.get_by_role("heading", name="Settings")).to_be_visible()
-        page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Standard").click()
+        page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
         expect(page.get_by_text("Saved", exact=True)).to_be_visible()
         shoot(page, "5-settings")
 
         # New rips start with the saved default.
         page.get_by_role("link", name="Rips").click()
-        expect(page.get_by_text("Starts with standard cleanup")).to_be_visible()
+        expect(page.get_by_text("Starts with normal cleanup")).to_be_visible()
 
         # With the server unreachable, a banner says so; it goes when the server answers again.
         page.route("**/api/**", lambda route: route.abort())

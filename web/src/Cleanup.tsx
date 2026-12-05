@@ -56,11 +56,12 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
     <Group legend="Cleanup" id="cleanup" className="flex flex-col">
       {/* The rows spread over the box's height, which the EQ beside it sets; on a phone, each label is above its row. */}
       <div className="mt-1 grid flex-1 content-between gap-y-4 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
-        <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as red marks when you zoom in to two minutes or less.">
+        <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you zoom in to 2 minutes or less.">
           <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
         </Row>
-        <Row label="Crackle" tip={plan.plugin.decrackle ? "a decrackle plugin" : "ffmpeg has no real decrackler; gentle noise reduction stands in."}>
+        <Row label="Crackle" tip={plan.plugin.decrackle ? "Reduces the steady crackle of surface noise (a decrackle plugin). Strong can soften transients."
+          : "Reduces the steady crackle of surface noise. ffmpeg has no real decrackler, so gentle noise reduction stands in."}>
           <Segmented label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ decrackle: v === "off" ? null : v })} />
         </Row>
@@ -69,7 +70,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
         </Row>
-        <Row label="Filters" tip="Filters for the lowest frequencies. Hover over each for what it does.">
+        <Row label="Low end" tip="Hover over each for what it does.">
           <div className="flex min-h-[calc(2rem-2px)] flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <label className="flex items-center gap-2">
               <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
@@ -87,13 +88,13 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
         <Row label="Loudness" tip={loud ? "Each track is raised towards the target loudness, with a limiter on the peaks, limiting at most this much. Most club tracks are around −9 LUFS."
           : "Each track's loudest peak is set to −1 dB. Switch on to raise the loudness towards a target, with a limiter."}>
           {/* One line, as tall on as off, so switching it doesn't move the page (on a phone it may need two). */}
-          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap sm:h-8 sm:flex-nowrap">
+          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap xl:h-8 xl:flex-nowrap">
             <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? start : null })} />
             {loud ? (
               <>
-                <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
+                <NumberField label="Target LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
                   onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
-                <NumberField label="dB max limiting" value={loud.max_gr_db} step={0.5} min={0} max={12}
+                <NumberField label="Max limiting dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
                   onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
               </>
             ) : <span className="text-sm text-mute">Peaks at −1 dB</span>}

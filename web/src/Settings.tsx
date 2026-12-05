@@ -41,16 +41,16 @@ export function SettingsPage() {
             <div className="space-y-6">
               <Row label="Cleanup">
                 <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
-                  options={[{ value: "none", label: "None" }, { value: "light", label: "Light" },
-                    { value: "standard", label: "Standard" }, { value: "heavy", label: "Heavy" }]} />
+                  options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
+                    { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
               </Row>
               <Row label="Loudness">
                 <div className="flex items-center gap-3">
                   <Switch label="Raise loudness by default" checked={s.loud} onChange={(v) => save({ loud: v })} />
                   {s.loud && (
                     <>
-                      <NumberField label="LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
-                      <NumberField label="dB max limiting" value={s.loud_max_gr_db} min={0} max={12}
+                      <NumberField label="Target LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
+                      <NumberField label="Max limiting dB" value={s.loud_max_gr_db} min={0} max={12}
                         onCommit={(v) => save({ loud_max_gr_db: v })} />
                     </>
                   )}

@@ -546,7 +546,7 @@ export function Waveform(props: Props) {
         <canvas ref={overPlay} className="pointer-events-none absolute inset-0" />
       </div>
       <div ref={wheelBox} className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: drag.current || (trimDrag && !trimDrag.saving) || hoverSplit ? "ew-resize" : "text" }}
-        aria-label="Zoomed view: drag a split to move it, click to listen from there"
+        aria-label="Zoomed view: drag an in or out point to adjust it, click to listen from there"
         onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />

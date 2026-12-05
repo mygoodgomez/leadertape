@@ -6,7 +6,7 @@ import { go } from "./nav";
 import { Button, Cover, Icon, Label, Section, Segmented, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
-  none: "no cleanup", light: "light cleanup", standard: "standard cleanup", heavy: "heavy cleanup",
+  none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
 };
 
 export function Home() {
@@ -287,7 +287,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
                       {check.tracks} track{check.tracks === 1 ? "" : "s"} · {check.releases.join(", ")}
                     </span>
                   ) : (
-                    <span title={check.problem}>Claude will read this</span>
+                    <span title={check.problem}>Not in the simple format; Claude will read it</span>
                   ))}
                 </div>
               </>
@@ -402,7 +402,7 @@ function Recent({ jobs, onDelete }: { jobs: Job[] | null; onDelete: (j: Job) => 
                 <div className="truncate text-xs text-mute">
                   {when(j.created)}
                   {j.tracks ? ` · ${j.tracks} track${j.tracks === 1 ? "" : "s"}` : ""}
-                  {j.to_check ? <span className="text-accent-ink"> · {j.to_check} to check</span> : ""}
+                  {j.to_check ? <span className="text-accent-ink"> · {j.to_check} thing{j.to_check === 1 ? "" : "s"} to check</span> : ""}
                 </div>
               </div>
               <StatusChip status={j.status} />

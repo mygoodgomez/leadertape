@@ -12,7 +12,7 @@ const STEP_LABELS: Record<string, string> = {
   tracklist: "Reading the tracklist",
   release: "Finding the release",
   analyse: "Analysing the audio",
-  match: "Matching previews",
+  match: "Checking tracks against previews",
   review: "Claude's review",
   clean: "Cleaning",
   encode: "Making MP3s",
@@ -117,7 +117,7 @@ export function JobPage({ id }: { id: string }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-w-0 flex-1 items-center gap-4 px-4">
             <div className="min-w-0 flex-1">
-              <Label className="truncate">Rip <span className="text-faint">//</span> {job.id}</Label>
+              <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {made(job.created)}</span></Label>
               <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{job.title ?? "New rip"}</h1>
             </div>
             <StatusChip status={job.status} />
@@ -174,6 +174,12 @@ export function JobPage({ id }: { id: string }) {
       </ActionBar>
     </>
   );
+}
+
+/** When the rip was started, in full: "Dec 4, 2026, 11:08 AM". */
+function made(iso: string) {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 /** The header is about the recording: what's on it, how long, which file. Each release's own details are on
@@ -375,16 +381,16 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
         <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
           <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
         </span>
-        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : "The MP3s are out of date: you've changed things since they were made."}>
+        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : "The MP3s are out of date: settings, splits or tags have changed since they were made."}>
           {fresh
             ? <>{n} MP3{n === 1 ? "" : "s"} made in <span className="font-medium">{folder}</span></>
-            : <>The MP3s are out of date: changed since they were made</>}
+            : <>MP3s out of date: settings changed since they were made</>}
         </span>
       </span>
       {!fresh && plan.revertible && (
         <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
           title="Go back to the settings, splits and tags the MP3s were made with, so they're up to date again. The changes since are dropped.">
-          <Brackets>Revert settings</Brackets>
+          <Brackets>Undo changes since</Brackets>
         </button>
       )}
       {!fresh && (
@@ -395,7 +401,7 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
         </span>
       )}
       <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={cx(BRACKETED, "shrink-0")} title={plan.report}>
-        <Brackets>View Report</Brackets>
+        <Brackets>View report</Brackets>
       </a>
     </div>
   );

@@ -332,7 +332,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           {marks !== null && cleaning && (
             <span className={cx("tabular text-xs", marks.length ? "text-accent-ink" : "text-mute")}
               title="Clicks the cleanup would repair in view, marked in orange">
-              {marks.length} click{marks.length === 1 ? "" : "s"}
+              {marks.length} click{marks.length === 1 ? "" : "s"} in view
             </span>
           )}
         </div>
@@ -468,19 +468,20 @@ type Mp3 = ReturnType<typeof useMp3>;
 // --- things to check --------------------------------------------------------------------------------
 
 /** How each kind of check is shown: its heading (one, several) and what it means. */
-const KINDS: Record<CheckKind, [string, string, string?]> = {
-  split: ["Uncertain split", "Uncertain splits", "There was no clear silence between these tracks, so the split may be in the wrong place. Show it, listen across it, and move it if it's wrong."],
-  cut_off: ["May be cut off", "May be cut off", "The track runs right up to the split without fading out: it may be cut off, or run into the next one. Show its ending to check."],
-  not_found: ["Not found by its preview", "Not found by their previews", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else."],
-  preview: ["No preview to check", "No previews to check", "The release has no preview audio for these, so it isn't confirmed they're the right tracks in the right order."],
-  tracklist: ["Not on the release", "Not on the release", "Not in the tracklist found for the release, so it gets no track number. Check the release, or the title."],
-  screenshot: ["Cut off in the screenshot", "Cut off in the screenshot", "The screenshot cuts off some text, so a title or album may be incomplete. Check the tags."],
-  limit_cap: ["Hit the limiting cap", "Hit the limiting cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave; raise the cap under Loudness to make them louder."],
-  loudness: ["Loudness", "Loudness"],
-  cleanup: ["Cleanup", "Cleanup", "The cleanup did something unusual here: listen to it."],
-  release: ["Release", "Release"],
-  art: ["Cover art", "Cover art"],
-  other: ["Other", "Other"],
+// Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
+const KINDS: Record<CheckKind, [string, string?]> = {
+  split: ["Split", "There was no clear silence between these tracks, so the split may be in the wrong place. Show it, listen across it, and move it if it's wrong."],
+  cut_off: ["Cut off?", "The track runs right up to the split without fading out: it may be cut off, or run into the next one. Show its ending to check."],
+  not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else."],
+  preview: ["No preview", "The release has no preview audio for these, so it isn't confirmed they're the right tracks in the right order."],
+  tracklist: ["Not listed", "Not in the tracklist found for the release, so it gets no track number. Check the release, or the title."],
+  screenshot: ["Screenshot", "The screenshot cuts off some text, so a title or album may be incomplete. Check the tags."],
+  limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave; raise the cap under Loudness to make them louder."],
+  loudness: ["Peaks", "The MP3 still peaks higher than it should after limiting."],
+  cleanup: ["Cleanup", "The cleanup did something unusual here: listen to it."],
+  release: ["Release"],
+  art: ["Cover art"],
+  other: ["Other"],
 };
 
 /** Where a thing to check takes you, to look at it or put it right. */
@@ -516,7 +517,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     if (sp) return { label: "Show on waveform", go: () => onShow(sp) };
     if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Loudness", go: onCleanup };
-    if (c.kind === "release" || c.kind === "art") return { label: "Release details", go: () => onRelease(c) };
+    if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
     if (c.kind === "cleanup") return { label: "Cleanup", go: onCleanup };
     return null;
@@ -526,10 +527,11 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
    * "“Gaze”: 57% of …" reads "57% of …", "“Gaze” reached the cap …" reads "Reached the cap …". */
   const said = (c: PlanCheck) => {
     const t = trackOf(c);
+    const text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
     const quoted = t && `“${t.title}”`;
-    if (!t || splitOf(c) || !quoted || !c.text.startsWith(quoted)) return c.text;
-    const rest = c.text.slice(quoted.length).replace(/^:?\s+/, "");
-    return rest ? rest[0].toUpperCase() + rest.slice(1) : c.text;
+    if (!t || splitOf(c) || !quoted || !text.startsWith(quoted)) return text;
+    const rest = text.slice(quoted.length).replace(/^:?\s+/, "");
+    return rest ? rest[0].toUpperCase() + rest.slice(1) : text;
   };
 
   /** Which track (or which split, between two tracks) a check is about. */
@@ -549,16 +551,16 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
       <Callout title={`${n} thing${n === 1 ? "" : "s"} to check`}>
         <ul className="divide-y divide-dotted divide-line-strong">
           {groups.map(({ kind, checks }) => {
-            const [one, many, tip] = KINDS[kind];
+            const [name, tip] = KINDS[kind];
             const tracked = checks.filter((c) => c.track !== null).length;
             // With several tracks, the explanations take room: each says the same thing, so they're on request.
             const details = open === kind || tracked <= 1;
             return (
-              <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[13rem_1fr_auto]">
-                <div>
-                  <Tip tip={tip} className="font-medium">{checks.length > 1 ? `${many} (${checks.length})` : one}</Tip>
+              <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
+                <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
+                  <Tip tip={tip} className="font-medium">{name}{checks.length > 1 && <span className="tabular font-normal text-mute"> ({checks.length})</span>}</Tip>
                   {tracked > 1 && (
-                    <button type="button" className="ml-2 text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink"
+                    <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink sm:mt-1 sm:block"
                       onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? "Less" : "Details"}</button>
                   )}
                 </div>
@@ -583,7 +585,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
                 <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm sm:justify-self-end")}
                   onClick={() => onDismiss(checks.map((c) => c.text))}
                   title={checks.length > 1 ? "Take all of these off the list" : "Take this off the list"}>
-                  <Brackets>{kind === "split" ? "Looks right" : "Checked"}</Brackets>
+                  <Brackets>{kind === "split" ? "Looks right" : "Dismiss"}</Brackets>
                 </button>
               </li>
             );
@@ -628,10 +630,13 @@ function VsRelease({ diff }: { diff: number | null }) {
   return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
-function checked(t: PlanTrack) {
-  if (t.found_by_preview) return <span className="inline-flex items-center gap-1 text-ink"><Icon name="check" className="size-3.5" />By preview</span>;
-  if (t.has_preview) return <span className="text-accent-ink">Preview not found</span>;
-  return "No preview";
+/** Whether the release's preview was found where the track is. In the Preview column the word "preview" goes
+ * without saying; on a phone (no columns) it's said. */
+function preview(t: PlanTrack, column = true) {
+  const p = column ? "" : "Preview ";
+  if (t.found_by_preview) return <span className="inline-flex items-center gap-1 text-ink"><Icon name="check" className="size-3.5" />{column ? "Matched" : "Preview matched"}</span>;
+  if (t.has_preview) return <span className="text-accent-ink">{p}{column ? "Not found" : "not found"}</span>;
+  return column ? "None" : "No preview";
 }
 
 type Column = [name: string, width: string, help: string, align?: "right" | "center"];
@@ -643,7 +648,7 @@ function columns(mp3s: boolean, cleaning: boolean): Column[] {
     ["Starts", "4rem", "Where the track starts in the recording", "right"],
     ["Length", "4rem", "The track's length as it will be cut", "right"],
     ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: a split may be in the wrong place.", "right"],
-    ["Checked", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place."],
+    ["Preview", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it."],
     ...(mp3s ? [["MP3", "7rem", "Play the MP3 as it was made, and its loudness (LUFS)."] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
     ["", "1rem", ""],
@@ -681,7 +686,7 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
       {mp3.element}
       <div {...grid} className={cx(grid.className, "-mx-3 hidden border-b border-ink px-3 pb-2 text-[0.68rem] tracking-[0.12em] text-mute uppercase sm:grid")}>
         {cols.map(([name, , help, align]) => (
-          <span key={name} className={cx(align === "right" && "text-right", align === "center" && "text-center", name === "Checked" && "pl-3")}>
+          <span key={name} className={cx(align === "right" && "text-right", align === "center" && "text-center", name === "Preview" && "pl-3")}>
             <Tip tip={help}>{name}</Tip>
           </span>
         ))}
@@ -705,7 +710,6 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
             <li id={`track-${t.index}`} className={cx("-mx-3 scroll-mt-14 scroll-mb-20", !heading && i > 0 && "border-t border-dotted border-line-strong", open && "bg-ink/[0.04]")}>
               <div role="button" tabIndex={0} onClick={toggle} aria-expanded={open} aria-label={`Track ${trackNumber(t)}: ${t.title}`}
                 onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
-                title={open ? "Close" : "Correct the title or artist, or set where it starts and ends"}
                 {...grid}
                 className={cx(grid.className, "cursor-pointer px-3 py-2 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent",
                   !open && "hover:bg-ink/[0.04]")}>
@@ -721,13 +725,13 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
                       </span>
                     )}
                   </span>
-                  <span className="mt-0.5 block text-xs text-mute sm:hidden">{t.length_text} · <VsRelease diff={t.vs_release} /> · {checked(t)}</span>
+                  <span className="mt-0.5 block text-xs text-mute sm:hidden">{t.length_text} · <VsRelease diff={t.vs_release} /> · {preview(t, false)}</span>
                 </span>
                 <span className={cx(cell(cols[2]), "tabular text-mute")}>{clock(t.starts_at)}</span>
                 <span className={cx(cell(cols[3]), "tabular")}>{t.length_text}</span>
                 <span className={cell(cols[4])}><VsRelease diff={t.vs_release} /></span>
                 <span className="hidden min-w-0 truncate pl-3 whitespace-nowrap text-mute sm:block"
-                  title={t.found_by_preview ? "Found by its preview" : t.has_preview ? "Preview not found" : "No preview"}>{checked(t)}</span>
+                  title={t.found_by_preview ? "The release's preview was found here" : t.has_preview ? "The release's preview wasn't found here" : "The release has no preview for this track"}>{preview(t)}</span>
                 {mp3s && (
                   <span className="hidden min-w-0 items-center gap-2 sm:flex">
                     {t.file && (
@@ -844,7 +848,7 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
             <>
               <dt className="tracking-[0.12em] text-mute uppercase">Cleanup</dt>
               <dd className="tabular">
-                {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · highs {signed(s.hf_change_db)} dB
+                {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · 8–16 kHz {signed(s.hf_change_db)} dB
               </dd>
             </>
           )}
@@ -966,7 +970,7 @@ export function Notes({ plan }: { plan: Plan }) {
 const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
   ["J / K", "Previous or next split"],
-  ["← / →", "Move the split 10 ms (⇧ for 100 ms)"],
+  ["← / →", "Nudge the selected split 10 ms (⇧ 100 ms)"],
   ["I / O", "Set the track's in or out point at the playhead"],
   ["⌘Z", "Undo the last change"],
   ["⌘ scroll", "Zoom the waveform"],
