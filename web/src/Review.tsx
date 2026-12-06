@@ -494,7 +494,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
   plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void;
   onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
 }) {
-  const [open, setOpen] = useState<CheckKind | null>(null);
+  const [closed, setClosed] = useState<CheckKind[]>([]);     // kinds whose explanations are folded away
   const groups = (Object.keys(KINDS) as CheckKind[])
     .map((kind) => ({ kind, checks: plan.checks.filter((c) => c.kind === kind) }))
     .filter((g) => g.checks.length);
@@ -553,15 +553,15 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
           {groups.map(({ kind, checks }) => {
             const [name, tip] = KINDS[kind];
             const tracked = checks.filter((c) => c.track !== null).length;
-            // With several tracks, the explanations take room: each says the same thing, so they're on request.
-            const details = open === kind || tracked <= 1;
+            // With several tracks the explanations take room (each says much the same), so they can be folded.
+            const details = !closed.includes(kind) || tracked <= 1;
             return (
               <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
                 <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
                   <Tip tip={tip} className="font-medium">{name}{checks.length > 1 && <span className="tabular font-normal text-mute"> ({checks.length})</span>}</Tip>
                   {tracked > 1 && (
                     <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink sm:mt-1 sm:block"
-                      onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? "Less" : "Details"}</button>
+                      onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
                 <ul className="min-w-0 space-y-1.5">
