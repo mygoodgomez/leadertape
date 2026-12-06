@@ -1,4 +1,5 @@
-"""From one long AIFF and its tracklist (a screenshot, or text) to tagged MP3s and a report.
+"""From one long recording and its tracklist (text: vinylrip's format, a release link, or a page's
+tracklist pasted) to tagged MP3s and a report.
 
 `analyse` finds the tracks and makes a `Plan`; `render` makes the MP3s from it. The CLI runs both;
 the web app shows the plan for review in between.
@@ -8,11 +9,13 @@ import copy
 import json
 import subprocess
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, clean, discogs, events, inputs, matching, metadata, paths, tagging, tracklist
+from . import (VinylripError, audio, clean, discogs, events, genres, inputs, links, matching, metadata, paths,
+               recorded, tagging, tracklist)
 from .inputs import format_time
 from .plan import Item, Options, Plan, Report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
@@ -20,32 +23,29 @@ from .services import Services  # noqa: F401  (Options is part of this module's 
 PEAKS_PER_SECOND = 100
 RESULT_FIELDS = ("file", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
                  "limiting_db", "cap_hit")      # an Item's fields that render fills in
+TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
 
 
 def log(text: str, step: str | None = None) -> None:
     events.emit("step" if step else "log", text, step=step)
 
 
-def cached_json(path: Path, refresh: bool, make):
-    if path.exists() and not refresh:
-        return json.loads(path.read_text())
-    value = make()
-    path.write_text(json.dumps(value, indent=1))
-    return value
+@dataclass
+class Group:
+    """One release's tracks, as the tracklist gives them, and the release they're from."""
+    block: tracklist.Block
+    items: list[Item]
+    release: metadata.Release | None = None
+    whole: bool = False                     # its items are the whole release; the recording decides which are on it
+    warnings: list[tuple[Item, str, str]] = field(default_factory=list)   # (item, text, kind), raised once it's settled
 
 
-def read_text_tracklist(text: str, cache: Path, opts: Options, services: Services) -> dict:
-    """A tracklist given as text: read here if it's in vinylrip's format (see `tracklist`), else by Claude."""
-    log("Reading the tracklist…", step="tracklist")
-    try:
-        return tracklist.parse(text)
-    except tracklist.Unreadable as e:
-        if services.judge is None:
-            raise VinylripError(f"{e} Without Claude, the tracklist has to be in vinylrip's format: "
-                                "Artist: and Album: lines, then one track per line.") from None
-        log(f"{e} Claude is reading it instead…")
-    return cached_json(cache / f"tracklist-text-{inputs.sha256_text(text)[:16]}.json", opts.refresh,
-                       lambda: services.judge.read_tracklist_text(text))
+def tracklist_text(opts: Options) -> str:
+    if opts.tracklist_text is not None:
+        return opts.tracklist_text
+    if opts.tracklist_file is None:
+        raise VinylripError("No tracklist: give one as text, a file or a link.")
+    return opts.tracklist_file.read_text()
 
 
 def run(opts: Options, services: Services | None = None) -> Path | None:
@@ -59,10 +59,27 @@ def run(opts: Options, services: Services | None = None) -> Path | None:
 
 def analyse(opts: Options, services: Services | None = None) -> Plan:
     """Read the tracklist, find the release, locate the tracks and decide the splits. Nothing is written
-    except to the cache. `services` is who to ask (Claude, the catalogs); by default, the real ones."""
+    except to the cache. `services` is who to ask (the catalogs, downloads); by default, the real ones."""
     services = services or Services.default(opts)
     report = Report()
     src = opts.audio
+
+    # 1. Tracklist and releases, first, so a link that can't be read stops the rip at once
+    log("Reading the tracklist…", step="tracklist")
+    tl = tracklist.parse(tracklist_text(opts))
+    for line in tracklist.describe(tl) + tl.notes:
+        log(f"  {line}")
+    report.notes += tl.notes
+    groups = [g for block in tl.blocks for g in groups_of(block, tl.source, report, services)]
+    items = [it for g in groups for it in g.items]
+    releases: dict[str, metadata.Release] = {}
+    for g in groups:
+        key = f"{g.release.artist} — {g.release.album}"
+        while key in releases and releases[key] is not g.release:
+            key += " ·"
+        releases[key] = g.release
+        for it in g.items:
+            it.release_id = key
     info = audio.probe(src)
     date = inputs.recording_date(src)
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
@@ -71,51 +88,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     cache = paths.cache() / checksum[:16]
     cache.mkdir(parents=True, exist_ok=True)
 
-    # 1. Tracklist
-    if opts.tracklist_file:
-        answer = read_text_tracklist(opts.tracklist_file.read_text(), cache, opts, services)
-        what = "the tracklist"
-    else:
-        if services.judge is None:
-            raise VinylripError("Reading the screenshot needs Claude; without it, give the tracklist as text.")
-        log(f"Reading the tracklist from {opts.image.name} with Claude…", step="tracklist")
-        image_sum = inputs.sha256(opts.image)[:16]
-        answer = cached_json(cache / f"tracklist-{image_sum}.json", opts.refresh,
-                             lambda: services.judge.read_tracklist(opts.image))
-        what = "the screenshot"
-    if not answer["tracks"]:
-        raise VinylripError(f"Claude found no tracks in {what}: {answer.get('problem') or 'no reason given'}")
-    rows = answer["tracks"]
-    screen_app, catno = answer["source_app"], answer["catalog_number"]
-    for i, r in enumerate(rows):
-        if r.get("truncated"):
-            report.warn(f"The screenshot cuts off text in “{r['title']}” / “{r['album']}”; check its tags.",
-                        "screenshot", i)
-    items = [Item(title=r["title"], artist=discogs.clean_artist(r["artist"]), album=r["album"],
-                  screen_time=inputs.parse_time(r["time"]) if r["time"].strip() else None,
-                  screen_app=screen_app, catno=catno)
-             for r in rows]
-    for it in items:
-        shown = format_time(it.screen_time)[:-4] if it.screen_time else "no length shown"
-        log(f"  {it.artist} – {it.title} [{it.album or 'no album name'}] {shown}")
-
-    # 2. Releases
-    releases: dict[str, metadata.Release] = {}
-    groups: dict[str, list[Item]] = {}
-    for it in items:
-        key = f"{it.artist} — {it.album}"
-        it.release_id = key
-        groups.setdefault(key, []).append(it)
-    for key, members in groups.items():
-        rel = find_release(members, cache, opts, report, services)
-        releases[key] = rel
-        for it in members:
-            it.track = rel.track(it.title)
-            if it.track is None:
-                report.warn(f"“{it.title}” isn't in the tracklist found for {rel.album}; it gets no track number.",
-                            "tracklist", items.index(it))
-
-    # 3. Analysis copy and reference clips
+    # 2. Analysis copy and reference clips
     log("Analysing the recording…", step="analyse")
     env_path = cache / f"analysis-{opts.start:.3f}.npy"
     if env_path.exists() and not opts.refresh:
@@ -131,10 +104,11 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     del x
 
     log("Matching each track against its preview…", step="match")
+    pending = [w for g in groups for w in g.warnings]
     for i, it in enumerate(items):
         clip_url = it.track.clip_url if it.track else None
         if not clip_url:
-            report.warn(f"No preview audio for “{it.title}”, so its identity and order aren't checked.", "preview", i)
+            pending.append((it, f"No preview audio for “{it.title}”, so its identity and order aren't checked.", "preview"))
             continue
         clip_file = cache / f"clip-{i:02d}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
         if not clip_file.exists() or opts.refresh:
@@ -150,77 +124,94 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         log(f"  {it.title}: {'found' if ok else 'NOT found'} at {format_time(opts.start + it.match.time)} "
             f"(score {it.match.score:.2f})")
         if not ok:
-            report.warn(f"“{it.title}” couldn't be found in the recording by its preview (score {it.match.score:.2f}).",
-                        "not_found", i)
+            pending.append((it, f"“{it.title}” couldn't be found in the recording by its preview "
+                                f"(score {it.match.score:.2f}).", "not_found"))
 
-    # 4. Recorded order
-    if all(it.found_at is not None for it in items):
-        by_time = sorted(items, key=lambda it: it.found_at)
-        if by_time != items:
-            report.notes.append("The tracks were recorded in a different order from the screenshot: "
-                                + ", ".join(f"“{it.title}”" for it in by_time) + ".")
-            report.renumber({i: by_time.index(it) for i, it in enumerate(items)})
-            items = by_time
+    # 3. Which tracks were recorded, and in what order
+    items = recorded_tracks(items, groups, db, report)
+    for it, text, kind in pending:
+        if it in items:
+            report.warn(text, kind, items.index(it))
 
-    # 5. Split points
+    # 4. Split points. Uncertain ones stay as detected, for a person to check.
     segments = audio.find_segments(db, [it.reference for it in items])
-    for it, seg in zip(items, segments):
-        it.segment = seg
-    flagged = collect_flags(items, segments, db, opts.start)
-
-    # 6. Judgement calls
-    decisions = {"releases": [], "splits": [], "notes": []}
-    if services.judge is not None:
-        log("Asking Claude to review genres" + (f" and {len(flagged)} uncertain split(s)" if flagged else "") + "…",
-            step="review")
-        findings = build_findings(items, releases, flagged, report, opts.start)
-        decisions = services.judge.review(findings)
-        (cache / "review.json").write_text(json.dumps({"findings": findings, "decisions": decisions}, indent=1))
-    apply_release_decisions(releases, decisions, report)
-    overrides = {}
-    for d in decisions["splits"]:
-        f = next((f for f in flagged if f["split_id"] == d["split_id"]), None)
-        if f is None:
-            continue
-        t = float(d["time"]) - opts.start
-        moved = abs(t - f["proposed"]) > 0.05
-        if moved:
-            overrides[f["index"]] = t
-        a, b = items[f["index"]].title, items[f["index"] + 1].title
-        line = f"Split between “{a}” and “{b}” at {format_time(opts.start + t)}: {d['reason']}"
-        if not d["confident"]:
-            report.doubt(f["index"], line)
-        elif moved:
-            report.notes.append(f"Moved by review from {format_time(opts.start + f['proposed'])}. {line}")
-    for f in flagged:
-        if not any(d["split_id"] == f["split_id"] for d in decisions["splits"]):
-            line = (f"Split between “{items[f['index']].title}” and “{items[f['index'] + 1].title}” "
-                    f"at {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
-            report.doubt(f["index"], line)
-    if overrides:
-        segments = audio.find_segments(db, [it.reference for it in items], overrides=overrides)
+    for f in collect_flags(items, segments, db, opts.start):
+        line = (f"Split between “{items[f['index']].title}” and “{items[f['index'] + 1].title}” "
+                f"at {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
+        report.doubt(f["index"], line)
     for i, (it, seg) in enumerate(zip(items, segments)):
         it.segment = seg
         warning = audio.cut_off_warning(seg)
         if warning:
             report.warn(f"“{it.title}” {warning}.", "cut_off", i)
             report.cut_off[i] = report.warnings[-1]
-    report.notes += decisions["notes"]
 
-    # 7. Unrecorded tracks
+    # 5. Unrecorded tracks
     unrecorded = []
     for key, rel in releases.items():
-        recorded = {id(it.track) for it in items if it.release_id == key and it.track}
-        missing = [t.title for t in rel.tracks if id(t) not in recorded]
+        on = {id(it.track) for it in items if it.release_id == key and it.track}
+        missing = [t.title for t in rel.tracks if id(t) not in on]
         if missing:
             unrecorded.append(f"{rel.artist} – {rel.album}: " + ", ".join(missing))
+    releases = {k: r for k, r in releases.items() if any(it.release_id == k for it in items)}
 
     stages, gap, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db, report.cleanup_notes)
 
     return Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
                 releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
                 out_dir=opts.out_root / f"Vinyl Rips {date}", cache=cache, analysis_file=env_path,
-                peaks_file=peaks_file, overrides=overrides)
+                peaks_file=peaks_file, overrides={})
+
+
+def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, report: Report) -> list[Item]:
+    """The items on the recording, in the order they were recorded. A typed list is what was recorded
+    (only its order can change, when every preview is found); a whole release is narrowed down by the
+    previews and the track lengths (see `recorded`)."""
+    whole = {id(it) for g in groups if g.whole for it in g.items}
+    if not whole:
+        if all(it.found_at is not None for it in items):
+            by_time = sorted(items, key=lambda it: it.found_at)
+            if by_time != items:
+                report.notes.append("The tracks were recorded in a different order from the tracklist: "
+                                    + ", ".join(f"“{it.title}”" for it in by_time) + ".")
+                return by_time
+        return items
+    log("Working out which tracks are on the recording…", step="tracks")
+    cands = [recorded.Candidate(length=it.reference, found_at=it.found_at, has_clip=bool(it.track and it.track.clip_url),
+                                clip_len=30.0, skip_cost=0.5 if id(it) in whole else TYPED) for it in items]
+    choice = recorded.choose(cands, db)
+    kept = [items[i] for i in choice.keep]
+    for g in groups:
+        if not g.whole:
+            continue
+        on = [it for it in kept if it in g.items]
+        name = f"{g.release.artist} – {g.release.album}"
+        if not choice.evidence and len(g.items) > 1:
+            report.warn(f"{name} has no track lengths or previews to go by, so every track was taken to be on the "
+                        "recording. If only some are, give them in a Tracks: line (such as Tracks: A1, B2) and rip again.",
+                        "tracklist")
+        elif len(on) < len(g.items):
+            report.notes.append(f"{name}: {len(on)} of its {len(g.items)} tracks are on the recording, going by "
+                                + ("their previews and lengths" if any(it.found_at is not None for it in g.items)
+                                   else "their lengths") + ": " + ", ".join(label(it) for it in on) + ".")
+    for i in choice.unsure:
+        it = items[i]
+        if it in kept:
+            report.warn(f"“{it.title}” may not be on the recording: the lengths fit nearly as well without it. "
+                        "If it isn't, give the tracks that are in a Tracks: line and rip again.", "tracklist",
+                        kept.index(it))
+        else:
+            report.warn(f"“{it.title}” was left out, but it may be on the recording: the lengths fit nearly as well "
+                        "with it. If it is, give the tracks that are in a Tracks: line and rip again.", "tracklist")
+    if kept != sorted(kept, key=items.index):
+        report.notes.append("The tracks were recorded in a different order from the release: "
+                            + ", ".join(f"“{it.title}”" for it in kept) + ".")
+    log(f"  {len(kept)} of {len(items)} tracks are on the recording: " + ", ".join(label(it) for it in kept))
+    return kept
+
+
+def label(it: Item) -> str:
+    return f"{it.track.position} {it.title}" if it.track and it.track.position else f"“{it.title}”"
 
 
 def waveform_peaks(x: np.ndarray, sr: int = audio.ANALYSIS_SR) -> np.ndarray:
@@ -413,85 +404,188 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
                     f"({it.out_lufs:.1f} LUFS).", "limit_cap", index)
 
 
-def find_release(members: list[Item], cache: Path, opts: Options, report: Report, services: Services
+# --- the tracklist's releases --------------------------------------------------------------------
+
+def groups_of(block: tracklist.Block, source: str, report: Report, services: Services) -> list[Group]:
+    """The tracks of one release in the tracklist, with the release found for them: read from its link,
+    or looked up in the catalogs. A block with no release artist (a compilation typed out) is looked up
+    per track artist, as before."""
+    screen_app = "discogs" if source == "discogs" else "other"
+    if block.link:
+        rel = read_link(block.link, services)
+        g = Group(block=block, items=[], release=rel, whole=block.whole)
+        if block.rows:
+            for r in filter_only(block.rows, block, rel):
+                t = match_row(r, rel)
+                it = item_of(r, block, screen_app)
+                it.track = t
+                if t is None:
+                    g.warnings.append((it, f"“{it.title}” isn't on the release at the link ({rel.album}); "
+                                           "it gets no track number.", "tracklist"))
+                g.items.append(it)
+        else:
+            tracks = rel.tracks
+            if block.only:
+                tracks = [t for t in tracks if any(names_track(x, t) for x in block.only)]
+                missing = [x for x in block.only if not any(names_track(x, t) for t in rel.tracks)]
+                if missing:
+                    raise VinylripError(f"Tracks: {', '.join(missing)} isn't on {rel.artist} – {rel.album}, whose "
+                                        "tracks are " + ", ".join(t.position or str(t.number) for t in rel.tracks) + ".")
+            g.items = [Item(title=t.title, artist=discogs.clean_artist(t.artist or rel.artist), album=rel.album,
+                            screen_time=None, screen_app=screen_app, catno=block.catno, track=t) for t in tracks]
+            g.whole = not block.only
+        if block.album:
+            rel.album = block.album                    # the album name typed with a link wins
+        finish_release(rel, block, source, report)
+        return [g]
+
+    rows = filter_only(block.rows, block, None)
+    if block.artist:
+        parts = [rows]
+    else:
+        by_artist: dict[str, list[tracklist.Row]] = {}
+        for r in rows:
+            by_artist.setdefault(discogs.clean_artist(r.artist), []).append(r)
+        parts = list(by_artist.values())
+    groups = []
+    for part in parts:
+        g = Group(block=block, items=[item_of(r, block, screen_app) for r in part], whole=block.whole)
+        artist = discogs.clean_artist(block.artist) or g.items[0].artist
+        g.release = find_release(artist, block.album, block.catno, g.items, report, services)
+        for it in g.items:
+            it.track = g.release.track(it.title)
+            if it.track is None:
+                g.warnings.append((it, f"“{it.title}” isn't in the tracklist found for {g.release.album}; "
+                                       "it gets no track number.", "tracklist"))
+        finish_release(g.release, block, source, report)
+        groups.append(g)
+    return groups
+
+
+def item_of(r: tracklist.Row, block: tracklist.Block, screen_app: str) -> Item:
+    return Item(title=r.title, artist=discogs.clean_artist(r.artist or block.artist), album=block.album,
+                screen_time=inputs.parse_time(r.time) if r.time else None, screen_app=screen_app, catno=block.catno)
+
+
+def names_track(name: str, t: metadata.Track) -> bool:
+    """Whether a `Tracks:` entry (a position, a number or a title) names this track."""
+    n = name.strip().rstrip(".").upper()
+    return (bool(t.position) and n == t.position.upper()) or n == str(t.number) or (
+        len(name) > 3 and metadata.similar(name, t.title) >= 0.8)
+
+
+def filter_only(rows: list[tracklist.Row], block: tracklist.Block, rel: metadata.Release | None
+                ) -> list[tracklist.Row]:
+    """The rows a `Tracks:` line names (all of them without one)."""
+    if not block.only:
+        return rows
+    def named(r: tracklist.Row, x: str) -> bool:
+        x = x.strip().rstrip(".")
+        return (bool(r.position) and x.upper() == r.position.upper()) or (len(x) > 3 and metadata.similar(x, r.title) >= 0.8)
+    kept = [r for r in rows if any(named(r, x) for x in block.only)]
+    missing = [x for x in block.only if not any(named(r, x) for r in rows)]
+    if missing:
+        raise VinylripError(f"Tracks: {', '.join(missing)} isn't among the tracks listed.")
+    return kept
+
+
+def match_row(r: tracklist.Row, rel: metadata.Release) -> metadata.Track | None:
+    """The release's track for a row: by title, else by position."""
+    t = rel.track(r.title)
+    if t is None and r.position:
+        t = next((t for t in rel.tracks if names_track(r.position, t)), None)
+    return t
+
+
+def read_link(url: str, services: Services) -> metadata.Release:
+    kind = links.kind(url)
+    cat = next((c for c in services.catalogs if c.name == kind), None)
+    if cat is None:
+        raise VinylripError(f"{url}: {links.UNKNOWN}")
+    log(f"Reading {links.describe(url)}…", step="release")
+    rel = cat.read(url)
+    if rel is None or not rel.tracks:
+        raise VinylripError(f"{url} has no tracklist vinylrip can read. Paste the tracklist instead.")
+    rel.source_url = rel.source_url or url
+    log(f"  Found on {cat.label}: {rel.source_url} ({rel.artist} – {rel.album}, {len(rel.tracks)} tracks)")
+    return rel
+
+
+def find_release(artist: str, album: str, catno: str, members: list[Item], report: Report, services: Services
                  ) -> metadata.Release:
-    """Each catalog in turn (Apple Music, then Discogs for vinyl-only records), then Claude on the web,
-    whose pages (Discogs, Bandcamp) the catalogs read."""
-    first = members[0]
+    """Each searchable catalog in turn (Apple Music, then Discogs with a token). If none has it, the
+    release is made from the tracklist itself."""
     titles = [it.title for it in members]
-    log(f"Looking up {first.artist} – {first.album or '(no album name)'}…", step="release")
+    first = members[0]
+    log(f"Looking up {artist} – {album or '(no album name)'}…", step="release")
     searched = [c for c in services.catalogs if c.searchable]
+    unreached = []
     for cat in searched:
-        rel = cat.find(first.artist, first.album, titles, first.catno)
+        try:
+            rel = cat.find(artist, album, titles, catno)
+        except VinylripError as e:          # offline, or the catalog is down: the tracklist is enough to go on
+            log(f"  Couldn't search {cat.label}: {e}")
+            unreached.append(cat.label)
+            continue
         if rel:
-            if cat.name != "apple":
-                log(f"  Found on {cat.label}: {rel.source_url}")
+            log(f"  Found on {cat.label}: {rel.source_url}")
             return rel if cat.own_album else keep_screen_album(rel, first)
-    if not any(c.name == "discogs" for c in services.catalogs) and not report.discogs_hint_given:
+    hint = "Paste its Discogs, Apple Music or Bandcamp link with the tracklist to fill in the rest."
+    if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
-        report.notes.append("Some releases weren't on Apple Music, and no Discogs token is set. "
-                            "A free Discogs token makes vinyl-only lookups faster and more reliable (see the README).")
-    if services.judge is None:
-        report.warn(f"{first.album} wasn't found; tagged from the screenshot only.", "release")
-        return screenshot_release(members)
-    log("  Not on " + " or ".join(c.label for c in searched) + "; asking Claude to find it on the web…")
-    rows = [{"title": it.title, "time": format_time(it.screen_time)[:-4] if it.screen_time else "unknown"}
-            for it in members]
-    key = inputs.sha256_text(f"{first.artist}|{first.album}|{'|'.join(titles)}")
-    found = cached_json(cache / f"resolve-{key}.json", opts.refresh,
-                        lambda: services.judge.resolve_release(first.artist, first.album, rows))
-    if not found["found"]:
-        report.warn(f"Couldn't find {first.album or first.title} online ({found['notes']}); "
-                    "tagged from the screenshot only.", "release")
-        return screenshot_release(members)
-    rel = None
-    pages = {"discogs": found["discogs_url"], "bandcamp": found["bandcamp_url"]}
-    for cat in services.catalogs:
-        url = pages.get(cat.name)
-        if rel is None and url:
-            try:
-                rel = cat.read(url)
-            except VinylripError as e:
-                report.warn(f"Couldn't read the {cat.label} page {url}: {e}", "release")
-    if rel is not None and not all(rel.track(t) for t in titles):
-        report.warn(f"The page Claude found ({rel.source_url}) doesn't list every recorded track, so it wasn't used.", "release")
-        rel = None
-    if rel is None:
-        tracks = [metadata.Track(number=t["number"], title=t["title"], artist=first.artist,
-                                 duration=t["duration_seconds"] or None, position=t["position"])
-                  for t in found["tracks"]]
-        rel = metadata.Release(artist=found["artist"] or first.artist, album=found["album"] or first.album,
-                               year=found["year"], genre="", total=len(tracks), tracks=tracks,
-                               art_url=found["artwork_url"] or None, source="web",
-                               source_url=(found["source_urls"] or [None])[0], label=found["label"] or None)
-    rel.year = rel.year or found["year"]
-    rel.label = rel.label or found["label"] or None
-    rel.style_hints = list(dict.fromkeys(rel.style_hints + found["style_tags"]))
-    if not rel.art_url and found["artwork_url"]:
-        rel.art_url = found["artwork_url"]
-    if found["notes"]:
-        report.notes.append(f"{found['album'] or first.album}: {found['notes']}")
-    log(f"  Found ({rel.source}): {rel.source_url}")
-    return keep_screen_album(rel, first)
+        report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets vinylrip find "
+                            "vinyl-only releases by itself (see the README).")
+    where = " or ".join(c.label for c in searched if c.label not in unreached)
+    why = f"wasn't found on {where}" if where else "wasn't looked up"
+    if unreached:
+        why += f" ({' and '.join(unreached)} couldn't be reached)"
+    report.warn(f"{album or first.title} {why}; tagged from the tracklist only. {hint}", "release")
+    return tracklist_release(members)
+
+
+def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, report: Report) -> None:
+    """What the tracklist says about the release (Year:, Label:, Art:, Genre:, Style:) beats the catalog's;
+    then the genre is chosen from the style tags."""
+    rel.year = block.year or rel.year
+    rel.label = block.label or rel.label
+    rel.art_url = block.art or rel.art_url
+    name = f"{rel.artist} – {rel.album}"
+    if rel.source == "discogs" and not rel.art_url and not discogs.token():
+        report.notes.append(f"{name}: no cover, as Discogs only gives covers with a token. Add one under Edit "
+                            "release info, or an Art: line with an image link.")
+    typed = block.genre and source != "discogs"          # a Discogs page's Genre: is only "Electronic" and the like
+    if typed:
+        rel.genre = genres.broad(block.genre) or block.genre.strip()
+        return
+    tags = list(dict.fromkeys(block.styles + ([block.genre] if block.genre else []) + rel.style_hints))
+    weak = [rel.genre] if rel.genre else []
+    genre, where = genres.choose(tags, weak)
+    if where == "weak":
+        report.notes.append(f"{name}: genre {genre}, from Apple Music's “{rel.genre}”; check it.")
+    if not genre:
+        said = rel.genre or ", ".join(tags)
+        report.warn(f"No genre for {name}" + (f" (it's tagged {said})" if said else "")
+                    + ": set one under Edit release info, or add a Genre: line.", "release")
+    rel.genre = genre
+    rel.style_hints = tags
 
 
 def keep_screen_album(rel: metadata.Release, first: Item) -> metadata.Release:
-    """The screenshot's album name wins when it's from Apple Music (with its ' - EP' / ' - Single') or
-    Discogs (the vinyl release's own name); otherwise the source's."""
+    """A pasted Discogs page's album name wins (the vinyl release's own name); otherwise the source's."""
     if first.album and first.screen_app in ("apple_music", "discogs"):
         rel.album = first.album
     rel.album = rel.album or first.album
     return rel
 
 
-def screenshot_release(members: list[Item]) -> metadata.Release:
+def tracklist_release(members: list[Item]) -> metadata.Release:
     tracks = [metadata.Track(number=0, title=it.title, artist=it.artist, duration=it.screen_time) for it in members]
     return metadata.Release(artist=members[0].artist, album=members[0].album, year="", genre="", total=0,
-                            tracks=tracks, art_url=None, source="screenshot")
+                            tracks=tracks, art_url=None, source="tracklist")
 
 
 def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarray, offset: float) -> list[dict]:
-    """Split points the review should look at."""
+    """Split points a person should look at."""
     flagged = []
     for i, (it, seg) in enumerate(zip(items[:-1], segments[:-1])):
         reasons = list(seg.flags)
@@ -506,64 +600,8 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
             if abs(s.length_diff) > 6:
                 reasons.append(f"“{who.title}” comes out {s.length_diff:+.1f}s off its expected length")
         if reasons:
-            split = seg.split_after
-            flagged.append({
-                "split_id": i + 1, "index": i, "proposed": split.time, "reasons": list(dict.fromkeys(reasons)),
-                "candidates": [{"time": round(offset + c.time, 2), "quietest_dbfs": round(c.level, 1)} for c in seg.candidates],
-                "profile": audio.level_profile(db, split.time),
-            })
+            flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged
-
-
-def build_findings(items, releases, flagged, report, offset) -> dict:
-    rels = []
-    for key, rel in releases.items():
-        recorded = [it.title for it in items if it.release_id == key]
-        rels.append({
-            "release_id": key, "artist": rel.artist, "album": rel.album, "source": rel.source,
-            "source_url": rel.source_url, "label_or_copyright": rel.label, "year": rel.year,
-            "apple_genre": rel.genre if rel.source == "apple" else None, "style_hints": rel.style_hints,
-            "format": rel.format or None,
-            "recorded_tracks": recorded,
-            "release_tracklist": [f"{t.number}. {t.position + ' ' if t.position else ''}{t.title}"
-                                  + (f" ({format_time(t.duration)[:-4]})" if t.duration else "") for t in rel.tracks],
-        })
-    splits = []
-    for f in flagged:
-        a, b = items[f["index"]], items[f["index"] + 1]
-        sa = a.segment
-        splits.append({
-            "split_id": f["split_id"],
-            "between": [a.title, b.title],
-            "expected_lengths_s": [round(x.reference, 1) if x.reference else None for x in (a, b)],
-            "previous_track_starts_at": None if sa is None else round(offset + sa.music_start, 2),
-            "proposed_split": round(offset + f["proposed"], 2),
-            "candidates": f["candidates"],
-            "why_flagged": f["reasons"],
-            "level_profile_around_proposed_split": " ".join(
-                f"{float(t) + offset:.2f}:{v}" for t, v in (p.split(":") for p in f["profile"].split())),
-        })
-    return {"releases": rels, "flagged_splits": splits, "warnings": report.warnings,
-            "times_are": "seconds from the start of the recording file"}
-
-
-def apply_release_decisions(releases: dict, decisions: dict, report: Report) -> None:
-    for d in decisions["releases"]:
-        rel = releases.get(d["release_id"])
-        if rel is None:
-            continue
-        changes = []
-        if d["genre"] and d["genre"] != rel.genre:
-            changes.append(f"genre {rel.genre or '(none)'} → {d['genre']}")
-            rel.genre = d["genre"]
-        if d["year"] and d["year"] != rel.year:
-            changes.append(f"year {rel.year or '(none)'} → {d['year']}")
-            rel.year = d["year"]
-        if changes:
-            report.notes.append(f"{rel.artist} – {rel.album}: " + ", ".join(changes)
-                                + (f" ({d['note']})" if d["note"] else ""))
-        elif d["note"]:
-            report.notes.append(f"{rel.artist} – {rel.album}: {d['note']}")
 
 
 def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) -> str:

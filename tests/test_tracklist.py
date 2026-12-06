@@ -1,4 +1,4 @@
-"""The text tracklist format."""
+"""The tracklist as text: vinylrip's format, links, pages pasted, and text typed by hand."""
 
 import pytest
 
@@ -6,8 +6,10 @@ from vinylrip import tracklist
 from vinylrip.tracklist import Unreadable
 
 
-def simple(text):
-    return [(r["position"], r["title"], r["artist"], r["album"], r["time"]) for r in tracklist.parse(text)["tracks"]]
+def rows(text, block=None):
+    t = tracklist.parse(text)
+    blocks = t.blocks if block is None else [t.blocks[block]]
+    return [(r.position, r.title, r.artist or b.artist, b.album, r.time) for b in blocks for r in b.rows]
 
 
 def test_the_format():
@@ -22,9 +24,9 @@ def test_the_format():
     B1 – Another One
     B2\tU Got It
     """
-    a = tracklist.parse(text)
-    assert a["catalog_number"] == "HAWS009" and a["source_app"] == "other"
-    assert simple(text) == [
+    t = tracklist.parse(text)
+    assert t.blocks[0].catno == "HAWS009" and t.source == "vinylrip" and not t.blocks[0].whole
+    assert rows(text) == [
         ("A1", "Modem", "DJ Chupacabra", "Modem", "5:41"),
         ("A2", "Second Track", "DJ Chupacabra", "Modem", "6:02"),
         ("B1", "Another One", "DJ Chupacabra", "Modem", ""),
@@ -34,33 +36,159 @@ def test_the_format():
 
 def test_titles_that_look_like_positions_are_kept():
     text = "Artist: X\nAlbum: Y\nA Love Supreme\n99 Problems 3:30\nB2B Vibes\n1. Numbered - With a Dash 1:02:03"
-    assert [r[:2] + r[4:] for r in simple(text)] == [
+    assert [r[:2] + r[4:] for r in rows(text)] == [
         ("", "A Love Supreme", ""), ("", "99 Problems", "3:30"), ("", "B2B Vibes", ""),
         ("1", "Numbered - With a Dash", "1:02:03")]
 
 
 def test_every_track_numbered():
-    assert [r[:2] for r in simple("Artist: X\nAlbum: Y\n01 First\n02 99 Luftballons")] == [("01", "First"), ("02", "99 Luftballons")]
+    assert [r[:2] for r in rows("Artist: X\nAlbum: Y\n01 First\n02 99 Luftballons")] == [("01", "First"), ("02", "99 Luftballons")]
 
 
 def test_compilation_and_two_releases():
     text = "Album: Comp\nA1 One – First\nA2 Two - Second 4:00\nArtist: Three\nAlbum: Other EP\nB1 Third"
-    assert simple(text) == [
+    assert rows(text) == [
         ("A1", "First", "One", "Comp", ""), ("A2", "Second", "Two", "Comp", "4:00"),
         ("B1", "Third", "Three", "Other EP", "")]
+    assert len(tracklist.parse(text).blocks) == 2
 
 
 def test_the_old_piped_form():
-    assert simple("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45") == [
+    assert rows("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45") == [
         ("", "First", "TEST Artist", "TEST EP", "1:00"), ("", "Second", "TEST Artist", "TEST EP", "0:45")]
+
+
+def test_more_header_lines_and_misspelt_ones():
+    text = ("Artsit: X\nAlbm: Y\nYear: released in 1998\nGenre: Deep House\nLabel: Z Records – ZR001\n"
+            "Style: Tech House, Minimal\nArt: https://img.test/a.jpg\nA1 First")
+    t = tracklist.parse(text)
+    b = t.blocks[0]
+    assert (b.artist, b.album, b.year, b.genre, b.label, b.catno) == ("X", "Y", "1998", "Deep House", "Z Records", "ZR001")
+    assert b.styles == ["Tech House", "Minimal"] and b.art == "https://img.test/a.jpg"
+    assert t.notes == ["Read “Artsit” as Artist.", "Read “Albm” as Album."]
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.discogs.com/release/123-DJ-X-Y",
+    "https://www.discogs.com/de/DJ-X-Y/release/123",
+    "www.discogs.com/master/45-DJ-X-Y",
+    "https://music.apple.com/gb/album/y-ep/1440000000?i=1",
+    "https://label.bandcamp.com/album/y",
+])
+def test_a_link_is_the_whole_release(url):
+    t = tracklist.parse(f"  {url}  \n")
+    b = t.blocks[0]
+    assert b.link.startswith("https://") and b.whole and not b.rows and t.tracks() == 0
+
+
+def test_a_link_with_the_tracks_recorded():
+    t = tracklist.parse("https://www.discogs.com/release/123\nTracks: A1, B2")
+    assert t.blocks[0].only == ["A1", "B2"] and not t.blocks[0].whole
+    t = tracklist.parse("Artist: X\nAlbum: Y\nLink: https://x.bandcamp.com/album/y\nA1 First\nA2 Second")
+    assert t.blocks[0].link == "https://x.bandcamp.com/album/y" and len(t.blocks[0].rows) == 2 and not t.blocks[0].whole
+    two = tracklist.parse("https://www.discogs.com/release/1\nhttps://www.discogs.com/release/2")
+    assert [b.link[-1] for b in two.blocks] == ["1", "2"]
+
+
+def test_a_link_vinylrip_cant_read():
+    with pytest.raises(Unreadable, match="paste it instead"):
+        tracklist.parse("https://www.juno.co.uk/products/x/")
+    t = tracklist.parse("Artist: X\nAlbum: Y\nhttps://www.juno.co.uk/products/x/\nA1 First")
+    assert not t.blocks[0].link and "Left out the link" in t.notes[0]
+
+
+DISCOGS = """DJ Chupacabra* – Modem
+Label:
+Haws – HAWS009
+Format:
+Vinyl, 12", 33 ⅓ RPM, EP
+Country:
+UK
+Released:
+Mar 4, 2019
+Genre:
+Electronic
+Style:
+Electro, Techno
+Tracklist
+Position\tTitle\tDuration
+A1\t\tModem\t5:41
+Written-By – J. Smith
+A2\t\tSecond Track
+Producer, Mixed By – Someone
+6:02
+B1\t\tAnother One\t4:30
+Credits
+Mastered By – Somebody
+B2 Not A Track 1:00
+Notes
+Pressed at X.
+"""
+
+
+def test_a_discogs_page_pasted():
+    """The title line, label, catalogue number, year and styles are read; credits, headings and the
+    sections after the tracklist aren't tracks. A length after a credit line is its track's."""
+    t = tracklist.parse(DISCOGS)
+    b = t.blocks[0]
+    assert t.source == "discogs" and b.whole
+    assert (b.artist, b.album, b.label, b.catno, b.year, b.genre) == ("DJ Chupacabra*", "Modem", "Haws", "HAWS009", "2019", "Electronic")
+    assert b.styles == ["Electro", "Techno"]
+    assert rows(DISCOGS) == [("A1", "Modem", "DJ Chupacabra*", "Modem", "5:41"),
+                             ("A2", "Second Track", "DJ Chupacabra*", "Modem", "6:02"),
+                             ("B1", "Another One", "DJ Chupacabra*", "Modem", "4:30")]
+
+
+def test_a_discogs_compilation_pasted():
+    text = ("Various – Some Comp\nLabel:\tComp Rec – CR001\nReleased:\t2001\nTracklist\n"
+            "A1\tBass Culture –\tNight Moves\t6:10\nA2\tDJ X –\tThing\t5:00\nSide B Heading\nB1\tSomeone*\tElse\t7:00\n")
+    t = tracklist.parse(text)
+    assert [(r.position, r.artist, r.title) for r in t.blocks[0].rows] == [
+        ("A1", "Bass Culture", "Night Moves"), ("A2", "DJ X", "Thing"), ("B1", "Someone*", "Else")]
+    assert t.notes == ["Left out “Side B Heading”: no position, so taken for a heading."]
+
+
+def test_typed_by_hand():
+    """A first line "Artist – Album" with a catalogue number in brackets, "Side A" before numbered tracks,
+    lengths in brackets, in their own line or as m'ss"."""
+    text = "dj chupacabra - modem (HAWS009)\nside a\n1. modem [5:41]\n2. second track\n6'02\"\nside b\n1) another one"
+    b = tracklist.parse(text).blocks[0]
+    assert (b.artist, b.album, b.catno, b.whole) == ("dj chupacabra", "modem", "HAWS009", False)
+    assert [(r.position, r.title, r.time) for r in b.rows] == [
+        ("A1", "modem", "5:41"), ("A2", "second track", "6:02"), ("B1", "another one", "")]
+
+
+def test_typed_without_positions_or_lengths():
+    b = tracklist.parse("X – Y (2003)\nFirst\nSecond").blocks[0]
+    assert (b.artist, b.album, b.year, [r.title for r in b.rows]) == ("X", "Y", "2003", ["First", "Second"])
+
+
+def test_bandcamp_and_apple_title_lines():
+    b = tracklist.parse("Modem\nby DJ Chupacabra\n1.\nModem\n05:41\nbuy track\n2.\nSecond\n06:02").blocks[0]
+    assert (b.artist, b.album) == ("DJ Chupacabra", "Modem")
+    assert [(r.position, r.title, r.time) for r in b.rows] == [("1", "Modem", "5:41"), ("2", "Second", "6:02")]
+    b = tracklist.parse("Modem - EP\nDJ Chupacabra\nElectronic · 2019\n1\nModem\n5:41").blocks[0]
+    assert (b.artist, b.album, b.year, b.styles) == ("DJ Chupacabra", "Modem - EP", "2019", ["Electronic"])
 
 
 @pytest.mark.parametrize("text, problem", [
     ("", "empty"),
-    ("1. Modem 5:41\n2. Second 6:02", "Artist: and Album:"),          # copied from a page: Claude reads it
+    ("1. Modem 5:41\n2. Second 6:02", "Line 1 has no artist"),
     ("Album: Comp\nA1 No Artist Here", "Line 2 has no artist"),
     ("Artist: X\nAlbum: Y", "no tracks"),
+    ("Modem\n1. Modem 5:41", "the artist or the album"),
+    ("Modem\nDJ Chupacabra\n1. Modem 5:41", "Which is the artist and which the album"),
+    ("just some words", "No tracks or release link"),
 ])
 def test_unreadable(text, problem):
     with pytest.raises(Unreadable, match=problem):
         tracklist.parse(text)
+
+
+def test_describe():
+    t = tracklist.parse("https://www.discogs.com/release/9\n" + DISCOGS)
+    assert tracklist.describe(t) == [
+        "DJ Chupacabra* – Modem: 3 tracks, looked up on Discogs release 9 "
+        "(the whole release; the recording shows which are on it)"]
+    assert tracklist.describe(tracklist.parse(DISCOGS)) == [
+        "DJ Chupacabra* – Modem: 3 tracks (the whole release; the recording shows which are on it)"]

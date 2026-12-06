@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import VinylripError, clean, inputs, paths
+from . import VinylripError, clean, inputs, links, paths
 from .pipeline import Options, notify, run
 
 # The repo's to-process/ and output/ folders (both git-ignored); if installed, ~/Music/vinylrip/…
@@ -13,19 +13,20 @@ OUTPUT = paths.output()
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="vinylrip",
-        description="Split a vinyl recording into tagged 320 kbps MP3s, using an Apple Music screenshot of the "
-                    "tracklist. With no files given, it uses the newest AIFF and the newest screenshot in the repo's to-process/ folder.",
+        description="Split a vinyl recording into tagged 320 kbps MP3s, using its tracklist: a text file, or a "
+                    "Discogs, Apple Music or Bandcamp link for the release. With no files given, it uses the newest "
+                    "recording and the newest .txt tracklist in the repo's to-process/ folder.",
     )
-    ap.add_argument("files", nargs="*", type=Path, help="the recording (.aif, .wav, .flac or .mp3) and/or the screenshot (.png), in any order")
+    ap.add_argument("files", nargs="*", help="the recording (.aif, .wav, .flac or .mp3), and the tracklist as a .txt file "
+                                             "or a release link, in any order")
     ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
     ap.add_argument("--folder", type=Path, default=INBOX, help="where to look for the newest files (default: the repo's to-process/ folder)")
     ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' is created (default: the repo's output/ folder)")
-    ap.add_argument("--tracklist", type=Path, help="the tracklist as a text file, instead of a screenshot: 'Artist:' and 'Album:' lines, then one track "
-                         "per line ('A1  Title  5:41'; position and length optional). Other text is read by Claude")
-    ap.add_argument("--model", default="opus", help="model for the judgement calls (any name `claude --model` accepts)")
-    ap.add_argument("--no-claude", action="store_true", help="skip Claude: needs --tracklist in the format above, keeps Apple's genres, leaves flagged splits as detected")
+    ap.add_argument("--tracklist", metavar="FILE", help="the tracklist as a text file, or - to read it from standard input "
+                         "(pbpaste | vinylrip --tracklist -): 'Artist:' and 'Album:' lines and one track per line, a release "
+                         "link, or a tracklist copied from a Discogs page (see the README)")
     ap.add_argument("--dry-run", action="store_true", help="find the tracks and print the plan, without encoding")
-    ap.add_argument("--refresh", action="store_true", help="ignore cached results (tracklist, lookups, analysis)")
+    ap.add_argument("--refresh", action="store_true", help="ignore cached results (the analysis and previews)")
     ap.add_argument("--no-notify", action="store_true", help="no macOS notification when done")
     cl = ap.add_argument_group("cleanup (off unless asked for)")
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
@@ -57,32 +58,48 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         clean_spec, loud_spec = cleanup_options(args)
-        audio_file = next((f for f in args.files if f.suffix.lower() in inputs.AUDIO_EXTS), None)
-        image_file = next((f for f in args.files if f.suffix.lower() in inputs.IMAGE_EXTS), None)
-        unknown = [f for f in args.files if f not in (audio_file, image_file)]
-        if unknown:
-            raise VinylripError(f"Don't know what to do with {', '.join(map(str, unknown))}.")
+        audio_file, text_file, text = None, None, None
+        for f in args.files:
+            if f.startswith(("http://", "https://")) or links.kind(f):
+                text = f if text is None else f"{text}\n{f}"
+            elif Path(f).suffix.lower() in inputs.AUDIO_EXTS and audio_file is None:
+                audio_file = Path(f)
+            elif Path(f).suffix.lower() in inputs.TEXT_EXTS and text_file is None:
+                text_file = Path(f)
+            elif Path(f).suffix.lower() in inputs.IMAGE_EXTS:
+                raise VinylripError(f"{f}: screenshots aren't read any more. Give the tracklist as text, "
+                                    "or a link to the release on Discogs, Apple Music or Bandcamp.")
+            else:
+                raise VinylripError(f"Don't know what to do with {f}.")
+        if args.tracklist == "-":
+            text = sys.stdin.read() + (f"\n{text}" if text else "")
+        elif args.tracklist:
+            text_file = Path(args.tracklist)
         if audio_file is None:
             args.folder.mkdir(parents=True, exist_ok=True)
             audio_file = inputs.newest(args.folder, inputs.AUDIO_EXTS)
             if audio_file is None:
                 raise VinylripError(f"No recording (.aif, .wav, .flac or .mp3) in {args.folder}. Put it there, or give its path.")
-        if image_file is None and args.tracklist is None:
-            image_file = inputs.newest(args.folder, inputs.IMAGE_EXTS)
-            if image_file is None:
-                raise VinylripError(f"No screenshot in {args.folder}; pass one, or --tracklist.")
-        for f in (audio_file, image_file, args.tracklist):
+        if text_file is None and text is None:
+            text_file = inputs.newest(args.folder, inputs.TEXT_EXTS)
+            if text_file is None:
+                raise VinylripError(f"No tracklist (.txt) in {args.folder}. Put one there, or give a .txt file or a "
+                                    "Discogs, Apple Music or Bandcamp link.")
+            if not args.files:
+                gap_h = abs(text_file.stat().st_mtime - audio_file.stat().st_mtime) / 3600
+                if gap_h > 12:
+                    print(f"Note: the newest tracklist ({text_file.name}) is {gap_h:.0f} h apart from the recording "
+                          f"({audio_file.name}). Using them anyway.", flush=True)
+        for f in (audio_file, text_file):
             if f is not None and not f.is_file():
                 raise VinylripError(f"{f} doesn't exist.")
-        if image_file is not None and not args.files:
-            gap_h = abs(image_file.stat().st_mtime - audio_file.stat().st_mtime) / 3600
-            if gap_h > 12:
-                print(f"Note: the newest screenshot ({image_file.name}) is {gap_h:.0f} h apart from the recording "
-                      f"({audio_file.name}). Using them anyway.", flush=True)
+        if text_file is not None and text is not None:
+            text = text_file.read_text() + "\n" + text      # a file and a link: the link is the file's release's
+            text_file = None
         opts = Options(
-            audio=audio_file.expanduser().resolve(), image=image_file.expanduser().resolve() if image_file else None,
-            start=inputs.parse_time(args.start), out_root=args.out.expanduser(), tracklist_file=args.tracklist,
-            model=args.model, use_claude=not args.no_claude, dry_run=args.dry_run, notify=not args.no_notify,
+            audio=audio_file.expanduser().resolve(), tracklist_file=text_file.expanduser().resolve() if text_file else None,
+            tracklist_text=text, start=inputs.parse_time(args.start), out_root=args.out.expanduser(),
+            dry_run=args.dry_run, notify=not args.no_notify,
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
         )
         run(opts)
@@ -141,8 +158,8 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
     that follows it (`--declick rec.aif`): that's given back to the file list."""
     def value(name: str, default: str):
         v = getattr(args, name)
-        if v is not None and Path(v).suffix.lower() in inputs.AUDIO_EXTS | inputs.IMAGE_EXTS:
-            args.files.append(Path(v))
+        if v is not None and (Path(v).suffix.lower() in inputs.AUDIO_EXTS | inputs.TEXT_EXTS or links.kind(v)):
+            args.files.append(v)
             return default
         return v
 

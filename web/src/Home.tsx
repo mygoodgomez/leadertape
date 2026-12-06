@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { ACTIVE, api, type InboxFile, type Job, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { Button, Cover, Icon, Label, Section, Segmented, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
+import { Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
@@ -59,27 +59,25 @@ function RemoveButton({ label, title, onClick, className }: { label: string; tit
   );
 }
 
-const EXAMPLE = `Artist: DJ Chupacabra
-Album: Modem
+const EXAMPLE = `A link: https://www.discogs.com/release/…
+or the tracklist, copied from a Discogs page or typed:
 
+DJ Chupacabra – Modem
 A1  Modem            5:41
 A2  Second Track     6:02
 B1  Another One      4:30`;
 
-const FORMAT_TIP = "Artist: and Album: apply to the tracks below them; a new Album: partway down starts another release. " +
-  "For a compilation, leave out Artist: and write each track as “Artist – Title”. Cat: gives the catalogue number. " +
-  "Lines starting with # are ignored.";
+const FORMAT_TIP = "A link to the release on Discogs, Apple Music or Bandcamp is the whole release: the recording shows which " +
+  "tracks are on it. So is a tracklist copied from a Discogs page. A list you type is what you recorded: a first line " +
+  "“Artist – Album” (or Artist: and Album: lines), then one track per line, with its position and length if you have them. " +
+  "Optional lines: Link:, Cat:, Year:, Genre:, Label:, Style:, Art: (a cover image link), and Tracks: A1, B2 " +
+  "to say which of a linked release's tracks you recorded. Lines starting with # are ignored.";
 
 const RECORDING = ".aif,.aiff,.wav,.flac,.mp3";
-const ACCEPT = { recording: RECORDING, screenshot: ".png,.jpg,.jpeg,.heic" };
-
-type Source = "screenshot" | "text";
 
 /** One recording and its tracklist. Files a rip has used leave it; others wait under "other files". */
 function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: () => void }) {
   const [recording, setRecording] = useState<string | null>(null);
-  const [screenshot, setScreenshot] = useState<string | null>(null);
-  const [source, setSource] = useState<Source>("screenshot");
   const [text, setText] = useState("");
   const [textFrom, setTextFrom] = useState<{ name: string; text: string } | null>(null);   // a .txt in the to-process folder
   const [check, setCheck] = useState<TracklistCheck | null>(null);
@@ -96,36 +94,41 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     api.settings().then((s) => setDefaults({ clean: s.clean, loud: s.loud, loud_target: s.loud_target, loud_max_gr_db: s.loud_max_gr_db })).catch(() => {});
   }, []);
 
-  // Whether vinylrip reads the text itself, or Claude will.
+  // What vinylrip makes of the tracklist, as it's typed.
   useEffect(() => {
-    if (source !== "text" || !text.trim()) { setCheck(null); return; }
+    if (!text.trim()) { setCheck(null); return; }
     let live = true;
     const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck(c)).catch(() => {}), 250);
     return () => { live = false; clearTimeout(t); };
-  }, [text, source]);
+  }, [text]);
 
   const free = inbox?.filter((f) => !f.used_by) ?? [];
+  // The newest tracklist in the to-process folder that no rip has used goes in the box, once, if it's empty.
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (loaded.current || !inbox) return;
+    loaded.current = true;
+    const newest = inbox.find((f) => f.kind === "tracklist" && !f.used_by);
+    if (newest && !text) api.inboxText(newest.name).then((t) => useText(t, { name: newest.name, text: t })).catch(() => {});
+  }, [inbox]); // eslint-disable-line react-hooks/exhaustive-deps
   // The file chosen (even one a rip has used, added again to rip again), else the newest not yet used.
   const pick = (kind: InboxFile["kind"], name: string | null) =>
     (name ? inbox?.find((f) => f.kind === kind && f.name === name) : undefined) ?? free.find((f) => f.kind === kind);
   const rec = pick("recording", recording);
-  const shot = pick("screenshot", screenshot);
   const hasText = text.trim() !== "";
-  const others = free.filter((f) => f !== rec && !(source === "screenshot" && f === shot)
-    && !(source === "text" && f.name === textFrom?.name));
-  const missing = !rec ? "Add the recording first." : source === "screenshot" ? (!shot && "Add a screenshot of the tracklist first.")
-    : (!hasText && "Paste the tracklist first.");
+  const others = free.filter((f) => f !== rec && f.name !== textFrom?.name);
+  const missing = !rec ? "Add the recording first." : !hasText ? "Paste the tracklist or a link first."
+    : check && !check.readable ? check.problem : null;
 
-  function choose(which: keyof typeof ACCEPT) {
+  function choose() {
     if (!fileInput.current) return;
-    fileInput.current.accept = ACCEPT[which];
+    fileInput.current.accept = RECORDING;
     fileInput.current.click();
   }
 
   function useText(value: string, from: { name: string; text: string } | null = null) {
     setText(value);
     setTextFrom(from);
-    setSource("text");
   }
 
   async function add(files: File[]) {
@@ -145,10 +148,6 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
       }
       for (const name of saved) {
         if (/\.(aiff?|wav|flac|mp3)$/i.test(name)) setRecording(name);
-        else if (/\.(png|jpe?g|heic)$/i.test(name)) {
-          setScreenshot(name);
-          setSource("screenshot");
-        }
       }
       onChanged();
     } catch (e) {
@@ -164,7 +163,6 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     try {
       await api.removeInboxFile(name);
       if (recording === name) setRecording(null);
-      if (screenshot === name) setScreenshot(null);
       if (textFrom?.name === name) setTextFrom(null);
     } catch (e) {
       setError((e as Error).message);
@@ -175,10 +173,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   async function use(f: InboxFile) {
     setError(null);
     if (f.kind === "recording") setRecording(f.name);
-    else if (f.kind === "screenshot") {
-      setScreenshot(f.name);
-      setSource("screenshot");
-    } else {
+    else {
       try {
         const t = await api.inboxText(f.name);
         useText(t, { name: f.name, text: t });
@@ -201,8 +196,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     if (missing || !rec) return;
     setBusy(true);
     setError(null);
-    const tracklist = source === "screenshot" ? { screenshot: shot!.name }
-      : textFrom && textFrom.text === text ? { tracklist: textFrom.name } : { tracklist_text: text };
+    const tracklist = textFrom && textFrom.text === text ? { tracklist: textFrom.name } : { tracklist_text: text };
     try {
       const job = await api.start({
         recording: rec.name, start: "0", ...tracklist,
@@ -243,55 +237,29 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
 
         <div className="mt-6 space-y-6">
           <div>
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <Label>Tracklist</Label>
-              <Segmented small label="Tracklist as" value={source} onChange={setSource} options={[
-                { value: "screenshot", label: "Screenshot", hint: "A screenshot of the tracklist, read by Claude" },
-                { value: "text", label: "Text", hint: "The tracklist as text, typed or pasted" },
-              ]} />
-            </div>
-            {inbox === null ? <Loading /> : source === "screenshot" ? (
-              shot ? (
-                <div className="relative border border-line bg-white">
-                  <a href={api.inboxImageUrl(shot.name)} target="_blank" rel="noreferrer" title={`${shot.name} (opens full size)`}>
-                    <img src={api.inboxImageUrl(shot.name)} alt={`Tracklist screenshot ${shot.name}`}
-                      className="mx-auto block max-h-[28rem] max-w-full object-contain" />
-                  </a>
-                  <div className="flex items-center gap-3 border-t border-line bg-panel py-1 pr-1 pl-3 text-xs text-mute">
-                    <Icon name="image" className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{shot.name}</span>
-                    <span className="tabular hidden shrink-0 sm:inline">{meta(shot)}</span>
-                    <RemoveFile name={shot.name} onRemove={remove} />
-                  </div>
-                </div>
-              ) : (
-                <DropSlot tall onClick={() => choose("screenshot")}>
-                  <Icon name="image" className="size-5 text-mute" />
-                  <span>Drop a screenshot of the tracklist here, or click to choose one</span>
-                  <span className="text-xs text-faint">No screenshot? Switch to Text and paste the tracklist.</span>
-                </DropSlot>
-              )
-            ) : (
-              <>
-                <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} spellCheck={false}
-                  aria-label="Tracklist as text" rows={9}
-                  className="block w-full resize-y border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed placeholder:text-faint focus:border-ink focus:outline-none" />
-                <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs text-mute">
-                  <span>
-                    <Tip tip={FORMAT_TIP}>Artist: and Album: lines, then one track per line</Tip>; the position and length are optional.
-                    {" "}Anything else, such as a tracklist copied from Discogs, is read by Claude.
-                  </span>
-                  {check && (check.readable ? (
-                    <span className="inline-flex items-center gap-1 text-ink">
-                      <Icon name="check" className="size-3.5" />
-                      {check.tracks} track{check.tracks === 1 ? "" : "s"} · {check.releases.join(", ")}
-                    </span>
-                  ) : (
-                    <span title={check.problem}>Not in the simple format; Claude will read it</span>
+            <Label className="mb-2">Tracklist</Label>
+            <textarea value={text} onChange={(e) => useText(e.target.value, textFrom)} placeholder={EXAMPLE} spellCheck={false}
+              aria-label="Tracklist or release link" rows={9}
+              className="block w-full resize-y border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed placeholder:text-faint focus:border-ink focus:outline-none" />
+            <div className="mt-2 space-y-1 text-xs text-mute">
+              {check ? (check.readable ? (
+                <>
+                  {check.releases.map((r) => (
+                    <p key={r} className="flex items-baseline gap-1.5 text-ink">
+                      <Icon name="check" className="size-3.5 shrink-0 translate-y-0.5" /><span>{r}</span>
+                    </p>
                   ))}
-                </div>
-              </>
-            )}
+                  {check.notes.map((n) => <p key={n} className="pl-5">{n}</p>)}
+                </>
+              ) : (
+                <p className="text-accent-ink">{check.problem}</p>
+              )) : (
+                <p>
+                  A Discogs, Apple Music or Bandcamp link, a tracklist copied from a Discogs page, or one you
+                  type: <Tip tip={FORMAT_TIP}>what vinylrip reads</Tip>.
+                </p>
+              )}
+            </div>
           </div>
 
           <div>
@@ -311,7 +279,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
                 )}
               </>
             ) : (
-              <DropSlot onClick={() => choose("recording")}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
+              <DropSlot onClick={choose}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
             )}
           </div>
 
@@ -367,9 +335,7 @@ function Others({ files, onUse, onRemove }: { files: InboxFile[]; onUse: (f: Inb
         <ul className="mt-2 divide-y divide-dotted divide-line-strong border border-line">
           {files.map((f) => (
             <li key={f.name} className="flex items-center gap-3 py-1 pr-1 pl-2">
-              {f.kind === "screenshot"
-                ? <img src={api.inboxImageUrl(f.name)} alt="" className="h-8 w-12 shrink-0 border border-line bg-white object-cover object-top" />
-                : <span className="grid h-8 w-12 shrink-0 place-items-center text-mute"><Icon name={f.kind === "recording" ? "note" : "text"} /></span>}
+              <span className="grid h-8 w-12 shrink-0 place-items-center text-mute"><Icon name={f.kind === "recording" ? "note" : "text"} /></span>
               <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
               <span className="tabular hidden shrink-0 text-xs text-mute sm:inline">{meta(f)}</span>
               <Button variant="ghost" className="h-7 text-xs" aria-label={`Use ${f.name}`} onClick={() => onUse(f)}>Use</Button>

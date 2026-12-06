@@ -1,4 +1,4 @@
-"""The web page in a real (headless) browser, on a synthetic recording. Claude's two calls are stood in for.
+"""The web page in a real (headless) browser, on a synthetic recording, offline (no catalogs).
 
 Screenshots of each screen, light and dark, desktop and phone width, go to $VINYLRIP_SHOTS if set.
 """
@@ -20,24 +20,18 @@ from conftest import offline
 playwright = pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.skipif(not (STATIC / "index.html").exists(), reason="the page isn't built")
 
-ROWS = [{"position": "A1", "title": "First", "artist": "TEST Artist", "album": "TEST EP", "time": "1:00", "truncated": False},
-        {"position": "A2", "title": "Second", "artist": "TEST Artist", "album": "TEST EP", "time": "0:45", "truncated": False}]
-PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-                    "1f15c4890000000d49444154789c6360f8cfc0f01f0005000201e2b9dd4a0000000049454e44ae426082")
-
-
-class ScriptedJudge:
-    """Answers as Claude would, for the TEST recording."""
-
-    def read_tracklist(self, image):
-        return {"tracks": ROWS, "source_app": "other", "catalog_number": "", "problem": ""}
-
-    def resolve_release(self, artist, album, rows):
-        return {"found": False, "notes": "not looked up in tests"}
-
-    def review(self, findings):
-        return {"releases": [{"release_id": r["release_id"], "genre": "Techno", "year": "2026", "note": ""}
-                             for r in findings["releases"]], "splits": [], "notes": []}
+# Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
+PAGE = """TEST Artist – TEST EP
+Label:
+TEST Label – TEST001
+Style:
+Tech House
+Tracklist
+A1\t\tFirst\t1:00
+Written-By – TEST Person
+A2\t\tLonger One\t2:40
+B1\t\tSecond\t0:45
+"""
 
 
 @pytest.fixture
@@ -46,9 +40,9 @@ def server(offline_rip, tmp_path):
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     shutil.copy(rec, inbox / "TEST 1-Audio 0001 [2026-12-03 121950].aif")
-    (inbox / "TEST tracklist.png").write_bytes(PNG)
+    (inbox / "TEST tracklist.txt").write_text(PAGE)
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(judge=ScriptedJudge()))
+                     services=lambda opts: offline())
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -87,21 +81,24 @@ def test_rip_in_the_browser(server):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(server)
 
-        # The newest recording and screenshot are the pair to rip.
+        # The newest recording and tracklist are the pair to rip; the box says what vinylrip makes of it.
         expect(page.get_by_text("TEST 1-Audio 0001 [2026-12-03 121950].aif")).to_be_visible()
-        expect(page.get_by_role("img", name="Tracklist screenshot TEST tracklist.png")).to_be_visible()
+        expect(page.get_by_label("Tracklist or release link")).to_have_value(PAGE)
+        expect(page.get_by_text("TEST Artist – TEST EP: 3 tracks (the whole release; the recording shows which are on it)")).to_be_visible()
         expect(page.get_by_text("Starts with no cleanup")).to_be_visible()      # the defaults from Settings
         shoot(page, "1-home")
-        # Or the tracklist as text, which says whether vinylrip reads it itself.
-        tracklist_as = page.get_by_role("radiogroup", name="Tracklist as")
-        tracklist_as.get_by_role("radio", name="Text").click()
+        # What it can't read, it says what to add, and the rip can't start.
+        box = page.get_by_label("Tracklist or release link")
+        box.fill("1. First\n2. Second")
+        expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
         expect(page.get_by_role("button", name="Find tracks")).to_be_disabled()
-        page.get_by_label("Tracklist as text").fill("Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
-        expect(page.get_by_text("2 tracks · TEST Artist – TEST EP")).to_be_visible()
-        page.get_by_label("Tracklist as text").fill("1. First\n2. Second")
-        expect(page.get_by_text("Not in the simple format; Claude will read it")).to_be_visible()
+        box.fill("https://www.discogs.com/release/123-TEST")
+        expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
+        box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
+        expect(page.get_by_text("TEST Artist – TEST EP: 2 tracks")).to_be_visible()
+        expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
         shoot(page, "1b-home-text")
-        tracklist_as.get_by_role("radio", name="Screenshot").click()
+        box.fill(PAGE)
         page.get_by_role("button", name="Find tracks").click()
 
         expect(page.get_by_text("Analysing the audio")).to_be_visible()
@@ -185,7 +182,7 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("Previous or next split")).to_be_visible()
         # Changing something after the MP3s are made says they're out of date.
         page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
-        page.get_by_label("Genre").fill("House")
+        page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style
         page.get_by_label("Genre").press("Enter")
         expect(page.get_by_text("MP3s out of date")).to_be_visible(timeout=10_000)
         page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
@@ -196,7 +193,7 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("Done", exact=True)).to_be_visible()
         # The rip's files have left the New rip box.
         expect(page.get_by_text("Drop the recording here")).to_be_visible()
-        expect(page.get_by_text("Drop a screenshot of the tracklist here")).to_be_visible()
+        expect(page.get_by_label("Tracklist or release link")).to_have_value("")
         shoot(page, "4-home-with-history")
         assert not errors, errors
         browser.close()

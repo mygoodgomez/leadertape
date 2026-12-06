@@ -1,7 +1,7 @@
 [project]
 name = "vinylrip"
 version = "0.1.0"
-description = "Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using an Apple Music screenshot of the tracklist. Claude handles the judgement calls."
+description = "Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using its tracklist: a Discogs, Apple Music or Bandcamp link, a pasted Discogs page, or a list typed by hand."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -29,7 +29,7 @@ def test_presets_and_overrides():
 
 def test_optional_value_gives_back_a_file_name():
     args, (spec, _) = parse(["--declick", "rec.aif"])
-    assert spec.declick == "normal" and Path("rec.aif") in args.files
+    assert spec.declick == "normal" and "rec.aif" in args.files
 
 
 def test_loud_negative_target():

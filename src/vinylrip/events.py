@@ -3,7 +3,7 @@
 The pipeline calls `emit()` instead of printing. By default an event is printed exactly as the CLI
 always printed it. A caller that wants the events (the web server) runs the pipeline inside
 `listening(sink, cancel)`: every event goes to `sink`, and setting `cancel` stops the run at the next
-event, between steps, or by killing the child process (ffmpeg, the plugin host, claude) it's waiting on.
+event, between steps, or by killing the child process (ffmpeg, the plugin host) it's waiting on.
 """
 
 import subprocess

@@ -28,12 +28,10 @@ LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the re
 @dataclass
 class Options:
     audio: Path
-    image: Path | None
+    tracklist_file: Path | None = None     # the tracklist (see vinylrip.tracklist), as a file
+    tracklist_text: str | None = None      # or as text (or a link)
     start: float = 0.0
     out_root: Path = Path("output")
-    tracklist_file: Path | None = None
-    model: str = "opus"
-    use_claude: bool = True
     dry_run: bool = False
     notify: bool = True
     refresh: bool = False
@@ -45,13 +43,13 @@ class Options:
 
 @dataclass
 class Item:
-    """One recorded track."""
-    title: str                      # as the screenshot shows it
+    """One recorded track. (The screen_ names date from when tracklists were screenshots; saved plans use them.)"""
+    title: str                      # as the tracklist gives it
     artist: str
     album: str
-    screen_time: float | None       # length shown in the screenshot (s), if it shows one
-    screen_app: str = ""            # what the screenshot is of: apple_music, discogs, bandcamp, other
-    catno: str = ""                 # catalogue number, if the screenshot shows one
+    screen_time: float | None       # length the tracklist gives (s), if it gives one
+    screen_app: str = ""            # where the tracklist came from: discogs (a pasted Discogs page), other
+    catno: str = ""                 # catalogue number, if the tracklist gives one
     release_id: str = ""
     track: Track | None = None
     clip: np.ndarray | None = None

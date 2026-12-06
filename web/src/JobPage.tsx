@@ -13,7 +13,7 @@ const STEP_LABELS: Record<string, string> = {
   release: "Finding the release",
   analyse: "Analysing the audio",
   match: "Checking tracks against previews",
-  review: "Claude's review",
+  tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
   encode: "Making MP3s",
 };
@@ -232,7 +232,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const run = lastStage >= 0 ? events.slice(lastStage + 1) : events;
   const expected = job.stage === "render"
     ? [...(job.settings.clean !== "none" ? ["clean"] : []), "encode"]
-    : ["checksum", "tracklist", "release", "analyse", "match", ...(job.settings.claude ? ["review"] : [])];
+    : ["tracklist", "release", "checksum", "analyse", "match"];
   const seen: string[] = [];
   const detail: Record<string, string> = {};
   const urls: Record<string, string | undefined> = {};
@@ -243,12 +243,9 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
       current = e.step;
       if (!seen.includes(e.step)) seen.push(e.step);
     } else if (current && (e.kind === "log" || e.kind === "warning") && e.text.trim()) {
-      if (current === "tracklist" && /Claude is reading it/.test(e.text)) {
-        detail[current] = "Not in vinylrip's format, so Claude is reading it";
-        continue;
-      }
       lines[current] = (lines[current] ?? 0) + 1;
-      detail[current] = plainDetail(current, e.text.trim(), lines[current], job.screenshot ? "on the screenshot" : "in the tracklist");
+      if (current === "tracklist" && lines[current] > 1) continue;      // the first release's line stands for them
+      detail[current] = plainDetail(current, e.text.trim(), lines[current]);
       urls[current] = /^Found\b/i.test(e.text.trim()) ? e.text.match(URL_RE)?.[0] : undefined;
     }
   }
@@ -268,8 +265,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
 }
 
 /** A step's latest log line, said simply. */
-function plainDetail(step: string, text: string, count: number, where: string): string {
-  if (step === "tracklist") return `${count} track${count === 1 ? "" : "s"} ${where}`;
+function plainDetail(step: string, text: string, count: number): string {
   if (step === "match") return `${count} checked against ${count === 1 ? "its preview" : "their previews"}`;
   const found = text.match(/^Found(?: on| \()(\w+)\)?:/i);
   if (found) {

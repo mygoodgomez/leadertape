@@ -1,4 +1,4 @@
-"""The web app's API, end to end on a synthetic recording (no Claude, no lookups)."""
+"""The web app's API, end to end on a synthetic recording (no lookups)."""
 
 import json
 import shutil
@@ -51,7 +51,7 @@ TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\nA2  Second
 
 def start(client, **given):
     given = given or {"tracklist_text": TRACKLIST}
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False, **given})
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", **given})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -66,7 +66,7 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     files = {f["name"]: f for f in client.get("/api/inbox").json()}
     assert set(files) == {"TEST recording.aif"} and files["TEST recording.aif"]["used_by"] == job_id
-    # A new file with an old rip's screenshot's name isn't that rip's any more.
+    # A new file with an old rip's tracklist's name isn't that rip's any more.
     client.post("/api/inbox", files=[("files", ("tracklist.txt", b"Artist: A\nAlbum: B\nC", "text/plain"))])
     files = {f["name"]: f for f in client.get("/api/inbox").json()}
     assert files["tracklist.txt"]["used_by"] is None
@@ -75,17 +75,23 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     job2 = start(client)
     assert client.get(f"/api/jobs/{job2}").json()["tracklist"] == "tracklist.txt"
     assert wait(client, job2, ("review", "failed"))["status"] == "review"
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False})
-    assert r.status_code == 400 and "screenshot of the tracklist, or the tracklist as text" in r.json()["detail"]
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False, "tracklist_text": "1. A\n2. B"})
-    assert r.status_code == 400 and "Without Claude" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif"})
+    assert r.status_code == 400 and "Add the tracklist" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": "1. A\n2. B"})
+    assert r.status_code == 400 and "has no artist" in r.json()["detail"]
+    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
+    assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
 
 
 def test_tracklist_check(client):
     r = client.post("/api/tracklist/check", json={"text": TRACKLIST}).json()
-    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP"], "problem": ""}
+    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [], "problem": ""}
+    r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
+    assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
+    r = client.post("/api/tracklist/check", json={"text": "Artsit: TEST Artist\nAlbum: X\nA1 Y"}).json()
+    assert r["notes"] == ["Read “Artsit” as Artist."]
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
-    assert not r["readable"] and "Artist: and Album:" in r["problem"]
+    assert not r["readable"] and "no artist" in r["problem"]
 
 
 def test_inbox_lists_files(client):
@@ -98,42 +104,42 @@ def test_inbox_lists_files(client):
 def test_upload_of_a_file_already_there(client, tmp_path):
     """The same file added again isn't copied: the one there is chosen, whatever it's called now."""
     inbox = tmp_path / "inbox"
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png")),
-                                         ("files", ("renamed.png", b"pixels", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png", "TEST shot.png"], "already": ["TEST shot.png", "TEST shot.png"]}
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list.txt"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain")),
+                                         ("files", ("renamed.txt", b"Artist: A", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list.txt", "TEST list.txt"], "already": ["TEST list.txt", "TEST list.txt"]}
     rec = (inbox / "TEST recording.aif").read_bytes()
     r = client.post("/api/inbox", files=[("files", ("TEST recording.aif", rec, "audio/aiff"))])
     assert r.json() == {"saved": ["TEST recording.aif"], "already": ["TEST recording.aif"]}
-    assert sorted(p.name for p in inbox.iterdir()) == ["TEST recording.aif", "TEST shot.png", "tracklist.txt"]
+    assert sorted(p.name for p in inbox.iterdir()) == ["TEST list.txt", "TEST recording.aif", "tracklist.txt"]
 
 
 def test_remove_from_inbox(client, tmp_path, monkeypatch):
     trashed = []
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
-    client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png"))])
-    r = client.delete("/api/inbox/TEST%20shot.png")
-    assert r.json() == {"deleted": "TEST shot.png"} and trashed == ["TEST shot.png"]
-    assert client.delete("/api/inbox/TEST%20shot.png").status_code == 404
+    client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
+    r = client.delete("/api/inbox/TEST%20list.txt")
+    assert r.json() == {"deleted": "TEST list.txt"} and trashed == ["TEST list.txt"]
+    assert client.delete("/api/inbox/TEST%20list.txt").status_code == 404
     assert client.delete("/api/inbox/..%2Fhome").status_code in (400, 404)
-    assert client.delete("/api/inbox/.hidden.png").status_code == 400
+    assert client.delete("/api/inbox/.hidden.txt").status_code == 400
 
     # A rip that still needs the file keeps it.
     job_id = start(client)
     wait(client, job_id, ("review",))
     r = client.delete("/api/inbox/TEST%20recording.aif")
     assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
-    assert (tmp_path / "inbox" / "TEST recording.aif").exists() and trashed == ["TEST shot.png"]
+    assert (tmp_path / "inbox" / "TEST recording.aif").exists() and trashed == ["TEST list.txt"]
 
 
 def test_upload(client, tmp_path):
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"not really a png", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"again", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot (2).png"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("../evil.png", b"x", "image/png"))])
-    assert r.json() == {"saved": ["evil.png"], "already": []}                 # the path is dropped, only the name is kept
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list.txt"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: B", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list (2).txt"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("../evil.txt", b"x", "text/plain"))])
+    assert r.json() == {"saved": ["evil.txt"], "already": []}                 # the path is dropped, only the name is kept
     r = client.post("/api/inbox", files=[("files", ("run.sh", b"x", "text/plain"))])
     assert r.status_code == 400
 
@@ -358,18 +364,18 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
 def test_settings(client, tmp_path, monkeypatch):
     from vinylrip import paths
     s = client.get("/api/settings").json()
-    assert s["model"] == "opus" and s["clean"] == "none" and not s["discogs_token_set"]
+    assert "model" not in s and s["clean"] == "none" and not s["discogs_token_set"]
     assert s["loud_max_gr_db"] == 4
-    s = client.put("/api/settings", json={"model": "sonnet", "clean": "light", "loud": True, "loud_target": -10,
+    s = client.put("/api/settings", json={"clean": "light", "loud": True, "loud_target": -10,
                                           "loud_max_gr_db": 5, "discogs_token": "TEST-token"}).json()
-    assert s["model"] == "sonnet" and s["clean"] == "light" and s["discogs_token_set"] and s["loud_max_gr_db"] == 5
+    assert s["clean"] == "light" and s["discogs_token_set"] and s["loud_max_gr_db"] == 5
     assert client.put("/api/settings", json={"loud_max_gr_db": 12.5}).status_code == 400
     # A rip started with it limits at most that much.
     from vinylrip.server.jobs import Settings
     assert Settings(loud=True, loud_max_gr_db=5).specs()[1].max_gr_db == 5
     assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
     assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()
-    s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()
+    s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()     # an old page's model is ignored
     assert not s["discogs_token_set"] and s["clean"] == "none"
-    assert client.put("/api/settings", json={"model": "x; rm -rf /"}).status_code == 400
+    assert client.put("/api/settings", json={"clean": "x; rm -rf /"}).status_code in (400, 422)
     assert client.post("/api/open/elsewhere").status_code == 404

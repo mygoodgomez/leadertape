@@ -1,4 +1,4 @@
-"""analyse → Plan → (save, load, edit) → render, on a synthetic TEST recording, offline (no Claude, no lookups)."""
+"""analyse → Plan → (save, load, edit) → render, on a synthetic TEST recording, offline (no lookups)."""
 
 import json
 import threading
@@ -15,8 +15,7 @@ from conftest import offline
 @pytest.fixture
 def job(offline_rip, tmp_path):
     rec, tl = offline_rip
-    return pipeline.Options(audio=rec, image=None, tracklist_file=tl, use_claude=False, notify=False,
-                            out_root=tmp_path / "out")
+    return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
 
 
 def quiet(fn, *a):
@@ -221,31 +220,56 @@ def test_checks_follow_their_tracks(job, tmp_path):
     assert "while making" not in dict(plan.to_check()) and "while making" not in plan.result.warnings
 
 
-def test_a_tracklist_not_in_the_format_is_read_by_claude(job, tmp_path):
-    """Text copied from a page goes to Claude; without Claude it's an error that says what the format is."""
+DISCOGS_PAGE = """TEST Artist* – TEST EP
+Label:
+TEST Label – TEST001
+Released:
+2026
+Style:
+Deep House
+Tracklist
+A1\t\tFirst\t1:00
+Written-By – TEST Person
+A2\t\tLonger One\t2:40
+B1\t\tSecond\t0:45
+Credits
+Mastered By – TEST Person
+"""
+
+
+def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
+    """A tracklist copied from a Discogs page is the whole release: the recording's lengths show which of its
+    tracks are on it. The rest are listed as not recorded; the genre comes from the page's style."""
     pasted = tmp_path / "pasted.txt"
-    pasted.write_text("Tracklist\nA1 First 1:00\nA2 Second 0:45\n")
-    asked = []
-
-    class Judge:
-        def read_tracklist_text(self, text):
-            asked.append(text)
-            return {"source_app": "discogs", "catalog_number": "TEST001", "problem": "",
-                    "tracks": [{"position": p, "title": t, "artist": "TEST Artist", "album": "TEST EP", "time": d,
-                                "truncated": False} for p, t, d in (("A1", "First", "1:00"), ("A2", "Second", "0:45"))]}
-
-        def resolve_release(self, artist, album, rows):
-            return {"found": False, "notes": ""}
-
-        def review(self, findings):
-            return {"releases": [], "splits": [], "notes": []}
-
+    pasted.write_text(DISCOGS_PAGE)
     job.tracklist_file = pasted
-    plan, got = quiet(pipeline.analyse, job, offline(judge=Judge()))
-    assert asked == [pasted.read_text()] and [it.title for it in plan.items] == ["First", "Second"]
-    assert plan.items[0].catno == "TEST001"
-    assert any("Claude is reading it instead" in e.text for e in got)
-    with pytest.raises(VinylripError, match="Without Claude, the tracklist has to be in vinylrip's format"):
+    plan, got = quiet(pipeline.analyse, job, offline())
+    assert [it.title for it in plan.items] == ["First", "Second"]
+    assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
+    assert plan.items[0].catno == "TEST001" and plan.items[0].artist == "TEST Artist"
+    rel = plan.releases[plan.items[0].release_id]
+    assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
+    assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
+    assert any("2 of its 3 tracks are on the recording" in n for n in plan.report.notes)
+    assert "tracks" in {e.step for e in got if e.kind == "step"}
+
+
+def test_a_typed_list_is_what_was_recorded(job, tmp_path):
+    """A list typed out isn't narrowed down: it says what was recorded."""
+    typed = tmp_path / "typed.txt"
+    typed.write_text("TEST Artist - TEST EP [TEST001]\nside a\n1. First (1:00)\n2. Second 0'45\"\n")
+    job.tracklist_file = typed
+    plan, got = quiet(pipeline.analyse, job, offline())
+    assert [it.title for it in plan.items] == ["First", "Second"] and plan.items[0].catno == "TEST001"
+    assert "tracks" not in {e.step for e in got if e.kind == "step"}
+    assert any("No genre for" in w for w in plan.report.warnings)
+
+
+def test_a_tracklist_that_cant_be_read_says_what_to_add(job, tmp_path):
+    bad = tmp_path / "bad.txt"
+    bad.write_text("Modem\n1. Modem 5:41\n")
+    job.tracklist_file = bad
+    with pytest.raises(VinylripError, match="the artist or the album"):
         quiet(pipeline.analyse, job, offline())
 
 

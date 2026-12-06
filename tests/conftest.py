@@ -5,7 +5,6 @@ import pytest
 
 import urllib.request
 
-from vinylrip import claude_cli
 from vinylrip.services import Services
 
 SR = 48000
@@ -38,9 +37,8 @@ def private_places(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_outside_calls(monkeypatch):
-    """A backstop: tests pass their own services (`offline`), so reaching Claude or the network means a
-    test forgot to, and it fails rather than making a real call."""
-    monkeypatch.setattr(claude_cli, "ask", lambda *a, **k: pytest.fail("a test tried to call Claude"))
+    """A backstop: tests pass their own services (`offline`), so reaching the network means a test forgot
+    to, and it fails rather than making a real call."""
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("a test tried to go online"))
 
 
@@ -48,9 +46,9 @@ def refuse_fetch(url: str) -> bytes:
     pytest.fail(f"a test tried to download {url}")
 
 
-def offline(judge=None, catalogs=()) -> Services:
-    """Services for a test: no Claude unless a judge is given, only the catalogs given, no downloads."""
-    return Services(judge=judge, catalogs=list(catalogs), fetch=refuse_fetch)
+def offline(catalogs=()) -> Services:
+    """Services for a test: only the catalogs given, no downloads."""
+    return Services(catalogs=list(catalogs), fetch=refuse_fetch)
 
 
 @pytest.fixture

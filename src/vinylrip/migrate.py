@@ -12,8 +12,11 @@ Migrations = dict[int, Callable[[dict], dict]]
 PLAN_VERSION = 1
 PLAN: Migrations = {}       # version n → a function from version n to n + 1
 
-JOB_VERSION = 1
-JOB: Migrations = {}
+JOB_VERSION = 2
+JOB: Migrations = {
+    # 2: no more Claude, so no settings for it
+    1: lambda d: {**d, "settings": {k: v for k, v in d.get("settings", {}).items() if k not in ("claude", "model")}},
+}
 
 
 def upgrade(d: dict, current: int, steps: Migrations, what: str) -> dict:
