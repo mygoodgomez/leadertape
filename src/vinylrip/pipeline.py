@@ -108,8 +108,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     for i, it in enumerate(items):
         clip_url = it.track.clip_url if it.track else None
         if not clip_url:
-            pending.append((it, f"No preview audio for “{it.title}”, so its identity and order aren't checked.", "preview"))
-            continue
+            continue            # said once the recorded tracks are known: see `no_preview_checks`
         clip_file = cache / f"clip-{i:02d}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
         if not clip_file.exists() or opts.refresh:
             clip_file.write_bytes(services.fetch(clip_url))
@@ -132,6 +131,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     for it, text, kind in pending:
         if it in items:
             report.warn(text, kind, items.index(it))
+    for text, index in no_preview_checks(items, releases):
+        report.warn(text, "preview", index)
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
     segments = audio.find_segments(db, [it.reference for it in items])
@@ -161,6 +162,23 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
                 releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
                 out_dir=opts.out_root / f"Vinyl Rips {date}", cache=cache, analysis_file=env_path,
                 peaks_file=peaks_file, overrides={})
+
+
+def no_preview_checks(items: list[Item], releases: dict[str, metadata.Release]) -> list[tuple[str, int | None]]:
+    """The recorded tracks with no preview to find in the recording, so placed by length alone. A release
+    with none at all (any vinyl-only one) gets one line, as it would say the same for each of its tracks;
+    one where only some lack a preview gets a line for each of those, about that track."""
+    out: list[tuple[str, int | None]] = []
+    for key, rel in releases.items():
+        on = [i for i, it in enumerate(items) if it.release_id == key]
+        missing = [i for i in on if not (items[i].track and items[i].track.clip_url)]
+        if len(on) > 1 and len(missing) == len(on):
+            out.append((f"No preview audio for {rel.album or rel.artist}, so its tracks were placed by their "
+                        "lengths and the gaps between them, not confirmed by their sound.", None))
+        else:
+            out += [(f"No preview audio for “{items[i].title}”, so its identity and order aren't checked.", i)
+                    for i in missing]
+    return out
 
 
 def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, report: Report) -> list[Item]:

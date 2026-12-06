@@ -30,6 +30,10 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     assert plan.items[0].segment.music_start == pytest.approx(1.0, abs=0.05)
     assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
     assert {e.step for e in got if e.kind == "step"} >= {"checksum", "analyse"}
+    previews = [t for t in plan.report.warnings if plan.report.check(t).kind == "preview"]
+    assert previews == ["No preview audio for TEST EP, so its tracks were placed by their lengths and the gaps "
+                        "between them, not confirmed by their sound."]
+    assert plan.report.check(previews[0]).track is None
     peaks = np.load(plan.peaks_file)
     assert peaks.shape == (pytest.approx(11100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
 

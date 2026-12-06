@@ -473,7 +473,7 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   split: ["Split", "There was no clear silence between these tracks, so the split may be in the wrong place. Show it, listen across it, and move it if it's wrong."],
   cut_off: ["Cut off?", "The track runs right up to the split without fading out: it may be cut off, or run into the next one. Show its ending to check."],
   not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else."],
-  preview: ["No preview", "The release has no preview audio for these, so it isn't confirmed they're the right tracks in the right order."],
+  preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. Where the lengths match the release's, they're almost certainly right."],
   tracklist: ["Tracklist", "Something about the tracklist to check: a track that isn't on the release found (so it gets no track number), or whether a track is on the recording at all."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
   limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave; raise the cap under Loudness to make them louder."],

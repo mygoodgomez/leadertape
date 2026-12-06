@@ -162,3 +162,19 @@ def test_a_catalog_that_cant_be_reached():
     (g,), report = groups(TYPED, offline(catalogs=[Down("apple")]))
     assert g.release.source == "tracklist"
     assert "wasn't looked up (TEST apple couldn't be reached)" in report.warnings[0]
+
+
+def test_no_preview_is_said_once_for_a_release_with_none():
+    """A release none of whose recorded tracks has a preview gets one line; one where only some lack one
+    gets a line for each of those."""
+    vinyl, apple = release("discogs", album="TEST Vinyl"), release("apple", album="TEST Digital")
+    apple.tracks[0].clip_url = "https://apple.test/clip"
+    items = [Item(title=t.title, artist="TEST Artist", album=rel.album, screen_time=None, release_id=key, track=t)
+             for key, rel in (("v", vinyl), ("a", apple)) for t in rel.tracks]
+    assert pipeline.no_preview_checks(items, {"v": vinyl, "a": apple}) == [
+        ("No preview audio for TEST Vinyl, so its tracks were placed by their lengths and the gaps between them, "
+         "not confirmed by their sound.", None),
+        ("No preview audio for “Second”, so its identity and order aren't checked.", 3),
+    ]
+    # One track on its own is about that track.
+    assert pipeline.no_preview_checks(items[:1], {"v": vinyl})[0][1] == 0
