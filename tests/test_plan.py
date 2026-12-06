@@ -210,15 +210,15 @@ def test_checks_follow_their_tracks(job, tmp_path):
     assert r.checks["about nothing"].track is None
 
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.warn("before", "preview", 1)
+    plan.report.warn("before", "not_found", 1)
     out, _ = quiet(pipeline.render, plan)
-    plan.result.warn("while making", "limit_cap", 0)        # as encode_track would
+    plan.result.warn("while making", "cleanup", 0)          # as render would
     plan.result.checks["while making"].made = True
     path = tmp_path / "plan.json"
     plan.save(path)
     plan = Plan.load(path)
     lines = dict(plan.to_check())
-    assert lines["before"].track == 1 and lines["while making"].kind == "limit_cap"
+    assert lines["before"].track == 1 and lines["while making"].kind == "cleanup"
     assert list(lines).count("before") == 1                 # in the report and the result, listed once
     plan.dismiss("while making")
     assert "while making" not in dict(plan.to_check()) and "while making" not in plan.result.warnings
@@ -350,3 +350,54 @@ def test_the_length_note_follows_the_in_and_out_points(job):
     first = plan.items[0].segment
     plan.set_trim(0, end=plan.offset + first.cut_start + 56.0)    # the first track ends 1 s past 0:55
     assert plan.length_note() is None and not any("Every track" in n for n in plan.notes())
+
+
+def test_what_asks_for_nothing_is_a_note(job):
+    """No preview, the limiting cap and peaks are worth knowing but ask for nothing: they're notes."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.report.warn("TEST capped", "limit_cap", 0)
+    plan.report.warn("TEST not found", "not_found", 1)
+    texts = [t for t, _ in plan.to_check()]
+    assert "TEST not found" in texts and "TEST capped" not in texts
+    assert not any(c.kind == "preview" for _, c in plan.to_check())
+    assert "TEST capped" in plan.notes() and any("No preview audio" in n for n in plan.notes())
+    report = pipeline.render_report(plan, dry_run=True)
+    check_these = report.split("## Check these")[1].split("## ")[0]
+    assert "TEST not found" in check_these and "TEST capped" not in check_these
+
+
+def test_setting_an_edge_settles_where_the_track_sits(job):
+    """An in or out point set by hand deals with the track change on that side and with whether the track
+    is cut off or out of place; the other side's change stays to check."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.report.doubt(0, "TEST change")
+    plan.report.warn("TEST cut off", "cut_off", 1)
+    plan.report.cut_off[1] = "TEST cut off"
+    plan.report.warn("TEST no match", "not_found", 1)
+    plan.report.warn("TEST about the first", "not_found", 0)
+    plan.set_trim(1, end=plan.items[1].segment.cut_end - 1)        # the last track's end: no change after it
+    texts = [t for t, _ in plan.to_check()]
+    assert "TEST change" in texts and "TEST about the first" in texts
+    assert "TEST cut off" not in texts and "TEST no match" not in texts
+    plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.5)  # its in point: the change before it
+    assert "TEST change" not in [t for t, _ in plan.to_check()]
+    plan.report.doubt(0, "TEST change again")
+    plan.set_trim(0, end=plan.items[0].segment.cut_end - 0.5)      # the first track's out point: the same change
+    assert "TEST change again" not in [t for t, _ in plan.to_check()] and "TEST about the first" not in plan.report.warnings
+
+
+def test_a_dismissed_warning_stays_dismissed_after_edits(job):
+    """Whether a track is cut off is worked out again after every edit; once dismissed for a track, it isn't
+    raised for it again."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.items[0].track.duration = 75.0                            # so the first track comes out 14 s short
+    plan.resegment()
+    line = plan.report.cut_off[0]
+    assert line in [t for t, _ in plan.to_check()]
+    plan.dismiss(line)
+    plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.5)  # an edit elsewhere works it out again
+    assert 0 not in plan.report.cut_off and not any(c.kind == "cut_off" for _, c in plan.to_check())
+    plan.save(plan.cache / "TEST plan.json")
+    again = Plan.load(plan.cache / "TEST plan.json")
+    again.resegment()
+    assert 0 not in again.report.cut_off

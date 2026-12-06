@@ -137,8 +137,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
     segments = audio.find_segments(db, [it.reference for it in items])
     for f in collect_flags(items, segments, db, opts.start):
-        line = (f"Split between “{items[f['index']].title}” and “{items[f['index'] + 1].title}” "
-                f"at {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
+        line = (f"Where “{items[f['index']].title}” ends and “{items[f['index'] + 1].title}” starts, "
+                f"around {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
         report.doubt(f["index"], line)
     for i, (it, seg) in enumerate(zip(items, segments)):
         it.segment = seg
@@ -338,7 +338,7 @@ def render(plan: Plan) -> Path:
     log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
         notify(f"{len(items)} tracks in “{out_dir.name}”"
-               + (f", {len(report.warnings) + len(report.uncertain)} to check" if report.warnings or report.uncertain else ""))
+               + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
 
 
@@ -648,14 +648,14 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
         lines += cleanup_section(items, report, opts)
     if opts.eq:
         lines += ["## EQ", "", f"- {opts.eq.describe()}, on every track", ""]
-    sections = [("Check these", report.warnings), ("Uncertain splits", report.uncertain),
+    sections = [("Check these", report.actionable()), ("Track changes to check", report.uncertain),
                 ("Notes", plan.notes(report)),
                 ("Tracks on these releases that weren't recorded", unrecorded)]
     for heading, entries in sections:
         if entries:
             lines += [f"## {heading}", ""] + [f"- {e}" for e in entries] + [""]
-    if not report.warnings and not report.uncertain:
-        lines += ["Every track was found by its preview, every split had a clear gap, and nothing looks cut off.", ""]
+    if not report.actionable() and not report.uncertain:
+        lines += ["Every track change had a clear gap, and nothing looks cut off or out of place.", ""]
     if opts.start:
         lines.append(f"Started at {format_time(opts.start)}; everything before it was ignored.")
     lines.append("The original recording was not modified (checksum verified).")

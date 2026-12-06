@@ -105,23 +105,24 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
         expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
         plan_url = f"{server.rstrip('/')}/api/jobs/{page.url.split('/rip/')[1]}/plan"
-        split_time = lambda: page.request.get(plan_url).json()["tracks"][0]["split_after"]["time"]
-        before = split_time()
+        first = lambda: page.request.get(plan_url).json()["tracks"][0]
+        before = first()["ends_at"]
         shoot(page, "2-review")
 
-        # Play around the split, nudge it with the keyboard, then undo the nudge.
+        # Play around the first track change, nudge the out point before it (selected to start with) with the
+        # keyboard, then undo the nudge.
         page.get_by_role("button", name="Play", exact=True).click()
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
         page.keyboard.press("Space")
-        page.keyboard.press("Shift+ArrowRight")
+        page.keyboard.press("Shift+ArrowLeft")
         expect(page.get_by_text("Saved · ⌘Z undoes")).to_be_visible(timeout=10_000)
-        assert split_time() == pytest.approx(before + 0.1, abs=0.002)
+        assert first()["ends_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["end_set"]
         page.keyboard.press("Meta+z")
         for _ in range(50):
-            if split_time() == pytest.approx(before, abs=0.002):
+            if not first()["end_set"]:
                 break
             page.wait_for_timeout(200)
-        assert split_time() == pytest.approx(before, abs=0.002)
+        assert first()["ends_at"] == pytest.approx(before, abs=0.002) and not first()["end_set"]
 
         # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
         # removes, then add hiss reduction.
@@ -179,7 +180,7 @@ def test_rip_in_the_browser(server):
         assert page.request.get(server.rstrip("/") + page.get_by_role("link", name="Report").get_attribute("href")).ok
         shoot(page, "3-done")
         page.keyboard.press("?")
-        expect(page.get_by_text("Previous or next split")).to_be_visible()
+        expect(page.get_by_text("Previous or next track change")).to_be_visible()
         # Changing something after the MP3s are made says they're out of date.
         page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
         page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style

@@ -191,7 +191,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             flags = []
             rivals = [x for x in cands if abs(x.time - chosen.time) > 3 and x.level - chosen.level < 6]
             if rivals and chosen.level > -60:
-                flags.append("another quiet point nearby is almost as quiet; the split could be at "
+                flags.append("another quiet point nearby is almost as quiet, so the change could be at "
                              + ", ".join(f"{r.time:.1f}s" for r in rivals))
             splits.append((chosen, cands, flags))
             start = onset_after(db, int(round(chosen.time * FPS)), split_threshold(chosen.level))
@@ -211,7 +211,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             # Without track lengths, any quiet point could be a split: offer them all, in time order.
             cands = [c] + sorted(spare, key=lambda s: s.time)
             chosen = _override(overrides, i, half) or c
-            flags = ["track lengths unknown, so this split comes from the gaps alone"]
+            flags = ["track lengths unknown, so this comes from the gaps alone"]
             if spare and c.level == weakest and min(s.level for s in spare) - weakest < 6:
                 flags.append("one of the other quiet points is almost as quiet as this gap")
             splits.append((chosen, cands, flags))

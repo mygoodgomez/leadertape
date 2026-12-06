@@ -21,6 +21,12 @@ from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
 
+# Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
+FYI = frozenset({"preview", "limit_cap", "loudness"})
+# What setting a track's in or out point settles: where the track sits, so whether it's cut off or is the track
+# its preview wasn't found in. (The track change on that side is settled too: see `Plan.set_trim`.)
+PLACED_BY_EDGES = ("cut_off", "not_found")
+
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 
@@ -110,6 +116,9 @@ class Report:
     cut_off: dict[int, str] = field(default_factory=dict)       # track index → its cut-off warning
     split_doubts: dict[int, str] = field(default_factory=dict)  # split index → its line in `uncertain`
     checks: dict[str, Check] = field(default_factory=dict)      # warning or uncertain line → what it's about
+    # (kind, track) of what's been dealt with, by dismissing it or setting the track's edges: a warning worked
+    # out again after an edit (whether a track is cut off) doesn't come back for it.
+    settled: set[tuple[str, int]] = field(default_factory=set)
 
     def warn(self, text: str, kind: str = "other", track: int | None = None) -> None:
         events.emit("warning", text)
@@ -133,6 +142,14 @@ class Report:
                     del d[k]
         self.checks.pop(text, None)
 
+    def actionable(self) -> list[str]:
+        """The warnings that ask for something: a listen, or an edge or a tag put right."""
+        return [t for t in self.warnings if self.check(t).kind not in FYI]
+
+    def fyi(self) -> list[str]:
+        """The warnings that are only worth knowing."""
+        return [t for t in self.warnings if self.check(t).kind in FYI]
+
     def check(self, text: str) -> Check:
         """What a line is about. Reports saved before checks were kept say nothing about kind or track."""
         return self.checks.get(text) or Check("split" if text in self.uncertain else "other")
@@ -143,6 +160,7 @@ class Report:
             if c.track is not None and c.kind != "split":
                 c.track = new_index[c.track]
         self.cut_off = {new_index[k]: v for k, v in self.cut_off.items()}
+        self.settled = {(k, t if k == "split" else new_index[t]) for k, t in self.settled}
 
 
 @dataclass
@@ -236,6 +254,16 @@ class Plan:
             it.trim_in, it.trim_out = before
             self.resegment()
             raise VinylripError(f"“{it.out_title}” would be shorter than {MIN_TRACK:g} s.")
+        # An edge put by hand is where the person wants it: what it says about where the track sits, and the
+        # track change on that side, are dealt with.
+        placed = [edge for edge, t in edges.items() if t is not None]
+        if placed:
+            for kind in PLACED_BY_EDGES:
+                self.settle(kind, index)
+            if "start" in placed and index > 0:
+                self.settle("split", index - 1)
+            if "end" in placed and index < len(self.items) - 1:
+                self.settle("split", index)
 
     def _apply_trim(self, index: int) -> None:
         """Put track `index`'s file edges where they were set by hand, dropping any that no longer fit (after
@@ -264,8 +292,10 @@ class Plan:
             old = self.report.cut_off.get(i)
             if old:
                 self.report.drop(old)
-            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
-            warning = audio.cut_off_warning(seg) if it.trim_in is None and it.trim_out is None else None
+            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off; nor is one
+            # whose warning was dealt with.
+            trimmed = it.trim_in is not None or it.trim_out is not None
+            warning = None if trimmed or ("cut_off", i) in self.report.settled else audio.cut_off_warning(seg)
             if warning:
                 text = f"“{it.out_title}” {warning}."
                 self.report.cut_off[i] = text
@@ -273,12 +303,24 @@ class Plan:
                 self.report.checks[text] = Check("cut_off", i)
 
     def dismiss(self, text: str) -> None:
-        """Mark a warning or an uncertain split as checked: it's dropped from the list."""
-        if not any(text == t for t, _ in self.to_check()):
+        """Mark a warning or an uncertain split as checked: it's dropped from the list, and stays off it for
+        that track when it's worked out again."""
+        found = next((c for t, c in self.to_check() if t == text), None)
+        if found is None:
             raise VinylripError("That isn't on the list any more.")
+        if found.track is not None:
+            self.report.settled.add((found.kind, found.track))
         self.report.drop(text)
         if self.result:
             self.result.drop(text)
+
+    def settle(self, kind: str, track: int) -> None:
+        """Take what there is of a kind about a track (for a split, the change after it) off the list, for good."""
+        self.report.settled.add((kind, track))
+        for report in (self.report, self.result):
+            if report:
+                for text in [t for t, c in report.checks.items() if c.kind == kind and c.track == track]:
+                    report.drop(text)
 
     def length_note(self) -> str | None:
         """When every track comes out longer than the release says (or every one shorter), by more than
@@ -295,18 +337,19 @@ class Plan:
                 f"{'slow' if longer else 'fast'}: check the pitch if it matters.")
 
     def notes(self, report: Report | None = None) -> list[str]:
-        """The notes to show: the report's, and the lengths compared as they stand."""
+        """The notes to show: the report's, the warnings only worth knowing, and the lengths compared as
+        they stand."""
         r = report or self.report
-        return r.cleanup_notes + r.notes + [n for n in [self.length_note()] if n]
+        return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
 
     def to_check(self) -> list[tuple[str, Check]]:
         """The uncertain splits and warnings as they stand, then those from making the MP3s."""
         r = self.report
-        lines = [(t, r.check(t)) for t in r.uncertain + r.warnings]
+        lines = [(t, r.check(t)) for t in r.uncertain + r.actionable()]
         if self.result:
             res = self.result
             seen = set(r.uncertain + r.warnings)
-            lines += [(t, res.check(t)) for t in res.warnings
+            lines += [(t, res.check(t)) for t in res.actionable()
                       if t not in seen and (res.check(t).made if res.checks else True)]
         return lines
 
