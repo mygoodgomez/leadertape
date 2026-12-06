@@ -1,5 +1,5 @@
-// Review: the recording as a waveform with the splits on it, the things to check, the cleanup and EQ, and
-// the tracks, all editable before (and after) the MP3s are made. Every change is saved straight away and
+// Review: the recording as a waveform with each track's in and out points on it, the things to check, the
+// cleanup and EQ, and the tracks, all editable before (and after) the MP3s are made. Every change is saved straight away and
 // can be undone with ⌘Z.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,9 +8,9 @@ import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup"
 import { EqPanel } from "./Eq";
 import { player, usePlayer } from "./player";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
-import { Waveform, clock, pushed, type Edge, type View } from "./Waveform";
+import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
-const SPAN = 20;   // seconds shown around a split
+const SPAN = 20;   // seconds shown around a track change
 
 /** Saving edits to the plan, with ⌘Z to undo them. The rip page holds it, so the header's release fields
  * share the undo history with the rest. */
@@ -54,11 +54,11 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
   const [view, setView] = useState<View | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [dragTimes, setDragTimes] = useState<Record<number, number>>({});
+  const [selected, setSelected] = useState<EdgeRef | null>(null);   // the in or out point the arrow keys nudge
+  const [draft, setDraft] = useState<EdgeAt | null>(null);           // where it's been nudged to, not saved yet
   const [editing, setEditing] = useState<number | null>(null);
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open
-  const nudge = useRef<{ split: number; from: number; timer: number } | null>(null);
+  const nudge = useRef<number | null>(null);
   const playerState = usePlayer();
   const [help, setHelp] = useState(false);
   const [variant, setVariant] = useState<Variant>("original");
@@ -67,8 +67,9 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const version = cleanupKey(plan);
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
-  const split = (i: number | null) => splits.find((s) => s.index === i) ?? null;
-  const timeOf = (s: Split) => dragTimes[s.index] ?? s.time;
+  // Where one track ends and the next starts, after track i; those vinylrip is unsure of are to check.
+  const changes = useMemo(() => plan.tracks.slice(0, -1).map((t) => t.index), [plan]);
+  const toCheck = useMemo(() => splits.filter((s) => s.flagged).map((s) => s.index), [splits]);
 
   useEffect(() => {
     api.peaks(job.id).then(setPeaks).catch((e) => setError(problem(e)));
@@ -118,42 +119,27 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     }
   }, [variant, version, job.id]);
 
-  // Start on the first split that needs checking (or the first split).
+  // Start on the first track change to check (or the first one), with the out point before it selected.
   useEffect(() => {
     if (view) return;
-    const first = splits.find((s) => s.flagged) ?? splits[0];
-    if (first) {
-      setSelected(first.index);
-      setView(around(first.time, SPAN, plan.duration));
+    const first = toCheck[0] ?? changes[0];
+    if (first !== undefined) {
+      setSelected({ track: first, edge: "end" });
+      setView(around(changeAt(plan.tracks, first), SPAN, plan.duration));
     } else if (plan.tracks[0]) {
       setView({ t0: Math.max(0, plan.tracks[0].starts_at - 2), t1: Math.min(plan.duration, plan.tracks[0].starts_at + 60) });
     }
-  }, [splits, plan, view]);
-
-  const moveSplit = useCallback(async (i: number, t: number, from?: number) => {
-    const s = split(i);
-    if (!s) return;
-    setDragTimes((d) => ({ ...d, [i]: t }));
-    await edit({ splits: { [i]: round3(t) } }, { splits: { [i]: round3(from ?? s.time) } });
-    setDragTimes((d) => {
-      const n = { ...d };
-      delete n[i];
-      return n;
-    });
-  }, [edit, splits]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [changes, toCheck, plan, view]);
 
   /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
-  const setTrim = (i: number, edge: Edge, t: number | null) => {
+  const setTrim = (i: number, edge: Edge, t: number | null): Promise<boolean> => {
     const was = (tr: PlanTrack, e: Edge) => e === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
     const trims: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: t === null ? null : round3(t) } };
     const before: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: was(plan.tracks[i], edge) } };
     // Past the split beside it: the split moves there too, and the other track's edge if it's in the way.
     // The split goes first (the server moves splits before trims), so the new edges fit between it.
     const p = t === null ? null : pushed(plan.tracks, i, edge, t);
-    if (!p || t === null) {
-      edit({ trims }, { trims: before });
-      return;
-    }
+    if (!p || t === null) return edit({ trims }, { trims: before });
     // Splits sit on 10 ms frames (counted from the start point), so all three go on the same one.
     const at = round3(plan.start + Math.round((t - plan.start) * 100) / 100);
     trims[i] = { [edge]: at };
@@ -161,7 +147,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
       trims[p.neighbour] = { [p.edge]: at };
       before[p.neighbour] = { [p.edge]: was(plan.tracks[p.neighbour], p.edge) };
     }
-    edit({ splits: { [p.split]: at }, trims }, { splits: { [p.split]: round3(split(p.split)!.time) }, trims: before });
+    const splitWas = splits.find((s) => s.index === p.split)!.time;
+    return edit({ splits: { [p.split]: at }, trims }, { splits: { [p.split]: round3(splitWas) }, trims: before });
   };
   /** Start or end the track the playhead is in, at the playhead. */
   const trimAtPlayhead = (edge: Edge, i?: number) => {
@@ -177,27 +164,28 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const waveformBox = useRef<HTMLElement>(null);
   const showWaveform = () => waveformBox.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-  const select = (i: number) => {
-    setSelected(i);
-    const s = split(i);
-    if (s && view) {
-      const t = timeOf(s);
-      if (t < view.t0 + 1 || t > view.t1 - 1) setView(around(t, view.t1 - view.t0, plan.duration));
-    }
+  /** Select the out point before track change i, and bring the change into view. */
+  const selectChange = (i: number, span = view ? view.t1 - view.t0 : SPAN) => {
+    setSelected({ track: i, edge: "end" });
+    setView(around(changeAt(plan.tracks, i), span, plan.duration));
   };
 
-  const nudgeSplit = (delta: number) => {
-    const s = split(selected);
-    if (!s) return;
-    const t = timeOf(s) + delta;
-    const n = nudge.current;
-    if (n) clearTimeout(n.timer);
-    const from = n && n.split === s.index ? n.from : s.time;
-    setDragTimes((d) => ({ ...d, [s.index]: t }));
-    nudge.current = {
-      split: s.index, from,
-      timer: window.setTimeout(() => { nudge.current = null; moveSplit(s.index, t, from); }, 500),
-    };
+  /** Move the selected in or out point by delta seconds, saved once the keys rest for a moment (so a run of
+   * nudges is one change to undo). */
+  const nudgeEdge = (delta: number) => {
+    if (!selected) return;
+    const tr = plan.tracks[selected.track];
+    const from = draft && draft.track === selected.track && draft.edge === selected.edge ? draft.t
+      : selected.edge === "start" ? tr.starts_at : tr.ends_at;
+    const [lo, hi] = edgeRange(plan.tracks, selected.track, selected.edge);
+    const next = { ...selected, t: Math.min(Math.max(from + delta, lo), hi) };
+    setDraft(next);
+    if (view && (next.t < view.t0 || next.t > view.t1)) setView(around(next.t, view.t1 - view.t0, plan.duration));
+    if (nudge.current) clearTimeout(nudge.current);
+    nudge.current = window.setTimeout(() => {
+      nudge.current = null;
+      setTrim(next.track, next.edge, next.t).finally(() => setDraft(null));
+    }, 500);
   };
 
   const playRange = (a: number, b: number, from = a) => {
@@ -215,13 +203,12 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   // Where the things to check take you, outlined for a moment when you get there.
   const flashWaveform = () => showAndFlash(waveformBox.current, "nearest");
   const showSplit = (sp: Split) => {
-    select(sp.index);
-    setView(around(sp.time, SPAN, plan.duration));
+    selectChange(sp.index, SPAN);
     flashWaveform();
   };
   const showEnding = (t: PlanTrack) => {
-    // The last 15 s of the track and the start of the next, with the split after it selected to move.
-    if (t.split_after) setSelected(t.split_after.index);
+    // The last 15 s of the track and the start of the next, with its out point selected to nudge.
+    setSelected({ track: t.index, edge: "end" });
     setView({ t0: Math.max(0, t.ends_at - 15), t1: Math.min(plan.duration, t.ends_at + 5) });
     flashWaveform();
   };
@@ -231,7 +218,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   };
   const showCleanup = () => showAndFlash(document.getElementById("cleanup"));
 
-  // Keyboard: space plays, J/K go between splits, arrows nudge the selected split, ⌘Z undoes.
+  // Keyboard: space plays, J/K go between track changes, arrows nudge the selected in or out point, ⌘Z undoes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -247,16 +234,16 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
         e.preventDefault();
         playOrPause();
       } else if (e.key === "j" || e.key === "k") {
-        if (!splits.length) return;
-        const at = splits.findIndex((s) => s.index === selected);
-        const next = splits[Math.min(splits.length - 1, Math.max(0, at + (e.key === "k" ? 1 : -1)))];
-        select(next.index);
-        setView(around(next.time, view ? view.t1 - view.t0 : SPAN, plan.duration));
+        if (!changes.length) return;
+        // The change the selection is beside (an in point's is the one before it), then the next or previous.
+        const at = selected ? (selected.edge === "end" ? selected.track : selected.track - 1) : -1;
+        const to = at + (e.key === "k" ? 1 : selected?.edge === "start" ? 0 : -1);
+        selectChange(Math.min(changes.length - 1, Math.max(0, to)));
       } else if ((e.key === "i" || e.key === "o") && !e.metaKey && !e.ctrlKey) {
         trimAtPlayhead(e.key === "i" ? "start" : "end");
       } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && selected !== null) {
         e.preventDefault();
-        nudgeSplit((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
+        nudgeEdge((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -271,7 +258,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
   };
 
-  const s = split(selected);
+  // The track change the selected in or out point is beside, when it's one to check.
+  const near = selected && splits.find((sp) => sp.flagged && sp.index === (selected.edge === "end" ? selected.track : selected.track - 1));
   const cleaning = !!plan.settings.clean;
   const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
   const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
@@ -293,20 +281,15 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
         {help && <Shortcuts onClose={() => setHelp(false)} />}
         {peaks && view ? (
           <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
-            dragTimes={dragTimes} onView={setView} onSelect={select}
-            onDrag={(i, t) => setDragTimes((d) => {
-              const n = { ...d };
-              if (t === null) delete n[i]; else n[i] = t;
-              return n;
-            })}
-            onMove={(i, t) => moveSplit(i, t)} onSeek={playFrom} marks={marks ?? undefined}
+            draft={draft} toCheck={toCheck} onView={setView} onSelect={setSelected}
+            onSeek={playFrom} marks={marks ?? undefined}
             onTrim={(i, edge, t) => setTrim(i, edge, t)}
             busy={playerState.loading ? loadingText(variant) : null} />
         ) : (
           <div className="flex h-[322px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
         )}
 
-        {/* Transport: play and zoom, what to hear, and the selected split. */}
+        {/* Transport: play and zoom, what to hear, and the track change to check beside the selection. */}
         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button variant={playerState.playing ? "primary" : "secondary"} className="w-24" aria-label={playerState.playing ? "Pause" : "Play"} onClick={playOrPause}>
             <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
@@ -337,8 +320,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           )}
         </div>
         {error && peaks && <p className="mt-3 text-sm text-accent-ink">{error}</p>}
-        {s?.flagged && <FlaggedSplit split={s} onMove={(t) => moveSplit(s.index, t)}
-          onDismiss={() => s.doubt && edit({ dismiss: [s.doubt] })} />}
+        {near && <ChangeToCheck split={near} tracks={plan.tracks}
+          onDismiss={() => near.doubt && edit({ dismiss: [near.doubt] })} />}
 
         <div className="mt-8 grid gap-x-5 gap-y-8 lg:grid-cols-2">
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
@@ -356,8 +339,6 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           onPlay={(a, b) => {
             // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.
             setView({ t0: Math.max(0, a - 2), t1: Math.min(plan.duration, b + 2) });
-            const near = splits.find((sp) => timeOf(sp) >= a - 2 && timeOf(sp) <= b + 2);   // the cut in view
-            if (near) setSelected(near.index);
             showWaveform();
             playRange(a, b);
           }}
@@ -470,12 +451,12 @@ type Mp3 = ReturnType<typeof useMp3>;
 /** How each kind of check is shown: its heading (one, several) and what it means. */
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
-  split: ["Split", "There was no clear silence between these tracks, so the split may be in the wrong place. Show it, listen across it, and move it if it's wrong."],
-  cut_off: ["Cut off?", "The track runs right up to the split without fading out: it may be cut off, or run into the next one. Show its ending to check."],
-  not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else."],
-  preview: ["No preview", "The release has no preview audio for these, so it isn't confirmed they're the right tracks in the right order."],
-  tracklist: ["Not listed", "Not in the tracklist found for the release, so it gets no track number. Check the release, or the title."],
-  screenshot: ["Screenshot", "The screenshot cuts off some text, so a title or album may be incomplete. Check the tags."],
+  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts here. Show it, listen across it, and move the out or in point if it's wrong. Setting either takes it off the list."],
+  cut_off: ["Cut off?", "The track is much shorter or longer than the release says, or stops without fading out: it may be cut off, or run into the next one. Show its ending and listen. Setting its in or out point takes it off the list."],
+  not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else. Setting its in or out point takes it off the list."],
+  preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. Where the lengths match the release's, they're almost certainly right."],
+  tracklist: ["Tracklist", "Something about the tracklist to check: a track that isn't on the release found (so it gets no track number), or whether a track is on the recording at all."],
+  screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
   limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave; raise the cap under Loudness to make them louder."],
   loudness: ["Peaks", "The MP3 still peaks higher than it should after limiting."],
   cleanup: ["Cleanup", "The cleanup did something unusual here: listen to it."],
@@ -494,7 +475,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
   plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void;
   onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
 }) {
-  const [open, setOpen] = useState<CheckKind | null>(null);
+  const [closed, setClosed] = useState<CheckKind[]>([]);     // kinds whose explanations are folded away
   const groups = (Object.keys(KINDS) as CheckKind[])
     .map((kind) => ({ kind, checks: plan.checks.filter((c) => c.kind === kind) }))
     .filter((g) => g.checks.length);
@@ -502,7 +483,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     return (
       <p className="mt-3 flex items-center gap-2 border border-dashed border-line-strong bg-panel px-3 py-2 text-sm text-ink-2">
         <span className="grid size-5 shrink-0 place-items-center bg-ink text-paper"><Icon name="check" className="size-3.5" /></span>
-        Every track was found, every split had a clear gap, and nothing looks cut off.
+        Every track change had a clear gap, and nothing looks cut off or out of place.
       </p>
     );
   }
@@ -553,15 +534,15 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
           {groups.map(({ kind, checks }) => {
             const [name, tip] = KINDS[kind];
             const tracked = checks.filter((c) => c.track !== null).length;
-            // With several tracks, the explanations take room: each says the same thing, so they're on request.
-            const details = open === kind || tracked <= 1;
+            // With several tracks the explanations take room (each says much the same), so they can be folded.
+            const details = !closed.includes(kind) || tracked <= 1;
             return (
               <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
                 <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
                   <Tip tip={tip} className="font-medium">{name}{checks.length > 1 && <span className="tabular font-normal text-mute"> ({checks.length})</span>}</Tip>
                   {tracked > 1 && (
                     <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink sm:mt-1 sm:block"
-                      onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? "Less" : "Details"}</button>
+                      onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
                 <ul className="min-w-0 space-y-1.5">
@@ -598,20 +579,19 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
 
 // --- the selected split -----------------------------------------------------------------------------
 
-function FlaggedSplit({ split, onMove, onDismiss }: { split: Split; onMove: (t: number) => void; onDismiss: () => void }) {
+/** Why the track change beside the selected in or out point is one to check. Setting the out point before it
+ * or the in point after it takes it off the list, as does Looks right. */
+function ChangeToCheck({ split, tracks, onDismiss }: { split: Split; tracks: PlanTrack[]; onDismiss: () => void }) {
+  const [a, b] = [tracks[split.index], tracks[split.index + 1]];
   return (
     <div className="mt-3 border border-dashed border-accent bg-accent-soft px-3 py-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <Icon name="alert" className="size-4 shrink-0 text-accent-ink" />
-        <p className="mr-auto text-accent-ink">{split.reasons.length ? split.reasons.join("; ") : split.doubt}.</p>
-        {split.candidates.length > 0 && <span className="text-xs text-mute">Other quiet points:</span>}
-        {split.candidates.map((c) => (
-          <button key={c} type="button" onClick={() => onMove(c)}
-            className="tabular border border-accent bg-panel px-2 py-0.5 text-xs hover:bg-accent hover:text-white">
-            {clock(c, 2)}
-          </button>
-        ))}
-        <Button variant="ghost" className="h-7 text-xs" onClick={onDismiss}>Looks right</Button>
+      <div className="flex items-start gap-2">
+        <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />
+        <p className="min-w-0 flex-1 text-accent-ink">
+          <span className="font-medium">{trackNumber(a)} → {trackNumber(b)}:</span>{" "}
+          {split.reasons.length ? split.reasons.join("; ") : split.doubt}. Listen across it, and move the out or in point if it's wrong.
+        </p>
+        <Button variant="ghost" className="-my-1 h-7 shrink-0 text-xs" onClick={onDismiss}>Looks right</Button>
       </div>
     </div>
   );
@@ -647,7 +627,7 @@ function columns(mp3s: boolean, cleaning: boolean): Column[] {
     ["Track", "minmax(0,1fr)", ""],
     ["Starts", "4rem", "Where the track starts in the recording", "right"],
     ["Length", "4rem", "The track's length as it will be cut", "right"],
-    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: a split may be in the wrong place.", "right"],
+    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: an in or out point may be in the wrong place.", "right"],
     ["Preview", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it."],
     ...(mp3s ? [["MP3", "7rem", "Play the MP3 as it was made, and its loudness (LUFS)."] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
@@ -969,8 +949,8 @@ export function Notes({ plan }: { plan: Plan }) {
 
 const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
-  ["J / K", "Previous or next split"],
-  ["← / →", "Nudge the selected split 10 ms (⇧ 100 ms)"],
+  ["J / K", "Previous or next track change"],
+  ["← / →", "Nudge the selected in or out point 10 ms (⇧ 100 ms)"],
   ["I / O", "Set the track's in or out point at the playhead"],
   ["⌘Z", "Undo the last change"],
   ["⌘ scroll", "Zoom the waveform"],

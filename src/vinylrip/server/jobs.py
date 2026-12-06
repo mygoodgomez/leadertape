@@ -1,7 +1,7 @@
 """Rips run as jobs: one folder each, one at a time, in a background thread.
 
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
-opens later can replay them), `tracklist/` (the screenshot or text it was given, moved out of the
+opens later can replay them), `tracklist/` (the tracklist text it was given, moved out of the
 to-process folder) and, once the tracks are found, `plan.json`. The MP3s go to the output
 folder, as with the CLI; `plan-made.json` is the plan they were made from, to go back to.
 """
@@ -26,7 +26,7 @@ from ..services import Services
 
 ACTIVE = ("queued", "analysing", "rendering")
 MADE = "plan-made.json"     # the plan as it was when the MP3s were made
-TRACKLIST = "tracklist"     # the folder in a job's folder with the screenshot or text it was given
+TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
 STEPS = {   # what each pipeline step is called on the page
     "checksum": "Reading the recording",
@@ -34,7 +34,7 @@ STEPS = {   # what each pipeline step is called on the page
     "release": "Finding the release",
     "analyse": "Analysing the audio",
     "match": "Matching previews",
-    "review": "Claude's review",
+    "tracks": "Working out which tracks were recorded",
     "encode": "Making MP3s",
     "clean": "Cleaning",
 }
@@ -48,8 +48,6 @@ class Settings:
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0      # at most this much limiting
-    claude: bool = True              # off only for tests (needs a tracklist file)
-    model: str = "opus"
 
     def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:   # (`clean` here would be the field)
         spec = None
@@ -72,8 +70,8 @@ class Job:
     id: str
     created: str
     recording: str                   # file name in the inbox
-    screenshot: str | None = None    # its name; the file is in the job's tracklist/ folder (once in the inbox)
-    tracklist: str | None = None     # a text tracklist (see vinylrip.tracklist), instead of a screenshot
+    screenshot: str | None = None    # rips from before: a screenshot, in the job's tracklist/ folder
+    tracklist: str | None = None     # the tracklist (see vinylrip.tracklist), as a text file
     settings: Settings = field(default_factory=Settings)
     status: str = "queued"           # queued | analysing | review | rendering | done | failed | cancelled | interrupted
     step: str | None = None
@@ -91,7 +89,7 @@ class Job:
     @staticmethod
     def from_dict(d: dict) -> "Job":
         d = migrate.upgrade(d, migrate.JOB_VERSION, migrate.JOB, "rip")
-        d["settings"] = Settings(**d.get("settings", {}))
+        d["settings"] = Settings(**d.get("settings", {}))     # (version 2 dropped the Claude settings)
         names = {f.name for f in dataclasses.fields(Job)}
         return Job(**{k: v for k, v in d.items() if k in names})
 
@@ -176,39 +174,32 @@ class JobManager:
 
     # --- actions -----------------------------------------------------------------------------------
 
-    def create(self, recording: str, screenshot: str | None, tracklist: str | None, settings: Settings,
-               text: str | None = None) -> Job:
-        """A rip of `recording`, with its tracklist as a `screenshot` or a `tracklist` text file (both in the
-        to-process folder), or as `text`. The screenshot or text file moves into the rip's folder."""
-        for name in (recording, screenshot, tracklist):
+    def create(self, recording: str, tracklist: str | None, settings: Settings, text: str | None = None) -> Job:
+        """A rip of `recording`, with its tracklist as a `tracklist` text file in the to-process folder, or as
+        `text` (which can be a release link). The text file moves into the rip's folder."""
+        for name in (recording, tracklist):
             if name is not None and not (self.inbox / name).is_file():
                 raise VinylripError(f"{name} isn't in the to-process folder.")
         text = text if text and text.strip() else None
-        given = [x for x in (screenshot, tracklist, text) if x]
+        given = [x for x in (tracklist, text) if x]
         if not given:
-            raise VinylripError("Add a screenshot of the tracklist, or the tracklist as text.")
+            raise VinylripError("Add the tracklist: paste it, or a link to the release.")
         if len(given) > 1:
-            raise VinylripError("Give one tracklist: a screenshot or text.")
-        if not settings.claude:
-            if screenshot:
-                raise VinylripError("Without Claude, the tracklist has to be text.")
-            try:
-                vinylrip_tracklist.parse(text or (self.inbox / tracklist).read_text())
-            except vinylrip_tracklist.Unreadable as e:
-                raise VinylripError(f"Without Claude, the tracklist has to be in vinylrip's format. {e}") from None
+            raise VinylripError("Give one tracklist.")
+        vinylrip_tracklist.parse(text or (self.inbox / tracklist).read_text())      # says what's missing, now
         settings.specs()                                 # checks the settings
         from ..inputs import parse_time
         parse_time(settings.start)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        job = Job(id=f"{stamp}-{uuid.uuid4().hex[:6]}", created=now(), recording=recording, screenshot=screenshot,
-                  tracklist=tracklist, settings=settings)
+        job = Job(id=f"{stamp}-{uuid.uuid4().hex[:6]}", created=now(), recording=recording, tracklist=tracklist,
+                  settings=settings)
         kept = self.folder(job.id) / TRACKLIST
         kept.mkdir(parents=True)
         if text:
             (kept / PASTED).write_text(text if text.endswith("\n") else text + "\n")
             job.tracklist = PASTED
         else:
-            name = screenshot or tracklist
+            name = tracklist
             # An older rip may still read the same file from the to-process folder: copy it, then.
             needed = any(not self.kept(j, name) and name in (j.screenshot, j.tracklist) for j in self.list())
             (shutil.copy2 if needed else shutil.move)(self.inbox / name, kept / name)
@@ -362,11 +353,13 @@ class JobManager:
         from ..inputs import parse_time
         s = job.settings
         spec, loud = s.specs()
+        if job.screenshot and not job.tracklist:
+            raise VinylripError("This rip's tracklist is a screenshot, which vinylrip doesn't read any more. "
+                                "Start a new rip with the tracklist as text or a release link.")
         return Options(
             audio=(self.inbox / job.recording).resolve(),
-            image=self.source(job, job.screenshot) if job.screenshot else None,
             tracklist_file=self.source(job, job.tracklist) if job.tracklist else None,
-            start=parse_time(s.start), out_root=self.output, model=s.model, use_claude=s.claude,
+            start=parse_time(s.start), out_root=self.output,
             notify=False, clean=spec, loud=loud,
         )
 

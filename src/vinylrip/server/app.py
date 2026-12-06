@@ -32,7 +32,7 @@ from . import schemas
 from .jobs import ACTIVE, STEPS, JobManager, Settings
 from .webbuild import STATIC
 
-TEXT_EXTS = {".txt"}
+TEXT_EXTS = inputs.TEXT_EXTS
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
 
 
@@ -141,7 +141,6 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             return round(shutil.disk_usage(p).free / 1024 ** 3, 1)
         return {
             "ffmpeg": shutil.which("ffmpeg") is not None,
-            "claude": shutil.which("claude") is not None,
             "pedalboard": clean.pedalboard_available(),
             "plugins": {name: path.exists() for name, path in clean.PLUGINS.items()},
             "discogs_token": bool(discogs.token()),
@@ -172,8 +171,6 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
         if not 0 <= d.loud_max_gr_db <= 12:
             raise VinylripError("The most limiting must be between 0 and 12 dB.")
-        if not d.model.strip() or not all(c.isalnum() or c in "-._[]" for c in d.model):
-            raise VinylripError("That isn't a model name.")
         home.mkdir(parents=True, exist_ok=True)
         defaults_file.write_text(json.dumps(d.model_dump(), indent=1))
         if "discogs_token" in body.model_fields_set:
@@ -196,8 +193,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             ext = p.suffix.lower()
             if not p.is_file() or p.name.startswith("."):
                 continue
-            kind = ("recording" if ext in inputs.AUDIO_EXTS else "screenshot" if ext in inputs.IMAGE_EXTS
-                    else "tracklist" if ext in TEXT_EXTS else None)
+            kind = "recording" if ext in inputs.AUDIO_EXTS else "tracklist" if ext in TEXT_EXTS else None
             if kind is None:
                 continue
             entry = {"name": p.name, "kind": kind, "size": p.stat().st_size, "modified": p.stat().st_mtime,
@@ -219,7 +215,10 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         saved, already = [], []
         for f in files:
             name = Path(f.filename or "").name
-            inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
+            if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
+                raise VinylripError(f"{name}: screenshots aren't read any more. Paste the tracklist, or a link to the "
+                                    "release on Discogs, Apple Music or Bandcamp.")
+            inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
             try:
@@ -247,7 +246,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
     @app.delete("/api/inbox/{name}")
     def remove_from_inbox(name: str) -> schemas.Deleted:
         """Move a file from the to-process folder to the Trash, unless a rip still needs it."""
-        p = inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
+        p = inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
         if not p.is_file():
             raise HTTPException(404, "Not in the to-process folder.")
         for j in jobs.list():
@@ -258,21 +257,21 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.get("/api/inbox/{name}")
     def inbox_preview(name: str):
-        """A screenshot, or a text tracklist, in the to-process folder."""
-        p = inbox_file(name, inputs.IMAGE_EXTS | TEXT_EXTS)
+        """A text tracklist in the to-process folder."""
+        p = inbox_file(name, TEXT_EXTS)
         if not p.exists():
             raise HTTPException(404, "Not in the to-process folder.")
-        return FileResponse(p, media_type="text/plain; charset=utf-8" if p.suffix.lower() in TEXT_EXTS else None)
+        return FileResponse(p, media_type="text/plain; charset=utf-8")
 
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
-        """Whether a text tracklist is in vinylrip's format (see vinylrip.tracklist), and what it reads."""
+        """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added."""
         try:
-            rows = tracklist.parse(body.text)["tracks"]
+            t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
-            return {"readable": False, "tracks": 0, "releases": [], "problem": str(e)}
-        releases = list(dict.fromkeys(f"{r['artist']} – {r['album']}" if r["album"] else r["artist"] for r in rows))
-        return {"readable": True, "tracks": len(rows), "releases": releases, "problem": ""}
+            return {"readable": False, "tracks": 0, "releases": [], "notes": [], "problem": str(e)}
+        return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "notes": t.notes,
+                "problem": ""}
 
     # --- jobs -------------------------------------------------------------------------------------
 
@@ -283,14 +282,11 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
     @app.post("/api/jobs")
     def new_job(body: schemas.NewJob) -> schemas.Job:
         inbox_file(body.recording, inputs.AUDIO_EXTS)
-        if body.screenshot:
-            inbox_file(body.screenshot, inputs.IMAGE_EXTS)
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
         settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
-                            loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db, claude=body.claude, model=defaults().model)
-        return dataclasses.asdict(jobs.create(body.recording, body.screenshot, body.tracklist, settings,
-                                              text=body.tracklist_text))
+                            loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db)
+        return dataclasses.asdict(jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text))
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> schemas.Job:

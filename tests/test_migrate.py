@@ -27,9 +27,11 @@ def test_every_plan_version_loads():
 
 def test_every_job_version_loads():
     d = fixture("job-v1.json")
-    assert "version" not in d               # saved before versions existed
+    assert "version" not in d and "claude" in d["settings"]     # saved before versions existed, with Claude
     job = Job.from_dict(d)
-    assert job.status == "review" and job.version == migrate.JOB_VERSION and not job.settings.claude
+    assert job.status == "review" and job.version == migrate.JOB_VERSION and not hasattr(job.settings, "claude")
+    job = Job.from_dict(fixture("job-v2.json"))
+    assert job.version == migrate.JOB_VERSION and job.settings.clean
 
 
 def test_upgrades_run_in_order(monkeypatch):

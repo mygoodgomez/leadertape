@@ -122,13 +122,12 @@ export const api = {
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
-  inboxImageUrl: (name: string) => `/api/inbox/${encodeURIComponent(name)}`,
   async inboxText(name: string): Promise<string> {
     const res = await fetch(`/api/inbox/${encodeURIComponent(name)}`);
     if (!res.ok) throw new ApiError(`Couldn't read ${name}.`);
     return res.text();
   },
-  /** Whether vinylrip reads a text tracklist itself (else Claude reads it). */
+  /** What vinylrip makes of a tracklist (text or a release link), or what it needs added. */
   checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
   /** Move a file from the to-process folder to the Trash. */
   removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),

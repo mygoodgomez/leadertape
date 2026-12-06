@@ -19,8 +19,8 @@ export function SettingsPage() {
     setError(null);
     setSaved(false);
     try {
-      const { model, clean, loud, loud_target, loud_max_gr_db } = s;
-      setS(await api.saveSettings({ model, clean, loud, loud_target, loud_max_gr_db, ...change }));
+      const { clean, loud, loud_target, loud_max_gr_db } = s;
+      setS(await api.saveSettings({ clean, loud, loud_target, loud_max_gr_db, ...change }));
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -56,16 +56,11 @@ export function SettingsPage() {
                   )}
                 </div>
               </Row>
-              <Row label="Claude model" hint="Reads the screenshot and reviews the result. Opus is the most careful.">
-                <Segmented label="Claude model" value={["opus", "sonnet", "haiku"].includes(s.model) ? s.model : "opus"}
-                  onChange={(v) => save({ model: v })}
-                  options={[{ value: "opus", label: "Opus" }, { value: "sonnet", label: "Sonnet" }, { value: "haiku", label: "Haiku" }]} />
-              </Row>
             </div>
           </Section>
 
           <Section title="Discogs">
-            <Row label="Token" hint="Finds vinyl-only releases that aren't on Apple Music. Free, from discogs.com/settings/developers.">
+            <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
               {s.discogs_from_env ? (
                 <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
               ) : s.discogs_token_set ? (

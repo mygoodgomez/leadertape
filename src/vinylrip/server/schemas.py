@@ -103,7 +103,6 @@ class PlanEdit(BaseModel):
 
 class Defaults(BaseModel):
     """The web app's own defaults for new rips (the CLI keeps its flags)."""
-    model: str = "opus"
     clean: Preset = "none"
     loud: bool = False
     loud_target: float = -9.5
@@ -116,7 +115,6 @@ class SettingsEdit(Defaults):
 
 class NewJob(BaseModel):
     recording: str
-    screenshot: str | None = None
     tracklist: str | None = None                 # a text file in the to-process folder
     tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted
     start: str = "0"
@@ -124,14 +122,12 @@ class NewJob(BaseModel):
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
-    claude: bool = True
 
 
 # --- responses ------------------------------------------------------------------------------------
 
 class SystemInfo(Out):
     ffmpeg: bool
-    claude: bool
     pedalboard: bool
     plugins: dict[str, bool]
     discogs_token: bool
@@ -142,7 +138,6 @@ class SystemInfo(Out):
 
 
 class AppSettings(Out):
-    model: str
     clean: Preset
     loud: bool
     loud_target: float
@@ -155,7 +150,7 @@ class AppSettings(Out):
 
 class InboxFile(Out):
     name: str
-    kind: Literal["recording", "screenshot", "tracklist"]
+    kind: Literal["recording", "tracklist"]
     size: int
     modified: float
     duration: float | None = None
@@ -170,11 +165,12 @@ class TracklistText(BaseModel):
 
 
 class TracklistCheck(Out):
-    """Whether vinylrip reads the text itself; if not, Claude reads it."""
+    """What vinylrip makes of a tracklist, or what it needs."""
     readable: bool
-    tracks: int
-    releases: list[str]              # "Artist – Album", in order
-    problem: str                     # why not, if not
+    tracks: int                      # tracks listed (not counting those a link will give)
+    releases: list[str]              # one line per release: "Artist – Album: 4 tracks", in order
+    notes: list[str]                 # what it assumed or left out
+    problem: str                     # what's missing, if it can't be read
 
 
 class Saved(Out):
@@ -197,8 +193,6 @@ class JobSettings(Out):
     loud: bool
     loud_target: float
     loud_max_gr_db: float
-    claude: bool
-    model: str
 
 
 class Job(Out):

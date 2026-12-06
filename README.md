@@ -1,6 +1,6 @@
 # vinylrip
 
-Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged 320 kbps MP3s, using its tracklist: a screenshot (usually from Apple Music, but a Discogs or Bandcamp page works too) or text (see [Tracklist as text](#tracklist-as-text)).
+Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged 320 kbps MP3s, using its tracklist: a link to the release on Discogs, Apple Music or Bandcamp, a tracklist copied from a Discogs page, or one typed by hand (see [The tracklist](#the-tracklist)).
 
 ```
 vinylrip
@@ -8,35 +8,36 @@ vinylrip
 
 Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
 
-Put the recording and the screenshot in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest recording and the newest screenshot there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
+Put the recording and the tracklist (a `.txt` file) in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest recording and the newest `.txt` there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
 ## How it works
 
-The script does everything that can be measured. Claude, through `claude -p` (Claude Code's print mode), does the three things that need judgement. That uses your Claude subscription, so there's no API key to set up.
+Everything is measured or looked up: there's no AI model in the loop, and nothing to sign in to.
 
-1. **Tracklist (Claude).** Claude reads the screenshot: title, artist, album, length and vinyl position of each row, plus a catalogue number if one is shown. A text tracklist in vinylrip's format is read without Claude; other text goes to Claude.
-2. **Release lookup**, first match wins:
+1. **Tracklist.** The text is read by vinylrip itself, leniently (see [The tracklist](#the-tracklist)). If it can't be read, it says what's missing (which line has no artist, whether a lone line is the artist or the album) rather than guessing.
+2. **Release.** A link is read directly. Otherwise the artist and album are looked up, first match wins:
    1. **Apple Music.** The iTunes Search API gives each release's tracklist, numbering, year, genre, 1400×1400 artwork and 30 s previews. It tries several storefronts.
-   2. **Discogs**, for vinyl-only records. It needs a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
-   3. **The web (Claude).** Claude searches for the release: the Discogs page, the artist's or label's Bandcamp page, or shop pages. The script reads a Bandcamp page itself, for the tracklist, art and full-length streams.
-3. **Identity and order.** Each preview is located in the recording by correlating spectral features. That confirms every track is there, and shows the order it was recorded in, even when that differs from the screenshot.
-4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks. It flags:
-   - splits with no real gap, where tracks may run together;
-   - splits with a rival quiet point nearby;
+   2. **Discogs**, for vinyl-only records, with a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
+
+   A release found nowhere is tagged from the tracklist alone, and the report says to paste its link. Anything given in the tracklist (album name, year, label, genre, cover) wins over what the catalog says.
+3. **Which tracks are on the recording.** A link or a pasted Discogs page is the whole release, and a recording often has only some of it. vinylrip works out which tracks were recorded from the audio:
+   - each track's preview, where it has one, is looked for in the recording; one that's found was recorded, at that place, even out of the release's order;
+   - the rest are decided by length: of all the ways to lay the release's tracks end to end over the recording's quiet points, it picks the one whose lengths fit best, so a quiet breakdown inside a track isn't taken for a gap.
+
+   A track it's unsure about (two tracks of nearly the same length, say) is named in the report and on the review page, and so is a release with nothing to go by (no previews and no lengths), where every track is kept. A list you typed is taken as what you recorded: it's only put in the order the previews were found in. `Tracks: A1, B2` under a link says which you recorded, too.
+4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks. It flags, for you to check:
+   - track changes with no real gap, where tracks may run together;
+   - track changes with a rival quiet point nearby;
    - previews found outside their track's segment;
    - tracks whose length is far off the release's.
-5. **Review (Claude).** Claude sees the findings and:
-   - chooses a broad genre per release, such as House, Techno, Electro or UK Garage (Apple's genre is only a hint; a house EP Apple calls "Ambient" gets House);
-   - checks the year;
-   - picks among the candidate split points for any flagged split;
-   - adds notes, such as whether unrecorded tracks are on the vinyl.
+5. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/vinylrip/genres.py` that maps a release's Discogs styles and genres (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. Apple's own genre is used only when there's nothing else, and the report says so, because Apple often has a house EP down as "Dance" or "Ambient". A `Genre:` line wins outright. Edit the table to change how styles map.
 6. **Cleanup and loudness (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
 7. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS. It's encoded at 320 kbps at the recording's sample rate. The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the track is re-encoded quieter if it's at or above −0.1 dBTP. Tags written: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover.
 8. **Report.** It lists:
-   - uncertain splits;
+   - track changes it's unsure of, and tracks it's unsure were recorded;
    - tracks that look cut off (much shorter than the release and stopping abruptly);
    - tracks on each release that weren't recorded;
-   - Claude's notes;
+   - anything it read loosely, such as a misspelt `Albm:` line;
    - when cleanup or loudness ran, what each step did to each track.
 
    The recording is checksummed before and after, and never modified.
@@ -48,7 +49,6 @@ Requires macOS (Apple silicon or Intel) and:
 - Python 3.11 or newer. macOS's own `python3` is 3.9, which is too old; `brew install python` gives a current one.
 - `ffmpeg`: `brew install ffmpeg`.
 - Node.js 20.19 or newer, to build the web app's page: `brew install node`.
-- [Claude Code](https://claude.com/claude-code), installed and logged in (`claude` on your PATH).
 
 ```
 brew install python ffmpeg node
@@ -60,14 +60,12 @@ cd vinylrip
 
 Installing builds the web page too. After pulling changes, `vinylrip serve` rebuilds it if it's out of date. Without Node.js everything else still works, and the page says what to install.
 
-To check the setup, run the tests: `.venv/bin/playwright install chromium` once (for the browser test), then `.venv/bin/pytest`. They make no Claude calls and go nowhere online.
+To check the setup, run the tests: `.venv/bin/playwright install chromium` once (for the browser test), then `.venv/bin/pytest`. They go nowhere online.
 
 Nothing moves between computers with the repo:
 - your rips and settings (`data/` in the repo, which git ignores);
-- the cache of Claude's answers and lookups (`data/cache/`);
+- the cache of analyses and previews (`data/cache/`);
 - the Discogs token.
-
-On a new Mac, a recording you've already ripped is read and looked up again, which uses Claude.
 
 Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Plug-Ins/VST3/`): `.venv/bin/pip install -e '.[clean]'`, which adds Spotify's pedalboard. Without it, cleanup uses ffmpeg only.
 
@@ -75,42 +73,56 @@ Then run `.venv/bin/vinylrip`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin
 
 ### Discogs token (recommended for vinyl-only records)
 
-Discogs' API needs a personal access token, which is free:
+A Discogs link is read without a token. To look a release up by its artist and album, and to get its cover, Discogs' API needs a personal access token, which is free:
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
    - in Settings in the web app, which writes it to `.env` in the repo (git ignores it), or
    - yourself, as a line `DISCOGS_TOKEN=your-token` in `.env`, or in the `DISCOGS_TOKEN` environment variable.
 
-Without a token, releases that aren't on Apple Music are looked up by Claude on the web, which is slower and less reliable.
+Without a token, a release that isn't on Apple Music is found only through its link, and from Discogs it comes without a cover unless you give one with `Art:`.
 
 ## Usage
 
-1. Put the recording (`.aif`, `.wav`, `.flac` or `.mp3`) and the tracklist screenshot in `to-process/`. A lossless recording is best: an MP3 recording is decoded and encoded to MP3 again, which loses a little more.
+1. Put the recording (`.aif`, `.wav`, `.flac` or `.mp3`) and the tracklist (`.txt`) in `to-process/`. A lossless recording is best: an MP3 recording is decoded and encoded to MP3 again, which loses a little more.
 2. Run `vinylrip` (add cleanup options for a dirty record).
 3. Collect the MP3s from `output/Vinyl Rips <date>/` and read the release's `vinylrip report.md` there.
 
 ```
-vinylrip [recording.aif] [screenshot.png] [--start TIME] [--dry-run] [--tracklist FILE]
-         [--folder DIR] [--out DIR] [--model opus] [--no-claude] [--refresh] [--no-notify]
-         [cleanup options: see below]
+vinylrip [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -] [--start TIME] [--dry-run]
+         [--folder DIR] [--out DIR] [--refresh] [--no-notify] [cleanup options: see below]
 ```
 
-- `--folder DIR`: where to look for the newest recording and screenshot. The default is this repo's `to-process/` (or `~/Music/vinylrip/to-process/` if vinylrip is installed rather than run from a clone; the MP3s then go to `~/Music/vinylrip/output/`).
+- The recording, the tracklist file and a link can be given in any order. A link alone is the whole release; with a `.txt` as well, it's that file's release.
+- `--tracklist FILE`: the tracklist file. `--tracklist -` reads it from standard input, so a page you've copied goes straight in: `pbpaste | vinylrip --tracklist -`.
+- `--folder DIR`: where to look for the newest recording and tracklist. The default is this repo's `to-process/` (or `~/Music/vinylrip/to-process/` if vinylrip is installed rather than run from a clone; the MP3s then go to `~/Music/vinylrip/output/`).
 - `--out DIR`: where the `Vinyl Rips <date>` folder goes. The default is this repo's `output/`.
-
 - `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
 - `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
-- `--tracklist FILE`: the tracklist as a text file instead of a screenshot (see below).
-- `--no-claude`: no Claude calls. You need `--tracklist` in vinylrip's format, Apple's genres are kept, and flagged splits stay as detected.
-- `--model`: any model name `claude --model` accepts. The default is `opus`.
-- `--refresh`: redo the tracklist reading, lookups and analysis instead of using the cache. The cache is in `data/cache/` in the repo (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
+- `--refresh`: redo the analysis and download the previews again instead of using the cache. The cache is in `data/cache/` in the repo (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
 
 Running it again on the same recording overwrites the MP3s it made before, with the same names.
 
-### Tracklist as text
+### The tracklist
 
-Instead of a screenshot, the tracklist can be text: pasted into the web page, or a file given with `--tracklist`.
+Any of these, pasted into the web page or saved as a `.txt`:
+
+**A link** to the release: a Discogs release or master page (a master is read as its earliest vinyl pressing), an Apple Music album, or a Bandcamp album. vinylrip reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A link to another shop can't be read: paste its page instead.
+
+**A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp or Apple Music album page pasted the same way usually works too, and is the whole release as well.
+
+**Typed by hand**, as loosely as you like:
+
+```
+DJ Chupacabra – Modem (HAWS009)
+side a
+1. Modem [5:41]
+2. Second Track 6'02"
+side b
+1) Another One
+```
+
+or in vinylrip's own form:
 
 ```
 Artist: DJ Chupacabra
@@ -122,11 +134,12 @@ A2  Second Track     6:02
 B1  Another One      4:30
 ```
 
-- `Artist:` and `Album:` apply to the tracks below them. A new `Album:` partway down starts another release.
-- One track per line, in the order they were recorded. The vinyl position (`A1`, `B2`, `1.`) and the length (`m:ss`) are optional; lengths help when a track has no preview to match against.
-- For a compilation, leave out `Artist:` and write each track as `Artist – Title`.
-- `Cat:` (the catalogue number) is optional. Lines starting with `#` are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, still works.
-- Text that isn't in this form, such as a tracklist copied from Discogs or Bandcamp, is read by Claude, as a screenshot is.
+- A typed list is what you recorded, in the order you recorded it.
+- The first line can be `Artist – Album`, with a catalogue number or year in brackets; or use `Artist:` and `Album:` lines. A new `Album:` partway down starts another release.
+- One track per line. The position (`A1`, `B2`, `1.`, `1)`, or `Side A` above numbered tracks) and the length (`5:41`, `(5:41)`, `[5:41]`, `5'41"`, or on its own line below) are optional; lengths help when a track has no preview to match against. A title that only looks like a position, such as *A Love Supreme* or *99 Problems*, is kept whole.
+- For a compilation, leave out the artist and write each track as `Artist – Title`.
+- More lines, all optional: `Link:` (the release, so its cover, year and previews come with it), `Cat:`, `Year:`, `Label:` (`Label – CATNO` works), `Genre:` (wins over the genre table), `Style:` (fed to the genre table), `Art:` (a link to a cover image), and `Tracks: A1, B2` under a link, to say which of its tracks you recorded.
+- Misspelt or reworded header lines (`Artsit:`, `Catalogue number:`, `Released:`) are read, and the page says how. Lines starting with `#` are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, still works.
 
 ## Web app
 
@@ -136,23 +149,23 @@ vinylrip serve            # opens http://127.0.0.1:8765/
 
 The same rip, in the browser:
 
-1. Drop the recording and its tracklist onto the page: a screenshot, or switch to **Text** and paste it (the page says whether vinylrip reads it itself or Claude will). The newest recording and screenshot in `to-process/` that no rip has used are chosen for you; other files wait under **other files**. When a rip starts, its screenshot or text moves into the rip's own folder, and its files leave the New rip box. The cleanup and loudness start as set in **Settings**; you change them while reviewing.
+1. Drop the recording onto the page, and paste the tracklist or a release link into the box. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. The newest recording and `.txt` tracklist in `to-process/` that no rip has used are chosen for you; other files wait under **other files**. When a rip starts, its tracklist moves into the rip's own folder, and its files leave the New rip box. The cleanup and loudness start as set in **Settings**; you change them while reviewing.
 2. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
 3. Review what was found, with the whole recording as a waveform:
    - Next to **Play**, the playhead's time in the recording and in the track playing (from its in point, as in its MP3).
-   - **Things to check** are grouped by kind (uncertain splits, tracks that may be cut off, tracks with no preview to check against, and so on), each with chips for the tracks it's about: a chip shows the split or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. **Dismiss** takes the whole group off the list (**Looks right**, for uncertain splits). Tracks with something to check have an amber mark in the track list.
-   - **Splits**: click one to zoom to it. Drag it (or nudge it 10 ms with ← and →, 100 ms with ⇧), or click one of the amber marks (other places the gap could be) to move it there.
+   - **Things to check** are only what asks for something: a track change vinylrip is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's in or out point takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have an amber mark in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
+   - **Track changes**: J and K go to the previous or next one, with the out point before it selected; the ones to check are marked in orange on the overview, and selecting one says why under **Play**.
    - **Tracks**: one line each, with lengths against the release and whether each was confirmed by its preview. Click one to correct its title or artist, set its in and out points, or hear how it starts and ends. Each release has a heading over its tracks, with its cover, the link to where it was found, and how many of its tracks were recorded; **Edit release info** there corrects the album, album artist, year and genre.
    - **EQ**: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing, to match a record or cartridge to how the release should sound (too bright, dull, boomy or recessed). Drag a dot sideways for its frequency (low shelf 20–500 Hz, bell 100 Hz–10 kHz, high shelf 1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB); scroll over the bell's dot to make it wider or narrower (Q 0.3–4), and double-click a dot to make its band flat. Switched on, it starts as a high shelf cutting 4 dB above 11 kHz. You hear it straight away on **Cleaned** (the page runs the same filters ffmpeg will), and changing it switches to Cleaned; **Original** is the recording without it, to compare. **Reset** puts it back to where it starts. It's applied to every track before the loudness, so the loudness target allows for it. It isn't part of the cleanup presets.
-   - **In and out points**: each track's start and end are the lines flagged IN and OUT on the waveform (dashed while automatic: the music plus 200 ms of silence), and what's between one track's end and the next's start is hatched. Drag one (past the split, it pushes the split and the next track's start along, or the one before's end), press I or O to set it at the playhead, or use **Set to playhead** in the track's editor, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the MP3, and the edge fades over at least 200 ms so the cut doesn't click. **Revert to auto-detected point** puts it back. The web app has no start time to skip: set the first track's in point instead (`--start` stays on the command line).
+   - **In and out points**: each track's start and end are the lines flagged IN and OUT on the waveform (dashed while automatic: the music plus 200 ms of silence), and what's between one track's end and the next's start is hatched. Drag one (past the next track's start, it pushes that along, or the one before's end), click one to select it and nudge it 10 ms with ← and → (100 ms with ⇧), press I or O to set it at the playhead, or use **Set to playhead** in the track's editor, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the MP3, and the edge fades over at least 200 ms so the cut doesn't click. **Revert to auto-detected point** puts it back. The web app has no start time to skip: set the first track's in point instead (`--start` stays on the command line).
    - **Cleanup**, beside the EQ: switch between **Original** (the recording, with no cleanup or EQ), **Cleaned** (as the MP3 will sound) and **Removed** at the same spot while it plays, and change any step or the loudness while listening. Zoomed in, the clicks that will be repaired are marked in red. The **Clean** column of the track list says which tracks get cleaned.
 
    Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
-4. **Make MP3s**. The page stays as it was, with a bar at the bottom saying where they are (with **View report** and **Show in Finder**), and a play button on each track for its MP3 and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the MP3s are out of date, with **Make MP3s again**, or **Undo changes since** to go back to what they were made with (settings, splits and tags), which makes them up to date again. Ticking off things to check doesn't count as a change.
+4. **Make MP3s**. The page stays as it was, with a bar at the bottom saying where they are (with **View report** and **Show in Finder**), and a play button on each track for its MP3 and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the MP3s are out of date, with **Make MP3s again**, or **Undo changes since** to go back to what they were made with (settings, in and out points, and tags), which makes them up to date again. Ticking off things to check doesn't count as a change.
 
 Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the MP3s stay.
 
-**Settings** sets what new rips start with (cleanup, loudness, the Claude model), saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
+**Settings** sets what new rips start with (cleanup and loudness), saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
 
 Options: `--port`, `--folder`, `--out`, `--no-open`, `--no-notify`, and:
 
@@ -206,10 +219,11 @@ How it works:
 
 ## Limits
 
-- **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap. Claude's review usually spots it, but it's reported as uncertain rather than guessed.
-- **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so for each track.
+- **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap, so the split is reported as uncertain rather than guessed.
+- **Which tracks were recorded** is only as good as the evidence: previews settle it, and lengths usually do, but two tracks of nearly the same length can't be told apart without a preview. Those are flagged, and a typed list or `Tracks:` line settles it.
+- **Discogs pages change.** The pasted-page reader goes by the page as it is in 2026; if Discogs changes its layout and a paste stops reading, the link always works.
+- **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
 - **Only declick has been checked by ear so far**, on a real record with clicks. Decrackle, dehiss and the loudness settings are still starting points; see the last point under Cleaning up dirty vinyl.
-- **Claude's calls** use your Claude Code subscription's usage. A typical run makes two calls (tracklist and review), plus one per release that isn't on Apple Music or Discogs.
 
 ## Code layout
 
@@ -217,15 +231,18 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 
 - `paths.py`: every place vinylrip keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
-- `services.py`: what the analysis asks the outside world. That's Claude's judgement calls (a `Judge`) and the catalogs that know releases (Apple Music, then Discogs with a token, then Bandcamp pages Claude finds), tried in order. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
-- `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg, the plugin host or `claude`).
-- `tracklist.py`: the text tracklist format.
+- `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
+- `links.py`: which site a release link is for, and what vinylrip says about it.
+- `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg or the plugin host).
+- `tracklist.py`: reads the tracklist text (vinylrip's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.
+- `recorded.py`: which of a release's tracks are on the recording, from previews and lengths.
+- `genres.py`: the table of styles to broad genres.
 - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
   - `app.py`: the API.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
-  - `jobs.py`: the rips, one at a time in a background thread, each in its own folder (with the screenshot or text it was given).
+  - `jobs.py`: the rips, one at a time in a background thread, each in its own folder (with the tracklist it was given).
   - `launch.py`: `--lan`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
@@ -239,4 +256,4 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 .venv/bin/pytest
 ```
 
-The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install chromium`. With `VINYLRIP_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, desktop and phone width. No test calls Claude or looks anything up online. Each passes its own services (a scripted judge, its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token.
+The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install chromium`. With `VINYLRIP_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, desktop and phone width. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token.

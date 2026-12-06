@@ -11,7 +11,6 @@ export type EventKind = "stage" | "step" | "log" | "warning" | "error";
 export type CheckKind = "split" | "cut_off" | "not_found" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 export interface AppSettings {
-  model: string;
   clean: "none" | "light" | "standard" | "heavy";
   loud: boolean;
   loud_target: number;
@@ -81,7 +80,7 @@ export interface EqSettings {
 
 export interface InboxFile {
   name: string;
-  kind: "recording" | "screenshot" | "tracklist";
+  kind: "recording" | "tracklist";
   size: number;
   modified: number;
   duration?: number | null;
@@ -123,8 +122,6 @@ export interface JobSettings {
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
-  claude: boolean;
-  model: string;
 }
 
 export interface LoudEdit {
@@ -141,7 +138,6 @@ export interface LoudSettings {
 
 export interface NewJob {
   recording: string;
-  screenshot?: string | null;
   tracklist?: string | null;
   tracklist_text?: string | null;
   start?: string;
@@ -149,7 +145,6 @@ export interface NewJob {
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;
-  claude?: boolean;
 }
 
 export interface Opened {
@@ -262,7 +257,6 @@ export interface Saved {
 }
 
 export interface SettingsEdit {
-  model?: string;
   clean?: "none" | "light" | "standard" | "heavy";
   loud?: boolean;
   loud_target?: number;
@@ -288,7 +282,6 @@ export interface Spot {
 
 export interface SystemInfo {
   ffmpeg: boolean;
-  claude: boolean;
   pedalboard: boolean;
   plugins: Record<string, boolean>;
   discogs_token: boolean;
@@ -298,11 +291,12 @@ export interface SystemInfo {
   running: string | null;
 }
 
-/** Whether vinylrip reads the text itself; if not, Claude reads it. */
+/** What vinylrip makes of a tracklist, or what it needs. */
 export interface TracklistCheck {
   readable: boolean;
   tracks: number;
   releases: string[];
+  notes: string[];
   problem: string;
 }
 

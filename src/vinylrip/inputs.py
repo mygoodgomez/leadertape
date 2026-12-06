@@ -10,23 +10,13 @@ from pathlib import Path
 from . import VinylripError
 
 AUDIO_EXTS = {".aif", ".aiff", ".wav", ".flac", ".mp3"}
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".heic"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".heic"}   # screenshots, which aren't read any more
+TEXT_EXTS = {".txt"}
 
 
 def newest(folder: Path, exts: set[str]) -> Path | None:
     files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in exts and not p.name.startswith(".")]
     return max(files, key=lambda p: p.stat().st_mtime, default=None)
-
-
-def find_inputs(folder: Path) -> tuple[Path, Path]:
-    """The newest AIFF and the newest screenshot in a folder."""
-    audio = newest(folder, AUDIO_EXTS)
-    if audio is None:
-        raise VinylripError(f"No recording (.aif, .wav, .flac or .mp3) in {folder}.")
-    image = newest(folder, IMAGE_EXTS)
-    if image is None:
-        raise VinylripError(f"No screenshot (.png/.jpg) in {folder}.")
-    return audio, image
 
 
 def same_file(new: Path, folder: Path) -> Path | None:

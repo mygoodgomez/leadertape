@@ -45,7 +45,6 @@ function Health() {
   if (!system) return null;
   const missing = [
     !system.ffmpeg && "ffmpeg isn't installed (brew install ffmpeg)",
-    !system.claude && "Claude Code isn't installed or isn't on the PATH",
   ].filter(Boolean) as string[];
   if (!missing.length) return null;
   return (

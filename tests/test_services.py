@@ -1,7 +1,9 @@
-"""Finding a release through the services it's given: catalogs in order, then Claude's web search,
-whose pages the catalogs read. No patching: each test hands over its own catalogs and judge."""
+"""Finding a release through the services it's given: catalogs searched in order, and release links read by
+the catalog that knows their site. No patching of the pipeline: each test hands over its own catalogs."""
 
-from vinylrip import events, metadata, pipeline, services
+import pytest
+
+from vinylrip import VinylripError, discogs, events, genres, metadata, pipeline, services, tracklist
 from vinylrip.plan import Item, Report
 
 from conftest import offline
@@ -9,10 +11,12 @@ from conftest import offline
 TITLES = ["First", "Second"]
 
 
-def release(source, album="TEST EP (source)", titles=TITLES):
-    tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=60.0) for i, t in enumerate(titles)]
-    return metadata.Release(artist="TEST Artist", album=album, year="2026", genre="", total=len(tracks),
-                            tracks=tracks, art_url=None, source=source, source_url=f"https://{source}.test/r")
+def release(source, album="TEST EP (source)", titles=TITLES, genre="", styles=()):
+    tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=60.0, position=f"A{i + 1}")
+              for i, t in enumerate(titles)]
+    return metadata.Release(artist="TEST Artist", album=album, year="2026", genre=genre, total=len(tracks),
+                            tracks=tracks, art_url=None, source=source, source_url=f"https://{source}.test/r",
+                            style_hints=list(styles))
 
 
 class Catalog:
@@ -29,71 +33,148 @@ class Catalog:
         return self.page
 
 
-class Judge:
-    def __init__(self, answer):
-        self.answer, self.asked = answer, 0
-
-    def resolve_release(self, artist, album, rows):
-        self.asked += 1
-        return self.answer
-
-
-def find(tmp_path, svc, screen_app="other"):
-    members = [Item(title=t, artist="TEST Artist", album="TEST EP", screen_time=60.0, screen_app=screen_app)
-               for t in TITLES]
-    opts = pipeline.Options(audio=tmp_path / "x.aif", image=None, tracklist_file=None, refresh=False)
+def groups(text, svc):
+    t = tracklist.parse(text)
     report = Report()
     with events.listening(lambda e: None):
-        rel = pipeline.find_release(members, tmp_path, opts, report, svc)
-    return rel, report
+        got = [g for b in t.blocks for g in pipeline.groups_of(b, t.source, report, svc)]
+    return got, report
 
 
-def web_answer(**urls):
-    return {"found": True, "artist": "TEST Artist", "album": "TEST EP", "year": "2026", "label": "TEST Label",
-            "tracks": [{"number": i + 1, "title": t, "duration_seconds": 60, "position": ""} for i, t in enumerate(TITLES)],
-            "artwork_url": "", "source_urls": ["https://web.test/r"], "style_tags": ["techno"], "notes": "",
-            "discogs_url": urls.get("discogs", ""), "bandcamp_url": urls.get("bandcamp", "")}
+TYPED = "Artist: TEST Artist\nAlbum: TEST EP\nA1 First\nA2 Second"
 
 
-def test_catalogs_are_tried_in_order(tmp_path):
+def test_catalogs_are_tried_in_order():
     first, second = Catalog("apple"), Catalog("discogs", has=release("discogs"))
     third = Catalog("later", has=release("later"))
-    rel, _ = find(tmp_path, offline(catalogs=[first, second, third]), screen_app="discogs")
-    assert rel.source == "discogs" and (first.asked, second.asked, third.asked) == (1, 1, 0)
-    assert rel.album == "TEST EP"        # a Discogs screenshot's album name wins
+    (g,), _ = groups(TYPED, offline(catalogs=[first, second, third]))
+    assert g.release.source == "discogs" and (first.asked, second.asked, third.asked) == (1, 1, 0)
+    assert g.release.album == "TEST EP (source)" and not g.whole
 
 
-def test_a_catalog_can_keep_its_own_album_name(tmp_path):
-    rel, _ = find(tmp_path, offline(catalogs=[Catalog("apple", has=release("apple"), own_album=True)]),
-                  screen_app="apple_music")
-    assert rel.album == "TEST EP (source)"
+def test_a_pasted_discogs_pages_album_name_wins():
+    page = "TEST Artist – TEST EP\nLabel:\tL – C1\nReleased:\t2026\nTracklist\nA1\tFirst\t1:00\nA2\tSecond\t1:00"
+    (g,), _ = groups(page, offline(catalogs=[Catalog("discogs", has=release("discogs"))]))
+    assert g.release.album == "TEST EP" and g.whole
 
 
-def test_without_claude_the_screenshot_is_used(tmp_path):
-    rel, report = find(tmp_path, offline(catalogs=[Catalog("apple")]))
-    assert rel.source == "screenshot" and "wasn't found" in report.warnings[0]
+def test_a_catalog_can_keep_its_own_album_name():
+    (g,), _ = groups(TYPED, offline(catalogs=[Catalog("apple", has=release("apple"), own_album=True)]))
+    assert g.release.album == "TEST EP (source)"
+
+
+def test_not_found_is_tagged_from_the_tracklist():
+    (g,), report = groups(TYPED, offline(catalogs=[Catalog("apple")]))
+    assert g.release.source == "tracklist" and "wasn't found on TEST apple" in report.warnings[0]
+    assert "Discogs, Apple Music or Bandcamp link" in report.warnings[0]
     assert any("Discogs token" in n for n in report.notes)
 
 
-def test_claudes_page_is_read_by_the_catalog_that_knows_it(tmp_path):
-    bandcamp = Catalog("bandcamp", page=release("bandcamp"), searchable=False)
-    judge = Judge(web_answer(bandcamp="https://TEST.bandcamp.com/album/x"))
-    rel, _ = find(tmp_path, offline(judge=judge, catalogs=[Catalog("apple"), bandcamp]))
-    assert rel.source == "bandcamp" and bandcamp.asked == 0 and bandcamp.read_urls == ["https://TEST.bandcamp.com/album/x"]
-    assert rel.label == "TEST Label" and "techno" in rel.style_hints
-    # The answer is cached: asked again, Claude isn't.
-    find(tmp_path, offline(judge=judge, catalogs=[Catalog("apple"), bandcamp]))
-    assert judge.asked == 1
+def test_a_link_is_read_by_the_catalog_for_its_site():
+    bandcamp = Catalog("bandcamp", page=release("bandcamp", titles=["First", "Second", "Third"]), searchable=False)
+    apple = Catalog("apple")
+    (g,), _ = groups("https://TEST.bandcamp.com/album/x", offline(catalogs=[apple, bandcamp]))
+    assert bandcamp.read_urls == ["https://TEST.bandcamp.com/album/x"] and apple.asked == 0
+    assert [it.title for it in g.items] == ["First", "Second", "Third"] and g.whole
+    assert all(it.track is not None and it.album == "TEST EP (source)" for it in g.items)
 
 
-def test_a_page_missing_tracks_falls_back_to_claudes_tracklist(tmp_path):
-    partial = Catalog("bandcamp", page=release("bandcamp", titles=["First"]), searchable=False)
-    rel, report = find(tmp_path, offline(judge=Judge(web_answer(bandcamp="https://TEST.bandcamp.com/a")), catalogs=[partial]))
-    assert rel.source == "web" and [t.title for t in rel.tracks] == TITLES
-    assert any("doesn't list every recorded track" in w for w in report.warnings)
+def test_a_link_with_its_tracks_named():
+    disc = Catalog("discogs", page=release("discogs", titles=["First", "Second", "Third"]))
+    (g,), _ = groups("https://www.discogs.com/release/1\nTracks: A1, A3", offline(catalogs=[disc]))
+    assert [it.title for it in g.items] == ["First", "Third"] and not g.whole
+    with pytest.raises(VinylripError, match="Tracks: B9 isn't on"):
+        groups("https://www.discogs.com/release/1\nTracks: B9", offline(catalogs=[disc]))
+    # Typed tracks with a link are matched to the release's by title, else by position.
+    (g,), _ = groups("Album: Mine\nhttps://www.discogs.com/release/1\nA1 Frist\nA3 Something Else",
+                     offline(catalogs=[disc]))
+    assert [it.track.title for it in g.items] == ["First", "Third"] and g.release.album == "Mine"
 
 
-def test_default_catalogs_follow_the_discogs_token(monkeypatch):
-    assert [c.name for c in services.catalogs()] == ["apple", "bandcamp"]
+def test_a_link_that_cant_be_read():
+    with pytest.raises(VinylripError, match="no tracklist vinylrip can read"):
+        groups("https://www.discogs.com/release/1", offline(catalogs=[Catalog("discogs")]))
+
+
+def test_whats_typed_beats_the_catalog_and_chooses_the_genre():
+    rel = release("discogs", styles=["Deep House", "Tech House", "Electro"])
+    (g,), _ = groups(TYPED + "\nYear: 1999\nLabel: Mine", offline(catalogs=[Catalog("discogs", has=rel)]))
+    assert (g.release.year, g.release.label, g.release.genre) == ("1999", "Mine", "House")
+    (g,), _ = groups(TYPED + "\nGenre: dub techno", offline(catalogs=[Catalog("discogs", has=release("discogs"))]))
+    assert g.release.genre == "Techno"
+    (g,), _ = groups(TYPED + "\nGenre: Polka", offline(catalogs=[Catalog("discogs", has=release("discogs"))]))
+    assert g.release.genre == "Polka"
+    (g,), report = groups(TYPED, offline(catalogs=[Catalog("apple", has=release("apple", genre="Ambient"))]))
+    assert g.release.genre == "Ambient" and any("from Apple Music's “Ambient”" in n for n in report.notes)
+
+
+def test_genres():
+    assert [genres.broad(t) for t in ("Deep House", "Tech House", "Electro House", "Dub Techno", "Electro",
+                                      "Italo-Disco", "Italo House", "Speed Garage", "Garage House", "Breakbeat",
+                                      "Drum n Bass", "Electronic", "Dance", "Trip Hop", "Hip Hop")] == [
+        "House", "House", "House", "Techno", "Electro", "Disco", "House", "UK Garage", "House", "Breaks",
+        "Drum & Bass", None, None, "Downtempo", "Hip-Hop"]
+    assert genres.choose(["Electro", "Techno", "Dub Techno"]) == ("Techno", "tags")
+    assert genres.choose(["Electro", "Techno"]) == ("Electro", "tags")          # a tie: the first named
+    assert genres.choose(["Electronic"], ["House"]) == ("House", "weak")
+    assert genres.choose([], []) == ("", "")
+
+
+def test_default_catalogs_and_the_discogs_token(monkeypatch):
+    cats = services.catalogs()
+    assert [c.name for c in cats] == ["apple", "discogs", "bandcamp"]
+    assert [c.searchable for c in cats] == [True, False, False]
     monkeypatch.setenv("DISCOGS_TOKEN", "TEST")
-    assert [c.name for c in services.catalogs()] == ["apple", "discogs", "bandcamp"]
+    assert cats[1].searchable
+
+
+def test_discogs_links_need_no_token(monkeypatch):
+    """A release link is read without a token; a master link is read as its earliest vinyl pressing."""
+    asked = []
+
+    def get(path, params=None, *, need_token=True):
+        asked.append(path)
+        assert not need_token
+        if path.endswith("/versions"):
+            return {"versions": [{"id": 3, "released": "2001", "major_formats": ["Vinyl"]},
+                                 {"id": 2, "released": "1999", "major_formats": ["Vinyl"]},
+                                 {"id": 1, "released": "1998", "major_formats": ["CD"]}]}
+        return {"title": "TEST EP", "year": 1999, "artists": [{"name": "TEST Artist (2)"}],
+                "tracklist": [{"position": "A1", "title": "First", "duration": "5:41", "type_": "track"}],
+                "images": [{"type": "primary", "uri": ""}], "uri": "https://www.discogs.com/release/2"}
+
+    monkeypatch.setattr(discogs, "_get", get)
+    rel = services.Discogs().read("https://www.discogs.com/master/7-TEST")
+    assert asked == ["/masters/7/versions", "/releases/2"]
+    assert (rel.artist, rel.album, rel.tracks[0].duration, rel.art_url) == ("TEST Artist", "TEST EP", 341, None)
+    assert discogs.release_id_from_url("https://www.discogs.com/de/TEST-Artist-TEST-EP/release/42") == 42
+
+
+def test_a_catalog_that_cant_be_reached():
+    """Offline, or a catalog down: the rip goes on, tagged from the tracklist, and says why."""
+    class Down(Catalog):
+        def find(self, artist, album, titles, catno):
+            raise VinylripError("Couldn't reach TEST")
+
+    later = Catalog("discogs", has=release("discogs"))
+    (g,), _ = groups(TYPED, offline(catalogs=[Down("apple"), later]))
+    assert g.release.source == "discogs"
+    (g,), report = groups(TYPED, offline(catalogs=[Down("apple")]))
+    assert g.release.source == "tracklist"
+    assert "wasn't looked up (TEST apple couldn't be reached)" in report.warnings[0]
+
+
+def test_no_preview_is_said_once_for_a_release_with_none():
+    """A release none of whose recorded tracks has a preview gets one line; one where only some lack one
+    gets a line for each of those."""
+    vinyl, apple = release("discogs", album="TEST Vinyl"), release("apple", album="TEST Digital")
+    apple.tracks[0].clip_url = "https://apple.test/clip"
+    items = [Item(title=t.title, artist="TEST Artist", album=rel.album, screen_time=None, release_id=key, track=t)
+             for key, rel in (("v", vinyl), ("a", apple)) for t in rel.tracks]
+    assert pipeline.no_preview_checks(items, {"v": vinyl, "a": apple}) == [
+        ("No preview audio for TEST Vinyl, so its tracks were placed by their lengths and the gaps between them, "
+         "not confirmed by their sound.", None),
+        ("No preview audio for “Second”, so its identity and order aren't checked.", 3),
+    ]
+    # One track on its own is about that track.
+    assert pipeline.no_preview_checks(items[:1], {"v": vinyl})[0][1] == 0

@@ -1,7 +1,8 @@
 """Release metadata from the Discogs API, for vinyl-only records.
 
-The API needs a personal access token (free: discogs.com/settings/developers → "Generate new token").
+Searching needs a personal access token (free: discogs.com/settings/developers → "Generate new token").
 Put it in the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the repo's .env file.
+Reading a release by its link works without one, at a lower rate and without its cover image.
 """
 
 import json
@@ -51,14 +52,17 @@ def token() -> str | None:
     return t or None
 
 
-def _get(path: str, params: dict | None = None) -> dict:
+def _get(path: str, params: dict | None = None, *, need_token: bool = True) -> dict:
     tok = token()
-    if not tok:
+    if not tok and need_token:
         raise VinylripError("No Discogs token.")
     url = f"{API}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Authorization": f"Discogs token={tok}"})
+    headers = {"User-Agent": USER_AGENT}
+    if tok:
+        headers["Authorization"] = f"Discogs token={tok}"
+    req = urllib.request.Request(url, headers=headers)
     for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -71,6 +75,8 @@ def _get(path: str, params: dict | None = None) -> dict:
                 continue
             if e.code in (401, 403):
                 raise VinylripError("Discogs rejected the token; check DISCOGS_TOKEN in your environment or the repo's .env.") from e
+            if e.code == 404:
+                raise VinylripError(f"Discogs has no {path.strip('/').replace('s/', ' ', 1)}; check the link.") from e
             raise VinylripError(f"Discogs API error {e.code} for {path}") from e
         except urllib.error.URLError as e:
             if attempt == 3:
@@ -93,12 +99,28 @@ def parse_duration(text: str) -> float | None:
 
 
 def release_id_from_url(url: str) -> int | None:
-    m = re.search(r"discogs\.com/(?:[^/]+/)?release/(\d+)", url or "")
+    m = re.search(r"discogs\.com/(?:.*/)?release/(\d+)", url or "")
     return int(m.group(1)) if m else None
 
 
+def master_id_from_url(url: str) -> int | None:
+    m = re.search(r"discogs\.com/(?:.*/)?master/(\d+)", url or "")
+    return int(m.group(1)) if m else None
+
+
+def earliest_vinyl(master_id: int) -> int:
+    """A master's earliest vinyl pressing, else its main release."""
+    versions = _get(f"/masters/{master_id}/versions", {"format": "Vinyl", "sort": "released", "sort_order": "asc",
+                                                       "per_page": 25}, need_token=False).get("versions", [])
+    vinyl = [v for v in versions if "Vinyl" in (v.get("major_formats") or []) or "Vinyl" in (v.get("format") or "")]
+    dated = sorted(vinyl, key=lambda v: str(v.get("released") or "9999"))
+    if dated:
+        return int(dated[0]["id"])
+    return int(_get(f"/masters/{master_id}", need_token=False)["main_release"])
+
+
 def get_release(release_id: int) -> Release:
-    d = _get(f"/releases/{release_id}")
+    d = _get(f"/releases/{release_id}", need_token=False)
     main_artist = clean_artist(" ".join(a["name"] + (f" {a['join']}" if a.get("join") and a["join"] != "," else "")
                                         for a in d.get("artists", [])).strip()) or "Various"
     tracks = []
@@ -117,7 +139,7 @@ def get_release(release_id: int) -> Release:
     formats = ", ".join(" ".join([f.get("name", "")] + f.get("descriptions", [])) for f in d.get("formats", []))
     return Release(
         artist=main_artist, album=d.get("title", ""), year=str(d.get("year") or ""),
-        genre="", total=len(tracks), tracks=tracks, art_url=primary.get("uri") if primary else None,
+        genre="", total=len(tracks), tracks=tracks, art_url=(primary.get("uri") or None) if primary else None,
         source="discogs", source_url=d.get("uri"), label=label,
         style_hints=list(d.get("styles") or []) + list(d.get("genres") or []), format=formats,
     )
