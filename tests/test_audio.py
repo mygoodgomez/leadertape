@@ -126,3 +126,141 @@ def test_encode_fades_lead_and_tail(tmp_path):
     assert rms(y[:int(0.03 * sr)]) < 0.01 * rms(y[int(0.4 * sr):int(0.6 * sr)])   # near-silent start
     assert rms(y[-int(0.03 * sr):]) < 0.05 * rms(y[int(0.4 * sr):int(0.6 * sr)])  # and end
     assert abs(rms(y[int(0.3 * sr):int(0.7 * sr)]) - 0.05) < 0.01                  # the middle is untouched
+
+
+# --- Crackle: the record's own noises aren't the music -----------------------------------------------------
+# Synthetic analysis audio (mono, 8 kHz) with what a vinyl recording has between and around the music: the
+# tonearm's low rumble, hiss, clicks and longer pops, a needle drop and the run-out groove's once-a-turn tick.
+
+SR8 = audio.ANALYSIS_SR
+
+
+def _db(level: float) -> float:
+    return 10 ** (level / 20)
+
+
+def groove(secs: float, rng, rumble=-46.0, hiss=-76.0, clicks_per_s=12.0, click=-22.0) -> np.ndarray:
+    """Surface noise: an 11 Hz tonearm rumble (louder than the hiss, as in a real lead-in), hiss, and clicks."""
+    n = int(secs * SR8)
+    t = np.arange(n) / SR8
+    x = _db(rumble) * np.sqrt(2) * np.sin(2 * np.pi * 11 * t) + rng.normal(0, _db(hiss), n)
+    for p in rng.integers(0, n - 4, int(clicks_per_s * secs)):
+        x[p:p + 2] += _db(click) * rng.choice([-1, 1]) * np.array([1.0, -0.6])
+    return x
+
+
+def pop(level=-25.0) -> np.ndarray:
+    """A pop or the needle drop: a spike and a short low thump (about 50 ms)."""
+    i = np.arange(400)
+    y = 0.6 * np.sin(2 * np.pi * 70 * i / SR8) * np.exp(-i / 120)
+    y[:2] += [1.0, -0.7]
+    return _db(level) * y / np.abs(y).max()
+
+
+def beats(secs: float, rng, bpm=124.0, hats_first=0, level=-14.0) -> np.ndarray:
+    """Music: a kick on every beat and a hat between, after `hats_first` beats of hats alone (eighths)."""
+    n = int(secs * SR8)
+    x = np.zeros(n + SR8)
+    beat = 60 / bpm
+    k = np.arange(int(0.35 * SR8)) / SR8
+    kick = _db(level) * np.sin(2 * np.pi * np.cumsum(50 + 80 * np.exp(-k / 0.03)) / SR8) * np.exp(-k / 0.12)
+    hat_n = int(0.04 * SR8)
+    for b in range(int(secs / beat)):
+        p = int(b * beat * SR8)
+        for q in (p, p + int(beat / 2 * SR8)):
+            h = rng.normal(0, 1, hat_n) * np.exp(-np.arange(hat_n) / (hat_n / 4)) * _db(level - 14)
+            x[q:q + hat_n] += np.diff(h, prepend=0)          # a little brighter
+        if b >= hats_first:
+            x[p:p + len(kick)] += kick
+    return x[:n]
+
+
+def side(rng, parts) -> tuple[np.ndarray, list[float]]:
+    """Pieces end to end, with the groove's noise under everything but digital silence. A piece is music
+    (an array), ("gap", secs) of groove noise alone, ("silence", secs), or ("pop", s, level): a pop that
+    many seconds after the end of what's before it. Returns the audio and where each piece of music starts (s)."""
+    out, marks, t = [], [], 0.0
+    pops = []
+    for part in parts:
+        if isinstance(part, np.ndarray):
+            marks.append(t)
+            out.append(part)
+            t += len(part) / SR8
+        elif part[0] == "gap":
+            out.append(np.zeros(int(part[1] * SR8)))
+            t += part[1]
+        elif part[0] == "pop":
+            pops.append((t + part[1], part[2]))
+        elif part[0] == "silence":
+            out.append(np.full(int(part[1] * SR8), np.nan))
+            t += part[1]
+    x = np.concatenate(out)
+    silent = np.isnan(x)
+    x = np.where(silent, 0.0, x + groove(len(x) / SR8, rng))
+    for at, level in pops:
+        p = int(at * SR8)
+        x[p:p + 400] += pop(level)
+    return x.astype(np.float32), marks
+
+
+def test_sound_level_leaves_out_rumble_and_clicks():
+    rng = np.random.default_rng(1)
+    noisy = groove(10, rng)
+    hiss = groove(10, rng, rumble=-200, clicks_per_s=0)
+    # The rumble and the clicks raise a plain level by 20 dB or more, and the sound level by a few dB.
+    assert np.median(audio.level_db(noisy)) > np.median(audio.level_db(hiss)) + 20
+    assert np.median(audio.sound_db(noisy)) < np.median(audio.sound_db(hiss)) + 5
+    assert np.percentile(audio.sound_db(noisy), 99) < np.median(audio.sound_db(hiss)) + 10
+    # Music measures about the same either way.
+    music = beats(10, rng)
+    assert abs(np.median(audio.sound_db(music)) - np.median(audio.level_db(music))) < 3
+
+
+def test_first_track_starts_at_the_music_not_the_lead_in_crackle():
+    rng = np.random.default_rng(2)
+    x, (music,) = side(rng, [("silence", 2.0), ("pop", 0.0, -12), ("gap", 3.0), ("pop", 1.2, -30),
+                             beats(40, rng)])
+    segs = audio.find_segments(audio.sound_db(x), [None])
+    assert abs(segs[0].music_start - music) < 0.03
+
+
+def test_hat_intro_counts_from_its_first_hit():
+    rng = np.random.default_rng(3)
+    x, (music,) = side(rng, [("silence", 2.0), ("pop", 0.0, -12), ("gap", 3.0),
+                             beats(40, rng, hats_first=8)])
+    segs = audio.find_segments(audio.sound_db(x), [None])
+    assert abs(segs[0].music_start - music) < 0.03
+
+
+def test_crackle_and_pops_between_tracks_and_in_the_run_out_are_left_out():
+    rng = np.random.default_rng(4)
+    one, two = beats(60, rng), beats(50, rng)
+    x, (a, b) = side(rng, [("gap", 2.0), one, ("pop", 1.2, -25), ("pop", 2.4, -30), ("gap", 3.0), two,
+                           *[("pop", 0.9 + 1.8 * k, -28) for k in range(4)], ("gap", 8.0)])
+    segs = audio.find_segments(audio.sound_db(x), [60.0, 50.0])
+    last_kick_a = a + (int(60 / (60 / 124)) - 1) * 60 / 124
+    last_kick_b = b + (int(50 / (60 / 124)) - 1) * 60 / 124
+    assert abs(segs[0].music_start - a) < 0.03
+    assert last_kick_a + 0.2 < segs[0].music_end < a + 60 + 0.3     # its last kick's tail, not the pops after
+    assert abs(segs[1].music_start - b) < 0.03                      # not the pops before it
+    assert last_kick_b + 0.2 < segs[1].music_end < b + 50 + 0.3     # nor the run-out's ticks
+    assert not any("more sound" in f for f in segs[1].flags)
+
+
+def test_sound_after_skips_pops_but_not_a_run_of_short_hits():
+    db = np.full(1000, -75.0)
+    db[600:] = -20.0                                   # the music
+    db[100:105] = -30.0                                # a pop on its own
+    db[540:544] = -35.0                                # a pop just before the downbeat
+    assert audio.sound_after(db, 0, -60.0) == 600
+    for f in (300, 350, 400, 450, 500, 550):          # a run of hats before it: from the first
+        db[f:f + 4] = -40.0
+    assert audio.sound_after(db, 0, -60.0) == 300
+
+
+def test_sound_before_keeps_the_last_hit_and_drops_a_lone_pop():
+    db = np.full(1000, -75.0)
+    db[:400] = -20.0                                   # the music
+    db[430:434] = -38.0                                # its last hat
+    db[700:705] = -30.0                                # a pop in the gap
+    assert audio.sound_before(db, 0, 1000, -60.0) == 433

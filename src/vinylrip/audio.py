@@ -15,6 +15,20 @@ PAD = 0.2                   # silence kept before and after each track (s)
 PEAK_TARGET_DB = -1.0       # loudest sample in each MP3
 SILENCE_DB = -180.0
 
+# Telling the music from the record's own noises (see `sound_db` and `sound_after`)
+RUMBLE_HZ = 25.0            # below this it's the turntable, not the music: warps and the tonearm's resonance
+RUMBLE_ORDER = 4            # 24 dB an octave: an 11 Hz resonance is 29 dB down, a 40 Hz kick loses 0.1 dB
+SUBFRAMES = 10              # each 10 ms level frame is the median of this many 1 ms sub-frames
+CLICK_DB = 12.0             # a 1 ms sub-frame this much louder than the 10 ms around it is a click
+DIP = 3                     # frames: a sound dipping under the threshold for less than this carries on
+POP_MAX = 0.15              # a sound this short (s) is a pop or a click, unless it's one of a run of them...
+POP_CLEAR = 0.75            # ...each within this (s) of the last: quarter notes down to 80 bpm are
+POP_CHAIN = 4.0             # short sounds that keep coming, each within POP_CLEAR, for this long (s) are music
+NEEDLE_DROP = 0.5           # (s) the longest a needle drop's thump lasts
+CEILING_PCT = 90.0          # what the noise reaches: this percentile of its levels
+CEILING_MARGIN = 8.0        # dB: sound is this far above what the noise next to it reaches...
+CEILING_CAP = 21.0          # ...though never needs to be more than this above the noise's mean level
+
 
 def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = None) -> subprocess.CompletedProcess:
     """Run ffmpeg (text output). `input` is raw bytes for `-i pipe:0`."""
@@ -63,6 +77,61 @@ def level_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray
     n = len(x) // hop
     power = (x[: n * hop].astype(np.float64).reshape(n, hop) ** 2).mean(axis=1)
     return to_db(power)
+
+
+def sound_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray:
+    """The level of what's heard, in dBFS per 1/fps-second frame, for finding where tracks start and end.
+    A plain level (`level_db`) counts the record's own noises as sound, so the lead-in groove, the
+    crackle in a gap and the run-out groove can all read as music. This leaves them out:
+    - clicks: any 1 ms that's CLICK_DB louder than the 10 ms around it is bridged over (before the rumble
+      filter, which would otherwise smear a click into a low thud lasting tens of milliseconds), each
+      frame's level is the median of its 1 ms sub-frames, so what's left of a click doesn't count, and
+      then the median of three frames, so neither does a burst of crackle inside one frame;
+    - rumble: below RUMBLE_HZ, where a lead-in groove often has its loudest sound (the tonearm's
+      resonance, 8–15 Hz, set off by the needle drop and the record's warps), is filtered out.
+    Pops too long for that are left to `sound_after` and `sound_before`."""
+    from scipy.ndimage import median_filter
+    from scipy.signal import butter, sosfilt
+
+    hop = sr // fps
+    sub = hop // SUBFRAMES
+    n = len(x) // hop
+    xs = np.array(x[:n * hop], dtype=np.float32).reshape(n * SUBFRAMES, sub)
+    rms = np.sqrt((xs.astype(np.float64) ** 2).mean(axis=1))
+    around = median_filter(rms, size=SUBFRAMES + 1, mode="nearest")
+    click = rms > around * 10 ** (CLICK_DB / 20)
+    click[1:] |= click[:-1]                    # and the millisecond either side, for a click's edges
+    click[:-1] |= click[1:].copy()
+    _bridge(xs, click)
+    sos = butter(RUMBLE_ORDER, RUMBLE_HZ, "highpass", fs=sr, output="sos").astype(np.float32)
+    y = sosfilt(sos, xs.reshape(-1))
+    out = np.empty(n)
+    block = 60 * fps                       # a minute at a time, to keep memory low on a whole side
+    for a in range(0, n, block):
+        b = min(n, a + block)
+        p = (y[a * hop:b * hop].reshape(b - a, SUBFRAMES, sub).astype(np.float64) ** 2).mean(axis=2)
+        out[a:b] = np.median(p, axis=1)
+    return to_db(median_filter(out, size=3, mode="nearest"))
+
+
+def _bridge(rows: np.ndarray, bad: np.ndarray) -> None:
+    """Replace the `bad` rows of `rows` (consecutive stretches of samples, one per row) in place with a
+    straight line between the good samples either side, so a click's removal leaves no step in the low
+    rumble under it."""
+    m, w = rows.shape
+    idx = np.flatnonzero(bad)
+    if not len(idx):
+        return
+    r = np.arange(m)
+    left = np.maximum.accumulate(np.where(bad, -1, r))[idx]
+    right = np.minimum.accumulate(np.where(bad, m, r)[::-1])[::-1][idx]
+    a = np.where(left >= 0, rows[np.maximum(left, 0), -1], 0.0)
+    b = np.where(right < m, rows[np.minimum(right, m - 1), 0], 0.0)
+    x0 = left * w + w - 1                      # sample positions of the good samples either side
+    x1 = right * w
+    pos = idx[:, None] * w + np.arange(w)[None, :]
+    frac = (pos - x0[:, None]) / (x1 - x0)[:, None]
+    rows[idx] = (a[:, None] + (b - a)[:, None] * frac).astype(rows.dtype)
 
 
 def to_db(power: np.ndarray) -> np.ndarray:
@@ -148,9 +217,96 @@ def local_minima(curve: np.ndarray, min_separation: int, count: int = 4) -> list
     return chosen
 
 
-def split_threshold(floor_level: float) -> float:
-    """Level that counts as 'sound' next to a split point whose quietest stretch is `floor_level`."""
-    return float(np.clip(floor_level + 12, -70, -35))
+def split_threshold(floor_level: float, ceiling: float | None = None) -> float:
+    """Level that counts as 'sound' next to a split point whose quietest stretch is `floor_level` (its
+    mean): see `sound_threshold`, kept between −70 and −35 dBFS."""
+    return float(np.clip(sound_threshold(floor_level, ceiling), -70, -35))
+
+
+def sound_threshold(noise: float, ceiling: float | None = None) -> float:
+    """Level that counts as sound over a noise whose level is `noise`: 12 dB above it. Crackle comes and
+    goes, so also CEILING_MARGIN above what it reaches (`ceiling`: see `noise_ceiling`), though never
+    more than CEILING_CAP above its level, so a quiet intro or a fade isn't lost under heavy crackle.
+    (What's louder still and short, a pop, is told apart by `sound_after`.)"""
+    thr = noise + 12
+    if ceiling is not None:
+        thr = max(thr, min(ceiling + CEILING_MARGIN, noise + CEILING_CAP))
+    return float(thr)
+
+
+def noise_ceiling(db: np.ndarray, frame: int, span: int = 2 * FPS) -> float:
+    """What the noise around `frame` (a split point: the middle of the quietest half-second) reaches:
+    the CEILING_PCT percentile of the levels within `span` of it, where the level over half a second is
+    no more than 6 dB above the split's. Crackle comes and goes through a gap, so the quietest
+    half-second alone can be quieter than the rest of it; the music either side is louder over half a
+    second, so it isn't counted. Pops are rare enough to stay above the percentile."""
+    from scipy.ndimage import median_filter
+
+    lo, hi = max(0, frame - span), min(len(db), frame + span)
+    seg = db[lo:hi]
+    if not len(seg):
+        return SILENCE_DB
+    med = median_filter(seg, size=FPS // 2, mode="nearest")
+    gap = seg[med <= med[min(frame - lo, len(med) - 1)] + 6]
+    return float(np.percentile(gap, CEILING_PCT)) if len(gap) else SILENCE_DB
+
+
+def _event_end(db: np.ndarray, frame: int, threshold: float, longest: float = POP_MAX) -> int | None:
+    """Where the sound starting at `frame` stops (the first frame of DIP frames at or under `threshold`),
+    if that's within `longest` seconds; None if it lasts longer."""
+    longest = int(longest * FPS)
+    below = db[frame:frame + longest + DIP] <= threshold
+    if len(below) < DIP:
+        return frame + len(below)
+    run = np.convolve(below.astype(int), np.ones(DIP, dtype=int), mode="valid")
+    hits = np.flatnonzero(run == DIP)
+    if len(hits) and hits[0] <= longest:
+        return frame + int(hits[0])
+    if frame + longest + DIP >= len(db):          # the recording ends during it
+        return len(db)
+    return None
+
+
+def sound_after(db: np.ndarray, frame: int, threshold: float, limit: int | None = None, *,
+                lead_pop: bool = True) -> int | None:
+    """First frame at or after `frame` (before `limit`) where sound above `threshold` starts that isn't a
+    pop or a click. Those are short (POP_MAX or less) and come on their own. Short sounds count when
+    they keep coming, each within POP_CLEAR of the last, until one lasts longer or the run of them goes
+    on for POP_CHAIN: a hi-hat intro counts from its first hit. A single short sound with nothing after
+    it doesn't (a pop in a gap), and with `lead_pop`, nor does one just before a longer sound (a pop
+    just before the downbeat)."""
+    n = len(db)
+    stop = n if limit is None else min(limit, n)
+    f = frame
+    clear = int(POP_CLEAR * FPS)
+    while f < stop:
+        o = onset_after(db, f, threshold, stop)
+        if o is None:
+            return None
+        e, shorts = o, 0
+        while True:
+            end = _event_end(db, e, threshold)
+            if end is None:                          # a longer sound: the music
+                return e if lead_pop and shorts == 1 else o
+            shorts += 1
+            if end - o > POP_CHAIN * FPS:
+                return o
+            nxt = onset_after(db, end, threshold, min(n, end + clear))
+            if nxt is None:
+                break
+            e = nxt
+        f = max(end, o + 1)
+    return None
+
+
+def sound_before(db: np.ndarray, start: int, stop: int, threshold: float) -> int | None:
+    """The last frame of sound above `threshold` in db[start:stop] that isn't a pop or a click: as
+    `sound_after`, from the other end. A single short sound just after a longer one counts, as it's more
+    often the music's last hit than a pop."""
+    if stop <= start:
+        return None
+    back = sound_after(db[start:stop][::-1], 0, threshold, lead_pop=False)
+    return stop - 1 - back if back is not None else None
 
 
 def find_segments(db: np.ndarray, references: list[float | None], *,
@@ -194,9 +350,10 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                 flags.append("another quiet point nearby is almost as quiet, so the change could be at "
                              + ", ".join(f"{r.time:.1f}s" for r in rivals))
             splits.append((chosen, cands, flags))
-            start = onset_after(db, int(round(chosen.time * FPS)), split_threshold(chosen.level))
+            c = int(round(chosen.time * FPS))
+            start = sound_after(db, c, split_threshold(chosen.level, noise_ceiling(db, c)))
     elif count > 1:
-        last = last_above(db, first, n, max(floor + 12, -70.0)) or n
+        last = last_track_end(db, first, n, floor)
         lo, hi = first + 45 * FPS, last - 45 * FPS
         if hi <= lo:
             raise VinylripError("The recording is too short for the tracklist.")
@@ -226,8 +383,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
         if i < count - 1:
             chosen, cands, flags = splits[i]
             c = int(round(chosen.time * FPS))
-            thr = split_threshold(chosen.level)
-            end = last_above(db, start, c, thr)
+            thr = split_threshold(chosen.level, noise_ceiling(db, c))
+            end = sound_before(db, start, c, thr)
             end = (end + 1) if end is not None else c
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
@@ -236,14 +393,14 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                 seg.flags.append(f"no real gap before the next track (quietest point {chosen.level:.0f} dBFS); "
                                  "the tracks may run together")
             cut_floor = c
-            start = onset_after(db, c, thr)
+            start = sound_after(db, c, thr)
         else:
             end = last_track_end(db, start, n, floor)
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(n, end + PAD * FPS) / FPS,
                           reference=ref)
             if n - end > 60 * FPS:
-                tail = onset_after(smooth_db(db, 5), end + FPS, music_thr)
+                tail = sound_after(db, end + FPS, music_thr)
                 if tail is not None:
                     seg.flags.append(f"there's more sound after the last track, at {tail / FPS:.0f}s")
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
@@ -253,9 +410,11 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
 
 def skip_lead_in(db: np.ndarray, first: int, n: int) -> int:
     """If the recording opens with the lead-in groove's noise (after the needle drop, before the music),
-    the first track starts where the music does: the first 50 ms that stay 6 dB above that noise,
-    ignoring the needle drop's thump. Clicks in the lead-in are too short to count. A quiet intro isn't
-    skipped, as it's well above the noise."""
+    the first track starts where the music does: at the first sound above the groove's noise (see
+    `sound_threshold`) that isn't the needle drop's thump or a pop (see `sound_after`). The noise's
+    level is the quietest fifth of its half-second medians, and what its crackle reaches is measured
+    over the first second after the needle drop, so an intro starting soon after doesn't count as
+    crackle. A quiet intro isn't skipped, as it's well above the noise."""
     from scipy.ndimage import median_filter
 
     if n - first < 4 * FPS:
@@ -268,11 +427,19 @@ def skip_lead_in(db: np.ndarray, first: int, n: int) -> int:
     noise = float(np.percentile(med[:loud], 20))
     if noise > body - 30:
         return first                      # what's before the loud part is quiet music, not groove noise
-    skip = min(FPS * 3 // 10, loud)                    # the needle drop's own thump
-    above = db[first + skip:first + loud + FPS // 10] > noise + 6
-    run = np.convolve(above.astype(int), np.ones(5, dtype=int), mode="valid")
-    starts = np.flatnonzero(run == 5)
-    return first + skip + int(starts[0]) if len(starts) else first
+    skip = min(FPS * 3 // 10, loud)
+    groove = slice(skip, min(loud, skip + FPS))
+    steady = db[first + groove.start:first + groove.stop][med[groove] <= noise + 6]
+    ceiling = float(np.percentile(steady, CEILING_PCT)) if len(steady) >= FPS // 4 else noise
+    threshold = sound_threshold(noise, ceiling)
+    # The needle drop: a thump of up to NEEDLE_DROP with only the groove after it. (The first hit of a
+    # hi-hat intro, which the next one soon follows, isn't one.)
+    after = first
+    thump = _event_end(db, first, threshold, NEEDLE_DROP)
+    if thump is not None and onset_after(db, thump, threshold, thump + int(POP_CLEAR * FPS)) is None:
+        after = thump
+    start = sound_after(db, after, threshold, first + loud + FPS // 10)
+    return start if start is not None else first
 
 
 def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:

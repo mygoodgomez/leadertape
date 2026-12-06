@@ -97,6 +97,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         x = audio.decode_mono(src, start=opts.start)
         np.save(env_path, x)
     db = audio.level_db(x)
+    sound = audio.sound_db(x)           # for where tracks start and end: without rumble, clicks and pops
     feats = matching.features(x)
     peaks_file = cache / f"peaks-{opts.start:.3f}.npy"
     if not peaks_file.exists() or opts.refresh:
@@ -127,7 +128,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
                                 f"(score {it.match.score:.2f}).", "not_found"))
 
     # 3. Which tracks were recorded, and in what order
-    items = recorded_tracks(items, groups, db, report)
+    items = recorded_tracks(items, groups, sound, report)
     for it, text, kind in pending:
         if it in items:
             report.warn(text, kind, items.index(it))
@@ -135,8 +136,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         report.warn(text, "preview", index)
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = audio.find_segments(db, [it.reference for it in items])
-    for f in collect_flags(items, segments, db, opts.start):
+    segments = audio.find_segments(sound, [it.reference for it in items])
+    for f in collect_flags(items, segments, sound, opts.start):
         line = (f"Where “{items[f['index']].title}” ends and “{items[f['index'] + 1].title}” starts, "
                 f"around {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
         report.doubt(f["index"], line)

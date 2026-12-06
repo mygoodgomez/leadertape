@@ -203,6 +203,10 @@ class Plan:
     def level_db(self) -> np.ndarray:
         return audio.level_db(np.load(self.analysis_file))
 
+    def sound_db(self) -> np.ndarray:
+        """The level for finding where tracks start and end (see `audio.sound_db`)."""
+        return audio.sound_db(np.load(self.analysis_file))
+
     # --- edits -------------------------------------------------------------------------------------
 
     def move_split(self, index: int, time_in_recording: float) -> None:
@@ -283,7 +287,7 @@ class Plan:
         seg.music_end = min(max(seg.music_end, seg.music_start), seg.cut_end)
 
     def resegment(self) -> None:
-        segments = audio.find_segments(self.level_db(), [it.reference for it in self.items], overrides=self.overrides)
+        segments = audio.find_segments(self.sound_db(), [it.reference for it in self.items], overrides=self.overrides)
         for it, seg in zip(self.items, segments):
             it.segment = seg
         for i, it in enumerate(self.items):

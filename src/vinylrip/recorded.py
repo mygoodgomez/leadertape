@@ -89,9 +89,9 @@ def quiet_points(db: np.ndarray, m: int) -> _Nodes:
     if hi > lo:
         for f in sorted(lo + j for j in audio.local_minima(half[lo:hi], 2 * FPS, count=max(60, 8 * m))):
             level = float(half[f])
-            thr = audio.split_threshold(level)
-            stop = audio.last_above(db, max(first, f - 60 * FPS), f, thr)
-            start = audio.onset_after(db, f, thr, min(last, f + 60 * FPS))
+            thr = audio.split_threshold(level, audio.noise_ceiling(db, f))
+            stop = audio.sound_before(db, max(first, f - 60 * FPS), f, thr)
+            start = audio.sound_after(db, f, thr, min(last, f + 60 * FPS))
             stop = stop + 1 if stop is not None else f
             start = start if start is not None else f
             depth = level - floor

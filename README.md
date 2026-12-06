@@ -25,7 +25,15 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
    - the rest are decided by length: of all the ways to lay the release's tracks end to end over the recording's quiet points, it picks the one whose lengths fit best, so a quiet breakdown inside a track isn't taken for a gap.
 
    A track it's unsure about (two tracks of nearly the same length, say) is named in the report and on the review page, and so is a release with nothing to go by (no previews and no lengths), where every track is kept. A list you typed is taken as what you recorded: it's only put in the order the previews were found in. `Tracks: A1, B2` under a link says which you recorded, too.
-4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks. It flags, for you to check:
+4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks.
+
+   The record's own noises don't count as music, so crackle in a gap or a lead-in isn't taken for the start or end of a track. Where tracks start and end is measured on a level that leaves them out. That's only for finding the split points: the MP3s aren't changed by it, and it works without cleanup.
+   - **rumble**, the low wobble from the tonearm and the record's warps (often 8–15 Hz, and in a lead-in groove often louder than everything else), is filtered out below 25 Hz;
+   - **clicks**, a millisecond or two each, are bridged over and don't count, however loud or close together;
+   - **pops**, up to 150 ms long: a short sound on its own is passed over, whether it's in a gap or just before the downbeat. A run of them, each within 0.75 s of the last, is music, so a hi-hat intro still starts on its first hit. The needle drop's thump is passed over too;
+   - **crackle** comes and goes, so sound has to be well above what it reaches in that gap, not just above its average.
+
+   It flags, for you to check:
    - track changes with no real gap, where tracks may run together;
    - track changes with a rival quiet point nearby;
    - previews found outside their track's segment;
