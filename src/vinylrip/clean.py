@@ -10,8 +10,7 @@ Backends:
   record, at every setting that removed anything, nearly all they removed was drum transients.
 - Decrackle uses a decrackle plugin, hosted headless by pedalboard in a child process
   (clean_worker), when it's installed; otherwise ffmpeg's afftdn stands in for a decrackler.
-- The limiter (for loudness) is vinylrip's own true-peak limiter (limiter.py), the cleanest of those
-  tried, a limiter plugin included; ffmpeg's alimiter only if it fails.
+- The limiter (for loudness) is vinylrip's own true-peak limiter (limiter.py): cleaner than a limiter plugin on every measure tried, and no different by ear; ffmpeg's alimiter only if it fails.
 - Derumble is vinylrip's own: a zero-phase high-pass (a long symmetric FIR), so it takes rumble out
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
 - Mono bass and dehiss always use ffmpeg (a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
