@@ -419,3 +419,36 @@ def test_a_dismissed_warning_stays_dismissed_after_edits(job):
     again = Plan.load(plan.cache / "TEST plan.json")
     again.resegment()
     assert 0 not in again.report.cut_off
+
+
+def test_a_preview_is_its_own_tracks_whatever_was_ripped_before(offline_rip, tmp_path):
+    """Previews are kept with the recording's cache. Ripped again with another tracklist, a track gets its
+    own preview, not the one at its place in the earlier list."""
+    import subprocess
+    from vinylrip import metadata
+    from vinylrip.services import Services
+    rec, _ = offline_rip
+
+    def excerpt(start):        # 20 s of the recording, as a preview would be of the track there
+        return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", "20", "-i", str(rec),
+                               "-f", "wav", "pipe:1"], capture_output=True, check=True).stdout
+    clips = {"https://apple.test/first.wav": excerpt(10), "https://apple.test/second.wav": excerpt(75)}
+    tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=f"A{i + 1}",
+                             clip_url=f"https://apple.test/{t.lower()}.wav")
+              for i, (t, d) in enumerate((("First", 60.0), ("Second", 45.0)))]
+    rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="House", total=2, tracks=tracks,
+                           art_url=None, source="apple", source_url="https://apple.test/r")
+
+    class Apple:
+        name, label, searchable, own_album = "apple", "TEST Apple", True, False
+        def find(self, artist, album, titles, catno): return rel
+        def read(self, url): return None
+
+    svc = Services(catalogs=[Apple()], fetch=lambda url: clips[url])
+    head = "Artist: TEST Artist\nAlbum: TEST EP\n"
+    for typed in ("A1 First\nA2 Second", "A2 Second"):          # the second rip has Second where First was
+        opts = pipeline.Options(audio=rec, tracklist_text=head + typed, notify=False, out_root=tmp_path / "out")
+        plan, _ = quiet(pipeline.analyse, opts, svc)
+        where = {it.title: it.match.time for it in plan.items}
+        assert where.get("Second") == pytest.approx(75.0, abs=0.2)
+    assert where == {"Second": pytest.approx(75.0, abs=0.2)}
