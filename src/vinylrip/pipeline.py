@@ -612,8 +612,9 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
                     reasons.append(f"“{who.title}”'s preview matched at {format_time(offset + who.found_at)}, "
                                    "outside the part of the recording assigned to it")
         for who, s in ((it, seg), (nxt, segments[i + 1])):
-            if abs(s.length_diff) > 6:
-                reasons.append(f"“{who.title}” comes out {s.length_diff:+.1f}s off its expected length")
+            if abs(s.file_diff) > 6:
+                reasons.append(f"“{who.title}” comes out {s.file_diff:+.1f} s off its expected length "
+                               f"({audio.length_vs_release(s)})")
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged

@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from . import VinylripError, events
+from .inputs import format_length
 
 ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
 FPS = 100                   # level frames per second (10 ms)
@@ -28,6 +29,13 @@ NEEDLE_DROP = 0.5           # (s) the longest a needle drop's thump lasts
 CEILING_PCT = 90.0          # what the noise reaches: this percentile of its levels
 CEILING_MARGIN = 8.0        # dB: sound is this far above what the noise next to it reaches...
 CEILING_CAP = 21.0          # ...though never needs to be more than this above the noise's mean level
+GROOVE_GAP = 1.0            # (s) a sound followed by this much of only the groove's noise before the music...
+TURNTABLE_MIN = 0.5         # ...and lasting from this...
+TURNTABLE_MAX = 4.0         # ...to this (s) is the turntable (the arm settling, the needle lift), not the music
+LOUD_HOLD = TURNTABLE_MAX   # (s) the music stays loud longer than any of the turntable's sounds
+DIP_LOUD = 0.5              # (s) dips in the music's level shorter than this don't end it
+NEEDLE_UP_DB = 25.0         # a gap this much quieter than the groove's noise beside it is the needle off the record
+EDGE_SPAN = 60              # (s) how far from a side change to look for the music's level
 
 
 def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = None) -> subprocess.CompletedProcess:
@@ -351,7 +359,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                              + ", ".join(f"{r.time:.1f}s" for r in rivals))
             splits.append((chosen, cands, flags))
             c = int(round(chosen.time * FPS))
-            start = sound_after(db, c, split_threshold(chosen.level, noise_ceiling(db, c)))
+            start = track_start(db, c, split_threshold(chosen.level, noise_ceiling(db, c)), quiet=chosen.level)
     elif count > 1:
         last = last_track_end(db, first, n, floor)
         lo, hi = first + 45 * FPS, last - 45 * FPS
@@ -384,8 +392,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             chosen, cands, flags = splits[i]
             c = int(round(chosen.time * FPS))
             thr = split_threshold(chosen.level, noise_ceiling(db, c))
-            end = sound_before(db, start, c, thr)
-            end = (end + 1) if end is not None else c
+            end = track_end(db, start, c, thr, quiet=chosen.level)
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
                           reference=ref, split_after=chosen, candidates=cands, flags=list(flags))
@@ -393,7 +400,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                 seg.flags.append(f"no real gap before the next track (quietest point {chosen.level:.0f} dBFS); "
                                  "the tracks may run together")
             cut_floor = c
-            start = sound_after(db, c, thr)
+            start = track_start(db, c, thr, quiet=chosen.level)
         else:
             end = last_track_end(db, start, n, floor)
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
@@ -408,25 +415,59 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
     return segments
 
 
-def skip_lead_in(db: np.ndarray, first: int, n: int) -> int:
+def track_start(db: np.ndarray, c: int, threshold: float, limit: int | None = None, *,
+                quiet: float | None = None) -> int | None:
+    """Where the track after the split at frame `c` starts: the first sound above `threshold` (see
+    `sound_after`). If the needle was off the record at the split (a side change: `quiet`, the split's
+    level, is NEEDLE_UP_DB under the groove's noise after it), that sound is the needle drop, and the
+    track starts after the lead-in groove, as the first track does (see `skip_lead_in`)."""
+    start = sound_after(db, c, threshold, limit)
+    if start is None or quiet is None:
+        return start
+    stop = len(db) if limit is None else min(limit, len(db))
+    return skip_lead_in(db, start, min(stop, start + EDGE_SPAN * FPS), quiet=quiet)
+
+
+def track_end(db: np.ndarray, start: int, c: int, threshold: float, *, quiet: float | None = None) -> int:
+    """Where the track before the split at frame `c` ends (the frame after its last sound): as
+    `track_start`, from the other end. After a side change's needle lift, the run-out groove and the
+    lift are left out, as the lead-in groove and the needle drop are."""
+    end = sound_before(db, start, c, threshold)
+    if end is None:
+        return c
+    if quiet is not None:
+        lo = max(start, end + 1 - EDGE_SPAN * FPS)
+        end -= skip_lead_in(db[lo:end + 1][::-1], 0, end + 1 - lo, quiet=quiet)
+    return end + 1
+
+
+def skip_lead_in(db: np.ndarray, first: int, n: int, *, quiet: float | None = None) -> int:
     """If the recording opens with the lead-in groove's noise (after the needle drop, before the music),
     the first track starts where the music does: at the first sound above the groove's noise (see
     `sound_threshold`) that isn't the needle drop's thump or a pop (see `sound_after`). The noise's
     level is the quietest fifth of its half-second medians, and what its crackle reaches is measured
     over the first second after the needle drop, so an intro starting soon after doesn't count as
-    crackle. A quiet intro isn't skipped, as it's well above the noise."""
+    crackle. A quiet intro isn't skipped, as it's well above the noise. The turntable's own sounds
+    aren't the music either (see `_after_turntable`): the needle drop and what rings on after it, and
+    a sound of up to TURNTABLE_MAX with only the groove's noise for GROOVE_GAP after it, such as the
+    low rumble of the arm settling. The music is where the level stays loud for LOUD_HOLD.
+    With `quiet` (the level of the gap before `first` at a split), it's only a lead-in if that gap is
+    NEEDLE_UP_DB under the groove's noise: the needle was off the record. Reversed, it's a run-out."""
     from scipy.ndimage import median_filter
 
     if n - first < 4 * FPS:
         return first
     med = median_filter(db[first:n], size=FPS // 2, mode="nearest")
     body = float(np.median(med))
-    loud = onset_after(med, 0, body - 20)
+    loud = _loud_from(med, body - 20)
     if loud is None or loud < FPS // 2:
         return first
     noise = float(np.percentile(med[:loud], 20))
     if noise > body - 30:
         return first                      # what's before the loud part is quiet music, not groove noise
+    if quiet is not None and (quiet > noise - NEEDLE_UP_DB
+                              or np.count_nonzero(np.abs(med[:loud] - noise) <= 6) < GROOVE_GAP * FPS):
+        return first                      # an ordinary gap between tracks, or a fade into silence: no groove
     skip = min(FPS * 3 // 10, loud)
     groove = slice(skip, min(loud, skip + FPS))
     steady = db[first + groove.start:first + groove.stop][med[groove] <= noise + 6]
@@ -438,8 +479,56 @@ def skip_lead_in(db: np.ndarray, first: int, n: int) -> int:
     thump = _event_end(db, first, threshold, NEEDLE_DROP)
     if thump is not None and onset_after(db, thump, threshold, thump + int(POP_CLEAR * FPS)) is None:
         after = thump
-    start = sound_after(db, after, threshold, first + loud + FPS // 10)
-    return start if start is not None else first
+    limit = first + loud + FPS // 10
+    start = sound_after(db, after, threshold, limit)
+    if start is None:
+        return first
+    # The needle drop, however short, and what rings on after it (it's the first sound: `first`).
+    if (later := _after_turntable(db, first, threshold, limit, shortest=0.0)) is not None and later > start:
+        start = later
+    while (later := _after_turntable(db, start, threshold, limit)) is not None:
+        start = later
+    return start
+
+
+def _after_turntable(db: np.ndarray, start: int, threshold: float, limit: int,
+                     shortest: float = TURNTABLE_MIN) -> int | None:
+    """If the sound at `start` is the turntable's (the arm settling after the needle drop, the needle
+    lift): sound lasting `shortest` to TURNTABLE_MAX, its dips under GROOVE_GAP aside, then only the
+    groove's noise for GROOVE_GAP before the next sound. Returns where that next sound starts. Short
+    hits, however far apart, are left to `sound_after`, and an intro of hits less than GROOVE_GAP apart
+    runs on into the music, so it's longer than a turntable's sound."""
+    gap = int(GROOVE_GAP * FPS)
+    window = db[start:min(limit, start + int(TURNTABLE_MAX * FPS) + gap)]
+    idx = np.flatnonzero(window > threshold)
+    if not len(idx):
+        return None
+    idx = np.append(idx, len(window) + gap)         # nothing after the window counts as quiet here
+    breaks = np.flatnonzero(np.diff(idx) >= gap)
+    end = start + int(idx[breaks[0]]) + 1
+    if not shortest * FPS <= end - start <= TURNTABLE_MAX * FPS:
+        return None
+    later = sound_after(db, end, threshold, limit)
+    return later if later is not None and later - end >= gap else None
+
+
+def _loud_from(med: np.ndarray, level: float) -> int | None:
+    """The first frame of `med` from which it stays above `level` for LOUD_HOLD (dips under DIP_LOUD
+    aside): where the music is, not a short sound from the turntable that's nearly as loud."""
+    above = np.concatenate([[False], med > level, [False]])
+    edges = np.flatnonzero(np.diff(above.astype(int)))
+    runs = list(zip(edges[::2], edges[1::2]))
+    i = 0
+    while i < len(runs):
+        a, b = runs[i]
+        j = i
+        while j + 1 < len(runs) and runs[j + 1][0] - b < DIP_LOUD * FPS:
+            j += 1
+            b = runs[j][1]
+        if b - a >= LOUD_HOLD * FPS:
+            return int(a)
+        i = j + 1
+    return int(runs[0][0]) if runs else None
 
 
 def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
@@ -482,17 +571,24 @@ def is_abrupt_end(db: np.ndarray, end: int) -> bool:
 
 
 def cut_off_warning(seg: Segment) -> str | None:
+    """Whether the track looks cut off, or too long. Its length is the file's, from its in point to its
+    out point, as the track list shows it, so the two always say the same."""
     if not seg.reference:
         if seg.abrupt_end:
             return "stops abruptly (no track length to compare with); check its ending"
         return None
-    d = seg.length_diff
+    d = seg.file_diff
     if d < -10 or (d < -3.5 and seg.abrupt_end):
         how = "stops abruptly" if seg.abrupt_end else "is short"
-        return f"may be cut off: it {how} and is {-d:.1f}s shorter than the release's {seg.reference:.0f}s"
+        return f"may be cut off: it {how} and is {-d:.1f} s shorter than the release ({length_vs_release(seg)})"
     if d > 6:
-        return f"is {d:.1f}s longer than the release; it may include part of another track"
+        return f"is {d:.1f} s longer than the release ({length_vs_release(seg)}); it may include part of another track"
     return None
+
+
+def length_vs_release(seg: Segment) -> str:
+    """'5:55 against 5:58': the file's length and the release's, as m:ss."""
+    return f"{format_length(seg.file_length)} against {format_length(seg.reference or 0.0)}"
 
 
 def level_profile(db: np.ndarray, center: float, span: float = 8.0, step: float = 0.25) -> str:

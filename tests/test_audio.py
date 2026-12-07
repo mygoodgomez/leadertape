@@ -63,12 +63,26 @@ def test_too_short_recording_is_an_error():
 
 
 def test_cut_off_warning():
-    seg = audio.Segment(music_start=0, music_end=380, cut_start=0, cut_end=380.2, reference=390, abrupt_end=True)
-    assert "cut off" in audio.cut_off_warning(seg)
+    seg = audio.Segment(music_start=0.2, music_end=380, cut_start=0, cut_end=380.2, reference=390, abrupt_end=True)
+    assert audio.cut_off_warning(seg) == ("may be cut off: it stops abruptly and is 9.8 s shorter than the release "
+                                          "(6:20 against 6:30)")
     seg.abrupt_end = False
     assert audio.cut_off_warning(seg) is None
-    seg.music_end = 400
-    assert "longer" in audio.cut_off_warning(seg)
+    seg.music_end, seg.cut_end = 400, 400.2
+    assert audio.cut_off_warning(seg) == ("is 10.2 s longer than the release (6:40 against 6:30); "
+                                          "it may include part of another track")
+
+
+def test_cut_off_warning_measures_the_file_as_the_track_list_does():
+    # 3.5 s short in music alone, but the file keeps 0.2 s either side: 3.1 s short, as the track list says.
+    seg = audio.Segment(music_start=0.2, music_end=354.7, cut_start=0, cut_end=354.9, reference=358, abrupt_end=True)
+    assert seg.file_diff == pytest.approx(-3.1)
+    assert audio.cut_off_warning(seg) is None
+
+
+def test_format_length():
+    from vinylrip.inputs import format_length
+    assert [format_length(t) for t in (0, 59.4, 59.5, 354.5, 3725)] == ["0:00", "0:59", "1:00", "5:55", "1:02:05"]
 
 
 def test_last_track_stops_before_runout_noise():
@@ -177,8 +191,9 @@ def beats(secs: float, rng, bpm=124.0, hats_first=0, level=-14.0) -> np.ndarray:
 
 def side(rng, parts) -> tuple[np.ndarray, list[float]]:
     """Pieces end to end, with the groove's noise under everything but digital silence. A piece is music
-    (an array), ("gap", secs) of groove noise alone, ("silence", secs), or ("pop", s, level): a pop that
-    many seconds after the end of what's before it. Returns the audio and where each piece of music starts (s)."""
+    (an array), ("gap", secs) of groove noise alone, ("silence", secs), ("sound", array): the turntable's
+    own sound, or ("pop", s, level): a pop that many seconds after the end of what's before it. Returns the
+    audio and where each piece of music starts (s)."""
     out, marks, t = [], [], 0.0
     pops = []
     for part in parts:
@@ -194,6 +209,9 @@ def side(rng, parts) -> tuple[np.ndarray, list[float]]:
         elif part[0] == "silence":
             out.append(np.full(int(part[1] * SR8), np.nan))
             t += part[1]
+        elif part[0] == "sound":
+            out.append(part[1])
+            t += len(part[1]) / SR8
     x = np.concatenate(out)
     silent = np.isnan(x)
     x = np.where(silent, 0.0, x + groove(len(x) / SR8, rng))
@@ -245,6 +263,38 @@ def test_crackle_and_pops_between_tracks_and_in_the_run_out_are_left_out():
     assert abs(segs[1].music_start - b) < 0.03                      # not the pops before it
     assert last_kick_b + 0.2 < segs[1].music_end < b + 50 + 0.3     # nor the run-out's ticks
     assert not any("more sound" in f for f in segs[1].flags)
+
+
+def rumble(secs: float, rng, hz=40.0, level=-40.0) -> np.ndarray:
+    """A low, steady sound with no beat, as the arm settling or the platter coming up to speed makes."""
+    t = np.arange(int(secs * SR8)) / SR8
+    swell = np.sin(np.pi * t / secs) ** 0.3
+    return _db(level) * np.sqrt(2) * swell * np.sin(2 * np.pi * hz * t) + rng.normal(0, _db(level - 25), len(t))
+
+
+def test_side_change_leaves_out_the_run_out_needle_lift_needle_drop_and_lead_in():
+    # The record turned over: the run-out groove, the needle lift, the needle off the record (digital
+    # silence), the needle drop, a low rumble from the arm settling, and the lead-in groove.
+    rng = np.random.default_rng(5)
+    one, two = beats(60, rng), beats(50, rng)
+    lift = rng.normal(0, _db(-48), int(1.5 * SR8))
+    x, (a, b) = side(rng, [("gap", 2.0), one, ("gap", 6.0), ("sound", lift), ("silence", 6.0), ("pop", 0.0, -14),
+                           ("gap", 1.2), ("sound", rumble(2.2, rng)), ("gap", 1.5), two, ("gap", 6.0)])
+    segs = audio.find_segments(audio.sound_db(x), [60.0, 50.0])
+    last_kick_a = a + (int(60 / (60 / 124)) - 1) * 60 / 124
+    assert last_kick_a + 0.2 < segs[0].music_end < a + 60 + 0.3      # not the run-out or the needle lift
+    assert abs(segs[1].music_start - b) < 0.03                       # not the needle drop or the rumble
+
+
+def test_a_fade_into_silence_keeps_its_tail():
+    # No run-out recorded: the music fades out, then the needle's off the record. The fade isn't groove noise.
+    rng = np.random.default_rng(6)
+    one, two = beats(60, rng), beats(50, rng)
+    one[-int(4 * SR8):] *= np.logspace(0, -3, int(4 * SR8))          # the last 4 s fade by 60 dB
+    x, (a, b) = side(rng, [("gap", 2.0), one, ("silence", 5.0), ("pop", 0.0, -14), ("gap", 2.0), two, ("gap", 6.0)])
+    segs = audio.find_segments(audio.sound_db(x), [60.0, 50.0])
+    assert segs[0].music_end > a + 58.5                               # most of the fade is kept
+    assert abs(segs[1].music_start - b) < 0.03
 
 
 def test_sound_after_skips_pops_but_not_a_run_of_short_hits():

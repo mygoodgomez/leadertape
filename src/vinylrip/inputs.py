@@ -81,5 +81,12 @@ def format_time(seconds: float) -> str:
     return f"{int(m)}:{s:06.3f}"
 
 
+def format_length(seconds: float) -> str:
+    """A track's length as m:ss (h:mm:ss from an hour), to the nearest second, as the web page writes it."""
+    s = int(max(seconds, 0.0) + 0.5)                 # halves round up, as the page's Math.round does
+    h, m, s = s // 3600, s % 3600 // 60, s % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
