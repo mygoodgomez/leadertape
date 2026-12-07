@@ -84,3 +84,20 @@ def test_webbuild_reinstalls_when_the_lockfile_changes(tmp_path):
     assert not webbuild.needs_install(tmp_path)                  # installed after the lockfile
     os.utime(lock, (3000, 3000))
     assert webbuild.needs_install(tmp_path)                      # a dependency changed since
+
+
+@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token")])
+def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
+    import urllib.error
+    import urllib.request
+
+    def refuse(req, **kw):
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    if token:
+        monkeypatch.setenv("DISCOGS_TOKEN", token)
+    else:
+        monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
+    with pytest.raises(VinylripError, match=says):
+        discogs.get_release(249504)

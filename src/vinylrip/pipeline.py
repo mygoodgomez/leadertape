@@ -97,6 +97,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         x = audio.decode_mono(src, start=opts.start)
         np.save(env_path, x)
     db = audio.level_db(x)
+    sound = audio.sound_db(x)           # for where tracks start and end: without rumble, clicks and pops
+    upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
     feats = matching.features(x)
     peaks_file = cache / f"peaks-{opts.start:.3f}.npy"
     if not peaks_file.exists() or opts.refresh:
@@ -123,7 +125,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
                                 f"(score {it.match.score:.2f}).", "not_found"))
 
     # 3. Which tracks were recorded, and in what order
-    items = recorded_tracks(items, groups, db, report)
+    items = recorded_tracks(items, groups, sound, report)
     for it, text, kind in pending:
         if it in items:
             report.warn(text, kind, items.index(it))
@@ -131,8 +133,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         report.warn(text, "preview", index)
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = audio.find_segments(db, [it.reference for it in items])
-    for f in collect_flags(items, segments, db, opts.start):
+    segments = audio.find_segments(sound, [it.reference for it in items], upper=upper)
+    for f in collect_flags(items, segments, sound, opts.start):
         line = (f"Where “{items[f['index']].title}” ends and “{items[f['index'] + 1].title}” starts, "
                 f"around {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
         report.doubt(f["index"], line)
@@ -611,8 +613,9 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
                     reasons.append(f"“{who.title}”'s preview matched at {format_time(offset + who.found_at)}, "
                                    "outside the part of the recording assigned to it")
         for who, s in ((it, seg), (nxt, segments[i + 1])):
-            if abs(s.length_diff) > 6:
-                reasons.append(f"“{who.title}” comes out {s.length_diff:+.1f}s off its expected length")
+            if abs(s.file_diff) > 6:
+                reasons.append(f"“{who.title}” comes out {s.file_diff:+.1f} s off its expected length "
+                               f"({audio.length_vs_release(s)})")
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged

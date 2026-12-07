@@ -25,7 +25,17 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
    - the rest are decided by length: of all the ways to lay the release's tracks end to end over the recording's quiet points, it picks the one whose lengths fit best, so a quiet breakdown inside a track isn't taken for a gap.
 
    A track it's unsure about (two tracks of nearly the same length, say) is named in the report and on the review page, and so is a release with nothing to go by (no previews and no lengths), where every track is kept. A list you typed is taken as what you recorded: it's only put in the order the previews were found in. `Tracks: A1, B2` under a link says which you recorded, too.
-4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks. It flags, for you to check:
+4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead, and every split goes to review. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks, and of the tracks either side of a side change. A side change is told from an ordinary gap by the needle being off the record: part of the gap is at least 25 dB quieter than the groove's noise beside it. There, the run-out groove and the needle lift are left out of the track before, and the needle drop and the lead-in groove out of the track after. So is a sound of up to 4 s that's followed by a second or more of only the groove's noise before the music, such as the low rumble of the arm settling after the needle drop. Music is told from it by staying loud for longer than that. A fade into silence, with no run-out recorded, keeps its tail.
+
+   The record's own noises don't count as music, so crackle in a gap or a lead-in isn't taken for the start or end of a track. Where tracks start and end is measured on a level that leaves them out. That's only for finding the split points: the MP3s aren't changed by it, and it works without cleanup.
+   - **rumble**, the low wobble from the tonearm and the record's warps (often 8–15 Hz, and in a lead-in groove often louder than everything else), is filtered out below 25 Hz;
+   - **clicks**, a millisecond or two each, are bridged over and don't count, however loud or close together;
+   - **pops**, up to 150 ms long: a short sound on its own is passed over, whether it's in a gap or just before the downbeat. A run of them, each within 0.75 s of the last, is music, so a hi-hat intro still starts on its first hit. The needle drop's thump is passed over too;
+   - **crackle** comes and goes, so sound has to be well above what it reaches in that gap, not just above its average.
+
+   A fade-out's end is measured above 250 Hz. The groove's noise is mostly rumble below that, so a fade's last vocal or cymbal is still heard over the hiss after it has sunk under the rumble. The track ends where that level stops falling: within 2 dB of the lowest it gets over the next second, and at most 5 s later. A track that stops instead of fading ends where it did before.
+
+   It flags, for you to check:
    - track changes with no real gap, where tracks may run together;
    - track changes with a rival quiet point nearby;
    - previews found outside their track's segment;
@@ -71,16 +81,16 @@ Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Pl
 
 Then run `.venv/bin/vinylrip`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/vinylrip" ~/.local/bin/vinylrip`.
 
-### Discogs token (recommended for vinyl-only records)
+### Discogs token (needed for Discogs links and lookups)
 
-A Discogs link is read without a token. To look a release up by its artist and album, and to get its cover, Discogs' API needs a personal access token, which is free:
+Discogs' API needs a personal access token for everything: reading a link, looking a release up by its artist and album, and getting its cover. It's free:
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
    - in Settings in the web app, which writes it to `.env` in the repo (git ignores it), or
    - yourself, as a line `DISCOGS_TOKEN=your-token` in `.env`, or in the `DISCOGS_TOKEN` environment variable.
 
-Without a token, a release that isn't on Apple Music is found only through its link, and from Discogs it comes without a cover unless you give one with `Art:`.
+Without a token, a Discogs link can't be read: paste the release's Discogs page instead (see [The tracklist](#the-tracklist)), and give a cover with `Art:` if you want one.
 
 ## Usage
 
