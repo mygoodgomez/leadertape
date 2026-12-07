@@ -24,8 +24,7 @@ class Track:
     title: str
     artist: str
     duration: float | None          # seconds
-    clip_url: str | None = None      # Apple preview or Bandcamp stream
-    clip_is_full: bool = False       # a whole-track stream rather than a 30 s preview
+    clip_url: str | None = None      # Apple's 30 s preview
     position: str = ""               # vinyl side and track, e.g. "A1" (Discogs)
 
 
@@ -133,7 +132,8 @@ def itunes_lookup(collection_id: int, country: str) -> Release | None:
 
 
 def bandcamp_release(url: str) -> Release:
-    """Read an album page on Bandcamp (tracklist, date, tags, art and full-length streams)."""
+    """Read an album page on Bandcamp (tracklist, lengths, date, tags and art). Its audio streams are
+    never downloaded: Bandcamp's terms allow them for personal listening only."""
     page = fetch(url).decode("utf-8", errors="replace")
     m = re.search(r'data-tralbum="([^"]+)"', page)
     if not m:
@@ -148,11 +148,9 @@ def bandcamp_release(url: str) -> Release:
             pass
     tracks = []
     for t in tralbum.get("trackinfo", []):
-        stream = (t.get("file") or {}).get("mp3-128")
         position, artist, title = split_bandcamp_title(t["title"], t.get("artist") or tralbum.get("artist", ""))
         tracks.append(Track(number=t.get("track_num") or len(tracks) + 1, title=title, artist=artist,
-                            duration=t.get("duration") or None, clip_url=stream, clip_is_full=bool(stream),
-                            position=position))
+                            duration=t.get("duration") or None, position=position))
     date = tralbum.get("album_release_date") or ld.get("datePublished") or ""
     year = (re.search(r"\b(19|20)\d{2}\b", date) or [""])[0]
     art_id = tralbum.get("art_id")

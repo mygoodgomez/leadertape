@@ -59,7 +59,6 @@ class Item:
     release_id: str = ""
     track: Track | None = None
     clip: np.ndarray | None = None
-    clip_offset: float = 0.0        # where the clip starts within the track (s)
     match: Match | None = None
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand

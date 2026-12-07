@@ -112,11 +112,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         clip_file = cache / f"clip-{i:02d}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
         if not clip_file.exists() or opts.refresh:
             clip_file.write_bytes(services.fetch(clip_url))
-        if it.track.clip_is_full and (it.track.duration or 0) > 100:
-            it.clip_offset = 60.0
-            it.clip = audio.decode_mono(clip_file, start=60.0, duration=30.0)
-        else:
-            it.clip = audio.decode_mono(clip_file)
+        it.clip = audio.decode_mono(clip_file)
         it.match = matching.locate(feats, it.clip)
         it.clip = None
         ok = it.match.score >= matching.IDENTIFIED
