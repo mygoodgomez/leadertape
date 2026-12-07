@@ -677,12 +677,14 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
             start=start, end=end, gain_db=gain_db, timeout=3600)
     else:
         # alimiter checks sample peaks only, so it runs at 192 kHz to catch the peaks between samples.
+        # ffmpeg's own resampler, not soxr: Homebrew's ffmpeg is built without soxr, and on a test
+        # loop the two gave the same true peak, loudness and length.
         sr = audio.probe(src)["sample_rate"]
         audio.run_ffmpeg([
             "-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-af",
-            f"volume={gain_db:.3f}dB,aresample=192000:resampler=soxr,"
+            f"volume={gain_db:.3f}dB,aresample=192000:resampler=swr:filter_size=64,"
             f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
-            f"aresample={sr}:resampler=soxr", "-c:a", "pcm_f32le", str(dest)])
+            f"aresample={sr}:resampler=swr:filter_size=64", "-c:a", "pcm_f32le", str(dest)])
 
 
 def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,

@@ -245,3 +245,21 @@ def test_eq_leaves_flat_bands_out():
     assert eq.ffmpeg_filter().startswith("highshelf") and "," not in eq.ffmpeg_filter()
     assert clean.EqSpec(low_shelf_hz=50, low_shelf_db=-1.3, bell_hz=4300, bell_db=0.8, bell_q=1.4).describe() == \
         "EQ: low shelf -1.3 dB below 50 Hz, bell +0.8 dB at 4.3 kHz (Q 1.4)"
+
+
+def test_needs_no_optional_ffmpeg_libraries():
+    """Homebrew's ffmpeg is built without soxr (and other optional libraries), so asking for one fails
+    there even though it works on a machine whose ffmpeg has it."""
+    import inspect
+    from vinylrip import audio, preview
+    for module in (clean, audio, preview):
+        assert "resampler=soxr" not in inspect.getsource(module)
+
+
+def test_alimiter_holds_the_ceiling_and_length(tmp_path):
+    src = tmp_path / "TEST tone.aif"
+    sine_file(src)
+    out = tmp_path / "loud.wav"
+    clean.render_loud(src, 1.0, 5.0, out, 12.0, -1.0, "alimiter")
+    assert abs(audio.probe(out)["duration"] - 4.0) < 1e-3
+    assert audio.loudness(out)[1] <= -0.9
