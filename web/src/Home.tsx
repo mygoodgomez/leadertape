@@ -59,19 +59,31 @@ function RemoveButton({ label, title, onClick, className }: { label: string; tit
   );
 }
 
-const EXAMPLE = `A link: https://www.discogs.com/release/…
-or the tracklist, copied from a Discogs page or typed:
+const EXAMPLE = `A link to the release, or one per line for several:
+  https://www.discogs.com/release/…   (or /master/…)
+  https://music.apple.com/…/album/…
+  https://….bandcamp.com/album/…      (or /track/…)
+
+Or the tracklist, copied from a Discogs, Bandcamp or Apple Music page,
+or typed. Positions, lengths and lines like Label: are optional;
+Link: (with Tracks: A1, B2), Genre:, Style: and Art: work too.
 
 DJ Chupacabra – Modem
+Label: Haws
+Cat: HAWS009
+Year: 2019
 A1  Modem            5:41
 A2  Second Track     6:02
 B1  Another One      4:30`;
 
-const FORMAT_TIP = "A link to the release on Discogs, Apple Music or Bandcamp is the whole release: the recording shows which " +
-  "tracks are on it. So is a tracklist copied from a Discogs page. A list you type is what you recorded: a first line " +
-  "“Artist – Album” (or Artist: and Album: lines), then one track per line, with its position and length if you have them. " +
-  "Optional lines: Link:, Cat:, Year:, Genre:, Label:, Style:, Art: (a cover image link), and Tracks: A1, B2 " +
-  "to say which of a linked release's tracks you recorded. Lines starting with # are ignored.";
+const FORMAT_TIP = "A link to the release on Discogs (a release or master page), Apple Music or Bandcamp (an album or " +
+  "track page) is the whole release: the recording shows which tracks are on it; put each link on its own line for " +
+  "several releases. So is a tracklist copied from a Discogs page, and usually one from a Bandcamp or Apple Music page. " +
+  "A list you type is what you recorded: a first line “Artist – Album” (or Artist: and Album: lines; a new Album: " +
+  "starts another release), then one track per line, with its position and length if you have them. For a " +
+  "compilation, leave out the artist and write each track as “Artist – Title”. Optional lines: Link:, Cat:, Year:, " +
+  "Genre:, Label:, Style:, Art: (a cover image link), and Tracks: A1, B2 to say which of a linked release's tracks " +
+  "you recorded. Lines starting with # are ignored.";
 
 const RECORDING = ".aif,.aiff,.wav,.flac,.mp3";
 
@@ -239,7 +251,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
           <div>
             <Label className="mb-2">Tracklist</Label>
             <textarea value={text} onChange={(e) => useText(e.target.value, textFrom)} placeholder={EXAMPLE} spellCheck={false}
-              aria-label="Tracklist or release link" rows={9}
+              aria-label="Tracklist or release link" rows={16}
               className="block w-full resize-y border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed placeholder:text-faint focus:border-ink focus:outline-none" />
             <div className="mt-2 space-y-1 text-xs text-mute">
               {check ? (check.readable ? (
@@ -255,8 +267,8 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
                 <p className="text-accent-ink">{check.problem}</p>
               )) : (
                 <p>
-                  A Discogs, Apple Music or Bandcamp link, a tracklist copied from a Discogs page, or one you
-                  type: <Tip tip={FORMAT_TIP}>what vinylrip reads</Tip>.
+                  A Discogs, Apple Music or Bandcamp link, a tracklist copied from one of their pages, or one
+                  you type: <Tip tip={FORMAT_TIP}>what vinylrip reads</Tip>.
                 </p>
               )}
             </div>
