@@ -79,16 +79,16 @@ Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Pl
 
 Then run `.venv/bin/vinylrip`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/vinylrip" ~/.local/bin/vinylrip`.
 
-### Discogs token (recommended for vinyl-only records)
+### Discogs token (needed for Discogs links and lookups)
 
-A Discogs link is read without a token. To look a release up by its artist and album, and to get its cover, Discogs' API needs a personal access token, which is free:
+Discogs' API needs a personal access token for everything: reading a link, looking a release up by its artist and album, and getting its cover. It's free:
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
    - in Settings in the web app, which writes it to `.env` in the repo (git ignores it), or
    - yourself, as a line `DISCOGS_TOKEN=your-token` in `.env`, or in the `DISCOGS_TOKEN` environment variable.
 
-Without a token, a release that isn't on Apple Music is found only through its link, and from Discogs it comes without a cover unless you give one with `Art:`.
+Without a token, a Discogs link can't be read: paste the release's Discogs page instead (see [The tracklist](#the-tracklist)), and give a cover with `Art:` if you want one.
 
 ## Usage
 
