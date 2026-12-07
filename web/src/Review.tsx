@@ -1,13 +1,14 @@
 // Review: the recording as a waveform with each track's in and out points on it, the things to check, the
-// cleanup and EQ, and the tracks, all editable before (and after) the MP3s are made. Every change is saved straight away and
+// cleanup and EQ, what's made, and the tracks, all editable before (and after) the files are made. Every change is saved straight away and
 // can be undone with ⌘Z.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
+import { OutputFields } from "./Output";
 import { player, usePlayer } from "./player";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Group, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
@@ -43,7 +44,7 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const saveTags = useCallback((i: number, tags: Record<string, string>, before: Record<string, string>) =>
     edit({ tags: { [i]: tags } }, { tags: { [i]: before } }), [edit]);
 
-  /** After the plan is replaced wholesale (going back to what the MP3s were made with): nothing to undo. */
+  /** After the plan is replaced wholesale (going back to what the files were made with): nothing to undo. */
   const forget = useCallback(() => { history.current = []; }, []);
 
   return { edit, undo, saveTags, forget, saving, error, setError, canUndo: history.current.length > 0 };
@@ -76,7 +77,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     return () => player.stop();
   }, [job.id, setError]);
 
-  // One thing plays at a time: the recording (with the cleanup and EQ as set) or an MP3 as made.
+  // One thing plays at a time: the recording (with the cleanup and EQ as set) or a file as made.
   useEffect(() => {
     if (playerState.playing) mp3.stop();
   }, [playerState.playing]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -335,6 +336,12 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
           <EqPanel eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
+          <Group legend="Output" id="output" className="lg:col-span-2">
+            <div className="mt-1">
+              <OutputFields value={plan.settings.output}
+                onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />
+            </div>
+          </Group>
         </div>
         </div>
       </section>
@@ -364,7 +371,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 }
 
 /** Where the playhead is: in the whole recording, and in the track there, from its in point (as in its
- * MP3). Before a track's in point it counts down to it; past its out point it runs on, greyed. */
+ * file). Before a track's in point it counts down to it; past its out point it runs on, greyed. */
 function Timecode({ tracks }: { tracks: PlanTrack[] }) {
   const [at, setAt] = useState<number | null>(null);
   useEffect(() => {
@@ -391,7 +398,7 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
       <Tag>Pos</Tag>
       <span title="Where the playhead is in the whole recording" className="grid w-[5.5rem] place-items-center">{clock(t, 2)}</span>
       {track && at !== null && (
-        <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its in point, as in its MP3`
+        <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its in point, as in its file`
           + (outside ? ". It's outside the track now: before its in point or after its out point." : "")}
           className={cx("flex items-stretch border-l border-ink", outside && "text-faint")}>
           <Tag>{trackNumber(track)}</Tag>
@@ -409,9 +416,9 @@ function loadingText(variant: Variant) {
 
 function variantHint(variant: Variant, cleaning: boolean) {
   if (variant === "removed") return "Only what the cleanup takes out: you should hear clicks and hiss, not drums.";
-  if (variant === "cleaned") return "As the MP3 will sound, with the cleanup and the EQ.";
-  return cleaning ? "The recording as it is, without the cleanup or the EQ, at the MP3's level."
-    : "The recording, without the EQ, at the MP3's level.";
+  if (variant === "cleaned") return "As the files will sound, with the cleanup and the EQ.";
+  return cleaning ? "The recording as it is, without the cleanup or the EQ, at the files' level."
+    : "The recording, without the EQ, at the files' level.";
 }
 
 function round3(t: number) {
@@ -424,9 +431,15 @@ function around(t: number, span: number, duration: number): View {
   return { t0, t1: t0 + span };
 }
 
-// --- MP3s as made -----------------------------------------------------------------------------------
+// --- files as made ----------------------------------------------------------------------------------
 
-/** Playing the MP3s as made, from the track list. */
+/** What a made file is, by its name: "MP3", "AIFF", "ALAC"… */
+export function fileKind(name: string) {
+  const ext = name.split(".").pop()!.toLowerCase();
+  return ext === "m4a" ? "ALAC" : ext === "aif" ? "AIFF" : ext.toUpperCase();
+}
+
+/** Playing the files as made (an MP3 or FLAC, where there is one: see the plan's `file`), from the track list. */
 function useMp3(jobId: string) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -472,7 +485,7 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
   limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave, or raise the cap under Loudness to make them louder."],
-  loudness: ["Peaks", "The MP3 still peaks higher than it should after limiting."],
+  loudness: ["Level", "The MP3 still peaks higher than it should after limiting, or a track was turned down as the EQ or cleanup took it over 0 dB."],
   cleanup: ["Cleanup", "The cleanup did something unusual here: listen to it."],
   release: ["Release"],
   art: ["Cover art"],
@@ -656,7 +669,7 @@ function preview(t: PlanTrack, column = true) {
 
 type Column = [name: string, width: string, help: string, align?: "right" | "center"];
 
-function columns(mp3s: boolean, cleaning: boolean): Column[] {
+function columns(made: string | null, cleaning: boolean): Column[] {
   return [
     ["#", "2.25rem", "The track's position on the release, such as A1 or B2"],
     ["Track", "minmax(0,1fr)", ""],
@@ -664,7 +677,7 @@ function columns(mp3s: boolean, cleaning: boolean): Column[] {
     ["Length", "4rem", "The track's length as it will be cut", "right"],
     ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: an in or out point may be in the wrong place.", "right"],
     ["Preview", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it."],
-    ...(mp3s ? [["MP3", "7rem", "Play the MP3 as it was made, and its loudness (LUFS)."] as Column] : []),
+    ...(made ? [[made, "7rem", `Play the ${made === "File" ? "file" : made} as it was made, and its loudness (LUFS).`] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
     ["", "1rem", ""],
   ];
@@ -689,8 +702,9 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
   onTrim: (i: number, edge: Edge, t: TrimTo) => void; mp3: Mp3;
 }) {
   const mp3s = plan.tracks.some((t) => t.file);
+  const kinds = [...new Set(plan.tracks.filter((t) => t.file).map((t) => fileKind(t.file!)))];
   const cleaning = !!plan.settings.clean;
-  const cols = columns(mp3s, cleaning);
+  const cols = columns(mp3s ? (kinds.length === 1 ? kinds[0] : "File") : null, cleaning);
   const grid = {
     className: "grid grid-cols-[2.25rem_minmax(0,1fr)_1rem] items-center gap-x-3 sm:grid-cols-(--cols)",
     style: { "--cols": cols.map((c) => c[1]).join(" ") } as React.CSSProperties,
@@ -751,7 +765,7 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
                   <span className="hidden min-w-0 items-center gap-2 sm:flex">
                     {t.file && (
                       <>
-                        <button type="button" aria-label={mp3.playing === t.file ? "Pause MP3" : "Play MP3"}
+                        <button type="button" aria-label={`${mp3.playing === t.file ? "Pause" : "Play"} ${fileKind(t.file)}`}
                           onClick={(e) => { e.stopPropagation(); mp3.toggle(t.file!); }}
                           className={cx("grid size-6 shrink-0 place-items-center border border-ink",
                             mp3.playing === t.file ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
@@ -845,14 +859,14 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
           onPlayhead={() => onTrim(track.index, "end", "playhead")} onAuto={() => onTrim(track.index, "end", null)} />
         <p className="text-xs text-mute">
           Or drag the IN and OUT flags on the waveform, or press I or O to set the in or out point at the playhead.
-          Anything outside them is left out of the MP3.
+          Anything outside them is left out of the file.
         </p>
       </div>
       {(track.file || s) && (
         <dl className="mt-4 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 border-t border-dotted border-line-strong pt-4 text-xs">
           {track.file && track.lufs !== null && (
             <>
-              <dt className="tracking-[0.12em] text-mute uppercase">MP3</dt>
+              <dt className="tracking-[0.12em] text-mute uppercase">{fileKind(track.file)}</dt>
               <dd className="tabular">
                 {num(track.lufs)} LUFS · {num(track.true_peak ?? 0)} dBTP true peak{track.gain !== null && ` · gain ${signed(track.gain)} dB`}
                 {track.cap_hit && <span className="text-accent-ink"> · reached the limiting cap</span>}

@@ -133,7 +133,9 @@ def test_encode_fades_lead_and_tail(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
                     "-c:a", "pcm_s24be", str(src)], input=noise.tobytes(), check=True)
     out = tmp_path / "out.mp3"
-    audio.encode_mp3(src, out, 0.0, 1.0, 0.0, sr, fade_in=0.2, fade_out=0.2, duration=1.0)
+    rendered = tmp_path / "rendered.wav"
+    audio.render_float(src, rendered, 0.0, 1.0, 0.0)
+    audio.encode(rendered, out, "mp3", sample_rate=sr, fade_in=0.2, fade_out=0.2, duration=1.0)
     y = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "f32le", "-ac", "1", "-"],
                                      capture_output=True).stdout, np.float32)
     rms = lambda v: np.sqrt(np.mean(v ** 2))

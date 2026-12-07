@@ -1,4 +1,4 @@
-// One rip: progress while it runs, then the found tracks to review, which stay editable once the MP3s are
+// One rip: progress while it runs, then the found tracks to review, which stay editable once the files are
 // made (making them again when something's changed).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +16,8 @@ const STEP_LABELS: Record<string, string> = {
   level: "Checking the recording",
   tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
-  encode: "Making MP3s",
+  encode: "Making the files",
+  archive: "Keeping the recording as FLAC",
 };
 
 /** The job, its progress events (replayed, then live) and, once there is one, its plan. */
@@ -121,7 +122,7 @@ export function JobPage({ id }: { id: string }) {
               <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {made(job.created)}</span></Label>
               <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{job.title ?? "New rip"}</h1>
             </div>
-            <StatusChip status={job.status} />
+            <StatusChip status={job.status} files={job.files_word} />
           </div>
           <div className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-t border-dashed border-line-strong px-4">
             <p className="min-w-0 flex-1 truncate text-xs text-mute">{reviewing ? recordingLine(job, plan) : job.recording}</p>
@@ -144,6 +145,11 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )}
 
+      {reviewing && plan.leftovers.length > 0 && (
+        <Leftovers plan={plan} busy={busy === "leftovers"}
+          onRemove={() => act("leftovers", async () => onPlan(await api.removeLeftovers(id)), () => {})} />
+      )}
+
       {reviewing && <Review job={job} plan={plan} editor={editor} />}
 
       <ActionBar>
@@ -153,7 +159,7 @@ export function JobPage({ id }: { id: string }) {
         {!active && (
           <Button variant="danger" className="mr-auto" busy={busy === "delete"}
             onClick={() => {
-              if (confirm("Delete this rip from the list? The recording and any MP3s stay where they are.")) {
+              if (confirm(`Delete this rip from the list? The recording and any ${job.files_word} stay where they are.`)) {
                 act("delete", () => api.remove(id), () => go("/"));
               }
             }}>
@@ -165,7 +171,7 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="primary" onClick={() => act("retry", () => api.retry(id))} busy={busy === "retry"}>Try again</Button>
         )}
         {job.status === "review" && (
-          <Button variant="primary" onClick={make} busy={busy === "render"}>{plan?.made ? "Make MP3s again" : "Make MP3s"}</Button>
+          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${plan?.files_word ?? job.files_word}${plan?.made ? " again" : ""}`}</Button>
         )}
         {job.status === "done" && (
           <Button variant="primary" onClick={reveal} busy={busy === "reveal"}>
@@ -231,6 +237,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   // Only this run's events: everything after the last "stage" marker.
   const lastStage = events.map((e) => e.kind).lastIndexOf("stage");
   const run = lastStage >= 0 ? events.slice(lastStage + 1) : events;
+  const files = job.files_word;
   const expected = job.stage === "render"
     ? [...(job.settings.clean !== "none" ? ["clean"] : []), "encode"]
     : ["tracklist", "release", "checksum", "analyse", "match", "level"];
@@ -258,7 +265,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const at = current ? order.indexOf(current) : -1;
   return order.map((key, i) => ({
     key,
-    label: STEP_LABELS[key] ?? key,
+    label: key === "encode" ? `Making ${files}` : STEP_LABELS[key] ?? key,
     state: i < at ? "done" : i === at ? "current" : "pending",
     detail: detail[key],
     url: urls[key],
@@ -361,16 +368,38 @@ function linkify(text: string): React.ReactNode {
     : p);
 }
 
-// --- the MP3s -------------------------------------------------------------------------------------
+// --- the files ------------------------------------------------------------------------------------
 
-/** In the bar at the bottom, beside the button it's about: where the MP3s are (Show in Finder is the button),
- * or that they're out of date after a change (Make MP3s again is the button, or going back to what they were
+/** Files an earlier make left (named or made differently then), offered to be moved to the Trash. They're
+ * never removed without asking. */
+function Leftovers({ plan, busy, onRemove }: { plan: Plan; busy: boolean; onRemove: () => void }) {
+  const n = plan.leftovers.length;
+  return (
+    <div className="mt-8">
+      <Callout tone="zinc" title={`${n} file${n === 1 ? "" : "s"} from making them before ${n === 1 ? "is" : "are"} still in the output folder`}>
+        <p>They were made with other names or formats than the last time, so making them again didn't replace them.</p>
+        <ul className="mt-2 max-h-32 overflow-y-auto font-mono text-xs text-mute">
+          {plan.leftovers.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}
+        </ul>
+        <div className="mt-3">
+          <Button onClick={onRemove} busy={busy}>Move {n === 1 ? "it" : `the ${n}`} to the Trash</Button>
+        </div>
+      </Callout>
+    </div>
+  );
+}
+
+/** In the bar at the bottom, beside the button it's about: where the files are (Show in Finder is the button),
+ * or that they're out of date after a change (Make … again is the button, or going back to what they were
  * made with), with the report. Narrower than a desktop, it has a line of its own. */
 function Made({ job, plan, busy, onRevert, onReveal }: {
   job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void;
 }) {
   const n = plan.tracks.filter((t) => t.file).length;
   const fresh = job.status === "done";
+  const word = plan.files_word;
+  // "2 MP3s", "1 AIFF"; for several formats, the tracks ("2 tracks", in each format).
+  const made = word === "files" ? `${n} track${n === 1 ? "" : "s"}` : `${n} ${n === 1 ? word.replace(/s$/, "") : word}`;
   const folder = plan.out_dir.split("/").slice(-1)[0];
   return (
     <div className="order-first flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm xl:order-none xl:w-auto xl:flex-1 xl:flex-nowrap xl:justify-end">
@@ -378,15 +407,15 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
         <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
           <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
         </span>
-        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : "The MP3s are out of date: settings, splits or tags have changed since they were made."}>
+        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The ${word} are out of date: settings, splits or tags have changed since they were made.`}>
           {fresh
-            ? <>{n} MP3{n === 1 ? "" : "s"} made in <span className="font-medium">{folder}</span></>
-            : <>MP3s out of date: settings changed since they were made</>}
+            ? <>{made} made in <span className="font-medium">{folder}</span></>
+            : <>{word[0].toUpperCase() + word.slice(1)} out of date: settings changed since they were made</>}
         </span>
       </span>
       {!fresh && plan.revertible && (
         <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
-          title="Go back to the settings, splits and tags the MP3s were made with, so they're up to date again. The changes since are dropped.">
+          title={`Go back to the settings, splits and tags the ${word} were made with, so they're up to date again. The changes since are dropped.`}>
           <Brackets>Undo changes since</Brackets>
         </button>
       )}

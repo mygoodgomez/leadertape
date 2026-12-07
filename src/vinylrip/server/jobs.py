@@ -2,8 +2,9 @@
 
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
 opens later can replay them), `tracklist/` (the tracklist text it was given, moved out of the
-to-process folder) and, once the tracks are found, `plan.json`. The MP3s go to the output
-folder, as with the CLI; `plan-made.json` is the plan they were made from, to go back to.
+to-process folder) and, once the tracks are found, `plan.json`. The files (MP3s, or others: see
+vinylrip.output) go to the output folder, as with the CLI; `plan-made.json` is the plan they were made from,
+to go back to.
 """
 
 import dataclasses
@@ -21,11 +22,12 @@ from pathlib import Path
 from .. import VinylripError, clean, events, inputs, migrate, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
+from ..output import OutputSpec
 from ..plan import Options, Plan
 from ..services import Services
 
 ACTIVE = ("queued", "analysing", "rendering")
-MADE = "plan-made.json"     # the plan as it was when the MP3s were made
+MADE = "plan-made.json"     # the plan as it was when the files were made
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
 STEPS = {   # what each pipeline step is called on the page
@@ -36,8 +38,9 @@ STEPS = {   # what each pipeline step is called on the page
     "match": "Matching previews",
     "level": "Checking the recording",
     "tracks": "Working out which tracks were recorded",
-    "encode": "Making MP3s",
+    "encode": "Making the files",
     "clean": "Cleaning",
+    "archive": "Keeping the recording as FLAC",
 }
 
 
@@ -49,6 +52,7 @@ class Settings:
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0      # at most this much limiting
+    output: OutputSpec = field(default_factory=OutputSpec)     # the formats, level and names
 
     def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:   # (`clean` here would be the field)
         spec = None
@@ -63,6 +67,7 @@ class Settings:
             if not 0 <= self.loud_max_gr_db <= 12:
                 raise VinylripError("The most limiting must be between 0 and 12 dB.")
             loud = clean.LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
+        self.output.check()
         return spec, loud
 
 
@@ -83,6 +88,7 @@ class Job:
     tracks: int = 0
     to_check: int = 0
     out_dir: str | None = None
+    files_word: str = "MP3s"         # what it makes, as the page says it: "MP3s", "AIFFs", or "files" for several
     updated: str = ""
 
     version: int = migrate.JOB_VERSION
@@ -90,7 +96,9 @@ class Job:
     @staticmethod
     def from_dict(d: dict) -> "Job":
         d = migrate.upgrade(d, migrate.JOB_VERSION, migrate.JOB, "rip")
-        d["settings"] = Settings(**d.get("settings", {}))     # (version 2 dropped the Claude settings)
+        settings = dict(d.get("settings", {}))               # (version 2 dropped the Claude settings)
+        settings["output"] = OutputSpec(**settings.get("output", {}))
+        d["settings"] = Settings(**settings)
         names = {f.name for f in dataclasses.fields(Job)}
         return Job(**{k: v for k, v in d.items() if k in names})
 
@@ -224,7 +232,7 @@ class JobManager:
     def render(self, job_id: str) -> Job:
         job = self.get(job_id)
         if job.status not in ("review", "done"):
-            raise VinylripError("The tracks have to be found before the MP3s can be made.")
+            raise VinylripError("The tracks have to be found before the files can be made.")
         self._queue(job_id, "render")
         return self.get(job_id)
 
@@ -246,7 +254,7 @@ class JobManager:
 
     def edit(self, job_id: str, change, stale: bool = True) -> Plan:
         """Apply `change(plan)` to a rip that isn't running, and save it. Editing a finished rip puts it
-        back to review, as its MP3s no longer match, unless the change leaves them as they are (`stale`
+        back to review, as its files no longer match, unless the change leaves them as they are (`stale`
         false: ticking off things to check)."""
         with self.lock:
             job = self.get(job_id)
@@ -263,16 +271,19 @@ class JobManager:
             return plan
 
     def revert(self, job_id: str) -> Plan:
-        """Put the plan back as it was when the MP3s were made, so they're up to date again."""
+        """Put the plan back as it was when the files were made, so they're up to date again."""
         with self.lock:
             job = self.get(job_id)
             if job.status in ACTIVE:
                 raise VinylripError("Wait for the rip to finish, or stop it, before changing it.")
             made = self.folder(job_id) / MADE
             if not made.exists():
-                raise VinylripError("There's no record of what the MP3s were made with: they were made before "
+                raise VinylripError("There's no record of what the files were made with: they were made before "
                                     "vinylrip kept one. Make them again to start keeping it.")
             plan = Plan.load(made)
+            current = self.plan(job_id)
+            if current is not None:
+                plan.leftovers = current.leftovers      # what's still to remove is as it is now
             plan.save(self.folder(job_id) / "plan.json")
             self.update(job_id, status="done", **self.summary_fields(job_id, plan))
             return plan
@@ -339,7 +350,8 @@ class JobManager:
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")
                     self.update(job.id, status="done", step=None, out_dir=str(out), **self.summary_fields(job.id, plan))
-                    self._notify(f"MP3s made: {self.get(job.id).title}")
+                    words = plan.options.output.words
+                    self._notify(f"{words[0].upper()}{words[1:]} made: {self.get(job.id).title}")
         except events.Cancelled:
             self.update(job.id, status="cancelled", error=None)
             sink(events.Event("log", "Stopped."))
@@ -361,7 +373,7 @@ class JobManager:
             audio=(self.inbox / job.recording).resolve(),
             tracklist_file=self.source(job, job.tracklist) if job.tracklist else None,
             start=parse_time(s.start), out_root=self.output,
-            notify=False, clean=spec, loud=loud,
+            notify=False, clean=spec, loud=loud, output=s.output,
         )
 
     @staticmethod
@@ -373,7 +385,7 @@ class JobManager:
         if len(rels) > 1:
             title += f" + {len(rels) - 1} more"
         return {"title": title, "art_url": f"/api/jobs/{job_id}/art/0" if first and first.art_url else None,
-                "tracks": len(plan.items), "to_check": len(plan.to_check())}
+                "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}
 
     def _notify(self, text: str) -> None:
         if self.notify:

@@ -113,15 +113,17 @@ const statusLook: Record<Status, [string, string]> = {
   queued: ["Waiting", "border-dashed border-line-strong text-mute"],
   analysing: ["Finding tracks", "border-accent text-accent-ink"],
   review: ["Ready to review", "border-ink bg-ink text-paper"],
-  rendering: ["Making MP3s", "border-accent text-accent-ink"],
+  rendering: ["Making files", "border-accent text-accent-ink"],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
   cancelled: ["Stopped", "border-dashed border-line-strong text-mute"],
   interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
 };
 
-export function StatusChip({ status }: { status: Status }) {
-  const [label, look] = statusLook[status];
+/** A rip's status. `files`: what it makes ("MP3s", "AIFFs", "files"), for "Making MP3s". */
+export function StatusChip({ status, files = "MP3s" }: { status: Status; files?: string }) {
+  const [shown, look] = statusLook[status];
+  const label = status === "rendering" ? `Making ${files}` : shown;
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
       {(status === "analysing" || status === "rendering") && <Spinner />}

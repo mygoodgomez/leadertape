@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
+import { LEVEL_OPTIONS, type LevelChoice } from "./Output";
 import { Group, Segmented, Switch, Tip, cx } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
@@ -13,7 +14,7 @@ const LEVELS: { value: Level; label: string }[] = [
 const HISS = ["off", "4", "6", "8", "10"] as const;
 
 export function cleanupKey(plan: Plan) {
-  return JSON.stringify([plan.settings.clean, plan.settings.loud]);
+  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level]);
 }
 
 /** The cleanup as an edit would send it, with every step spelled out. */
@@ -46,6 +47,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
+  const level: LevelChoice = loud ? "loudness" : plan.settings.output.level;
   // Switched on, loudness starts from the defaults in Settings.
   const [start, setStart] = useState<{ target_lufs: number; max_gr_db: number }>({ target_lufs: -9.5, max_gr_db: 4 });
   useEffect(() => {
@@ -85,19 +87,20 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             </label>
           </div>
         </Row>
-        <Row label="Loudness" tip={loud ? "Each track is raised towards the target loudness, with a limiter on the peaks, limiting at most this much. Most club tracks are around −9 LUFS."
-          : "Each track's loudest peak is set to −1 dB. Switch on to raise the loudness towards a target, with a limiter."}>
-          {/* One line, as tall on as off, so switching it doesn't move the page (on a phone it may need two). */}
+        <Row label="Level" tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>
+          {/* One line, as tall whatever's chosen, so choosing doesn't move the page (on a phone it may need two). */}
           <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap xl:h-8 xl:flex-nowrap">
-            <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? start : null })} />
-            {loud ? (
+            <Segmented label="Level" value={level} options={LEVEL_OPTIONS}
+              onChange={(v) => v === "loudness" ? onEdit({ loud: start })
+                : onEdit({ loud: null, output: { ...plan.settings.output, level: v } })} />
+            {loud && (
               <>
-                <NumberField label="Target LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
+                <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
                   onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
-                <NumberField label="Max limiting dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
+                <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
                   onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
               </>
-            ) : <span className="text-sm text-mute">Peaks at −1 dB</span>}
+            )}
           </div>
         </Row>
       </div>

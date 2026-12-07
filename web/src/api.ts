@@ -4,12 +4,13 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit,
-  Status, SystemInfo, TracklistCheck, Variant,
+  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened, Plan, PlanEdit,
+  SettingsEdit, Status, SystemInfo, TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
-  CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status, TracklistCheck, Variant,
+  CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status,
+  TracklistCheck, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -104,6 +105,11 @@ export const api = {
     call<AppSettings>("PUT", "/api/settings", body),
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  /** Move files an earlier make left behind to the Trash: those named (as the plan lists them), or all. */
+  removeLeftovers: (id: string, files: string[] | null = null) =>
+    call<Plan>("POST", `/api/jobs/${id}/leftovers/remove`, { files }),
+  /** A made-up track's file and folder as these templates name them, or what's wrong with them. */
+  nameExample: (name: string, folder: string) => call<NameExampleResult>("POST", "/api/names/example", { name, folder }),
   async peaks(id: string): Promise<Peaks> {
     const res = await fetch(`/api/jobs/${id}/peaks`);
     if (!res.ok) throw new ApiError("No waveform for this rip.");

@@ -1,7 +1,7 @@
 // The EQ: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing. Drag a dot
 // sideways for its frequency and up or down to boost or cut; scroll over the bell's dot to make it wider
 // or narrower. It's heard at once (the player runs the same filters ffmpeg will) and saved when you let
-// go; it's applied to every track when the MP3s are made.
+// go; it's applied to every track when the files are made.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
@@ -22,7 +22,7 @@ const TIP = "A low shelf, a bell and a high shelf over a live spectrum of what's
   + "frequency, and up or down to boost or cut; scroll over the middle dot to make the bell wider or narrower; "
   + "double-click a dot to make its band flat. You hear it straight away on Cleaned (changing it switches to Cleaned); "
   + "Original is the recording without it, to compare. Reset goes back to where it starts. It's applied to every "
-  + "track, before the loudness, when the MP3s are made.";
+  + "track, before the loudness, when the files are made.";
 
 type Band = "low" | "bell" | "high";
 const BANDS: Record<Band, { hz: keyof EqSettings; db: keyof EqSettings; range: readonly [number, number]; name: string }> = {

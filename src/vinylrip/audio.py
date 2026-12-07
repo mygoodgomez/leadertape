@@ -1,4 +1,4 @@
-"""Reading the recording, finding where each track starts and ends, and encoding the MP3s."""
+"""Reading the recording, finding where each track starts and ends, and encoding the files."""
 
 import re
 import subprocess
@@ -13,7 +13,8 @@ from .inputs import format_length
 ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
 FPS = 100                   # level frames per second (10 ms)
 PAD = 0.2                   # silence kept before and after each track (s)
-PEAK_TARGET_DB = -1.0       # loudest sample in each MP3
+PEAK_TARGET_DB = -1.0       # loudest sample in each file, at the level "peak"
+AS_RECORDED_MAX_DB = -0.1   # at the level "as recorded", a track the EQ or cleanup takes louder than this is turned down to it
 SILENCE_DB = -180.0
 
 # Telling the music from the record's own noises (see `sound_db` and `sound_after`)
@@ -60,14 +61,15 @@ def probe(path: Path) -> dict:
     proc = subprocess.run(
         # The first audio stream: an MP3 or FLAC can also carry its cover art as a picture stream.
         ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-         "stream=sample_rate,channels,bits_per_sample,bits_per_raw_sample:format=duration", "-of", "default=nw=1", str(path)],
+         "stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample:format=duration", "-of", "default=nw=1", str(path)],
         capture_output=True, text=True,
     )
     info = dict(line.split("=", 1) for line in proc.stdout.split() if "=" in line)
     # Bit depth: FLAC gives it only as the raw one, WAV only as bits per sample; a lossy file has none.
     depths = [int(v) for v in (info.get("bits_per_raw_sample"), info.get("bits_per_sample")) if v and v.isdigit()]
     return {"sample_rate": int(info["sample_rate"]), "channels": int(info["channels"]),
-            "duration": float(info["duration"]), "bits": next((d for d in depths if d > 0), None)}
+            "duration": float(info["duration"]), "bits": next((d for d in depths if d > 0), None),
+            "codec": info.get("codec_name", "")}
 
 
 def decode_mono(path: Path, start: float = 0.0, duration: float | None = None) -> np.ndarray:
@@ -686,24 +688,74 @@ def mp3_rate(sample_rate: int) -> int:
     return 44100 if sample_rate % 11025 == 0 else 48000
 
 
-def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float, sample_rate: int,
-               fade_in: float = 0.0, fade_out: float = 0.0, duration: float | None = None) -> None:
-    """Encode src (or its start..end) to a 320 kbps MP3, at `mp3_rate(sample_rate)`. `fade_in` / `fade_out` fade the lead and tail
-    around the music (the silence or groove noise kept before and after it) along a cubic curve, so
-    the file doesn't start or stop on a jump in the noise; `duration` is the length being encoded."""
-    dest.parent.mkdir(parents=True, exist_ok=True)
+def render_float(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float) -> None:
+    """src (or its start..end) with `gain_db`, as a 32-bit float WAV: the track as rendered, which each format
+    is then encoded from (see `encode`). A gain of 0 leaves every sample as it was."""
     span = []
     if start is not None:
-        span += ["-ss", f"{start:.3f}"]
+        span += ["-ss", f"{start:.6f}"]
     if end is not None:
-        span += ["-to", f"{end:.3f}"]
-    filters = [f"volume={gain_db:.3f}dB"]
+        span += ["-to", f"{end:.6f}"]
+    run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
+                *(["-af", f"volume={gain_db:.4f}dB:precision=float"] if gain_db else []),
+                "-c:a", "pcm_f32le", str(dest)])
+
+
+# Each format's encoder and sample format, by bit depth (lossless) or quality (MP3).
+PCM = {("aiff", 16): "pcm_s16be", ("aiff", 24): "pcm_s24be", ("wav", 16): "pcm_s16le", ("wav", 24): "pcm_s24le"}
+
+
+def encode(src: Path, dest: Path, fmt: str, *, sample_rate: int, bits: int = 24, mp3: str = "320",
+           gain_db: float = 0.0, fade_in: float = 0.0, fade_out: float = 0.0, duration: float | None = None,
+           metadata: dict[str, str] | None = None) -> None:
+    """Encode `src` (a track as rendered: see `render_float`) to `dest` as `fmt` (see output.FORMATS) at
+    `sample_rate`, converted with soxr if that isn't src's. `fade_in` / `fade_out` fade the lead and tail
+    around the music (the silence or groove noise kept before and after it) along a cubic curve, so the file
+    doesn't start or stop on a jump in the noise; `duration` is src's length. `gain_db` is for the MP3, turned
+    down when encoding raised its peaks.
+    A lossless file is `bits` deep: 16-bit is dithered (TPDF), as everything before it is floating point; 24-bit
+    needs none, as the record's own noise is far above its last bit. An MP3 is 320 kbps or V0. `metadata`
+    goes in a WAV's RIFF INFO chunk (the other formats' tags are written by `tagging`)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    filters = [f"volume={gain_db:.4f}dB:precision=float"] if gain_db else []
     if fade_in > 0.01:
         filters.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
     if fade_out > 0.01 and duration:
         filters.append(f"afade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}:curve=cub")
-    run_ffmpeg([
-        "-v", "error", "-y", *span, "-i", str(src),
-        "-map_metadata", "-1", "-map", "0:a:0", "-af", ",".join(filters),
-        "-c:a", "libmp3lame", "-b:a", "320k", "-ar", str(mp3_rate(sample_rate)), "-id3v2_version", "3", str(dest),
-    ])
+    rate = f"osr={sample_rate}:resampler=soxr:precision=28"
+    if fmt == "mp3":
+        filters.append(f"aresample={rate}")
+        codec = ["-c:a", "libmp3lame", *(["-b:a", "320k"] if mp3 == "320" else ["-q:a", "0"]), "-id3v2_version", "3"]
+    else:
+        planar = "p" if fmt == "alac" else ""
+        sample_fmt = ("s16" if bits == 16 else "s32") + planar
+        filters.append(f"aresample={rate}:osf={sample_fmt}" + (":dither_method=triangular" if bits == 16 else ""))
+        codec = ["-c:a", PCM.get((fmt, bits)) or fmt, "-bits_per_raw_sample", str(bits)]
+        if fmt == "wav":
+            codec += ["-fflags", "+bitexact"]
+            for k, v in (metadata or {}).items():
+                if v:
+                    codec += ["-metadata", f"{k}={v}"]
+    run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
+                "-af", ",".join(filters), *codec, str(dest)])
+    if fmt == "wav":
+        plain_wav_header(dest)
+
+
+def plain_wav_header(path: Path) -> None:
+    """Make a WAV's format chunk a plain PCM one. ffmpeg writes WAVE_FORMAT_EXTENSIBLE for more than 16 bits,
+    which some players (older CDJs among them) won't open. The 40-byte chunk becomes a 16-byte one and a JUNK
+    chunk filling the rest, which every reader skips, so nothing else in the file moves."""
+    import struct
+    with path.open("r+b") as f:
+        head = f.read(4096)
+        i = head.find(b"fmt ")
+        if head[:4] != b"RIFF" or i < 12:
+            return
+        size = struct.unpack("<I", head[i + 4:i + 8])[0]
+        tag = struct.unpack("<H", head[i + 8:i + 10])[0]
+        if size != 40 or tag != 0xFFFE or head[i + 32:i + 34] != b"\x01\x00":     # extensible, and its subformat is PCM
+            return
+        f.seek(i)
+        f.write(b"fmt " + struct.pack("<I", 16) + head[i + 8:i + 10].replace(b"\xfe\xff", b"\x01\x00")
+                + head[i + 10:i + 24] + b"JUNK" + struct.pack("<I", 16) + bytes(16))

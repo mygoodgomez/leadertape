@@ -8,6 +8,10 @@ export type Level = "gentle" | "normal" | "strong";
 export type Backend = "auto" | "plugin" | "ffmpeg";
 export type Variant = "original" | "cleaned" | "removed";
 export type EventKind = "stage" | "step" | "log" | "warning" | "error";
+export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
+export type Mp3Quality = "320" | "v0";
+export type SampleRate = "source" | "44100" | "48000" | "max48";
+export type OutputLevel = "peak" | "as-recorded";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 export interface AppSettings {
@@ -15,10 +19,11 @@ export interface AppSettings {
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
+  output: OutputSettings;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
   inbox: string;
-  output: string;
+  output_folder: string;
 }
 
 export interface CleanSettings {
@@ -111,6 +116,7 @@ export interface Job {
   tracks: number;
   to_check: number;
   out_dir: string | null;
+  files_word: string;
   updated: string;
   version: number;
 }
@@ -122,6 +128,11 @@ export interface JobSettings {
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
+  output: OutputSettings;
+}
+
+export interface LeftoversEdit {
+  files?: string[] | null;
 }
 
 export interface LoudEdit {
@@ -136,6 +147,18 @@ export interface LoudSettings {
   backend: "auto" | "plugin" | "ffmpeg";
 }
 
+export interface NameExample {
+  name?: string;
+  folder?: string;
+}
+
+/** A made-up track's file and folder as the templates name them, or what's wrong with a template. */
+export interface NameExampleResult {
+  file: string;
+  folder: string;
+  problem: string;
+}
+
 export interface NewJob {
   recording: string;
   tracklist?: string | null;
@@ -145,10 +168,34 @@ export interface NewJob {
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;
+  output?: OutputEdit;
 }
 
 export interface Opened {
   opened: string;
+}
+
+/** What a rip makes (see vinylrip.output): left out, it's 320 kbps MP3s at −1 dBFS, as always. */
+export interface OutputEdit {
+  formats?: ("mp3" | "aiff" | "wav" | "flac" | "alac")[];
+  mp3?: "320" | "v0";
+  bits?: 16 | 24;
+  rate?: "source" | "44100" | "48000" | "max48";
+  level?: "peak" | "as-recorded";
+  name?: string;
+  folder?: string;
+  archive?: boolean;
+}
+
+export interface OutputSettings {
+  formats: ("mp3" | "aiff" | "wav" | "flac" | "alac")[];
+  mp3: "320" | "v0";
+  bits: 16 | 24;
+  rate: "source" | "44100" | "48000" | "max48";
+  level: "peak" | "as-recorded";
+  name: string;
+  folder: string;
+  archive: boolean;
 }
 
 /** What the page shows about a rip's plan (and, after rendering, the results). */
@@ -161,6 +208,8 @@ export interface Plan {
   tracks: PlanTrack[];
   checks: PlanCheck[];
   made: boolean;
+  files_word: string;
+  leftovers: string[];
   revertible: boolean;
   report: string;
   notes: string[];
@@ -188,6 +237,7 @@ export interface PlanEdit {
   cleanup?: CleanupEdit | null;
   loud?: LoudEdit | null;
   eq?: EqEdit | null;
+  output?: OutputEdit | null;
 }
 
 export interface PlanRelease {
@@ -207,6 +257,7 @@ export interface PlanSettings {
   clean: CleanSettings | null;
   loud: LoudSettings | null;
   eq: EqSettings | null;
+  output: OutputSettings;
 }
 
 export interface PlanTrack {
@@ -225,6 +276,7 @@ export interface PlanTrack {
   found_by_preview: boolean;
   has_preview: boolean;
   file: string | null;
+  files: string[];
   lufs: number | null;
   true_peak: number | null;
   gain: number | null;
@@ -262,6 +314,7 @@ export interface SettingsEdit {
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;
+  output?: OutputEdit;
   discogs_token?: string | null;
 }
 

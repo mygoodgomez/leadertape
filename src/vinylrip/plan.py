@@ -14,12 +14,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, events, matching, migrate
+from . import VinylripError, audio, events, matching, migrate, output
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
 from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
+from .output import FORMATS, OutputSpec
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
 FYI = frozenset({"preview", "limit_cap", "loudness"})
@@ -45,6 +46,7 @@ class Options:
     loud: LoudSpec | None = None       # loudness target, if asked for
     eq: EqSpec | None = None           # tone, if asked for (applied to every track, before loudness)
     keep_removed: bool = False               # save what the cleanup took out, per track
+    output: OutputSpec = field(default_factory=OutputSpec)    # the formats, level and names
 
 
 @dataclass
@@ -62,9 +64,10 @@ class Item:
     match: Match | None = None
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
-    file: Path | None = None
+    file: Path | None = None        # the first format's file (`files[formats[0]]`)
+    files: dict[str, Path] = field(default_factory=dict)    # format → its file
     gain: float = 0.0
-    out_peak: float | None = None   # the MP3's true peak (dBTP)
+    out_peak: float | None = None   # the file's true peak (dBTP): the MP3's, if there is one
     out_lufs: float | None = None
     cleaned: bool = False
     clean_stats: TrackCleanStats | None = None
@@ -101,7 +104,7 @@ class Check:
     (index in the plan's items; for a split, the track before it), if it's about one."""
     kind: str = "other"
     track: int | None = None
-    made: bool = False      # raised while making the MP3s (so it's only in the plan's result)
+    made: bool = False      # raised while making the files (so it's only in the plan's result)
     at: float | None = None     # where in the recording to look (s, recording time), for a moment in a track
 
 
@@ -182,6 +185,8 @@ class Plan:
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    made_files: list[Path] = field(default_factory=list)    # every file the last render made
+    leftovers: list[Path] = field(default_factory=list)     # files an earlier render made that the last one didn't
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 
@@ -190,15 +195,57 @@ class Plan:
         return self.options.start
 
     @property
-    def report_file(self) -> Path:
-        """The report, named after the release (the first, when there are several), so rips recorded on
-        the same day, which share a folder, each keep theirs."""
+    def base_name(self) -> str:
+        """The release's name (the first, when there are several), for the report and the archive, so rips
+        recorded on the same day, which share a folder, each keep theirs."""
         from .tagging import safe_filename
         rel = self.releases[self.items[0].release_id] if self.items else None
         name = f"{rel.artist} - {rel.album}" if rel else self.recording.stem
         if len(self.releases) > 1:
             name += f" + {len(self.releases) - 1} more"
-        return self.out_dir / f"{safe_filename(name)} - vinylrip report.md"
+        return safe_filename(name)
+
+    @property
+    def report_file(self) -> Path:
+        return self.out_dir / f"{self.base_name} - vinylrip report.md"
+
+    # --- what's made, and where --------------------------------------------------------------------
+
+    def values(self, it: Item) -> dict[str, str]:
+        """The template fields for a track (see output.FIELDS)."""
+        rel = self.releases[it.release_id]
+        label, catno = output.label_and_catno(rel.label, it.catno)
+        number = it.track.number if it.track else 0
+        return {"artist": it.out_artist, "title": it.out_title, "album": rel.album, "album_artist": rel.artist,
+                "label": label, "catno": catno, "year": rel.year, "genre": rel.genre,
+                "position": it.track.position if it.track else "", "number": f"{number:02d}" if number else "",
+                "total": str(rel.total) if rel.total else "", "date": self.date}
+
+    def folder_of(self, it: Item) -> Path:
+        """The folder a track's files go in (in a subfolder per format, with more than one)."""
+        return self.options.out_root.joinpath(*output.render(self.options.output.folder, self.values(it)))
+
+    def refresh_out_dir(self) -> None:
+        """The rip's folder, where the report goes: the first track's, as the folder's name can come from
+        its tags."""
+        self.out_dir = self.folder_of(self.items[0]) if self.items else self.options.out_root
+
+    def plan_files(self) -> list[dict[str, Path]]:
+        """Each track's file per format, as the templates name them. Names that collide in a folder get
+        ' (2)' and so on."""
+        spec = self.options.output
+        used: set[tuple[str, str]] = set()
+        out = []
+        for it in self.items:
+            folder = self.folder_of(it)
+            base = (output.render(spec.name, self.values(it)) or ["Untitled"])[0]
+            name, n = base, 2
+            while (str(folder).lower(), name.lower()) in used:
+                name, n = f"{base} ({n})", n + 1
+            used.add((str(folder).lower(), name.lower()))
+            out.append({f: (folder / FORMATS[f].name if spec.subfolders else folder) / f"{name}{FORMATS[f].ext}"
+                        for f in spec.formats})
+        return out
 
     def level_db(self) -> np.ndarray:
         return audio.level_db(np.load(self.analysis_file))
@@ -373,6 +420,11 @@ class Plan:
             self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
             self.report.cleanup_notes)
 
+    def set_output(self, spec: OutputSpec) -> None:
+        """Change the formats, level or names. Nothing needs working out again: they're used when encoding."""
+        self.options.output = spec.check()
+        self.refresh_out_dir()
+
     def set_eq(self, eq: EqSpec | None) -> None:
         """Change the EQ (None for none). It's applied when encoding, so nothing else needs redoing."""
         self.options.eq = eq
@@ -394,6 +446,7 @@ class Plan:
                 rel.artist = value
             else:
                 raise VinylripError(f"Unknown tag {key!r}.")
+        self.refresh_out_dir()
 
     # --- saving ------------------------------------------------------------------------------------
 
