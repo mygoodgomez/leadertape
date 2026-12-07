@@ -114,14 +114,14 @@ def test_quiet_depends_on_the_bit_depth():
     lv = Levels(frame_peak=np.full(1000, 10 ** (-24 / 20), dtype=np.float32))
     assert levels.quiet_warning(lv, [(0, 10)], 24) is None
     text = levels.quiet_warning(lv, [(0, 10)], 16)
-    assert "about -24 dBFS" in text.replace("−", "-") and "16-bit" in text and "phono preamp" not in text
+    assert "about -24 dBFS" in text.replace("−", "-") and "phono preamp" not in text
     assert levels.quiet_warning(lv, [(0, 10)], None) == text       # a lossy file is taken as 16-bit
 
 
 def test_very_quiet_suggests_a_phono_preamp():
     lv = Levels(frame_peak=np.full(1000, 10 ** (-46 / 20), dtype=np.float32))
     text = levels.quiet_warning(lv, [(0, 10)], 24)
-    assert "16-bit" not in text and "phono preamp" in text
+    assert "phono preamp" in text
 
 
 def test_the_loudest_track_decides_and_clicks_dont_count():
@@ -139,7 +139,7 @@ def test_clip_warning_says_how_often_and_where():
     lv = Levels(frame_peak=np.zeros(0), overs=np.array([2.0, 75.5, 76.0, 140.0]), ceiling_db=-0.0)
     text, at = levels.clip_warning(lv, "Gaze", 60.0, 130.0)
     assert at == 75.5
-    assert text.startswith("“Gaze” is clipped: its waveform is cut flat at 0 dBFS 2 times, first at 1:15.500.")
+    assert text.startswith("“Gaze” is clipped 2 times, first at 1:15.500.")
     assert levels.clip_warning(lv, "Gaze", 3.0, 70.0) is None
     once, _ = levels.clip_warning(lv, "Gaze", 130.0, 200.0)
     assert "once, at 2:20.000" in once

@@ -101,10 +101,8 @@ def hum_warning(found: tuple[float, list[float], float]) -> str:
     mains, harmonics, under = found
     also = [f"{h:.0f}" for h in harmonics if h != mains][:3]
     return (f"There's mains hum in the recording: {mains:.0f} Hz" + (f", with {', '.join(also)} Hz" if also else "")
-            + f", about {under:.0f} dB under the music's peaks, and a good part of what's heard between the tracks. "
-            "It's usually the turntable's ground wire: connect it to the ground post on the phono preamp or amp. If it "
-            "is connected, look for an audio cable lying across a power lead or adapter. The cleanup doesn't take hum "
-            "out, so the MP3s keep it.")
+            + f", {under:.0f} dB under the music's peaks. Connect the turntable's ground wire to the preamp's ground "
+            "post, or move audio cables away from power leads, and record again.")
 
 
 # --- speed -------------------------------------------------------------------------------------------------
@@ -127,10 +125,8 @@ def speed_mismatch(items) -> tuple[float, str, str] | None:
 def speed_warning(found: tuple[float, str, str]) -> str:
     ratio, speed, played = found
     how = f"{(ratio - 1) * 100:.0f}% longer" if ratio > 1 else f"{(1 - ratio) * 100:.0f}% shorter"
-    sounds = "slow and low" if ratio > 1 else "fast and high"
     return (f"The music is about {how} than the release says: it looks like a {speed} rpm record played at {played}. "
-            "The track changes are found from the release's lengths, so they can't be trusted, and the MP3s would "
-            f"sound {sounds}. Record it again at {speed} rpm.")
+            f"Record it again at {speed} rpm.")
 
 
 # --- channels ----------------------------------------------------------------------------------------------
@@ -152,21 +148,17 @@ def channel_warnings(lv: Levels, spans: list[tuple[float, float]]) -> list[str]:
     diff = to_db(np.sqrt(left)) - to_db(np.sqrt(right))       # dB, left over right
     quiet, loud = ("right", "left") if diff > 0 else ("left", "right")
     if abs(diff) >= DEAD_DB:
-        return [f"The {quiet} channel is next to silent: about {abs(diff):.0f} dB quieter than the {loud}. It's probably "
-                f"not connected: a loose or broken cable, or one of the cartridge's leads off its pin. The MP3s would be "
-                f"heard from the {loud} only."]
+        return [f"The {quiet} channel is next to silent, {abs(diff):.0f} dB under the {loud}. Check its cable and the "
+                "cartridge's leads, and record again."]
     out = []
     diffs = [to_db(np.sqrt(l)) - to_db(np.sqrt(r)) for l, r in per_track if l > 0 and r > 0]
     if len(diffs) >= 2 and (all(d >= BALANCE_DB for d in diffs) or all(d <= -BALANCE_DB for d in diffs)):
-        out.append(f"The {quiet} channel is about {abs(diff):.1f} dB quieter than the {loud}, on every track, so it's "
-                   "probably the setup rather than the mixes. Check the audio interface's two input gains are set the "
-                   "same, and any balance control is in the middle; if they are, the cartridge may need aligning.")
+        out.append(f"The {quiet} channel is {abs(diff):.1f} dB quieter than the {loud} on every track. Set the audio "
+                   "interface's two input gains the same; if they are, the cartridge may need aligning.")
     c = channel_correlation(lv, spans)
     if c is not None and c <= POLARITY:
-        out.append("One channel is wired the wrong way round: the bass, which a record has in the middle, is in one "
-                   "channel and upside down in the other, so the two cancel. It sounds hollow, with little bass, and on "
-                   "a mono speaker much of it is gone. Check the four coloured leads on the cartridge's pins, each on "
-                   "its own colour.")
+        out.append("One channel is wired the wrong way round, so the bass cancels and it sounds hollow. Put each of "
+                   "the cartridge's four leads on the pin of its own colour, and record again.")
     return out
 
 
@@ -208,7 +200,6 @@ def dropout_warning(lv: Levels, title: str, start: float, end: float) -> tuple[s
         return None
     longest = max(n for _, n in found) * 1000
     times = (f"once, for {longest:.0f} ms, at {format_time(found[0][0])}" if len(found) == 1 else
-             f"{len(found):,} times (the longest {longest:.0f} ms), first at {format_time(found[0][0])}")
-    return (f"“{title}” drops out: the music cuts to digital silence {times}. A record can't do that, so the computer "
-            "or the audio interface missed some audio while recording. Record it again, with the recording software's "
-            "buffer size larger and fewer other apps open."), float(found[0][0])
+             f"{len(found):,} times (longest {longest:.0f} ms), first at {format_time(found[0][0])}")
+    return (f"“{title}” cuts to digital silence {times}. The computer missed audio while recording: record it "
+            "again with a larger buffer size."), float(found[0][0])

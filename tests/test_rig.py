@@ -84,7 +84,7 @@ def test_a_45_played_at_33():
     found = rig.speed_mismatch(items([(4 * 60 * 1.35, 240), (5 * 60 * 1.34, 300)]))
     assert found is not None and found[1:] == ("45", "33⅓")
     text = rig.speed_warning(found)
-    assert "about 34% longer" in text and "a 45 rpm record played at 33⅓" in text and "slow and low" in text
+    assert "about 34% longer" in text and "a 45 rpm record played at 33⅓" in text and "at 45 rpm." in text
 
 
 def test_a_33_played_at_45():
@@ -143,7 +143,7 @@ def test_a_dead_channel(tmp_path):
 
 def test_one_channel_quieter_on_every_track(tmp_path):
     said, _, _ = channels(tmp_path, stereo(left_gain=10 ** (-3 / 20)), stereo(left_gain=10 ** (-3 / 20), seed=1))
-    assert len(said) == 1 and said[0].startswith("The left channel is about 3.0 dB quieter than the right, on every track")
+    assert len(said) == 1 and said[0].startswith("The left channel is 3.0 dB quieter than the right on every track")
 
 
 def test_a_quieter_channel_on_one_track_is_the_mix(tmp_path):
@@ -176,7 +176,7 @@ def test_a_dropout_in_the_music(tmp_path):
     lv = scan(write(tmp_path / "dropout.aif", x))
     text, at = rig.dropout_warning(lv, "Gaze", 1.2, 20.8)
     assert at == pytest.approx(6.0, abs=0.001)
-    assert text.startswith("“Gaze” drops out: the music cuts to digital silence 2 times (the longest 12 ms), first at 0:06.000.")
+    assert text.startswith("“Gaze” cuts to digital silence 2 times (longest 12 ms), first at 0:06.000.")
 
 
 def test_digital_silence_outside_the_music_or_on_one_channel_isnt_a_dropout(tmp_path):

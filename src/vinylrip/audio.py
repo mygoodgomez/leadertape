@@ -363,7 +363,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             flags = []
             rivals = [x for x in cands if abs(x.time - chosen.time) > 3 and x.level - chosen.level < 6]
             if rivals and chosen.level > -60:
-                flags.append("another quiet point nearby is almost as quiet, so the change could be at "
+                flags.append("a quiet point nearby is almost as quiet, at "
                              + ", ".join(f"{r.time:.1f}s" for r in rivals))
             splits.append((chosen, cands, flags))
             c = int(round(chosen.time * FPS))
@@ -384,9 +384,9 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             # Without track lengths, any quiet point could be a split: offer them all, in time order.
             cands = [c] + sorted(spare, key=lambda s: s.time)
             chosen = _override(overrides, i, half) or c
-            flags = ["track lengths unknown, so this comes from the gaps alone"]
+            flags = ["no track lengths, so placed by the gaps alone"]
             if spare and c.level == weakest and min(s.level for s in spare) - weakest < 6:
-                flags.append("one of the other quiet points is almost as quiet as this gap")
+                flags.append("another gap is almost as quiet")
             splits.append((chosen, cands, flags))
 
     segments: list[Segment] = []
@@ -406,8 +406,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
                           reference=ref, split_after=chosen, candidates=cands, flags=list(flags))
             if chosen.level > -45:
-                seg.flags.append(f"no real gap before the next track (quietest point {chosen.level:.0f} dBFS); "
-                                 "the tracks may run together")
+                seg.flags.append(f"the tracks may run together (no gap quieter than {chosen.level:.0f} dBFS)")
             cut_floor = c
             start = track_start(db, c, thr, quiet=chosen.level)
         else:
@@ -419,7 +418,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             if n - end > 60 * FPS:
                 tail = sound_after(db, end + FPS, music_thr)
                 if tail is not None:
-                    seg.flags.append(f"there's more sound after the last track, at {tail / FPS:.0f}s")
+                    seg.flags.append(f"more sound after the last track, at {tail / FPS:.0f}s")
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
@@ -615,7 +614,7 @@ def cut_off_warning(seg: Segment) -> str | None:
     out point, as the track list shows it, so the two always say the same."""
     if not seg.reference:
         if seg.abrupt_end:
-            return "stops abruptly (no track length to compare with); check its ending"
+            return "stops abruptly: check it isn't cut off"
         return None
     d = seg.file_diff
     if d < -10 or (d < -3.5 and seg.abrupt_end):

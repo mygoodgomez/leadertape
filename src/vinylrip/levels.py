@@ -46,7 +46,7 @@ MUSIC_PCT = 99.5            # ...and is this percentile of those
 # file's (around −96 dBFS) comes within about 10 dB of a record's surface noise, some 65 dB under its peaks.
 QUIET_DB = {16: -18.0, 24: -30.0}
 VERY_QUIET_DB = -40.0       # this quiet, it's likely a turntable without a phono preamp
-TARGET = "around −6 dBFS"   # where the loudest parts should peak, said in the advice
+TARGET = "between −12 and −6 dBFS"   # where the loudest parts should peak, said in the advice
 SCAN_VERSION = 2            # what a saved scan holds; an older one is read again
 BASS_HZ = (40.0, 200.0)     # the band the channels' bass is compared in (above vertical rumble, below the mix's width)
 BASS_RATE = 4000            # bass is compared at about this rate: the recording averaged over whole blocks, then filtered
@@ -269,13 +269,10 @@ def quiet_warning(levels: Levels, spans: list[tuple[float, float]], bits: int | 
     depth = 16 if not bits or bits <= 16 else 24
     if loudest is None or loudest >= QUIET_DB[depth]:
         return None
-    noise = "the audio interface's own noise" + (" and the 16-bit file's" if depth == 16 else "")
-    text = (f"The recording is quiet: its loudest parts peak at about {loudest:.0f} dBFS. The MP3s are turned up to "
-            f"peak at −1 dBFS, which turns up {noise} with the music, so there's more hiss than the record has. "
-            f"Next time, raise the recording level so the loudest parts peak {TARGET}.")
+    text = (f"The recording is quiet: its loudest parts peak at about {loudest:.0f} dBFS, so turning it up adds hiss. "
+            f"Record the side again with the loudest parts {TARGET}.")
     if loudest < VERY_QUIET_DB:
-        text += (" This quiet, the turntable may be plugged into a line input without a phono preamp; it would "
-                 "then sound thin in the bass and harsh in the treble, too.")
+        text += " This quiet, the turntable may need a phono preamp."
     return text
 
 
@@ -286,8 +283,8 @@ def clip_warning(levels: Levels, title: str, start: float, end: float) -> tuple[
     if not len(overs):
         return None
     n = len(overs)
-    where = "0 dBFS" if levels.ceiling_db is not None and levels.ceiling_db > -0.05 else f"{levels.ceiling_db:.1f} dBFS"
+    where = "" if levels.ceiling_db is not None and levels.ceiling_db > -0.05 else f" at {levels.ceiling_db:.1f} dBFS"
     times = f"once, at {format_time(overs[0])}" if n == 1 else f"{n:,} times, first at {format_time(overs[0])}"
-    return (f"“{title}” is clipped: its waveform is cut flat at {where} {times}. Clipping can't be undone, and the "
-            "MP3 keeps it. Listen there; if you hear it crackle or distort, record it again with the level lower."), \
+    return (f"“{title}” is clipped{where} {times}. If it distorts, record the side again with the loudest parts "
+            f"{TARGET}."), \
         float(overs[0])

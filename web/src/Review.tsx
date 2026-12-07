@@ -459,17 +459,17 @@ type Mp3 = ReturnType<typeof useMp3>;
 /** How each kind of check is shown: its heading (one, several) and what it means. */
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
-  speed: ["Speed", "The music is much longer or shorter than the release says, as when a record is played at the wrong speed. The track changes are found from the release's lengths, so they're likely wrong too: record it again at the right speed."],
-  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts here. Show it, listen across it, and move the out or in point if it's wrong. Setting either takes it off the list."],
-  cut_off: ["Cut off?", "The track is much shorter or longer than the release says, or stops without fading out: it may be cut off, or run into the next one. Show its ending and listen. Setting its in or out point takes it off the list."],
-  not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else. Setting its in or out point takes it off the list."],
+  speed: ["Speed", "The record looks like it was played at the wrong speed, so the track changes are likely wrong too. Record it again at the right speed."],
+  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts. Listen across it and move the out or in point if it's wrong."],
+  cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its in or out point if needed."],
+  not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its in or out point if needed."],
   clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. Listen to the recording, and if it crackles or distorts, record the side again aiming between −12 and −6 dBFS."],
   dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
   quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −12 and −6 dBFS."],
   hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
   channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
   preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. If the lengths match the release's, they're almost certainly right."],
-  tracklist: ["Tracklist", "Something about the tracklist to check: a track that isn't on the release found (so it gets no track number), or whether a track is on the recording at all."],
+  tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
   limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave, or raise the cap under Loudness to make them louder."],
   loudness: ["Peaks", "The MP3 still peaks higher than it should after limiting."],

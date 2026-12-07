@@ -47,7 +47,7 @@ def test_unknown_lengths_use_the_clearest_gaps():
     segs = audio.find_segments(db, [None, None, None])
     assert [round(s.music_start) for s in segs] == [1, 204, 357]
     assert all(s.reference is None and s.length_diff == 0 for s in segs)
-    assert any("lengths unknown" in f for f in segs[0].flags)
+    assert any("no track lengths" in f for f in segs[0].flags)
 
 
 def test_override_moves_a_split():
