@@ -6,6 +6,7 @@ the web app shows the plan for review in between.
 """
 
 import copy
+import hashlib
 import json
 import subprocess
 import time
@@ -107,11 +108,14 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     log("Matching each track against its preview…", step="match")
     pending = [w for g in groups for w in g.warnings]
-    for i, it in enumerate(items):
+    for it in items:
         clip_url = it.track.clip_url if it.track else None
         if not clip_url:
             continue            # said once the recorded tracks are known: see `no_preview_checks`
-        clip_file = cache / f"clip-{i:02d}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
+        # Named after its link, not the track's place in the list: the cache is the recording's, and a rip of it
+        # with another tracklist would otherwise take another track's preview for this one.
+        name = hashlib.sha256(clip_url.encode()).hexdigest()[:16]
+        clip_file = cache / f"clip-{name}{Path(clip_url.split('?')[0]).suffix or '.audio'}"
         if not clip_file.exists() or opts.refresh:
             clip_file.write_bytes(services.fetch(clip_url))
         it.clip = audio.decode_mono(clip_file)
