@@ -569,7 +569,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     return {
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
-        "checks": [{"text": text, "kind": c.kind, "track": c.track} for text, c in checks],
+        "checks": [{"text": text, "kind": c.kind, "track": c.track, "at": c.at} for text, c in checks],
         "made": plan.result is not None and any(it.file and it.file.exists() for it in plan.items),
         "revertible": revertible,
         "report": plan.report_file.name,

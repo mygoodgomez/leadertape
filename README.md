@@ -10,6 +10,28 @@ Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
 
 Put the recording and the tracklist (a `.txt` file) in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest recording and the newest `.txt` there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
+## Quick start
+
+On a Mac with nothing set up yet:
+
+```
+brew install python@3.13 ffmpeg node
+git clone https://github.com/mygoodgomez/vinylrip.git
+cd vinylrip
+"$(brew --prefix)/bin/python3.13" -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/vinylrip serve
+```
+
+The last line starts the web app and opens it at http://127.0.0.1:8765/; Ctrl-C stops it. The lines before it are needed once. After that, from the `vinylrip` folder:
+
+```
+.venv/bin/vinylrip serve     # the web app
+.venv/bin/vinylrip           # a rip from the command line
+```
+
+To type just `vinylrip`, link it onto your PATH (see [Setup](#setup)).
+
 ## How it works
 
 Everything is measured or looked up: there's no AI model in the loop, and nothing to sign in to.
@@ -40,12 +62,27 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
    - track changes with a rival quiet point nearby;
    - previews found outside their track's segment;
    - tracks whose length is far off the release's.
-5. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/vinylrip/genres.py` that maps a release's Discogs styles and genres (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. Apple's own genre is used only when there's nothing else, and the report says so, because Apple often has a house EP down as "Dance" or "Ambient". A `Genre:` line wins outright. Edit the table to change how styles map.
-6. **Cleanup and loudness (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
-7. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS. It's encoded at 320 kbps at the recording's sample rate. The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the track is re-encoded quieter if it's at or above −0.1 dBTP. Tags written: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover.
-8. **Report.** It lists:
+5. **Recording level.** The recording is read once more at its own sample rate, on every channel, to check the level it was recorded at (the analysis copy is too smoothed to show it). It flags, for you to check:
+   - **each track that's clipped**, with how many times and where it first happens. A converter driven too hard cuts the waveform's peaks flat at its highest value, so samples pile up there; a peak that isn't clipped thins out towards its top instead (there are always more samples just under it than at it). So the recording's highest value counts as a ceiling only when at least as many samples sit at it as in the band 0.01 dB under it. That finds clipping down to 0.01 dB over, at any sample rate and bit depth, and also in a clipped recording turned down afterwards, but not in loud bass that nearly reaches the top, a recording normalised to 0 dBFS, or one loud click. Clipping outside the tracks (a needle drop, say) isn't counted. Clipping can't be undone: listen, and record the side again with the level lower if you hear it;
+   - **a recording that's too quiet**: when even the loudest track's music peaks under −30 dBFS (−18 dBFS for a 16-bit or lossy file). Every track is turned up to peak at −1 dBFS, which turns up the audio interface's own noise (and a 16-bit file's) too; at these levels it comes within about 10 dB of a record's surface noise, so there's audibly more hiss. How loud the music gets is measured on 10 ms peaks, each the median of the 50 ms around it, so clicks don't count however many there are. Under −40 dBFS it also says the turntable may be plugged in without a phono preamp.
+
+   The thresholds are at the top of `src/vinylrip/levels.py`.
+
+   The same read, and the gaps between tracks, show problems with the turntable and what recorded it, to put right before ripping more. They're flagged too:
+   - **mains hum**, most often a turntable's ground wire left unconnected: a 50 or 60 Hz tone and its harmonics between the tracks. It's found as narrow peaks at least 10 dB above the groove's noise either side of them, at two or more of the harmonics, and only said when it's at least a quarter of what's heard in the gaps and within 75 dB of the music's peaks. The cleanup doesn't take hum out;
+   - **the wrong speed**: the music 35% longer than the release says (a 45 played at 33⅓) or 26% shorter (the other way round), within 5%. The track changes are found from the release's lengths, so they can't be trusted then. It goes by the tracks found on the recording, so for a whole release, where the recording decides which tracks are on it, it can miss it;
+   - **channel faults**: a channel 20 dB or more quieter than the other (not connected), one 1.5 dB or more quieter on every track (two input gains set differently, or the cartridge), and one wired the wrong way round, told from the bass between 40 and 200 Hz, which a record has in the middle: the two channels' bass correlating at −0.5 or less;
+   - **dropouts**: the music cutting to digital silence on every channel for 1 ms or more. A record's noise never stops, so that's the computer or the audio interface missing audio while recording.
+
+   Those thresholds are at the top of `src/vinylrip/rig.py`.
+6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/vinylrip/genres.py` that maps a release's Discogs styles and genres (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. Apple's own genre is used only when there's nothing else, and the report says so, because Apple often has a house EP down as "Dance" or "Ambient". A `Genre:` line wins outright. Edit the table to change how styles map.
+7. **Cleanup and loudness (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
+8. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS. It's encoded at 320 kbps at the recording's sample rate, or, as an MP3 can't go above 48 kHz, at 44.1 kHz from 88.2 or 176.4 kHz and at 48 kHz from 96 or 192 kHz (and at 44.1 or 48 kHz from a rate under 32 kHz, which an MP3 can only have at up to 160 kbps). The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the track is re-encoded quieter if it's at or above −0.1 dBTP. Tags written: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover.
+9. **Report.** It lists:
    - track changes it's unsure of, and tracks it's unsure were recorded;
    - tracks that look cut off (much shorter than the release and stopping abruptly);
+   - tracks that are clipped or drop out, and a recording that's too quiet;
+   - hum, the wrong speed, and faults in the channels;
    - tracks on each release that weren't recorded;
    - anything it read loosely, such as a misspelt `Albm:` line;
    - when cleanup or loudness ran, what each step did to each track.
@@ -56,17 +93,11 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
 
 Requires macOS (Apple silicon or Intel) and:
 
-- Python 3.11 or newer. macOS's own `python3` is 3.9, which is too old; `brew install python` gives a current one.
+- Python 3.11 to 3.13. macOS's own `python3` is 3.9, which is too old, and Homebrew's plain `python` may be newer than vinylrip is tested on, so install 3.13 by name: `brew install python@3.13`.
 - `ffmpeg`: `brew install ffmpeg`.
 - Node.js 20.19 or newer, to build the web app's page: `brew install node`.
 
-```
-brew install python ffmpeg node
-git clone https://github.com/mygoodgomez/vinylrip.git
-cd vinylrip
-"$(brew --prefix)/bin/python3" -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-```
+The commands are in [Quick start](#quick-start).
 
 Installing builds the web page too. After pulling changes, `vinylrip serve` rebuilds it if it's out of date. Without Node.js everything else still works, and the page says what to install.
 
@@ -163,7 +194,7 @@ The same rip, in the browser:
 2. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
 3. Review what was found, with the whole recording as a waveform:
    - Next to **Play**, the playhead's time in the recording and in the track playing (from its in point, as in its MP3).
-   - **Things to check** are only what asks for something: a track change vinylrip is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's in or out point takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have an amber mark in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
+   - **Things to check** are only what asks for something: a track change vinylrip is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a track that's clipped or drops out (**Show on waveform** goes to where it first does), a recording that's too quiet, hum, the wrong speed or a channel fault, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's in or out point takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have an amber mark in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
    - **Track changes**: J and K go to the previous or next one, with the out point before it selected; the ones to check are marked in orange on the overview, and selecting one says why under **Play**.
    - **Tracks**: one line each, with lengths against the release and whether each was confirmed by its preview. Click one to correct its title or artist, set its in and out points, or hear how it starts and ends. Each release has a heading over its tracks, with its cover, the link to where it was found, and how many of its tracks were recorded; **Edit release info** there corrects the album, album artist, year and genre.
    - **EQ**: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing, to match a record or cartridge to how the release should sound (too bright, dull, boomy or recessed). Drag a dot sideways for its frequency (low shelf 20–500 Hz, bell 100 Hz–10 kHz, high shelf 1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB); scroll over the bell's dot to make it wider or narrower (Q 0.3–4), and double-click a dot to make its band flat. Switched on, it starts as a high shelf cutting 4 dB above 11 kHz. You hear it straight away on **Cleaned** (the page runs the same filters ffmpeg will), and changing it switches to Cleaned; **Original** is the recording without it, to compare. **Reset** puts it back to where it starts. It's applied to every track before the loudness, so the loudness target allows for it. It isn't part of the cleanup presets.
@@ -247,6 +278,8 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `tracklist.py`: reads the tracklist text (vinylrip's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.
 - `recorded.py`: which of a release's tracks are on the recording, from previews and lengths.
 - `genres.py`: the table of styles to broad genres.
+- `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
+- `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
 - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.

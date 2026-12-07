@@ -13,6 +13,7 @@ const STEP_LABELS: Record<string, string> = {
   release: "Finding the release",
   analyse: "Analysing the audio",
   match: "Checking tracks against previews",
+  level: "Checking the recording",
   tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
   encode: "Making MP3s",
@@ -232,7 +233,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const run = lastStage >= 0 ? events.slice(lastStage + 1) : events;
   const expected = job.stage === "render"
     ? [...(job.settings.clean !== "none" ? ["clean"] : []), "encode"]
-    : ["tracklist", "release", "checksum", "analyse", "match"];
+    : ["tracklist", "release", "checksum", "analyse", "match", "level"];
   const seen: string[] = [];
   const detail: Record<string, string> = {};
   const urls: Record<string, string | undefined> = {};

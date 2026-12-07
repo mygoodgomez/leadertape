@@ -214,6 +214,12 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     setView({ t0: Math.max(0, t.ends_at - 15), t1: Math.min(plan.duration, t.ends_at + 5) });
     flashWaveform();
   };
+  const showMoment = (t: number) => {
+    // Four seconds either side: Play plays from the start of the view, just before it.
+    setSelected(null);
+    setView(around(t, 8, plan.duration));
+    flashWaveform();
+  };
   const openTrack = (i: number) => {
     setEditing(i);
     setTimeout(() => showAndFlash(document.getElementById(`track-${i}`)), 0);   // once it's open
@@ -267,7 +273,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
   return (
     <>
-      <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onTrack={openTrack}
+      <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onShowAt={showMoment} onTrack={openTrack}
         onCleanup={showCleanup} onRelease={showRelease} onDismiss={(texts) => edit({ dismiss: texts })} />
 
       <section ref={waveformBox} className="mt-6 scroll-mt-14 scroll-mb-20 border border-ink bg-panel">
@@ -453,13 +459,19 @@ type Mp3 = ReturnType<typeof useMp3>;
 /** How each kind of check is shown: its heading (one, several) and what it means. */
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
-  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts here. Show it, listen across it, and move the out or in point if it's wrong. Setting either takes it off the list."],
-  cut_off: ["Cut off?", "The track is much shorter or longer than the release says, or stops without fading out: it may be cut off, or run into the next one. Show its ending and listen. Setting its in or out point takes it off the list."],
-  not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else. Setting its in or out point takes it off the list."],
-  preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. Where the lengths match the release's, they're almost certainly right."],
-  tracklist: ["Tracklist", "Something about the tracklist to check: a track that isn't on the release found (so it gets no track number), or whether a track is on the recording at all."],
+  speed: ["Speed", "The record looks like it was played at the wrong speed, so the track changes are likely wrong too. Record it again at the right speed."],
+  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts. Listen across it and move the out or in point if it's wrong."],
+  cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its in or out point if needed."],
+  not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its in or out point if needed."],
+  clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. Listen to the recording, and if it crackles or distorts, record the side again aiming between −12 and −6 dBFS."],
+  dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
+  quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −12 and −6 dBFS."],
+  hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
+  channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
+  preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. If the lengths match the release's, they're almost certainly right."],
+  tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
-  limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave; raise the cap under Loudness to make them louder."],
+  limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave, or raise the cap under Loudness to make them louder."],
   loudness: ["Peaks", "The MP3 still peaks higher than it should after limiting."],
   cleanup: ["Cleanup", "The cleanup did something unusual here: listen to it."],
   release: ["Release"],
@@ -467,14 +479,25 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   other: ["Other"],
 };
 
+/** The sentences every one of several checks ends with, such as the same advice for each clipped track, to say
+ * once under them rather than on every row. Each check keeps at least its first sentence. */
+function sharedAdvice(texts: string[]): string {
+  if (texts.length < 2) return "";
+  const split = texts.map((t) => t.split(/(?<=[.!?])\s+(?=[A-Z“"])/));
+  const shortest = Math.min(...split.map((x) => x.length));
+  let n = 0;
+  while (n < shortest - 1 && split.every((x) => x[x.length - 1 - n] === split[0][split[0].length - 1 - n])) n++;
+  return n ? split[0].slice(-n).join(" ") : "";
+}
+
 /** Where a thing to check takes you, to look at it or put it right. */
 interface Destination {
   label: string;
   go: () => void;
 }
 
-function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onRelease, onDismiss }: {
-  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void;
+function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup, onRelease, onDismiss }: {
+  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void; onShowAt: (t: number) => void;
   onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
 }) {
   const [closed, setClosed] = useState<CheckKind[]>([]);     // kinds whose explanations are folded away
@@ -499,6 +522,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     const t = trackOf(c), sp = splitOf(c);
     if (sp) return { label: "Show on waveform", go: () => onShow(sp) };
     if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
+    if (c.at !== null) return { label: "Show on waveform", go: () => onShowAt(c.at!) };
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Loudness", go: onCleanup };
     if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
@@ -508,9 +532,10 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
 
   /** A check's text without the track's title it starts with, where its tag already shows the title:
    * "“Gaze”: 57% of …" reads "57% of …", "“Gaze” reached the cap …" reads "Reached the cap …". */
-  const said = (c: PlanCheck) => {
+  const said = (c: PlanCheck, shared = "") => {
     const t = trackOf(c);
-    const text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
+    let text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
+    if (shared && text.endsWith(shared)) text = text.slice(0, -shared.length).trimEnd();
     const quoted = t && `“${t.title}”`;
     if (!t || splitOf(c) || !quoted || !text.startsWith(quoted)) return text;
     const rest = text.slice(quoted.length).replace(/^:?\s+/, "");
@@ -523,7 +548,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     if (!t) return null;
     const next = splitOf(c) && plan.tracks[t.index + 1];
     return (
-      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
+      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 justify-self-start border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
         {next ? `${trackNumber(t)} → ${trackNumber(next)}` : <><span className="font-medium">{trackNumber(t)}</span><span className="truncate">{t.title}</span></>}
       </span>
     );
@@ -538,6 +563,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
             const tracked = checks.filter((c) => c.track !== null).length;
             // With several tracks the explanations take room (each says much the same), so they can be folded.
             const details = !closed.includes(kind) || tracked <= 1;
+            const shared = sharedAdvice(checks.map((c) => c.text));
             return (
               <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
                 <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
@@ -547,24 +573,31 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
                       onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
-                <ul className="min-w-0 space-y-1.5">
-                  {checks.map((c) => {
-                    const d = destination(c);
-                    const t = tag(c);
-                    return (
-                      <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1">
-                        {t}
-                        {details || !t ? <p className="min-w-0 flex-1 basis-60 text-ink-2">{said(c)}</p> : <span className="flex-1" />}
-                        {d && (
-                          <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5")}
-                            title={c.text}>
-                            <Brackets>{d.label}</Brackets>
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div className="min-w-0">
+                  {/* One grid for the group, so the texts start at one place however wide the tracks' tags are,
+                      and the buttons line up after them. */}
+                  <ul className="space-y-1.5 sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3 sm:gap-y-1.5 sm:space-y-0">
+                    {checks.map((c) => {
+                      const d = destination(c);
+                      const t = tag(c);
+                      return (
+                        <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1 sm:col-span-3 sm:grid sm:grid-cols-subgrid">
+                          {t}
+                          {details || !t
+                            ? <p className={cx("min-w-0 flex-1 basis-60 text-ink-2", !t && "sm:col-span-2")}>{said(c, shared)}</p>
+                            : <span className="flex-1" />}
+                          {d && (
+                            <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5 sm:col-start-3")}
+                              title={c.text}>
+                              <Brackets>{d.label}</Brackets>
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {details && shared && <p className="mt-2 text-ink-2">{shared}</p>}
+                </div>
                 <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm sm:justify-self-end")}
                   onClick={() => onDismiss(checks.map((c) => c.text))}
                   title={checks.length > 1 ? "Take all of these off the list" : "Take this off the list"}>

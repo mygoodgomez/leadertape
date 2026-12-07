@@ -8,7 +8,7 @@ export type Level = "gentle" | "normal" | "strong";
 export type Backend = "auto" | "plugin" | "ffmpeg";
 export type Variant = "original" | "cleaned" | "removed";
 export type EventKind = "stage" | "step" | "log" | "warning" | "error";
-export type CheckKind = "split" | "cut_off" | "not_found" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 export interface AppSettings {
   clean: "none" | "light" | "standard" | "heavy";
@@ -175,8 +175,9 @@ export interface Plan {
 /** A thing to check: an uncertain split or a warning. */
 export interface PlanCheck {
   text: string;
-  kind: "split" | "cut_off" | "not_found" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+  kind: "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
   track: number | null;
+  at: number | null;
 }
 
 export interface PlanEdit {

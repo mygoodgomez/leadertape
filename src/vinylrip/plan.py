@@ -102,6 +102,7 @@ class Check:
     kind: str = "other"
     track: int | None = None
     made: bool = False      # raised while making the MP3s (so it's only in the plan's result)
+    at: float | None = None     # where in the recording to look (s, recording time), for a moment in a track
 
 
 @dataclass
@@ -119,10 +120,10 @@ class Report:
     # out again after an edit (whether a track is cut off) doesn't come back for it.
     settled: set[tuple[str, int]] = field(default_factory=set)
 
-    def warn(self, text: str, kind: str = "other", track: int | None = None) -> None:
+    def warn(self, text: str, kind: str = "other", track: int | None = None, at: float | None = None) -> None:
         events.emit("warning", text)
         self.warnings.append(text)
-        self.checks[text] = Check(kind, track)
+        self.checks[text] = Check(kind, track, at=at)
 
     def doubt(self, index: int, text: str) -> None:
         """An uncertain split, after track `index`."""
@@ -332,6 +333,9 @@ class Plan:
         """When every track comes out longer than the release says (or every one shorter), by more than
         LENGTH_NOTE_S: a sign the turntable's speed is off, or the release's times are. Lengths are the
         files', from each track's in point to its out point, so it follows them as they're set."""
+        from .rig import speed_mismatch
+        if speed_mismatch(self.items):
+            return None                     # the wrong speed altogether, which is a thing to check
         diffs = [it.segment.file_diff for it in self.items if it.segment.reference]
         if len(diffs) < 2 or not (all(d > LENGTH_NOTE_S for d in diffs) or all(d < -LENGTH_NOTE_S for d in diffs)):
             return None

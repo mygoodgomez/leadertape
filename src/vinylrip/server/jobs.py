@@ -34,6 +34,7 @@ STEPS = {   # what each pipeline step is called on the page
     "release": "Finding the release",
     "analyse": "Analysing the audio",
     "match": "Matching previews",
+    "level": "Checking the recording",
     "tracks": "Working out which tracks were recorded",
     "encode": "Making MP3s",
     "clean": "Cleaning",

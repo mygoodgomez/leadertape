@@ -276,8 +276,8 @@ class PlanTrack(Out):
     edited: list[str]
 
 
-CheckKind = Literal["split", "cut_off", "not_found", "preview", "tracklist", "screenshot", "release", "art",
-                    "cleanup", "loudness", "limit_cap", "other"]
+CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels",
+                    "preview", "tracklist", "screenshot", "release", "art", "cleanup", "loudness", "limit_cap", "other"]
 
 
 class PlanCheck(Out):
@@ -285,6 +285,7 @@ class PlanCheck(Out):
     text: str
     kind: CheckKind
     track: int | None                # the track it's about; for a split, the track before it
+    at: float | None                 # where in the recording it is (s), for something at a moment in a track
 
 
 class PlanRelease(Out):

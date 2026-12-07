@@ -59,13 +59,15 @@ def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = N
 def probe(path: Path) -> dict:
     proc = subprocess.run(
         # The first audio stream: an MP3 or FLAC can also carry its cover art as a picture stream.
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels:format=duration",
-         "-of", "default=nw=1", str(path)],
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "stream=sample_rate,channels,bits_per_sample,bits_per_raw_sample:format=duration", "-of", "default=nw=1", str(path)],
         capture_output=True, text=True,
     )
     info = dict(line.split("=", 1) for line in proc.stdout.split() if "=" in line)
+    # Bit depth: FLAC gives it only as the raw one, WAV only as bits per sample; a lossy file has none.
+    depths = [int(v) for v in (info.get("bits_per_raw_sample"), info.get("bits_per_sample")) if v and v.isdigit()]
     return {"sample_rate": int(info["sample_rate"]), "channels": int(info["channels"]),
-            "duration": float(info["duration"])}
+            "duration": float(info["duration"]), "bits": next((d for d in depths if d > 0), None)}
 
 
 def decode_mono(path: Path, start: float = 0.0, duration: float | None = None) -> np.ndarray:
@@ -361,7 +363,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             flags = []
             rivals = [x for x in cands if abs(x.time - chosen.time) > 3 and x.level - chosen.level < 6]
             if rivals and chosen.level > -60:
-                flags.append("another quiet point nearby is almost as quiet, so the change could be at "
+                flags.append("a quiet point nearby is almost as quiet, at "
                              + ", ".join(f"{r.time:.1f}s" for r in rivals))
             splits.append((chosen, cands, flags))
             c = int(round(chosen.time * FPS))
@@ -382,9 +384,9 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             # Without track lengths, any quiet point could be a split: offer them all, in time order.
             cands = [c] + sorted(spare, key=lambda s: s.time)
             chosen = _override(overrides, i, half) or c
-            flags = ["track lengths unknown, so this comes from the gaps alone"]
+            flags = ["no track lengths, so placed by the gaps alone"]
             if spare and c.level == weakest and min(s.level for s in spare) - weakest < 6:
-                flags.append("one of the other quiet points is almost as quiet as this gap")
+                flags.append("another gap is almost as quiet")
             splits.append((chosen, cands, flags))
 
     segments: list[Segment] = []
@@ -404,8 +406,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
                           reference=ref, split_after=chosen, candidates=cands, flags=list(flags))
             if chosen.level > -45:
-                seg.flags.append(f"no real gap before the next track (quietest point {chosen.level:.0f} dBFS); "
-                                 "the tracks may run together")
+                seg.flags.append(f"the tracks may run together (no gap quieter than {chosen.level:.0f} dBFS)")
             cut_floor = c
             start = track_start(db, c, thr, quiet=chosen.level)
         else:
@@ -417,7 +418,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             if n - end > 60 * FPS:
                 tail = sound_after(db, end + FPS, music_thr)
                 if tail is not None:
-                    seg.flags.append(f"there's more sound after the last track, at {tail / FPS:.0f}s")
+                    seg.flags.append(f"more sound after the last track, at {tail / FPS:.0f}s")
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
@@ -613,7 +614,7 @@ def cut_off_warning(seg: Segment) -> str | None:
     out point, as the track list shows it, so the two always say the same."""
     if not seg.reference:
         if seg.abrupt_end:
-            return "stops abruptly (no track length to compare with); check its ending"
+            return "stops abruptly: check it isn't cut off"
         return None
     d = seg.file_diff
     if d < -10 or (d < -3.5 and seg.abrupt_end):
@@ -673,9 +674,21 @@ def loudness(path: Path, start: float | None = None, end: float | None = None) -
     return to_f(i.group(1)), to_f(tp.group(1))
 
 
+MP3_RATES = (32000, 44100, 48000)   # the sample rates of an MPEG-1 Layer III file: the only ones that take 320 kbps
+
+
+def mp3_rate(sample_rate: int) -> int:
+    """The rate to make the MP3s at: the recording's, if an MP3 can have it; else 44.1 kHz for its multiples
+    (88.2 and 176.4 kHz, and 22.05 kHz, which as an MP3 is limited to 160 kbps), and 48 kHz for the rest (96 and
+    192 kHz). Going down by a whole factor keeps everything a 320 kbps MP3 can hold."""
+    if sample_rate in MP3_RATES:
+        return sample_rate
+    return 44100 if sample_rate % 11025 == 0 else 48000
+
+
 def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float, sample_rate: int,
                fade_in: float = 0.0, fade_out: float = 0.0, duration: float | None = None) -> None:
-    """Encode src (or its start..end) to a 320 kbps MP3. `fade_in` / `fade_out` fade the lead and tail
+    """Encode src (or its start..end) to a 320 kbps MP3, at `mp3_rate(sample_rate)`. `fade_in` / `fade_out` fade the lead and tail
     around the music (the silence or groove noise kept before and after it) along a cubic curve, so
     the file doesn't start or stop on a jump in the noise; `duration` is the length being encoded."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -692,5 +705,5 @@ def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, ga
     run_ffmpeg([
         "-v", "error", "-y", *span, "-i", str(src),
         "-map_metadata", "-1", "-map", "0:a:0", "-af", ",".join(filters),
-        "-c:a", "libmp3lame", "-b:a", "320k", "-ar", str(sample_rate), "-id3v2_version", "3", str(dest),
+        "-c:a", "libmp3lame", "-b:a", "320k", "-ar", str(mp3_rate(sample_rate)), "-id3v2_version", "3", str(dest),
     ])
