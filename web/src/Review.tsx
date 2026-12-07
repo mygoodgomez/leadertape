@@ -119,13 +119,15 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     }
   }, [variant, version, job.id]);
 
-  // Start on the first track change to check (or the first one), with the out point before it selected.
+  // Start on the out point before the first track change to check (or the first one), selected and in the
+  // middle of the view: it's what gets set, not the split, which in a long gap such as a side change can be
+  // far from it.
   useEffect(() => {
     if (view) return;
     const first = toCheck[0] ?? changes[0];
     if (first !== undefined) {
       setSelected({ track: first, edge: "end" });
-      setView(around(changeAt(plan.tracks, first), SPAN, plan.duration));
+      setView(around(plan.tracks[first].ends_at, SPAN, plan.duration));
     } else if (plan.tracks[0]) {
       setView({ t0: Math.max(0, plan.tracks[0].starts_at - 2), t1: Math.min(plan.duration, plan.tracks[0].starts_at + 60) });
     }
