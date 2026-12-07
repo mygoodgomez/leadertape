@@ -59,13 +59,15 @@ def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = N
 def probe(path: Path) -> dict:
     proc = subprocess.run(
         # The first audio stream: an MP3 or FLAC can also carry its cover art as a picture stream.
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels:format=duration",
-         "-of", "default=nw=1", str(path)],
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "stream=sample_rate,channels,bits_per_sample,bits_per_raw_sample:format=duration", "-of", "default=nw=1", str(path)],
         capture_output=True, text=True,
     )
     info = dict(line.split("=", 1) for line in proc.stdout.split() if "=" in line)
+    # Bit depth: FLAC gives it only as the raw one, WAV only as bits per sample; a lossy file has none.
+    depths = [int(v) for v in (info.get("bits_per_raw_sample"), info.get("bits_per_sample")) if v and v.isdigit()]
     return {"sample_rate": int(info["sample_rate"]), "channels": int(info["channels"]),
-            "duration": float(info["duration"])}
+            "duration": float(info["duration"]), "bits": next((d for d in depths if d > 0), None)}
 
 
 def decode_mono(path: Path, start: float = 0.0, duration: float | None = None) -> np.ndarray:

@@ -102,6 +102,7 @@ class Check:
     kind: str = "other"
     track: int | None = None
     made: bool = False      # raised while making the MP3s (so it's only in the plan's result)
+    at: float | None = None     # where in the recording to look (s, recording time), for a moment in a track
 
 
 @dataclass
@@ -119,10 +120,10 @@ class Report:
     # out again after an edit (whether a track is cut off) doesn't come back for it.
     settled: set[tuple[str, int]] = field(default_factory=set)
 
-    def warn(self, text: str, kind: str = "other", track: int | None = None) -> None:
+    def warn(self, text: str, kind: str = "other", track: int | None = None, at: float | None = None) -> None:
         events.emit("warning", text)
         self.warnings.append(text)
-        self.checks[text] = Check(kind, track)
+        self.checks[text] = Check(kind, track, at=at)
 
     def doubt(self, index: int, text: str) -> None:
         """An uncertain split, after track `index`."""

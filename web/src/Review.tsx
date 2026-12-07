@@ -214,6 +214,12 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     setView({ t0: Math.max(0, t.ends_at - 15), t1: Math.min(plan.duration, t.ends_at + 5) });
     flashWaveform();
   };
+  const showMoment = (t: number) => {
+    // Four seconds either side: Play plays from the start of the view, just before it.
+    setSelected(null);
+    setView(around(t, 8, plan.duration));
+    flashWaveform();
+  };
   const openTrack = (i: number) => {
     setEditing(i);
     setTimeout(() => showAndFlash(document.getElementById(`track-${i}`)), 0);   // once it's open
@@ -267,7 +273,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
   return (
     <>
-      <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onTrack={openTrack}
+      <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onShowAt={showMoment} onTrack={openTrack}
         onCleanup={showCleanup} onRelease={showRelease} onDismiss={(texts) => edit({ dismiss: texts })} />
 
       <section ref={waveformBox} className="mt-6 scroll-mt-14 scroll-mb-20 border border-ink bg-panel">
@@ -456,6 +462,8 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   split: ["Track change", "vinylrip isn't sure where one track ends and the next starts here. Show it, listen across it, and move the out or in point if it's wrong. Setting either takes it off the list."],
   cut_off: ["Cut off?", "The track is much shorter or longer than the release says, or stops without fading out: it may be cut off, or run into the next one. Show its ending and listen. Setting its in or out point takes it off the list."],
   not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else. Setting its in or out point takes it off the list."],
+  clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. That can't be undone, and the MP3 keeps it. Show it and listen; if it crackles or distorts, record the side again with the level turned down."],
+  quiet: ["Too quiet", "The recording level was low, so the tracks are turned up a lot, and the noise of what recorded them with them. They're fine to use; for the next record, turn the recording level up."],
   preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. Where the lengths match the release's, they're almost certainly right."],
   tracklist: ["Tracklist", "Something about the tracklist to check: a track that isn't on the release found (so it gets no track number), or whether a track is on the recording at all."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
@@ -473,8 +481,8 @@ interface Destination {
   go: () => void;
 }
 
-function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onRelease, onDismiss }: {
-  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void;
+function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup, onRelease, onDismiss }: {
+  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void; onShowAt: (t: number) => void;
   onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
 }) {
   const [closed, setClosed] = useState<CheckKind[]>([]);     // kinds whose explanations are folded away
@@ -499,6 +507,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     const t = trackOf(c), sp = splitOf(c);
     if (sp) return { label: "Show on waveform", go: () => onShow(sp) };
     if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
+    if (c.at !== null) return { label: "Show on waveform", go: () => onShowAt(c.at!) };
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Loudness", go: onCleanup };
     if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
