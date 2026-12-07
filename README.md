@@ -33,6 +33,8 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
    - **pops**, up to 150 ms long: a short sound on its own is passed over, whether it's in a gap or just before the downbeat. A run of them, each within 0.75 s of the last, is music, so a hi-hat intro still starts on its first hit. The needle drop's thump is passed over too;
    - **crackle** comes and goes, so sound has to be well above what it reaches in that gap, not just above its average.
 
+   A fade-out's end is measured above 250 Hz. The groove's noise is mostly rumble below that, so a fade's last vocal or cymbal is still heard over the hiss after it has sunk under the rumble. The track ends where that level stops falling: within 2 dB of the lowest it gets over the next second, and at most 5 s later. A track that stops instead of fading ends where it did before.
+
    It flags, for you to check:
    - track changes with no real gap, where tracks may run together;
    - track changes with a rival quiet point nearby;

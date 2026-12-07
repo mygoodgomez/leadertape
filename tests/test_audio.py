@@ -297,6 +297,28 @@ def test_a_fade_into_silence_keeps_its_tail():
     assert abs(segs[1].music_start - b) < 0.03
 
 
+def test_a_fade_out_ends_where_its_highs_reach_the_noise_not_its_lows():
+    # The groove's noise in the gap is mostly a low rumble (above RUMBLE_HZ, so it isn't filtered out),
+    # which a cymbal's fade sinks under while it's still well above the hiss. Measured on all of it, the
+    # track ends early; measured above FADE_HZ, it ends where the fade reaches the hiss.
+    rng = np.random.default_rng(7)
+    one, two = beats(60, rng), beats(50, rng)
+    fade_s = 4.0
+    t = np.arange(int(fade_s * SR8)) / SR8
+    cymbal = rng.normal(0, 1, len(t)) * _db(-30) * 10 ** (-16 * t / 20)   # −30 dB, falling 16 dB a second
+    one = np.concatenate([one, cymbal])
+    x, (a, b) = side(rng, [("gap", 2.0), one, ("gap", 6.0), two, ("gap", 6.0)])
+    k = np.arange(len(x)) / SR8
+    x = (x + _db(-60) * np.sqrt(2) * np.sin(2 * np.pi * 60 * k) * (1 + 0.3 * np.sin(2 * np.pi * 0.55 * k))).astype(np.float32)
+    db, upper = audio.sound_db(x), audio.sound_db(x, cutoff=audio.FADE_HZ)
+    plain = audio.find_segments(db, [64.0, 50.0])
+    segs = audio.find_segments(db, [64.0, 50.0], upper=upper)
+    reaches_hiss = a + 60 + (76 - 30) / 16                       # where the cymbal is down to the hiss
+    assert plain[0].music_end < reaches_hiss - 1.0               # the rumble hides the last of it
+    assert abs(segs[0].music_end - reaches_hiss) < 0.4
+    assert abs(segs[1].music_start - b) < 0.03 and segs[1].music_end == plain[1].music_end
+
+
 def test_sound_after_skips_pops_but_not_a_run_of_short_hits():
     db = np.full(1000, -75.0)
     db[600:] = -20.0                                   # the music

@@ -202,9 +202,11 @@ class Plan:
     def level_db(self) -> np.ndarray:
         return audio.level_db(np.load(self.analysis_file))
 
-    def sound_db(self) -> np.ndarray:
-        """The level for finding where tracks start and end (see `audio.sound_db`)."""
-        return audio.sound_db(np.load(self.analysis_file))
+    def sound_db(self) -> tuple[np.ndarray, np.ndarray]:
+        """The levels for finding where tracks start and end (see `audio.sound_db`): all of it, and above
+        the groove's rumble, for where fade-outs end."""
+        x = np.load(self.analysis_file)
+        return audio.sound_db(x), audio.sound_db(x, cutoff=audio.FADE_HZ)
 
     # --- edits -------------------------------------------------------------------------------------
 
@@ -286,7 +288,8 @@ class Plan:
         seg.music_end = min(max(seg.music_end, seg.music_start), seg.cut_end)
 
     def resegment(self) -> None:
-        segments = audio.find_segments(self.sound_db(), [it.reference for it in self.items], overrides=self.overrides)
+        sound, upper = self.sound_db()
+        segments = audio.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides, upper=upper)
         for it, seg in zip(self.items, segments):
             it.segment = seg
         for i, it in enumerate(self.items):

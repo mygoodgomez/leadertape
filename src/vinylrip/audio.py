@@ -19,6 +19,10 @@ SILENCE_DB = -180.0
 # Telling the music from the record's own noises (see `sound_db` and `sound_after`)
 RUMBLE_HZ = 25.0            # below this it's the turntable, not the music: warps and the tonearm's resonance
 RUMBLE_ORDER = 4            # 24 dB an octave: an 11 Hz resonance is 29 dB down, a 40 Hz kick loses 0.1 dB
+FADE_HZ = 250.0             # above this, the groove's noise is a quiet hiss: a fade's last vocal or cymbal is still heard
+FADE_MARGIN = 2.0           # dB: a fade is over once it's within this of the lowest it gets...
+FADE_AHEAD = 1.0            # ...in this long (s) after: it's stopped falling, and it's the noise
+FADE_LOOK = 5.0             # (s) how far past where the sound fell under the rumble a fade can go on
 SUBFRAMES = 10              # each 10 ms level frame is the median of this many 1 ms sub-frames
 CLICK_DB = 12.0             # a 1 ms sub-frame this much louder than the 10 ms around it is a click
 DIP = 3                     # frames: a sound dipping under the threshold for less than this carries on
@@ -87,7 +91,7 @@ def level_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray
     return to_db(power)
 
 
-def sound_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray:
+def sound_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS, cutoff: float = RUMBLE_HZ) -> np.ndarray:
     """The level of what's heard, in dBFS per 1/fps-second frame, for finding where tracks start and end.
     A plain level (`level_db`) counts the record's own noises as sound, so the lead-in groove, the
     crackle in a gap and the run-out groove can all read as music. This leaves them out:
@@ -97,7 +101,8 @@ def sound_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray
       then the median of three frames, so neither does a burst of crackle inside one frame;
     - rumble: below RUMBLE_HZ, where a lead-in groove often has its loudest sound (the tonearm's
       resonance, 8–15 Hz, set off by the needle drop and the record's warps), is filtered out.
-    Pops too long for that are left to `sound_after` and `sound_before`."""
+    Pops too long for that are left to `sound_after` and `sound_before`.
+    With `cutoff` FADE_HZ, it's the level above the groove's rumble, for where a fade ends (`fade_end`)."""
     from scipy.ndimage import median_filter
     from scipy.signal import butter, sosfilt
 
@@ -111,7 +116,7 @@ def sound_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray
     click[1:] |= click[:-1]                    # and the millisecond either side, for a click's edges
     click[:-1] |= click[1:].copy()
     _bridge(xs, click)
-    sos = butter(RUMBLE_ORDER, RUMBLE_HZ, "highpass", fs=sr, output="sos").astype(np.float32)
+    sos = butter(RUMBLE_ORDER, cutoff, "highpass", fs=sr, output="sos").astype(np.float32)
     y = sosfilt(sos, xs.reshape(-1))
     out = np.empty(n)
     block = 60 * fps                       # a minute at a time, to keep memory low on a whole side
@@ -318,13 +323,14 @@ def sound_before(db: np.ndarray, start: int, stop: int, threshold: float) -> int
 
 
 def find_segments(db: np.ndarray, references: list[float | None], *,
-                  overrides: dict[int, float] | None = None) -> list[Segment]:
+                  overrides: dict[int, float] | None = None, upper: np.ndarray | None = None) -> list[Segment]:
     """Split the recording into len(references) tracks played back to back.
 
     With every track length known, each split is the quietest stretch near where the previous track's
     start plus its length lands, so any gap (a side change, a pause) is handled. With any length
     unknown (vinyl-only releases often have none), the splits are the clearest gaps in the recording.
-    `overrides` maps a split index to a split time in seconds, chosen by the review step.
+    `overrides` maps a split index to a split time in seconds, chosen by the review step. `upper` is the
+    level above FADE_HZ (`sound_db` with that cutoff), for where fade-outs end (see `fade_end`).
     """
     overrides = overrides or {}
     n = len(db)
@@ -393,6 +399,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             c = int(round(chosen.time * FPS))
             thr = split_threshold(chosen.level, noise_ceiling(db, c))
             end = track_end(db, start, c, thr, quiet=chosen.level)
+            end = fade_end(upper, end, _needle_up_after(half, end, c))
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
                           reference=ref, split_after=chosen, candidates=cands, flags=list(flags))
@@ -403,6 +410,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             start = track_start(db, c, thr, quiet=chosen.level)
         else:
             end = last_track_end(db, start, n, floor)
+            end = fade_end(upper, end, _needle_up_after(half, end, n))
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(n, end + PAD * FPS) / FPS,
                           reference=ref)
@@ -439,6 +447,26 @@ def track_end(db: np.ndarray, start: int, c: int, threshold: float, *, quiet: fl
         lo = max(start, end + 1 - EDGE_SPAN * FPS)
         end -= skip_lead_in(db[lo:end + 1][::-1], 0, end + 1 - lo, quiet=quiet)
     return end + 1
+
+
+def fade_end(upper: np.ndarray | None, end: int, stop: int) -> int:
+    """Where a fade-out ends, from `end`, where its sound fell under the noise (frames, before `stop`).
+    The groove's noise is mostly rumble, under FADE_HZ, so a fade's last vocal or cymbal is still above
+    the noise there after it's under the rumble: the fade ends where its level above FADE_HZ (`upper`,
+    as medians over 0.25 s) stops falling, within FADE_MARGIN of the lowest it gets in the FADE_AHEAD
+    after. A track that stops rather than fades is there at once. `stop` should come before the needle
+    is off the record (see `find_segments`), or its silence would look like the fade still falling."""
+    from scipy.ndimage import median_filter
+
+    if upper is None or stop - end < FPS // 2:
+        return end
+    hi = min(stop, end + int((FADE_LOOK + FADE_AHEAD) * FPS))
+    med = median_filter(upper[end:hi], size=FPS // 4, mode="nearest")
+    ahead = int(FADE_AHEAD * FPS)
+    for k in range(min(len(med), int(FADE_LOOK * FPS))):
+        if med[k] <= med[k:k + ahead].min() + FADE_MARGIN:
+            return end + k
+    return end
 
 
 def skip_lead_in(db: np.ndarray, first: int, n: int, *, quiet: float | None = None) -> int:
@@ -553,6 +581,16 @@ def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
                 return start + loud + int(below[0])
     end = last_above(med, 0, len(med), threshold)
     return start + end + 1 if end is not None else n
+
+
+def _needle_up_after(half: np.ndarray, frame: int, stop: int) -> int:
+    """The first frame from `frame` (before `stop`) where the level over half a second is NEEDLE_UP_DB
+    under what it is just after `frame`, where the music's sound ended (half a second on, clear of the
+    music): the needle's off the record, or it's digital silence. The groove's noise never falls that far."""
+    if stop - frame <= FPS // 2:
+        return stop
+    hits = np.flatnonzero(half[frame:stop] <= half[frame + FPS // 2] - NEEDLE_UP_DB)
+    return frame + int(hits[0]) if len(hits) else stop
 
 
 def _override(overrides: dict[int, float], i: int, half: np.ndarray) -> Candidate | None:

@@ -98,6 +98,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         np.save(env_path, x)
     db = audio.level_db(x)
     sound = audio.sound_db(x)           # for where tracks start and end: without rumble, clicks and pops
+    upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
     feats = matching.features(x)
     peaks_file = cache / f"peaks-{opts.start:.3f}.npy"
     if not peaks_file.exists() or opts.refresh:
@@ -132,7 +133,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         report.warn(text, "preview", index)
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = audio.find_segments(sound, [it.reference for it in items])
+    segments = audio.find_segments(sound, [it.reference for it in items], upper=upper)
     for f in collect_flags(items, segments, sound, opts.start):
         line = (f"Where “{items[f['index']].title}” ends and “{items[f['index'] + 1].title}” starts, "
                 f"around {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
