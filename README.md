@@ -10,6 +10,28 @@ Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
 
 Put the recording and the tracklist (a `.txt` file) in this repo's `to-process/` folder (git-ignored). With no arguments it takes the newest recording and the newest `.txt` there. It writes the MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
+## Quick start
+
+On a Mac with nothing set up yet:
+
+```
+brew install python@3.13 ffmpeg node
+git clone https://github.com/mygoodgomez/vinylrip.git
+cd vinylrip
+"$(brew --prefix)/bin/python3.13" -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/vinylrip serve
+```
+
+The last line starts the web app and opens it at http://127.0.0.1:8765/; Ctrl-C stops it. The lines before it are needed once. After that, from the `vinylrip` folder:
+
+```
+.venv/bin/vinylrip serve     # the web app
+.venv/bin/vinylrip           # a rip from the command line
+```
+
+To type just `vinylrip`, link it onto your PATH (see [Setup](#setup)).
+
 ## How it works
 
 Everything is measured or looked up: there's no AI model in the loop, and nothing to sign in to.
@@ -71,17 +93,11 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
 
 Requires macOS (Apple silicon or Intel) and:
 
-- Python 3.11 or newer. macOS's own `python3` is 3.9, which is too old; `brew install python` gives a current one.
+- Python 3.11 to 3.13. macOS's own `python3` is 3.9, which is too old, and Homebrew's plain `python` may be newer than vinylrip is tested on, so install 3.13 by name: `brew install python@3.13`.
 - `ffmpeg`: `brew install ffmpeg`.
 - Node.js 20.19 or newer, to build the web app's page: `brew install node`.
 
-```
-brew install python ffmpeg node
-git clone https://github.com/mygoodgomez/vinylrip.git
-cd vinylrip
-"$(brew --prefix)/bin/python3" -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-```
+The commands are in [Quick start](#quick-start).
 
 Installing builds the web page too. After pulling changes, `vinylrip serve` rebuilds it if it's out of date. Without Node.js everything else still works, and the page says what to install.
 
