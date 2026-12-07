@@ -287,7 +287,7 @@ def clip_warning(levels: Levels, title: str, start: float, end: float) -> tuple[
         return None
     n = len(overs)
     where = "0 dBFS" if levels.ceiling_db is not None and levels.ceiling_db > -0.05 else f"{levels.ceiling_db:.1f} dBFS"
-    times = f"once, at {format_time(overs[0])}" if n == 1 else f"{n} times, first at {format_time(overs[0])}"
+    times = f"once, at {format_time(overs[0])}" if n == 1 else f"{n:,} times, first at {format_time(overs[0])}"
     return (f"“{title}” is clipped: its waveform is cut flat at {where} {times}. Clipping can't be undone, and the "
             "MP3 keeps it. Listen there; if you hear it crackle or distort, record it again with the level lower."), \
         float(overs[0])

@@ -479,6 +479,17 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   other: ["Other"],
 };
 
+/** The sentences every one of several checks ends with, such as the same advice for each clipped track, to say
+ * once under them rather than on every row. Each check keeps at least its first sentence. */
+function sharedAdvice(texts: string[]): string {
+  if (texts.length < 2) return "";
+  const split = texts.map((t) => t.split(/(?<=[.!?])\s+(?=[A-Z“"])/));
+  const shortest = Math.min(...split.map((x) => x.length));
+  let n = 0;
+  while (n < shortest - 1 && split.every((x) => x[x.length - 1 - n] === split[0][split[0].length - 1 - n])) n++;
+  return n ? split[0].slice(-n).join(" ") : "";
+}
+
 /** Where a thing to check takes you, to look at it or put it right. */
 interface Destination {
   label: string;
@@ -521,9 +532,10 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
 
   /** A check's text without the track's title it starts with, where its tag already shows the title:
    * "“Gaze”: 57% of …" reads "57% of …", "“Gaze” reached the cap …" reads "Reached the cap …". */
-  const said = (c: PlanCheck) => {
+  const said = (c: PlanCheck, shared = "") => {
     const t = trackOf(c);
-    const text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
+    let text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
+    if (shared && text.endsWith(shared)) text = text.slice(0, -shared.length).trimEnd();
     const quoted = t && `“${t.title}”`;
     if (!t || splitOf(c) || !quoted || !text.startsWith(quoted)) return text;
     const rest = text.slice(quoted.length).replace(/^:?\s+/, "");
@@ -536,7 +548,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
     if (!t) return null;
     const next = splitOf(c) && plan.tracks[t.index + 1];
     return (
-      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
+      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 justify-self-start border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
         {next ? `${trackNumber(t)} → ${trackNumber(next)}` : <><span className="font-medium">{trackNumber(t)}</span><span className="truncate">{t.title}</span></>}
       </span>
     );
@@ -551,6 +563,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
             const tracked = checks.filter((c) => c.track !== null).length;
             // With several tracks the explanations take room (each says much the same), so they can be folded.
             const details = !closed.includes(kind) || tracked <= 1;
+            const shared = sharedAdvice(checks.map((c) => c.text));
             return (
               <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
                 <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
@@ -560,24 +573,31 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
                       onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
-                <ul className="min-w-0 space-y-1.5">
-                  {checks.map((c) => {
-                    const d = destination(c);
-                    const t = tag(c);
-                    return (
-                      <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1">
-                        {t}
-                        {details || !t ? <p className="min-w-0 flex-1 basis-60 text-ink-2">{said(c)}</p> : <span className="flex-1" />}
-                        {d && (
-                          <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5")}
-                            title={c.text}>
-                            <Brackets>{d.label}</Brackets>
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div className="min-w-0">
+                  {/* One grid for the group, so the texts start at one place however wide the tracks' tags are,
+                      and the buttons line up after them. */}
+                  <ul className="space-y-1.5 sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3 sm:gap-y-1.5 sm:space-y-0">
+                    {checks.map((c) => {
+                      const d = destination(c);
+                      const t = tag(c);
+                      return (
+                        <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1 sm:col-span-3 sm:grid sm:grid-cols-subgrid">
+                          {t}
+                          {details || !t
+                            ? <p className={cx("min-w-0 flex-1 basis-60 text-ink-2", !t && "sm:col-span-2")}>{said(c, shared)}</p>
+                            : <span className="flex-1" />}
+                          {d && (
+                            <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5 sm:col-start-3")}
+                              title={c.text}>
+                              <Brackets>{d.label}</Brackets>
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {details && shared && <p className="mt-2 text-ink-2">{shared}</p>}
+                </div>
                 <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm sm:justify-self-end")}
                   onClick={() => onDismiss(checks.map((c) => c.text))}
                   title={checks.length > 1 ? "Take all of these off the list" : "Take this off the list"}>

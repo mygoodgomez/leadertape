@@ -208,7 +208,7 @@ def dropout_warning(lv: Levels, title: str, start: float, end: float) -> tuple[s
         return None
     longest = max(n for _, n in found) * 1000
     times = (f"once, for {longest:.0f} ms, at {format_time(found[0][0])}" if len(found) == 1 else
-             f"{len(found)} times (the longest {longest:.0f} ms), first at {format_time(found[0][0])}")
+             f"{len(found):,} times (the longest {longest:.0f} ms), first at {format_time(found[0][0])}")
     return (f"“{title}” drops out: the music cuts to digital silence {times}. A record can't do that, so the computer "
             "or the audio interface missed some audio while recording. Record it again, with the recording software's "
             "buffer size larger and fewer other apps open."), float(found[0][0])
