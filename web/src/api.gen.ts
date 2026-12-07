@@ -93,7 +93,6 @@ export interface InboxFile {
 
 export interface Plugin {
   decrackle: boolean;
-  limiter: boolean;
 }
 
 export interface Job {
@@ -136,7 +135,6 @@ export interface LoudSettings {
   target_lufs: number;
   ceiling_dbtp: number;
   max_gr_db: number;
-  backend: "auto" | "plugin" | "ffmpeg";
 }
 
 export interface NewJob {

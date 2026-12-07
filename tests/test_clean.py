@@ -263,3 +263,41 @@ def test_alimiter_holds_the_ceiling_and_length(tmp_path):
     clean.render_loud(src, 1.0, 5.0, out, 12.0, -1.0, "alimiter")
     assert abs(audio.probe(out)["duration"] - 4.0) < 1e-3
     assert audio.loudness(out)[1] <= -0.9
+
+
+def test_loudness_uses_vinylrips_limiter(tmp_path):
+    """The limiter a rip uses: the right length, in step with the original, under the ceiling by ffmpeg's
+    meter, and a steady tone turned down, not reshaped."""
+    src = tmp_path / "TEST tone.aif"
+    sine_file(src)
+    out = tmp_path / "loud.wav"
+    clean.render_loud(src, 1.0, 5.0, out, 14.0, -1.0, clean.LIMITER)
+    assert abs(audio.probe(out)["duration"] - 4.0) < 1e-3
+    assert audio.loudness(out)[1] <= -1.0
+    info = audio.probe(src)
+    a = clean.read_segment(src, 1.0, 5.0, info)[0].astype(np.float64)
+    b = clean.read_segment(out, None, None, audio.probe(out))[0].astype(np.float64)
+    n = min(len(a), len(b))
+    a, b = a[4800:n - 4800], b[4800:n - 4800]                # past the first peak, and the end
+
+    def residual_db(x, gain):
+        return 20 * np.log10(np.sqrt(np.mean((b - gain * x) ** 2) / np.mean(b ** 2)))
+
+    g = np.sum(a * b) / np.sum(a ** 2)
+    # The tone peaks near −9.4 dBFS (0.3 plus noise), so 14 dB of gain puts it about 5.5 dB over the
+    # −1 dBTP ceiling: the limiter should leave roughly 8.5 dB of it, not pass it all or crush it.
+    assert 8 < 20 * np.log10(g) < 9.5
+    # In step: a sample either way nulls far worse (at 220 Hz, one sample is about −23 dB).
+    assert residual_db(a, g) < min(residual_db(np.roll(a, s), g) for s in (-1, 1)) - 10
+    # Turned down, not reshaped: the gain rides the noise peaks by a fraction of a dB, so a fixed gain
+    # doesn't null it deeply, but a gain that moves over 20 ms leaves almost nothing.
+    w = 960
+    k = np.ones(w) / w
+    moving = np.convolve(a * b, k, "same") / np.convolve(a * a, k, "same")
+    r = (b - moving * a)[w:-w]
+    assert 20 * np.log10(np.sqrt(np.mean(r ** 2) / np.mean(b[w:-w] ** 2))) < -45
+
+
+def test_the_report_names_the_limiter():
+    _, _, chain = clean.plan_chain(None, clean.LoudSpec(), 0.0, [], np.zeros(10), [])
+    assert "vinylrip's true-peak limiter" in chain[-1]

@@ -8,9 +8,10 @@ Backends:
 - Declick is vinylrip's own targeted repair (clicks.py): it finds clicks by how they differ from drum
   hits and rebuilds only those samples. a declick plugin and ffmpeg's adeclick aren't used: on a techno
   record, at every setting that removed anything, nearly all they removed was drum transients.
-- Decrackle and the limiter use plugins (a decrackle plugin, a limiter plugin), hosted headless by
-  pedalboard in a child process (clean_worker), when they're installed; otherwise ffmpeg (afftdn as a
-  stand-in decrackler; pedalboard's BrickwallLimiter or ffmpeg's alimiter).
+- Decrackle uses a decrackle plugin, hosted headless by pedalboard in a child process
+  (clean_worker), when it's installed; otherwise ffmpeg's afftdn stands in for a decrackler.
+- The limiter (for loudness) is vinylrip's own true-peak limiter (limiter.py), the cleanest of those
+  tried, a limiter plugin included; ffmpeg's alimiter only if it fails.
 - Derumble is vinylrip's own: a zero-phase high-pass (a long symmetric FIR), so it takes rumble out
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
 - Mono bass and dehiss always use ffmpeg (a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
@@ -33,7 +34,6 @@ from . import VinylripError, audio, clicks, events
 VST3 = Path("/Library/Audio/Plug-Ins/VST3")
 PLUGINS = {
     "decrackle": VST3 / "Decrackle.vst3",
-    "limiter": VST3 / "Limiter.vst3",
 }
 LEVELS = ("gentle", "normal", "strong")
 
@@ -123,7 +123,6 @@ class LoudSpec:
     target_lufs: float = -9.5
     ceiling_dbtp: float = -1.0
     max_gr_db: float = 4.0
-    backend: str = "auto"               # auto | plugin | ffmpeg
 
 
 @dataclass
@@ -636,15 +635,8 @@ def stat_warnings(s: TrackCleanStats) -> list[str]:
 
 # --- loudness -----------------------------------------------------------------------------------------
 
-def limiter_choice(spec: LoudSpec) -> str:
-    if spec.backend != "ffmpeg" and plugin_available("limiter"):
-        return "plugin"
-    if spec.backend != "ffmpeg" and pedalboard_available():
-        return "brickwall"
-    return "alimiter"
-
-
-LIMITER_NAMES = {"plugin": "a limiter plugin", "brickwall": "pedalboard BrickwallLimiter", "alimiter": "ffmpeg alimiter"}
+LIMITER = "vinylrip"             # what limits; "alimiter" only when it fails
+LIMITER_NAMES = {"vinylrip": "vinylrip's true-peak limiter", "alimiter": "ffmpeg alimiter"}
 
 
 def plan_gain(lufs: float, true_peak: float, spec: LoudSpec) -> tuple[float, bool, bool]:
@@ -662,20 +654,18 @@ def plan_gain(lufs: float, true_peak: float, spec: LoudSpec) -> tuple[float, boo
 
 
 def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float, ceiling: float, limiter: str) -> None:
-    """One track with gain and a true-peak limiter, as a float WAV."""
-    if limiter == "plugin":
-        # the limiter plugin raises the level by (ceiling − threshold) and limits at the ceiling; its threshold goes to −20 dB.
-        threshold = float(np.clip(ceiling - gain_db, -20.0, 0.0))
-        pre = gain_db - (ceiling - threshold)
-        run_worker(src, dest, [{"vst3": str(PLUGINS["limiter"]), "params": {
-            "max_mode": "default", "max_threshold": threshold, "max_ceiling": ceiling, "max_true_peak_limiting": True,
-            "max_soft_clip_on_off": False, "max_enable_transient_shaping": False}}],
-            start=start, end=end, gain_db=pre, timeout=3600)
-    elif limiter == "brickwall":
-        run_worker(src, dest, [{"builtin": "BrickwallLimiter", "params": {
-            "ceiling_db": ceiling, "release_ms": 100.0, "lookahead_ms": 5.0, "true_peak": True}}],
-            start=start, end=end, gain_db=gain_db, timeout=3600)
-    else:
+    """One track with gain and a true-peak limiter, as a float WAV, as long as start..end and in step with it."""
+    if limiter == "vinylrip":
+        from . import limiter as true_peak_limiter
+        info = audio.probe(src)
+        x = read_segment(src, start, end, info)
+        events.checkpoint()
+        y, _ = true_peak_limiter.limit(x, info["sample_rate"], ceiling, gain_db)
+        events.checkpoint()
+        audio.run_ffmpeg(["-v", "error", "-y", "-f", "f32le", "-ar", str(info["sample_rate"]), "-ac", str(y.shape[0]),
+                          "-i", "pipe:0", "-c:a", "pcm_f32le", "-rf64", "auto", str(dest)],
+                         input=np.ascontiguousarray(y.T).tobytes())
+    elif limiter == "alimiter":
         # alimiter checks sample peaks only, so it runs at 192 kHz to catch the peaks between samples.
         # ffmpeg's own resampler, not soxr: Homebrew's ffmpeg is built without soxr, and on a test
         # loop the two gave the same true peak, loudness and length.
@@ -685,6 +675,8 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
             f"volume={gain_db:.3f}dB,aresample=192000:resampler=swr:filter_size=64,"
             f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
             f"aresample={sr}:resampler=swr:filter_size=64", "-c:a", "pcm_f32le", str(dest)])
+    else:
+        raise AssertionError(limiter)
 
 
 def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,
@@ -706,7 +698,6 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
         if spec.tracks:
             chain.append("cleaned tracks: " + ", ".join(str(n) for n in sorted(spec.tracks)))
     if loud:
-        lim = LIMITER_NAMES[limiter_choice(loud)]
         chain.append(f"loudness: {loud.target_lufs:g} LUFS per track, true peak ≤ {loud.ceiling_dbtp:g} dBTP, "
-                     f"at most {loud.max_gr_db:g} dB of limiting ({lim} when limiting is needed)")
+                     f"at most {loud.max_gr_db:g} dB of limiting ({LIMITER_NAMES[LIMITER]} when limiting is needed)")
     return stages, gap, chain

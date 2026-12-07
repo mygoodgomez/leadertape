@@ -1,5 +1,5 @@
-"""A true-peak lookahead limiter, as a candidate to replace a limiter plugin (and pedalboard's and ffmpeg's
-limiters). Not used by the pipeline yet: see docs/replacing-plugins.md.
+"""vinylrip's true-peak lookahead limiter, for --loud. It replaced a limiter plugin (and pedalboard's
+limiter) as the cleanest of those tried: see docs/replacing-plugins.md.
 
 The whole track is in memory, so the gain can be worked out for all of it before any is applied. That
 makes the limiter exact rather than approximate:
@@ -24,7 +24,7 @@ import functools
 
 import numpy as np
 from scipy.ndimage import minimum_filter1d
-from scipy.signal import firwin, resample_poly
+from scipy.signal import firwin, oaconvolve, resample_poly
 
 OVERSAMPLE = 4
 TAPS_PER_PHASE = 32
@@ -61,10 +61,10 @@ def _release(required_db: np.ndarray, release_samples: float, hold_samples: int)
         required_db = minimum_filter1d(required_db, hold_samples, origin=(hold_samples - 1) // 2)
     n = len(required_db)
     blocks = -(-n // BLOCK)
-    padded = np.concatenate([required_db, np.zeros(blocks * BLOCK - n)])
+    padded = np.concatenate([required_db, np.zeros(blocks * BLOCK - n, np.float32)])
     need = padded.reshape(blocks, BLOCK).min(axis=1)       # each block as low as its lowest sample
     a = np.exp(-BLOCK / max(release_samples, 1.0))
-    out = np.zeros(blocks)
+    out = np.zeros(blocks, np.float32)
     g = 0.0
     # A one-pole recovery towards 0 dB that can drop at once. It's a Python loop, so it only visits the
     # blocks where limiting is happening or recovering.
@@ -92,15 +92,21 @@ def _smooth(required_db: np.ndarray, sr: int, lookahead_ms: float, hold_ms: floa
     # Lookahead minimum over [n, n + look), then a Hann-shaped average over [n - look + 1, n]: every
     # sample the average covers is at most the gain the peak at n needs, so the average is too.
     ahead = minimum_filter1d(released, look, origin=-(look // 2))
-    w = np.hanning(look + 2)[1:-1]
+    w = np.hanning(look + 2)[1:-1].astype(np.float32)
     w /= w.sum()
-    smoothed_db = np.convolve(ahead, w, mode="full")[: len(ahead)]
+    smoothed_db = oaconvolve(ahead, w, mode="full")[: len(ahead)].astype(np.float32)
     smoothed_db[: look] = np.minimum(smoothed_db[: look], ahead[: look])  # the start has no history
     return np.minimum(smoothed_db, released)
 
 
-def gain_curve(x: np.ndarray, sr: int, ceiling_db: float, *, lookahead_ms: float = 8.0, hold_ms: float = 10.0,
-               release_ms: float = 80.0, margin_db: float = 0.05) -> tuple[np.ndarray, int]:
+# The defaults: of the settings tried, the least gain modulation at the same loudness (an 8 ms lookahead
+# with an 80 ms release modulated 2 dB more), and not told apart from the others in a blind listen.
+LOOKAHEAD_MS, HOLD_MS, RELEASE_MS = 12.0, 10.0, 60.0
+
+
+def gain_curve(x: np.ndarray, sr: int, ceiling_db: float, *, lookahead_ms: float = LOOKAHEAD_MS,
+               hold_ms: float = HOLD_MS, release_ms: float = RELEASE_MS, margin_db: float = 0.05
+               ) -> tuple[np.ndarray, int]:
     """The gain (dB, per sample) that keeps x's true peak under `ceiling_db`, and how many checks it took."""
     ceiling_db -= margin_db
 
