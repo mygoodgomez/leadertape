@@ -1,9 +1,10 @@
 // Home: start a rip from a recording and its tracklist, and see recent rips.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ACTIVE, api, type InboxFile, type Job, type Settings, type TracklistCheck } from "./api";
+import { ACTIVE, api, type InboxFile, type Job, type RecordStatus, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
+import { UnfinishedTakes } from "./Record";
+import { BRACKETED, Brackets, Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
@@ -12,6 +13,7 @@ const CLEAN_NAMES: Record<Settings["clean"], string> = {
 export function Home() {
   const [inbox, setInbox] = useState<InboxFile[] | null>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [take, setTake] = useState<RecordStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -22,17 +24,29 @@ export function Home() {
     } catch (e) {
       setError((e as Error).message);
     }
+    api.recordStatus().then(setTake).catch(() => {});
   }, []);
 
   useEffect(() => {
     refresh();
-    const t = setInterval(() => api.jobs().then(setJobs).catch(() => {}), 3000);
+    const t = setInterval(() => {
+      api.jobs().then(setJobs).catch(() => {});
+      api.recordStatus().then(setTake).catch(() => {});
+    }, 3000);
     return () => clearInterval(t);
   }, [refresh]);
 
   return (
     <>
       {error && <p className="mb-4 text-sm text-accent-ink">{error}</p>}
+      {take && take.mode === "record" && take.phase !== "idle" && (
+        <a href="#/record" className="mb-6 flex items-center gap-3 border border-ink bg-panel px-4 py-2.5 text-sm hover:bg-ink/[0.04]">
+          <span aria-hidden className="size-2.5 bg-clip" />
+          <span className="flex-1">Recording <span className="tabular">{duration(take.seconds)}</span></span>
+          <span className={BRACKETED}><Brackets>Open</Brackets></span>
+        </a>
+      )}
+      {take && take.phase === "idle" && <UnfinishedTakes takes={take.unfinished} onChanged={refresh} className="mb-6" />}
       <NewRip inbox={inbox} onChanged={refresh} />
       <Recent jobs={jobs} onDelete={async (j) => {
         try {
@@ -100,6 +114,15 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   const [upload, setUpload] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // A recording just made (#/?recording=<name>) is the one chosen.
+  useEffect(() => {
+    const m = location.hash.match(/[?&]recording=([^&]+)/);
+    if (m) {
+      setRecording(decodeURIComponent(m[1]));
+      history.replaceState(null, "", "#/");
+    }
+  }, []);
 
   // New rips start with the cleanup and loudness from Settings; they're adjusted while reviewing.
   useEffect(() => {
@@ -230,10 +253,13 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     >
       <input ref={fileInput} type="file" multiple hidden
         onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-      <TitleBar title="New rip" />
+      <TitleBar title="New rip" aside={
+        <a href="#/record" className={BRACKETED} title="Record from the audio interface: the recording lands here">
+          <Brackets><span aria-hidden className="size-2 bg-clip" /> Record</Brackets>
+        </a>} />
       <div className="p-4 sm:p-5">
         <p className="text-sm text-mute">
-          Drop a recording and its tracklist here, or put them in the to-process folder.
+          Drop a recording and its tracklist here, or put them in the to-process folder, or <a href="#/record" className="underline decoration-dotted underline-offset-4 hover:text-ink">record it</a> from the audio interface.
         </p>
         {notice && <p className="mt-3 border border-dashed border-line-strong px-3 py-2 text-sm text-ink-2">{notice}</p>}
 

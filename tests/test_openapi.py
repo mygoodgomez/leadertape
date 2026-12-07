@@ -13,7 +13,7 @@ def test_every_json_route_has_a_response_schema():
     from vinylrip.server.app import create_app
     import tempfile
     from pathlib import Path
-    binary = {"/api/inbox/{name}", "/api/jobs/{job_id}/art/{n}", "/api/jobs/{job_id}/events",
+    binary = {"/api/inbox/{name}", "/api/jobs/{job_id}/art/{n}", "/api/jobs/{job_id}/events", "/api/record/events",
               "/api/jobs/{job_id}/files/{name}", "/api/jobs/{job_id}/report", "/api/jobs/{job_id}/peaks", "/api/jobs/{job_id}/audio", "/"}
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(Path(tmp) / "i", Path(tmp) / "o", home=Path(tmp) / "h", notify=False, token="-")

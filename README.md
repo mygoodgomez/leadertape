@@ -206,7 +206,27 @@ The same rip, in the browser:
 
 Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the MP3s stay.
 
-**Settings** sets what new rips start with (cleanup and loudness), saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
+### Recording from the audio interface
+
+**Record** (a tab, and a button on the New rip box) records straight into `to-process/`, as a 24-bit WAV, a whole record side after side:
+
+1. Choose the input, and which pair of its inputs for an interface with more than two (or one, for mono), and the sample rate. Both are remembered, and can be set in **Settings** too. An optional tracklist, given now, starts **Find tracks** by itself at Stop.
+2. **Check level** listens without saving anything: play the loudest part of the record, and it says how many dB to turn the gain up or down so the loudest parts peak between −12 and −6 dBFS.
+3. Press **Record**, then drop the needle. The first seconds with the needle up are how it tells the needle up from the groove's noise and the music.
+
+While it records, the page shows the time recorded, the disk time left, L/R meters with peak hold and clip lights (click a clip light to reset it), the take as a waveform, and what's happening: Waiting for the needle, Lead-in, Playing, Between tracks, Run-out, Needle up. Advice comes while the part it's about is playing, with the same measures and thresholds as **Things to check** after a rip:
+
+- **Start the side again**: no signal, clipping (in the music, not a needle drop's thump), a dead channel, or the computer missing audio.
+- **To fix before the next record**: close to clipping, too quiet, hum, a channel wired the wrong way round, unbalanced channels.
+- Notes, with no heading: the side has finished, the needle's been up a while, the disk is getting full.
+
+**Stop** puts the file in `to-process/` and chooses it in the New rip box (or opens its rip, with a tracklist). **Start again** throws the take away. **Stop when the record ends** stops by itself once the needle's been up for 2 minutes after the music. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
+
+The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If vinylrip or the Mac stops while recording, the take is offered on the Record page and the New rip box, to recover or throw away (into the Trash). What was measured while recording is kept, so **Find tracks** doesn't read the file again.
+
+The first time, macOS asks whether the app that started `vinylrip serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.
+
+**Settings** sets what new rips start with (cleanup and loudness) and the recording input, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
 
 Options: `--port`, `--folder`, `--out`, `--no-open`, `--no-notify`, and:
 
@@ -264,6 +284,8 @@ How it works:
 - **Which tracks were recorded** is only as good as the evidence: previews settle it, and lengths usually do, but two tracks of nearly the same length can't be told apart without a preview. Those are flagged, and a typed list or `Tracks:` line settles it.
 - **Discogs pages change.** The pasted-page reader goes by the page as it is in 2026; if Discogs changes its layout and a paste stops reading, the link always works.
 - **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
+- **Recording with loud hum:** when the hum is as loud as the groove's own noise, the Record page can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
+- **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
 - **Only declick has been checked by ear so far**, on a real record with clicks. Decrackle, dehiss and the loudness settings are still starting points; see the last point under Cleaning up dirty vinyl.
 
 ## Code layout
@@ -280,18 +302,23 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `genres.py`: the table of styles to broad genres.
 - `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
 - `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
+- `live.py`: what the Record page says while it records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
+- `wavfile.py`: the recording's 24-bit WAV, with its header kept up to date as it grows, RF64 past 4 GB, and the repair of one left unfinished.
+- `record_worker.py`: the recording process: PortAudio (or a file, for tests), the WAV and `live.py`, talking to the server in JSON lines.
 - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the MP3 will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
   - `app.py`: the API.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
   - `jobs.py`: the rips, one at a time in a background thread, each in its own folder (with the tracklist it was given).
+  - `recorder.py`: the Record page's take: starts the recording process, keeps what it says for the page, and makes the rip at Stop.
   - `launch.py`: `--lan`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
   - `JobPage.tsx`: a rip's page: its progress, then the review (which stays after the MP3s are made).
   - `Review.tsx`: the review, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx` and the EQ in `Eq.tsx`.
   - `player.ts`: the single audio player every Play button shares.
+  - `Record.tsx`: the Record page, and the unfinished takes on the home page.
 
 ## Tests
 

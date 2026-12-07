@@ -2,7 +2,7 @@
 @import "@fontsource-variable/jetbrains-mono";
 
 /* Monochrome and digital: ink on a dotted page, hairlines (solid, dashed, dotted), square corners, one
- * monospaced face, and one colour, signal orange, for what's live or needs attention. */
+ * monospaced face, and one colour, signal orange, for what's live or needs attention (and red for a meter's clip light). */
 :root {
   --paper: #f2f2f0;          /* the page, under its dots */
   --panel: #fafaf9;          /* boxes on it */
@@ -16,6 +16,7 @@
   --accent: #ff4f00;
   --accent-ink: #d63c00;     /* the accent as text, dark enough to read */
   --accent-soft: rgb(255 79 0 / 0.07);
+  --clip: #e0001b;           /* a meter's clip light, and nothing else: red, as on any meter */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -32,6 +33,7 @@
     --accent: #ff5a1a;
     --accent-ink: #ff7b47;
     --accent-soft: rgb(255 90 26 / 0.12);
+    --clip: #ff2b40;
     color-scheme: dark;
   }
 }
@@ -50,6 +52,7 @@
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
+  --color-clip: var(--clip);
 }
 
 /* No rounded corners anywhere. */

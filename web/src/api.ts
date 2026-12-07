@@ -4,12 +4,14 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit,
-  Status, SystemInfo, TracklistCheck, Variant,
+  AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit,
+  RecordStart, RecordStatus, Recovered, SettingsEdit, Status, SystemInfo, TracklistCheck, Variant,
 } from "./api.gen";
 export type {
-  AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
-  CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status, TracklistCheck, Variant,
+  AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
+  LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, RecordMessage,
+  RecordMessages, RecordMeter, RecordSnapshot, RecordStart, RecordStatus, RecordWave, Split, Status, TracklistCheck,
+  Unfinished, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -129,6 +131,16 @@ export const api = {
   },
   /** What vinylrip makes of a tracklist (text or a release link), or what it needs added. */
   checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
+  /** Recording from the audio interface: the inputs there are now, and the take. */
+  inputs: () => call<InputDevices>("GET", "/api/record/inputs"),
+  recordStatus: () => call<RecordStatus>("GET", "/api/record"),
+  record: (body: RecordStart) => call<RecordStatus>("POST", "/api/record", body),
+  stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
+  discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
+  dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
+  resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
+  recover: (name: string) => call<Recovered>("POST", `/api/record/unfinished/${encodeURIComponent(name)}`),
+  throwAway: (name: string) => call<Deleted>("DELETE", `/api/record/unfinished/${encodeURIComponent(name)}`),
   /** Move a file from the to-process folder to the Trash. */
   removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),
 

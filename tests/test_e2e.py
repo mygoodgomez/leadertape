@@ -4,6 +4,7 @@ Screenshots of each screen, light and dark, desktop and phone width, go to $VINY
 """
 
 import os
+import re
 import shutil
 import socket
 import threading
@@ -43,6 +44,10 @@ def server(offline_rip, tmp_path):
     (inbox / "TEST tracklist.txt").write_text(PAGE)
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
                      services=lambda opts: offline())
+    yield from serve(app)
+
+
+def serve(app):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -55,6 +60,22 @@ def server(offline_rip, tmp_path):
     srv.should_exit = True
     thread.join(5)
     app.state.jobs.stop()
+
+
+@pytest.fixture
+def record_server(tmp_path):
+    """A server whose recorder records a synthetic side (with hum, and a clipped track) a few times faster than
+    real time, instead of an audio interface."""
+    import subprocess
+    import takes as T
+    x = T.take(T.up(6, hum=3e-3), T.thump(), T.groove(4, hum=3e-3), T.clipped_music(25, over=1.3), T.groove(4),
+               T.music(120, peak=0.3))
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=x.astype("float32").tobytes(), check=True)
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6})
+    yield from serve(app)
 
 
 def shoot(page, name):
@@ -227,5 +248,39 @@ def test_settings_and_offline(server):
         page.unroute("**/api/**")
         expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_hidden(timeout=10_000)
         expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()   # loaded once back
+        assert not errors, errors
+        browser.close()
+
+
+def test_record_in_the_browser(record_server):
+    """Check the level, record, see the meters, what's happening and the advice, stop: the take is chosen in
+    the New rip box."""
+    from playwright.sync_api import expect, sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(record_server)
+        page.get_by_role("link", name="Record").first.click()        # beside New rip
+        expect(page.get_by_label("Audio input")).to_have_value("Test\u0000Test input")
+        shoot(page, "7-record-setup")
+        page.get_by_role("button", name="Check level").click()
+        expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+        expect(page.get_by_label("L clip light: clipped")).to_be_visible()
+        shoot(page, "7b-record-check")
+        page.get_by_role("button", name="Record").click()
+        expect(page.get_by_text("● REC")).to_be_visible()
+        expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
+        expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
+        expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
+        expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
+        shoot(page, "8-recording")
+        page.get_by_role("button", name="Dismiss").first.click()
+        expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
+        page.get_by_role("button", name="Stop").click()
+        expect(page.get_by_text("New rip")).to_be_visible(timeout=20_000)
+        expect(page.get_by_text("vinylrip [").first).to_be_visible()             # chosen as the recording
+        shoot(page, "9-home-after-recording")
         assert not errors, errors
         browser.close()
