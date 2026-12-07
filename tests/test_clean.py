@@ -245,3 +245,13 @@ def test_eq_leaves_flat_bands_out():
     assert eq.ffmpeg_filter().startswith("highshelf") and "," not in eq.ffmpeg_filter()
     assert clean.EqSpec(low_shelf_hz=50, low_shelf_db=-1.3, bell_hz=4300, bell_db=0.8, bell_q=1.4).describe() == \
         "EQ: low shelf -1.3 dB below 50 Hz, bell +0.8 dB at 4.3 kHz (Q 1.4)"
+
+
+def test_an_eq_boost_on_a_24_bit_recording_goes_over_full_scale_rather_than_clip(tmp_path):
+    """ffmpeg filters a 24-bit file as integers, which clip at 0 dBFS: the EQ runs in float, so a boost on a hot
+    recording keeps its peaks, to be turned down after, instead of having them cut off."""
+    src, out = tmp_path / "TEST hot.aif", tmp_path / "TEST eq.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=1:sample_rate=48000",
+                    "-af", "volume=7", "-c:a", "pcm_s24be", str(src)], check=True)       # about −1 dBFS
+    clean.apply_eq(src, 0.0, 1.0, out, clean.EqSpec(low_shelf_hz=500, low_shelf_db=4.0))
+    assert audio.peak_db(out) > 2.0

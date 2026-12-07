@@ -112,10 +112,16 @@ HIGH_SHELF_HZ = (1000.0, 16000.0)
 EQ_DB = (-6.0, 4.0)
 
 
+# ffmpeg's filters work in the sample format they're given: a 24-bit recording's is integer, which clips at full
+# scale. A filter chain starts with this, so an EQ boost or a filter's overshoot goes over 0 dBFS instead.
+FLOAT = "aformat=sample_fmts=flt"
+
+
 def apply_eq(src: Path, start: float, end: float, dest: Path, eq: EqSpec) -> None:
-    """src from start to end with the EQ, as a float WAV."""
+    """src from start to end with the EQ, as a float WAV, so a boost can go over full scale (and be turned down
+    later) rather than clip."""
     audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src),
-                      "-af", eq.ffmpeg_filter(), "-c:a", "pcm_f32le", str(dest)])
+                      "-af", f"{FLOAT},{eq.ffmpeg_filter()}", "-c:a", "pcm_f32le", str(dest)])
 
 
 @dataclass
@@ -235,10 +241,10 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     filters = [ffmpeg_filter(s) for s in chain]
     out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
     if nr_at is None:
-        args = ["-i", str(src), "-af", ",".join(filters) or "anull", *out]
+        args = ["-i", str(src), "-af", ",".join([FLOAT, *filters]), *out]
     else:
         delay = afftdn_delay(sr)
-        before, denoise, after = filters[:nr_at], filters[nr_at], filters[nr_at + 1:]
+        before, denoise, after = [FLOAT, *filters[:nr_at]], filters[nr_at], filters[nr_at + 1:]
         if gap:
             g0, g1 = gap
             gap_samples = int((g1 - g0) * sr)
