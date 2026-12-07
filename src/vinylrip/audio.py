@@ -675,9 +675,21 @@ def loudness(path: Path, start: float | None = None, end: float | None = None) -
     return to_f(i.group(1)), to_f(tp.group(1))
 
 
+MP3_RATES = (32000, 44100, 48000)   # the sample rates of an MPEG-1 Layer III file: the only ones that take 320 kbps
+
+
+def mp3_rate(sample_rate: int) -> int:
+    """The rate to make the MP3s at: the recording's, if an MP3 can have it; else 44.1 kHz for its multiples
+    (88.2 and 176.4 kHz, and 22.05 kHz, which as an MP3 is limited to 160 kbps), and 48 kHz for the rest (96 and
+    192 kHz). Going down by a whole factor keeps everything a 320 kbps MP3 can hold."""
+    if sample_rate in MP3_RATES:
+        return sample_rate
+    return 44100 if sample_rate % 11025 == 0 else 48000
+
+
 def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float, sample_rate: int,
                fade_in: float = 0.0, fade_out: float = 0.0, duration: float | None = None) -> None:
-    """Encode src (or its start..end) to a 320 kbps MP3. `fade_in` / `fade_out` fade the lead and tail
+    """Encode src (or its start..end) to a 320 kbps MP3, at `mp3_rate(sample_rate)`. `fade_in` / `fade_out` fade the lead and tail
     around the music (the silence or groove noise kept before and after it) along a cubic curve, so
     the file doesn't start or stop on a jump in the noise; `duration` is the length being encoded."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -694,5 +706,5 @@ def encode_mp3(src: Path, dest: Path, start: float | None, end: float | None, ga
     run_ffmpeg([
         "-v", "error", "-y", *span, "-i", str(src),
         "-map_metadata", "-1", "-map", "0:a:0", "-af", ",".join(filters),
-        "-c:a", "libmp3lame", "-b:a", "320k", "-ar", str(sample_rate), "-id3v2_version", "3", str(dest),
+        "-c:a", "libmp3lame", "-b:a", "320k", "-ar", str(mp3_rate(sample_rate)), "-id3v2_version", "3", str(dest),
     ])

@@ -276,8 +276,8 @@ class PlanTrack(Out):
     edited: list[str]
 
 
-CheckKind = Literal["split", "cut_off", "not_found", "clipping", "quiet", "preview", "tracklist", "screenshot",
-                    "release", "art", "cleanup", "loudness", "limit_cap", "other"]
+CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels",
+                    "preview", "tracklist", "screenshot", "release", "art", "cleanup", "loudness", "limit_cap", "other"]
 
 
 class PlanCheck(Out):

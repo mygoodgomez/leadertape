@@ -299,6 +299,24 @@ def test_other_recording_formats(job, tmp_path, ext, codec):
     assert len(list(out.glob("*.mp3"))) == 2
 
 
+@pytest.mark.parametrize("rate, mp3", [(96000, 48000), (88200, 44100), (22050, 44100)])
+def test_recordings_at_rates_an_mp3_cant_have(job, tmp_path, rate, mp3):
+    """An MP3 goes up to 48 kHz (and only takes 320 kbps from 32 kHz), so a 96 or 88.2 kHz recording, or a 22.05 kHz
+    one, is made into MP3s at a rate it can have, at 320 kbps."""
+    import subprocess
+    other = tmp_path / f"TEST recording {rate}.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(job.audio), "-ar", str(rate), "-c:a", "pcm_s24le", str(other)],
+                   check=True)
+    job.audio = other
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    out, _ = quiet(pipeline.render, plan)
+    for f in sorted(out.glob("*.mp3")):
+        got = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate,bit_rate", "-of", "csv=p=0",
+                              str(f)], capture_output=True, text=True, check=True).stdout.strip()
+        assert got == f"{mp3},320000"
+    assert len(list(out.glob("*.mp3"))) == 2
+
+
 def test_the_plugin_host_lines_up_an_mp3(job, tmp_path):
     """The plugin host is given an MP3 decoded by ffmpeg, so what it returns lines up with everything else."""
     pytest.importorskip("pedalboard")

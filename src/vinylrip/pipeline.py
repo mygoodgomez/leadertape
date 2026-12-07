@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (VinylripError, audio, clean, discogs, events, genres, inputs, levels, links, matching, metadata,
-               paths, recorded, tagging, tracklist)
+               paths, recorded, rig, tagging, tracklist)
 from .inputs import format_time
 from .plan import Item, Options, Plan, Report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
@@ -144,7 +144,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         if warning:
             report.warn(f"“{it.title}” {warning}.", "cut_off", i)
             report.cut_off[i] = report.warnings[-1]
-    level_checks(src, info, cache, items, opts, report)
+    recording_checks(src, info, cache, env_path, items, opts, report)
 
     # 5. Unrecorded tracks
     unrecorded = []
@@ -163,18 +163,25 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
                 peaks_file=peaks_file, overrides={})
 
 
-def level_checks(src: Path, info: dict, cache: Path, items: list[Item], opts: Options, report: Report) -> None:
-    """Whether the recording level was set well: each track that's clipped, and a recording so quiet that
-    turning it up brings up the noise of what recorded it (see `levels`). Only the tracks count: a needle
-    drop that clips, or the silence of a side change, says nothing about the music."""
-    log("Checking the recording level…", step="level")
+def recording_checks(src: Path, info: dict, cache: Path, analysis: Path, items: list[Item], opts: Options,
+                     report: Report) -> None:
+    """What the recording says about how it was made, to put right before ripping more: the level it was
+    recorded at (`levels`: clipped tracks, too quiet) and the turntable and what recorded it (`rig`: hum, the
+    wrong speed, the channels, dropouts). Only the tracks' music counts for most of it: a needle drop that clips,
+    or the silence of a side change, says nothing about the music."""
+    log("Checking the recording…", step="level")
     path = cache / "levels.npz"
-    if path.exists() and not opts.refresh:
-        lv = levels.Levels.load(path)
-    else:
+    lv = levels.Levels.load(path) if path.exists() and not opts.refresh else None
+    if lv is None:
         lv = levels.scan(src, info["sample_rate"], info["channels"])
         lv.save(path)
     off = opts.start
+    spans = [(off + it.segment.music_start, off + it.segment.music_end) for it in items]
+    loudest = max((p for a, b in spans if (p := lv.music_peak_db(a, b)) is not None), default=None)
+
+    speed = rig.speed_mismatch(items)
+    if speed:
+        report.warn(rig.speed_warning(speed), "speed")
     clipped = 0
     for i, it in enumerate(items):
         seg = it.segment
@@ -182,11 +189,20 @@ def level_checks(src: Path, info: dict, cache: Path, items: list[Item], opts: Op
         if found:
             report.warn(found[0], "clipping", i, at=found[1])
             clipped += 1
-    spans = [(off + it.segment.music_start, off + it.segment.music_end) for it in items]
+        dropped = rig.dropout_warning(lv, it.title, off + seg.music_start, off + seg.music_end)
+        if dropped:
+            report.warn(dropped[0], "dropout", i, at=dropped[1])
     quiet = levels.quiet_warning(lv, spans, info.get("bits"))
     if quiet:
         report.warn(quiet, "quiet")
-    loudest = max((p for a, b in spans if (p := lv.music_peak_db(a, b)) is not None), default=None)
+    x = np.load(analysis)
+    edges = [0.0] + [t for it in items for t in (it.segment.music_start, it.segment.music_end)] + [len(x) / audio.ANALYSIS_SR]
+    hum = rig.hum(x, list(zip(edges[::2], edges[1::2])), loudest)
+    del x
+    if hum:
+        report.warn(rig.hum_warning(hum), "hum")
+    for text in rig.channel_warnings(lv, spans):
+        report.warn(text, "channels")
     if loudest is not None:
         log(f"  The loudest track peaks at about {loudest:.0f} dBFS; "
             + (f"{clipped} clipped." if clipped else "none is clipped."))

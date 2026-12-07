@@ -333,6 +333,9 @@ class Plan:
         """When every track comes out longer than the release says (or every one shorter), by more than
         LENGTH_NOTE_S: a sign the turntable's speed is off, or the release's times are. Lengths are the
         files', from each track's in point to its out point, so it follows them as they're set."""
+        from .rig import speed_mismatch
+        if speed_mismatch(self.items):
+            return None                     # the wrong speed altogether, which is a thing to check
         diffs = [it.segment.file_diff for it in self.items if it.segment.reference]
         if len(diffs) < 2 or not (all(d > LENGTH_NOTE_S for d in diffs) or all(d < -LENGTH_NOTE_S for d in diffs)):
             return None

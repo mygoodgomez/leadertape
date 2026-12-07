@@ -459,11 +459,15 @@ type Mp3 = ReturnType<typeof useMp3>;
 /** How each kind of check is shown: its heading (one, several) and what it means. */
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
+  speed: ["Speed", "The music is much longer or shorter than the release says, as when a record is played at the wrong speed. The track changes are found from the release's lengths, so they're likely wrong too: record it again at the right speed."],
   split: ["Track change", "vinylrip isn't sure where one track ends and the next starts here. Show it, listen across it, and move the out or in point if it's wrong. Setting either takes it off the list."],
   cut_off: ["Cut off?", "The track is much shorter or longer than the release says, or stops without fading out: it may be cut off, or run into the next one. Show its ending and listen. Setting its in or out point takes it off the list."],
   not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else. Setting its in or out point takes it off the list."],
   clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. That can't be undone, and the MP3 keeps it. Show it and listen; if it crackles or distorts, record the side again with the level turned down."],
+  dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do: the computer or audio interface missed some audio while recording. Show it and listen; record it again with a larger buffer size."],
   quiet: ["Too quiet", "The recording level was low, so the tracks are turned up a lot, and the noise of what recorded them with them. They're fine to use; for the next record, turn the recording level up."],
+  hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Put it right before the next record: the cleanup doesn't remove it."],
+  channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Put it right before the next record."],
   preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. Where the lengths match the release's, they're almost certainly right."],
   tracklist: ["Tracklist", "Something about the tracklist to check: a track that isn't on the release found (so it gets no track number), or whether a track is on the recording at all."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],

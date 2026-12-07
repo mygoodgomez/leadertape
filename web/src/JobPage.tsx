@@ -13,7 +13,7 @@ const STEP_LABELS: Record<string, string> = {
   release: "Finding the release",
   analyse: "Analysing the audio",
   match: "Checking tracks against previews",
-  level: "Checking the recording level",
+  level: "Checking the recording",
   tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
   encode: "Making MP3s",
