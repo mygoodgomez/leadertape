@@ -288,7 +288,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
             onTrim={(i, edge, t) => setTrim(i, edge, t)}
             busy={playerState.loading ? loadingText(variant) : null} />
         ) : (
-          <div className="flex h-[322px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
+          <div className="flex h-[335px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
         )}
 
         {/* Transport: play and zoom, what to hear, and the track change to check beside the selection. */}

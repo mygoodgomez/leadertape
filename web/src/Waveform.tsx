@@ -67,6 +67,10 @@ const HANDLE_PX = 9;
 const DETAIL_H = 232;
 const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 23, end: 30 };
 const MIN_SPAN = 2;
+// The overview: the waveform, and a lane under it with a mark for each track's start and end, a stem with a
+// small flag on the track's side (so where one track ends and the next starts reads as ] [, however close).
+const OVER_WAVE_H = 60, LANE_H = 13, OVER_H = OVER_WAVE_H + LANE_H;
+const MARK_W = 5, MARK_TOP = OVER_WAVE_H + 2;
 
 /** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
 function palette() {
@@ -113,6 +117,11 @@ function setup(canvas: HTMLCanvasElement, width: number, height: number) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
   return ctx;
+}
+
+/** Where an in or out point's mark goes on the overview: its stem, kept on the canvas at either end. */
+function markX(t: number, duration: number, width: number) {
+  return Math.min(Math.max(0, Math.round((t / duration) * width)), width - 1);
 }
 
 /** Where each moment belongs: a track's music, the padding kept around it, or nothing kept. */
@@ -213,7 +222,7 @@ export function Waveform(props: Props) {
     return () => clearTimeout(t);
   }, [trimDrag?.saving]);
   const panning = useRef(false);
-  const OVER_H = 60, AXIS_H = 18;
+  const AXIS_H = 18;
 
   // The tracks as drawn: with a start or end being dragged (or nudged) where it's been taken to. Past where
   // this track's file can end (or start), the other track's edge goes along if it's in the way.
@@ -226,19 +235,23 @@ export function Waveform(props: Props) {
     ? tracks.map((t) => t.index === live.track ? moveEdge(t, live.edge, live.t)
       : push?.moves && t.index === push.neighbour ? moveEdge(t, push.edge, live.t) : t)
     : tracks;
+  /** Whether a track's start or end is being dragged or nudged (or pushed along by one that is), or is selected. */
+  const isLive = (track: number, edge: Edge) => live?.track === track && live.edge === edge
+    || (!!push?.moves && push.neighbour === track && push.edge === edge)
+    || (selected?.track === track && selected.edge === edge);
 
-  // The overview: the whole recording, with the zoomed window marked.
+  // The overview: the whole recording, with each track's in and out points and the zoomed window marked.
   useEffect(() => {
     if (!over.current || !width) return;
     const c = palette();
     const ctx = setup(over.current, width, OVER_H);
-    drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_H - 4);
+    drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_WAVE_H - 4);
     // The track changes to check, in orange, so they can be found from afar.
     ctx.fillStyle = c.flagged;
     for (const i of props.toCheck) {
       if (!shown[i + 1]) continue;
       const x = Math.round((changeAt(shown, i) / duration) * width);
-      ctx.fillRect(x, 0, 1, OVER_H);
+      ctx.fillRect(x, 0, 1, OVER_WAVE_H);
       ctx.fillRect(x - 2, 0, 5, 3);
     }
     // The zoomed window: the rest veiled, the window outlined.
@@ -248,6 +261,27 @@ export function Waveform(props: Props) {
     ctx.fillRect(0, 0, x0, OVER_H);
     ctx.fillRect(x1, 0, width - x1, OVER_H);
     ctx.globalAlpha = 1;
+    // Each track's start and end, in the lane under the waveform: filled where set by hand, hollow where
+    // automatic, as on the zoomed view's IN and OUT flags; orange while dragged and while selected. Over the
+    // veil, since the ones outside the zoomed window are the ones to find; the live ones last, so they're on
+    // top where marks touch.
+    const marks = shown.flatMap((tr) => (["start", "end"] as const).map((edge) => ({
+      edge, x: markX(edge === "start" ? tr.starts_at : tr.ends_at, duration, width),
+      set: edge === "start" ? tr.start_set : tr.end_set, on: isLive(tr.index, edge),
+    }))).sort((a, b) => +a.on - +b.on);
+    for (const { edge, x, set, on } of marks) {
+      ctx.fillStyle = on ? c.dragging : c.edge;
+      ctx.fillRect(x, MARK_TOP, 1, OVER_H - 1 - MARK_TOP);
+      const fx = edge === "start" ? x : x - MARK_W + 1;
+      if (set || on) ctx.fillRect(fx, MARK_TOP, MARK_W, MARK_W);
+      else {
+        ctx.fillStyle = c.veil;
+        ctx.fillRect(fx, MARK_TOP, MARK_W, MARK_W);
+        ctx.strokeStyle = c.edge;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(fx + 0.5, MARK_TOP + 0.5, MARK_W - 1, MARK_W - 1);
+      }
+    }
     ctx.strokeStyle = c.windowEdge;
     ctx.lineWidth = 1;
     ctx.strokeRect(x0 + 0.5, 0.5, x1 - x0 - 1, OVER_H - 1);
@@ -319,9 +353,7 @@ export function Waveform(props: Props) {
         const w = FLAG_W[edge];
         if (at < t0 - w * (t1 - t0) / width || at > t1 + w * (t1 - t0) / width) continue;
         const x = Math.round(tx(at));
-        const dragging = live?.track === tr.index && live.edge === edge
-          || (push?.moves && push.neighbour === tr.index && push.edge === edge)
-          || (selected?.track === tr.index && selected.edge === edge);
+        const dragging = isLive(tr.index, edge);
         const colour = dragging ? c.dragging : c.edge;
         ctx.fillStyle = colour;
         if (set || dragging) ctx.fillRect(x, 0, 1, DETAIL_H);
@@ -470,10 +502,44 @@ export function Waveform(props: Props) {
     props.onView(clampView(timeAt(e, 0, duration) - span / 2, span));
   };
 
+  /** The in or out point whose mark is under the pointer, in the overview's lane: on its flag or stem, else
+   * the nearest within a few pixels. */
+  const markAt = (e: ReactPointerEvent<HTMLDivElement>): EdgeAt | null => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (e.clientY - r.top < OVER_WAVE_H) return null;
+    const x = e.clientX - r.left;
+    const reach = e.pointerType === "touch" ? 8 : 3;
+    let best: EdgeAt | null = null, bestD = Infinity;
+    for (const tr of shown) {
+      for (const [edge, t] of [["start", tr.starts_at], ["end", tr.ends_at]] as const) {
+        const at = markX(t, duration, r.width);
+        const [a, b] = edge === "start" ? [at, at + MARK_W] : [at - MARK_W + 1, at + 1];
+        const d = x < a ? a - x : x > b ? x - b : 0;
+        if (d <= reach && d < bestD) [best, bestD] = [{ track: tr.index, edge, t }, d];
+      }
+    }
+    return best;
+  };
+
+  const onOverviewDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // On an in or out point's mark: select it (for the arrow keys) and bring it into the middle of the zoomed view.
+    const mark = markAt(e);
+    if (mark) {
+      props.onSelect({ track: mark.track, edge: mark.edge });
+      const span = view.t1 - view.t0;
+      props.onView(clampView(mark.t - span / 2, span));
+      return;
+    }
+    panning.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    centreOn(e);
+  };
+
   return (
     <div ref={box} className="select-none">
-      <div className="relative cursor-pointer" style={{ height: OVER_H }} aria-label="Whole recording"
-        onPointerDown={(e) => { panning.current = true; e.currentTarget.setPointerCapture(e.pointerId); centreOn(e); }}
+      <div className="relative cursor-pointer" style={{ height: OVER_H }}
+        aria-label="Whole recording: click to bring a place into the zoomed view, or a track's in or out point (the marks under the waveform) to select it"
+        onPointerDown={onOverviewDown}
         onPointerMove={(e) => panning.current && centreOn(e)}
         onPointerUp={() => { panning.current = false; }}>
         <canvas ref={over} className="absolute inset-0" />
