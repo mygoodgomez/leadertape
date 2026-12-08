@@ -272,6 +272,27 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
 
         <div className="mt-6 space-y-6">
           <div>
+            <Label className="mb-2">Recording</Label>
+            {inbox === null ? <Loading /> : rec ? (
+              <>
+                <div className="flex items-center gap-3 border border-line bg-paper py-1 pr-1 pl-3">
+                  <Icon name="note" className="size-4 shrink-0 text-mute" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
+                  <span className="tabular shrink-0 text-xs text-mute">{meta(rec)}</span>
+                  <RemoveFile name={rec.name} onRemove={remove} />
+                </div>
+                {rec.used_by && (
+                  <p className="mt-2 text-xs text-mute">
+                    There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-ink">a rip of this recording</a>; this starts another.
+                  </p>
+                )}
+              </>
+            ) : (
+              <DropSlot onClick={choose}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
+            )}
+          </div>
+
+          <div>
             <Label className="mb-2">Tracklist</Label>
             <textarea value={text} onChange={(e) => useText(e.target.value, textFrom)} placeholder={EXAMPLE} spellCheck={false}
               aria-label="Tracklist or release link" rows={16}
@@ -295,27 +316,6 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
                 </p>
               )}
             </div>
-          </div>
-
-          <div>
-            <Label className="mb-2">Recording</Label>
-            {inbox === null ? <Loading /> : rec ? (
-              <>
-                <div className="flex items-center gap-3 border border-line bg-paper py-1 pr-1 pl-3">
-                  <Icon name="note" className="size-4 shrink-0 text-mute" />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
-                  <span className="tabular shrink-0 text-xs text-mute">{meta(rec)}</span>
-                  <RemoveFile name={rec.name} onRemove={remove} />
-                </div>
-                {rec.used_by && (
-                  <p className="mt-2 text-xs text-mute">
-                    There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-ink">a rip of this recording</a>; this starts another.
-                  </p>
-                )}
-              </>
-            ) : (
-              <DropSlot onClick={choose}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
-            )}
           </div>
 
           {others.length > 0 && <Others files={others} onUse={use} onRemove={remove} />}
