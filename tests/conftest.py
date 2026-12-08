@@ -1,5 +1,8 @@
 import base64
+import shutil
 import subprocess
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -57,10 +60,16 @@ def offline(catalogs=()) -> Services:
     return Services(catalogs=list(catalogs), fetch=refuse_fetch)
 
 
+@pytest.fixture(scope="session")
+def recording_made_once(tmp_path_factory):
+    """The synthetic recording, made once for the whole run: every test that wants it gets its own copy."""
+    return make_recording(tmp_path_factory.mktemp("recording") / "TEST recording.aif")
+
+
 @pytest.fixture
-def offline_rip(tmp_path):
+def offline_rip(tmp_path, recording_made_once):
     """A synthetic two-track recording and its tracklist file."""
-    rec = make_recording(tmp_path / "TEST recording.aif")
+    rec = Path(shutil.copy(recording_made_once, tmp_path / "TEST recording.aif"))
     tl = tmp_path / "tracklist.txt"
     tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
     return rec, tl
