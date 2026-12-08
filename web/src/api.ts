@@ -140,6 +140,7 @@ export const api = {
   setRecordTracklist: (text: string | null) => call<RecordStatus>("POST", "/api/record/tracklist", { text }),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
+  clearRecordResult: () => call<RecordStatus>("POST", "/api/record/clear"),
   recover: (name: string) => call<Recovered>("POST", `/api/record/unfinished/${encodeURIComponent(name)}`),
   throwAway: (name: string) => call<Deleted>("DELETE", `/api/record/unfinished/${encodeURIComponent(name)}`),
   /** Move a file from the to-process folder to the Trash. */

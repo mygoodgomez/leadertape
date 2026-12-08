@@ -217,6 +217,14 @@ class Recorder:
             self._event("status", self.status())
             return self.status()
 
+    def clear(self) -> dict:
+        """Dismissed: what went wrong with the last take (its error, or its result's problem) isn't said again."""
+        with self.lock:
+            if self.phase == "idle" and (self.error or self.result):
+                self.error, self.result = None, None
+                self._event("status", self.status())
+            return self.status()
+
     def dismiss(self, mid: str) -> None:
         with self.lock:
             self.messages = [m for m in self.messages if m["id"] != mid]

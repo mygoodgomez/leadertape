@@ -315,7 +315,10 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
             timeout=20_000)
         assert page.url.endswith("#/record")
         shoot(page, "8b-record-unplugged")
-        page.get_by_role("button", name="Go to Rips").click()            # the take chosen in the New rip box
-        expect(page.get_by_text("vinylrip [").first).to_be_visible()
+        page.get_by_role("button", name="Dismiss").click()
+        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped"))).to_be_hidden()
+        page.reload()                                                     # forgotten, not just hidden
+        expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
+        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped"))).to_be_hidden()
         assert not errors, errors
         browser.close()

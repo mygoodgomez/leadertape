@@ -221,6 +221,8 @@ def test_the_interface_unplugged_while_recording(server, tmp_path):
     assert result["reason"] == "input_lost" and result["job"] is None
     assert result["problem"].startswith("The input, “Test input”, stopped at 0:20: was it unplugged")
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
+    status = server.post("/api/record/clear").json()             # dismissed: not said again
+    assert status["result"] is None and server.get("/api/record").json()["result"] is None
 
 
 def test_a_take_is_saved_when_letting_go_of_the_input_hangs(server, tmp_path):

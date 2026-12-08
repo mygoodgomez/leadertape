@@ -418,6 +418,10 @@ export function RecordPage() {
   }, [unsent]); // eslint-disable-line react-hooks/exhaustive-deps
   const stop = () => act("stop", async () => { await sendTracklist(); return api.stopRecording(); });
 
+  // What went wrong with the last take, said until it's dismissed (or another take starts): the server forgets it,
+  // so it doesn't come back on another visit, or on another page.
+  const clearResult = () => { api.clearRecordResult().then(setStatus).catch(() => {}); };
+
   if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
 
   const phase = status.phase;
@@ -435,11 +439,15 @@ export function RecordPage() {
         <span className="text-xs text-mute">{recording ? `${status.device} · ${khz(status.rate ?? 0)}` : "From the audio interface, into the to-process folder"}</span>
       </div>
 
-      {error && <div className="mt-6"><Callout tone="red" title={error} /></div>}
-      {status.error && phase === "idle" && <div className="mt-6"><Callout tone="red" title={status.error} /></div>}
+      {error && <div className="mt-6"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+      {status.error && phase === "idle" && <div className="mt-6"><Callout tone="red" title={status.error} onDismiss={clearResult} /></div>}
       {status.result?.problem && phase === "idle" && (
-        <div className="mt-6"><Callout tone="amber" title={status.result.problem}>
-          <Button variant="secondary" className="h-7 text-xs" onClick={() => go(`/?recording=${encodeURIComponent(status.result?.file ?? "")}`)}>
+        <div className="mt-6"><Callout tone="amber" title={status.result.problem} onDismiss={clearResult}>
+          <Button variant="secondary" className="h-7 text-xs" onClick={() => {
+            const file = status.result?.file ?? "";
+            clearResult();
+            go(`/?recording=${encodeURIComponent(file)}`);
+          }}>
             Go to Rips
           </Button>
         </Callout></div>

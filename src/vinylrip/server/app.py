@@ -571,6 +571,11 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         """While recording: the tracklist or release link, for Find tracks to start with at Stop."""
         return recorder.set_tracklist(body.text)
 
+    @app.post("/api/record/clear")
+    def record_clear() -> schemas.RecordStatus:
+        """Dismiss what went wrong with the last take."""
+        return recorder.clear()
+
     @app.post("/api/record/dismiss/{mid}")
     def record_dismiss(mid: str) -> schemas.RecordStatus:
         recorder.dismiss(mid)
