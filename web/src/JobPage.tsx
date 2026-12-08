@@ -169,7 +169,7 @@ export function JobPage({ id }: { id: string }) {
           <Button onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
         )}
         {!active && (
-          <Button variant="danger" className="mr-auto" busy={busy === "delete"}
+          <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
             onClick={() => {
               if (confirm(`Delete this rip from the list? The recording and any ${job.files_word} stay where they are.`)) {
                 act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); });
@@ -309,13 +309,11 @@ function plainDetail(step: string, text: string, count: number): string {
 
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
-  const done = list.filter((s) => s.state === "done").length;
   const activity = useActivity();
   const waitingFor = activity?.take ? "Waiting for the take that's recording: nothing else runs while a record plays."
     : "Waiting for the rip before it to finish…";
   return (
-    <Section title={job.status === "queued" ? "Waiting" : "Progress"}
-      aside={<span className="tabular">{String(done).padStart(2, "0")}/{String(list.length).padStart(2, "0")}</span>}>
+    <Section title={job.status === "queued" ? "Waiting" : "Progress"}>
       {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
       <ol>
         {list.map((s, i) => (
@@ -399,7 +397,7 @@ function linkify(text: string): React.ReactNode {
 
 /** In the bar at the bottom, beside the button it's about: where the files are (Show in Finder is the button),
  * or that they're out of date after a change (Make … again is the button, or going back to what they were
- * made with), with the report. Narrower than a desktop, it has a line of its own. */
+ * made with), with the report. Narrower than a desktop, it has a line of its own, over the buttons. */
 function Made({ job, plan, busy, onRevert, onReveal }: {
   job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void;
 }) {
@@ -411,7 +409,7 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
   const folder = plan.out_dir.split("/").slice(-1)[0];
   return (
     <div className="order-first flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm xl:order-none xl:w-auto xl:flex-1 xl:flex-nowrap xl:justify-end">
-      <span className="flex w-full min-w-0 items-center gap-3 xl:w-auto">
+      <span className="flex min-w-0 items-center gap-3">
         <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
           <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
         </span>
