@@ -27,14 +27,13 @@ function OfflineBanner() {
   );
 }
 
-/** vinylrip's mark: a record, in line, on an ink square. */
+/** vinylrip's mark: a record, drawn in ink line straight on the bar, with the one orange for its label. */
 function Mark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" className={className} aria-hidden>
-      <rect width="16" height="16" className="fill-ink" />
-      <circle cx="8" cy="8" r="5.5" fill="none" className="stroke-paper" strokeWidth="0.75" />
-      <circle cx="8" cy="8" r="3.25" fill="none" className="stroke-paper" strokeWidth="0.5" strokeDasharray="0.75 0.75" />
-      <rect x="7" y="7" width="2" height="2" className="fill-accent" />
+    <svg viewBox="0 0 16 16" className={className} aria-hidden fill="none">
+      <circle cx="8" cy="8" r="7" className="stroke-ink" strokeWidth="1.25" />
+      <circle cx="8" cy="8" r="4.5" className="stroke-ink" strokeWidth="0.6" strokeDasharray="0.9 0.9" />
+      <rect x="6.5" y="6.5" width="3" height="3" className="fill-accent" />
     </svg>
   );
 }
