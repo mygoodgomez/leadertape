@@ -208,7 +208,7 @@ Every rip is listed on the home page, and can be opened, retried if it failed or
 
 ### Recording from the audio interface
 
-**Record** (a tab, and a button on the New rip box) records straight into `to-process/`, as a 24-bit WAV, a whole record side after side:
+**Record** (a tab, and a link in the New rip box) records straight into `to-process/`, as a 24-bit WAV, a whole record side after side:
 
 1. Choose the input, and which pair of its inputs for an interface with more than two (or one, for mono), and the sample rate. Both are remembered, and can be set in **Settings** too. An optional tracklist or release link, given now or while it records, starts **Find tracks** by itself at Stop.
 2. **Check level** listens without saving anything: play the loudest part of the record, and it says how many dB to turn the gain up or down so the loudest parts peak between −12 and −6 dBFS.

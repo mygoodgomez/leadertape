@@ -253,10 +253,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     >
       <input ref={fileInput} type="file" multiple hidden
         onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-      <TitleBar title="New rip" aside={
-        <a href="#/record" className={BRACKETED} title="Record from the audio interface: the recording lands here">
-          <Brackets><span aria-hidden className="size-2 bg-clip" /> Record</Brackets>
-        </a>} />
+      <TitleBar title="New rip" />
       <div className="p-4 sm:p-5">
         <p className="text-sm text-mute">
           Drop a recording and its tracklist here, or put them in the to-process folder, or <a href="#/record" className="underline decoration-dotted underline-offset-4 hover:text-ink">record it</a> from the audio interface.

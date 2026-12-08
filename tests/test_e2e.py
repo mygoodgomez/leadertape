@@ -262,7 +262,7 @@ def test_record_in_the_browser(record_server):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(record_server)
-        page.get_by_role("link", name="Record").first.click()        # beside New rip
+        page.get_by_role("link", name="Record", exact=True).click()   # the tab
         expect(page.get_by_label("Audio input")).to_have_value("Test\u0000Test input")
         shoot(page, "7-record-setup")
         page.get_by_role("button", name="Check level").click()
