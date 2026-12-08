@@ -4,7 +4,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, Spinner, Tip, VsRelease, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed } from "./ui";
 
 /** View report, and the report it opens. */
 export function ReportButton({ jobId, onReveal }: { jobId: string; onReveal?: () => void }) {
@@ -41,7 +41,7 @@ function ReportBody({ jobId, onReveal }: { jobId: string; onReveal?: () => void 
   return <ReportView report={report} onReveal={onReveal} />;
 }
 
-export function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => void }) {
+function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => void }) {
   return (
     <div className="space-y-7 text-sm">
       <header className="space-y-1.5">
@@ -93,20 +93,11 @@ export function ReportView({ report: r, onReveal }: { report: Report; onReveal?:
   );
 }
 
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section>
-      <Label className="mb-2.5"><h3>{title}</h3></Label>
-      {children}
-    </section>
-  );
-}
-
 function List({ items }: { items: string[] }) {
   return (
     <ul className="space-y-1.5">
-      {items.map((text) => (
-        <li key={text} className="flex gap-2.5">
+      {items.map((text, i) => (
+        <li key={i} className="flex gap-2.5">
           <span aria-hidden className="text-faint">–</span><span className="min-w-0 break-words">{text}</span>
         </li>
       ))}
@@ -148,14 +139,14 @@ function Th({ children, right = false, tip, className }: { children: ReactNode; 
   return <th scope="col" className={cx(TH, right && "text-right", className)}><Tip tip={tip}>{children}</Tip></th>;
 }
 
-/** The track's file (its name without the extension, as there may be several), and its formats. */
-function FileName({ t }: { t: ReportTrack }) {
+/** The track's file (its name without the extension, as there may be several), with its formats unless `bare`. */
+function FileName({ t, bare = false }: { t: ReportTrack; bare?: boolean }) {
   const name = t.files[0] ? t.files[0].replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
   return (
     <span className="flex min-w-0 items-center gap-2" title={[t.folder, ...t.files].filter(Boolean).join("\n")}>
       {t.folder && <span className="shrink-0 text-mute">{t.folder}/</span>}
       <span className="truncate">{name}</span>
-      {t.formats.map((f) => <Chip key={f}>{f}</Chip>)}
+      {!bare && t.formats.map((f) => <Chip key={f}>{f}</Chip>)}
     </span>
   );
 }
@@ -236,7 +227,7 @@ function Cleanup({ cleanup: c, tracks }: { cleanup: ReportCleanup; tracks: Repor
         </>}>
           {tracks.map((t, i) => (
             <tr key={i} className="border-t border-dotted border-line-strong">
-              <td className={cx(TD, FIRST)}><FileName t={{ ...t, formats: [] }} /></td>
+              <td className={cx(TD, FIRST)}><FileName t={t} bare /></td>
               {c.cleaned && (t.cleanup ? <>
                 <td className={cx(TD, "tabular text-right")}>{num(t.cleanup.removed_db, 0)} dB</td>
                 <td className={cx(TD, "tabular text-right")}>{Math.round(t.cleanup.repairs_per_min)}</td>

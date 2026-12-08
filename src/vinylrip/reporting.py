@@ -85,9 +85,9 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
     before one, the plan's own."""
     opts, spec = plan.options, plan.options.output
     report = report or plan.report
-    rel_ids = list(plan.releases)
+    release_of = {key: n for n, key in enumerate(plan.releases)}
     planned = plan.plan_files() if dry_run else [it.files for it in plan.items]
-    limit = "mp3" if "mp3" in spec.formats else spec.formats[0]
+    peaked = "mp3" if "mp3" in spec.formats else spec.formats[0]     # whose true peak the tracks give
     tracks = []
     for it, files in zip(plan.items, planned):
         seg = it.segment
@@ -96,7 +96,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             artist=it.out_artist, title=it.out_title,
             files=[f.name for f in files.values()], formats=[output.FORMATS[f].name for f in files],
             folder=folder.name if files and folder != plan.out_dir else None,
-            release=rel_ids.index(it.release_id),
+            release=release_of[it.release_id],
             number=(it.track.number or None) if it.track else None,
             position=it.track.position if it.track and it.track.position else "",
             starts_at=format_time(opts.start + seg.cut_start), length=format_time(seg.file_length)[:-4],
@@ -115,7 +115,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
         tracks=tracks,
         cleanup=ReportCleanup(
             steps=list(report.chain), cleaned=bool(opts.clean and opts.clean.any), loud=bool(opts.loud),
-            peak_format=output.FORMATS[limit].name,
+            peak_format=output.FORMATS[peaked].name,
             measured=any(it.out_peak is not None for it in plan.items)) if report.chain else None,
         eq=opts.eq.describe() if opts.eq else None,
         to_check=checks, splits_to_check=list(splits), notes=plan.notes(report), unrecorded=plan.unrecorded,

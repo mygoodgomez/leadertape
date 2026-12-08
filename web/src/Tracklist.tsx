@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type TracklistCheck } from "./api";
-import { Button, Icon, Modal, cx } from "./ui";
+import { Button, Icon, Modal, Part, cx } from "./ui";
 
 const EXAMPLE = `A link to the release, or one per line for several:
   https://….bandcamp.com/album/…      (or /track/…)
@@ -51,27 +51,22 @@ const OPTIONAL_LINES: [string, string][] = [
 ];
 
 function FormatGuide() {
-  const code = "border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed whitespace-pre overflow-x-auto";
-  const part = "space-y-2";
-  const heading = "text-[0.68rem] tracking-[0.18em] text-mute uppercase";
+  const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed whitespace-pre";
   return (
-    <div className="space-y-6 text-sm leading-relaxed">
-      <section className={part}>
-        <h3 className={heading}>A link</h3>
+    <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
+      <Part title="A link">
         <p>To the release on Bandcamp, Apple Music or Discogs. A link is the whole release: vinylrip works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
         <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)
 https://music.apple.com/…/album/…
 https://www.discogs.com/release/…   (or /master/…)`}</div>
         <p className="text-mute">A Discogs master is read as its earliest vinyl pressing. A link to another shop can't be read: paste its page instead.</p>
-      </section>
+      </Part>
 
-      <section className={part}>
-        <h3 className={heading}>A copied page</h3>
+      <Part title="A copied page">
         <p>On a Discogs release page, select from the artist and title down to the end of the tracklist (or the whole page) and paste it. The title, label, catalogue number, year, genre and styles are read; credits, buttons and everything from Credits or Notes down are left out. A Bandcamp or Apple Music album page usually works the same way. Like a link, a copied page is the whole release.</p>
-      </section>
+      </Part>
 
-      <section className={part}>
-        <h3 className={heading}>A list you type</h3>
+      <Part title="A list you type">
         <p>A typed list is what you recorded, in the order you recorded it. The first line is the artist and the album, then any of the lines below, then one track per line. Positions and lengths are optional, but lengths help when a track has no preview to match against.</p>
         <div className={code}>{`DJ Chupacabra – Modem       ← artist – album
 Label: Haws                 ← optional lines
@@ -81,10 +76,9 @@ A1  Modem            5:41   ← position, title, length
 A2  Second Track     6:02
 B1  Another One      4:30`}</div>
         <p>For a compilation, leave out the artist on the first line and write each track as “Artist – Title”. Artist: and Album: lines work instead of the first line, and a new Album: partway down starts another release.</p>
-      </section>
+      </Part>
 
-      <section className={part}>
-        <h3 className={heading}>Lines you can add</h3>
+      <Part title="Lines you can add">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
           {OPTIONAL_LINES.map(([line, what]) => (
             <div key={line} className="contents">
@@ -94,7 +88,7 @@ B1  Another One      4:30`}</div>
           ))}
         </dl>
         <p className="text-mute">Misspelt header lines (Artsit:, Released:) are read too, and the box says how it read them.</p>
-      </section>
+      </Part>
     </div>
   );
 }

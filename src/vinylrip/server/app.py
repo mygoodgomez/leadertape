@@ -400,11 +400,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return summarise(jobs.revert(job_id), job_id, True)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
-    def art(job_id: str, n: int):
+    def art(job_id: str, n: int, made: bool = False):
         """A release's cover, fetched once by the server and kept with the rip's cached files, so the page
-        never loads images from other sites."""
+        never loads images from other sites. `made`: as it was when the files were made, for the report."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) if made else jobs.plan(job_id)
         rels = list(plan.releases.values()) if plan else []
         if not 0 <= n < len(rels) or not rels[n].art_url:
             raise HTTPException(404, "No cover art.")
@@ -495,10 +495,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if made is None or made.result is None:
             raise HTTPException(404, "There's no report yet.")
         data = dataclasses.asdict(reporting.gather(made, dry_run=False, report=made.result))
-        # The covers are served from the rip's plan as it is now: a release's is only shown while it's the same.
-        now = [r.art_url for r in plan.releases.values()] if (plan := jobs.plan(job_id)) else []
         for n, (rel, was) in enumerate(zip(data["releases"], made.releases.values())):
-            rel["art_url"] = f"/api/jobs/{job_id}/art/{n}" if was.art_url and n < len(now) and now[n] == was.art_url else None
+            rel["art_url"] = f"/api/jobs/{job_id}/art/{n}?made=1" if was.art_url else None
         return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")

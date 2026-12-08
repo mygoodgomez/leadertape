@@ -539,7 +539,7 @@ class ReportRelease(Out):
     year: str
     genre: str
     total: int | None
-    art_url: str | None              # its cover, while the rip's release is still the one the files were made from
+    art_url: str | None              # its cover, as it was when the files were made
 
 
 class ReportTrack(Out):

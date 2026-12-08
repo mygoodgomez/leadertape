@@ -510,3 +510,27 @@ def test_the_report_as_data_says_what_the_markdown_says(client):
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
     assert client.get(f"/api/jobs/{job_id}/report/data").json() == data
     assert client.get(f"/api/jobs/{job_id}/report").text == md.text
+
+
+def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_path, monkeypatch):
+    import subprocess
+    from vinylrip.plan import Plan
+    job_id = start(client)
+    wait(client, job_id, ("review",))
+    client.post(f"/api/jobs/{job_id}/render")
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    # The files were made with a cover (offline, there's none), and the rip has none now.
+    made = client.app.state.jobs.folder(job_id) / "plan-made.json"
+    plan = Plan.load(made)
+    next(iter(plan.releases.values())).art_url = "https://example.com/TEST-cover.jpg"
+    plan.save(made)
+    jpeg = tmp_path / "TEST cover.jpg"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", str(jpeg)],
+                   check=True)
+    monkeypatch.setattr("vinylrip.metadata.fetch", lambda url, attempts=1: jpeg.read_bytes())
+
+    art = client.get(f"/api/jobs/{job_id}/report/data").json()["releases"][0]["art_url"]
+    assert art == f"/api/jobs/{job_id}/art/0?made=1"
+    r = client.get(art)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert client.get(f"/api/jobs/{job_id}/art/0").status_code == 404
