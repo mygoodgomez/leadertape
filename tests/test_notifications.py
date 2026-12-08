@@ -60,7 +60,8 @@ def wait(client, job_id, until, timeout=120):
 
 
 def heard(sent, n=1, timeout=10):
-    """What's been sent, once there are `n` (a take's is sent just after the recorder says it's finished)."""
+    """What's been sent, once there are `n`. A notification is sent just after what it's about shows: a take's
+    after the recorder says it's finished, a rip's after its status changes. So wait for it, not for those."""
     deadline = time.time() + timeout
     while len(sent) < n and time.time() < deadline:
         time.sleep(0.05)
@@ -84,9 +85,9 @@ def make_files(client, job_id):
 def test_find_tracks_and_make_files_notify(client, sent):
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
-    assert sent == [f"Ready to review: {TITLE}"]
+    assert heard(sent) == [f"Ready to review: {TITLE}"]
     make_files(client, job_id)
-    assert sent == [f"Ready to review: {TITLE}", f"MP3s made: {TITLE}"]
+    assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"MP3s made: {TITLE}"]
 
 
 def test_a_switch_off_stops_only_its_kind(client, sent):
@@ -95,9 +96,9 @@ def test_a_switch_off_stops_only_its_kind(client, sent):
                            "take_end": True}
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
-    assert sent == []
+    assert heard(sent, timeout=1) == []
     make_files(client, job_id)
-    assert sent == [f"MP3s made: {TITLE}"]
+    assert heard(sent) == [f"MP3s made: {TITLE}"]
 
 
 def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypatch):
@@ -106,13 +107,13 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
     monkeypatch.setattr("vinylrip.pipeline.analyse", broken)
     job = wait(client, start(client), ("failed",))
     assert job["error"] == "TEST broken"
-    assert len(sent) == 1 and sent[0].startswith("Find tracks failed: Rip of ")     # no title before the tracks
+    assert len(heard(sent)) == 1 and sent[0].startswith("Find tracks failed: Rip of ")     # no title before the tracks
 
     def bug(*a, **k):
         raise ZeroDivisionError("TEST bug")
     monkeypatch.setattr("vinylrip.pipeline.analyse", bug)
     wait(client, start(client), ("failed",))
-    assert len(sent) == 2 and sent[1].startswith("Find tracks failed: ")           # a bug looks the same from afar
+    assert len(heard(sent, 2)) == 2 and sent[1].startswith("Find tracks failed: ")           # a bug looks the same from afar
 
     def slowly(*a, **k):
         for _ in range(200):
@@ -123,7 +124,7 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
     assert wait(client, job_id, ("cancelled", "failed"))["status"] == "cancelled"
-    assert len(sent) == 2
+    assert len(heard(sent, 3, timeout=1)) == 2
 
 
 def test_making_the_files_failing_says_so(client, sent, monkeypatch):
@@ -135,7 +136,7 @@ def test_making_the_files_failing_says_so(client, sent, monkeypatch):
     monkeypatch.setattr("vinylrip.pipeline.render", broken)
     client.post(f"/api/jobs/{job_id}/render")
     wait(client, job_id, ("failed",))
-    assert sent == [f"Ready to review: {TITLE}", f"Making the files failed: {TITLE}"]
+    assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"Making the files failed: {TITLE}"]
 
 
 def test_a_notification_that_cant_be_sent_doesnt_fail_the_rip(client, monkeypatch):
@@ -171,12 +172,12 @@ def test_show_system_notifications_off_sends_none_and_keeps_the_rest(client, sen
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     r = client.post("/api/notify/test")
     assert r.status_code == 409 and "Show system notifications" in r.json()["detail"]
-    assert sent == []
+    assert heard(sent, timeout=1) == []
     # Back on, each is as it was.
     s = client.put("/api/settings", json={"notify": {"on": True}}).json()
     assert s["notify"]["review"] and not s["notify"]["made"]
     assert wait(client, start(client), ("review", "failed"))["status"] == "review"
-    assert sent == [f"Ready to review: {TITLE}"]
+    assert heard(sent) == [f"Ready to review: {TITLE}"]
 
 
 def test_settings_from_before_have_every_notification_on(tmp_path, monkeypatch, offline_rip, sent):
