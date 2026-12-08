@@ -52,6 +52,14 @@ def test_the_make_goes_a_track_at_a_time(cleaned_plan):
     overall = [e.overall for e in progress]
     assert overall == sorted(overall) and overall[0] == 0.0 and overall[-1] == 1.0
     assert all(0.0 <= e.fraction <= 1.0 for e in progress)
+    # Each track's own bar fills once, cleaning and making it together: from 0, never back, full when it's done.
+    for pos in (1, 2, None):
+        mine = [e.fraction for e in progress if e.track == pos]
+        assert mine == sorted(mine) and mine[0] == 0.0 and mine[-1] == 1.0, pos
+        if pos:
+            cleaned = [e.fraction for e in progress if e.track == pos and e.step == "clean"]
+            made = [e.fraction for e in progress if e.track == pos and e.step == "encode"]
+            assert 0.0 < cleaned[-1] < 1.0 and made[0] == cleaned[-1]       # making carries on from cleaning
     # Each track's share of the bar is done when it is: track 1 ends at its share of the lengths.
     lengths = [it.segment.cut_end - it.segment.cut_start for it in plan.items]
     total = sum(lengths) + pipeline.MakeProgress.FLAC_SHARE * plan.info["duration"]

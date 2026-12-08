@@ -165,7 +165,9 @@ export function JobPage({ id }: { id: string }) {
           <Callout tone={job.status === "failed" ? "red" : "zinc"}
             title={job.status === "failed" ? `It didn't finish: ${job.error}`
               : job.status === "interrupted" ? "vinylrip stopped while this was running." : "Stopped."}>
-            <p>{job.stage === "render" ? "The tracks found before are kept." : "Nothing was written."} Retrying uses whatever was already worked out, so it's quicker.</p>
+            <p>{job.stage === "render"
+              ? `Your tracks and changes are kept, and so are the ${job.files_word} made before it stopped. Try again makes them all again${plan?.settings.clean ? ", but tracks already cleaned aren't cleaned again, so it's quicker" : ""}.`
+              : "Nothing was written. Try again uses whatever was already worked out, so it's quicker."}</p>
           </Callout>
           <Log events={events} startOpen={job.status === "failed"} />
         </div>
@@ -178,7 +180,9 @@ export function JobPage({ id }: { id: string }) {
 
       {job.status !== "recording" && <ActionBar>
         {active && (
-          <Button onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
+          <Button onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
+            <span aria-hidden className="size-2.5 bg-current" /> Stop
+          </Button>
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
@@ -435,7 +439,8 @@ function Making({ id, job, plan, events }: { id: string; job: Job; plan: Plan; e
   );
 }
 
-/** What's being done to the track being made, and a thin bar for how far that's got (once it's known). */
+/** What's being done to the track being made, and a thin bar for how far the track has got: cleaning and making
+ * it together, so it fills once and is full when the track's done (once it's known). */
 function PartBar({ label, fraction }: { label: string; fraction: number | null }) {
   const percent = Math.round((fraction ?? 0) * 100);
   return (

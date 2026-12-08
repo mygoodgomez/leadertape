@@ -94,7 +94,8 @@ class Job:
     status: str = "queued"           # new | recording | recorded | queued | analysing | review | rendering | done |
                                      # failed | cancelled | interrupted
     step: str | None = None
-    fraction: float | None = None    # how far through its step, 0–1, when known: for a make, the track's step
+    fraction: float | None = None    # how far through its step, 0–1, when known: for a make, how far the track
+                                     # is, cleaning and making it together (or the FLAC)
     track: int | None = None         # the track being cleaned or made (1 = first); the ones before it are made
     overall: float | None = None     # how far the whole make is, 0–1
     stage: str = "analyse"           # what the job is doing or last did: analyse | render
@@ -537,7 +538,9 @@ class JobManager:
             with log.open("a") as f:
                 f.write(json.dumps(dataclasses.asdict(e), ensure_ascii=False) + "\n")
             if e.kind == "step":
-                self.update(job.id, step=e.step, track=e.track, fraction=None)
+                # A track's bar goes on from where it was when making follows cleaning; a new track's starts empty.
+                same = e.track is not None and e.track == self.get(job.id).track
+                self.update(job.id, step=e.step, track=e.track, **({} if same else {"fraction": None}))
             elif e.fraction is not None:
                 self.update(job.id, fraction=e.fraction)
 

@@ -410,7 +410,11 @@ class MakeProgress:
     """How far a make has got, 0–1, for the bar in the menu bar: each track counts for its length, and the FLAC
     of the recording, when it's kept, for a fifth of the recording's (encoding one FLAC is quick next to
     cleaning and making the tracks). A cleaned track is shared between cleaning and making it by how long each
-    took on the tracks before it (half each, for the first). It never goes back."""
+    took on the tracks before it (half each, for the first). It never goes back.
+
+    Each progress event's `fraction` is how far the track it's on has got, cleaning and making it together, so
+    the track's own bar goes from 0 to 1 once, and is full when the track is done (for the FLAC: how far that
+    has got). It never goes back either."""
 
     FLAC_SHARE = 0.2
 
@@ -420,13 +424,15 @@ class MakeProgress:
         self.took = {"clean": 0.0, "encode": 0.0}     # (s) on the cleaned tracks so far
         self.cleaning = 0.0                           # (s) the current track's cleaning took
         self.shown = 0.0
+        self.track_shown: dict[int | None, float] = {}
 
     @contextmanager
     def part(self, step: str, pos: int | None = None, cleaned: bool = False) -> Iterator[None]:
         """Within this: cleaning (`clean`) or making (`encode`) track `pos`, or keeping the FLAC (`archive`)."""
         if pos is None:
-            lo = sum(self.lengths)
+            lo = before = sum(self.lengths)
             hi = self.total
+            length = hi - lo
         else:
             before, length = sum(self.lengths[:pos - 1]), self.lengths[pos - 1]
             took = self.took["clean"] + self.took["encode"]
@@ -435,8 +441,10 @@ class MakeProgress:
             lo, hi = before + a * length, before + b * length
 
         def report(f: float) -> None:
-            self.shown = max(self.shown, (lo + (hi - lo) * f) / self.total)
-            events.emit("progress", "", step=step, fraction=f, track=pos, overall=round(self.shown, 4))
+            at = lo + (hi - lo) * f
+            self.shown = max(self.shown, at / self.total)
+            mine = self.track_shown[pos] = max(self.track_shown.get(pos, 0.0), (at - before) / length if length else f)
+            events.emit("progress", "", step=step, fraction=round(mine, 4), track=pos, overall=round(self.shown, 4))
 
         t0 = time.monotonic()
         with events.reporting(report):
