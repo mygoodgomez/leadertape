@@ -79,3 +79,10 @@ def test_a_job_from_before_formats_makes_mp3s():
     assert job.settings.output.formats == ["mp3"] and job.files_word == "MP3s"
     job = Job.from_dict(fixture("job-v3.json"))
     assert job.settings.output.formats == ["flac"] and job.settings.output.level == "as-recorded"
+
+
+def test_a_rip_from_before_takes_were_its_own_was_not_recorded_here():
+    job = Job.from_dict(fixture("job-v3.json"))
+    assert not job.recorded_here and job.length is None and job.take_problem is None
+    job = Job.from_dict(fixture("job-v4.json"))
+    assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5

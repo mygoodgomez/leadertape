@@ -1,8 +1,9 @@
 """Recording, end to end: the server starts the recorder process, which records a fake input (a file played
-into it faster than real time), writes the take to the to-process folder, keeps its scan, and starts Find
-tracks at Stop when a tracklist was given. And the file it writes: readable while it's written, recoverable
-after a crash, RF64 past 4 GB."""
+into it faster than real time), writes the take to the to-process folder, keeps its scan, and gives it to its
+rip, which starts as Record is pressed: Find tracks starts at Stop if the rip has a tracklist. And the file it
+writes: readable while it's written, given to its rip after a crash, RF64 past 4 GB."""
 
+import os
 import shutil
 import subprocess
 import time
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from vinylrip import audio, inputs, levels, paths, wavfile
 from vinylrip.server.app import create_app
+from vinylrip.server.jobs import Settings
 
 import takes as T
 from conftest import offline
@@ -48,6 +50,8 @@ def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, t
     r = server.post("/api/record", json={"device": "Test input", "hostapi": "Test", "rate": 48000,
                                          "tracklist_text": TRACKLIST})
     assert r.status_code == 200, r.text
+    rip = r.json()["job"]                                                # the rip is there from Record
+    assert server.get(f"/api/jobs/{rip}").json()["status"] in ("recording", "queued", "analysing")
     status = server.recorder.wait(120)
     result = status["result"]
     assert status["error"] is None and result["reason"] == "end"         # the fake input's end
@@ -57,15 +61,17 @@ def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, t
     assert inputs.recording_date(f) == time.strftime("%Y-%m-%d")
     info = audio.probe(f)
     assert info["bits"] == 24 and info["duration"] == pytest.approx(len(take) / T.SR, abs=1e-3)
-    assert not list(server.inbox.glob(".*")) and status["unfinished"] == []
+    assert not list(server.inbox.glob(".*"))
     # Its scan is kept as the recording's, and is the one reading the file would make.
     kept = levels.Levels.load(paths.cache() / inputs.sha256(f)[:16] / "levels.npz")
     read = levels.scan(f, info["sample_rate"], info["channels"])
     assert np.array_equal(kept.frame_peak, read.frame_peak) and np.array_equal(kept.power, read.power)
     # Find tracks started on it, with the tracklist given before recording.
-    job = server.get(f"/api/jobs/{result['job']}").json()
-    assert job["recording"] == result["file"]
-    assert job["settings"]["output"]["formats"] == ["aiff"]
+    assert result["job"] == status["job"] == rip
+    job = rip_after_find_tracks(server, rip)
+    assert job["recording"] == result["file"] and job["recorded_here"] and job["take_problem"] is None
+    assert job["length"] == pytest.approx(len(take) / T.SR, abs=0.01)
+    assert job["settings"]["output"]["formats"] == ["aiff"] and job["files_word"] == "AIFFs"
     # The input and rate are remembered.
     s = server.get("/api/settings").json()
     assert (s["record_device"], s["record_hostapi"], s["record_first"], s["record_rate"]) == ("Test input", "Test", 1, 48000)
@@ -74,49 +80,114 @@ def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, t
     assert s["clean"] == "light" and s["record_device"] == "Test input"
 
 
+def rip_after_find_tracks(server, rip, timeout=120):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = server.get(f"/api/jobs/{rip}").json()
+        if job["status"] not in ("queued", "analysing"):
+            return job
+        time.sleep(0.2)
+    raise AssertionError(job["status"])
+
+
 def test_a_tracklist_that_cant_be_read_is_said_before_recording(server, tmp_path):
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1)))))
     r = server.post("/api/record", json={"tracklist_text": "!!"})
     assert r.status_code == 400 and server.recorder.phase == "idle"
+    assert server.get("/api/jobs").json() == []                      # and no rip is started
 
 
-def test_start_again_throws_the_take_away(server, tmp_path, monkeypatch):
-    """To the Trash, under its own name, so Put Back gives a recording in the to-process folder."""
+def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, monkeypatch):
+    """The take goes to the Trash, under its own name, so Put Back gives a recording in the to-process folder.
+    The rip, with its tracklist, waits for another take, recorded into it."""
     trashed = []
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append((p.name, p.stat().st_size)), p.unlink()))
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
-    status = server.post("/api/record", json={}).json()
+    rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     time.sleep(1.5)
     status = server.post("/api/record/discard").json()
     assert status["phase"] == "stopping"
     status = server.recorder.wait(30)
     assert status["result"] is None and status["error"] is None and not list(server.inbox.iterdir())
     assert [name for name, _ in trashed] == [status["file"]] and trashed[0][1] > 48000
+    job = server.get(f"/api/jobs/{rip}").json()
+    assert job["status"] == "new" and job["recording"] is None and job["tracklist"]
+    assert server.get(f"/api/jobs/{rip}/tracklist").json()["text"] == TRACKLIST
+    # Find tracks waits for a take; the next take is the rip's.
+    assert server.post(f"/api/jobs/{rip}/find").status_code == 400
+    status = server.post("/api/record", json={"job": rip}).json()
+    assert status["job"] == rip and server.get(f"/api/jobs/{rip}").json()["status"] == "recording"
+    assert len(server.get("/api/jobs").json()) == 1
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+    job = rip_after_find_tracks(server, rip)       # Find tracks ran, with the tracklist kept (on next to no music)
+    assert job["status"] in ("review", "failed") and job["stage"] == "analyse"
+    # A rip that has its take isn't recorded into again.
+    r = server.post("/api/record", json={"job": rip})
+    assert r.status_code == 400 and "has its recording already" in r.json()["detail"]
+    assert server.post("/api/record", json={"job": "no-such-rip"}).status_code == 404
 
 
 def test_a_tracklist_given_while_recording_starts_find_tracks(server, tmp_path):
-    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
-    server.post("/api/record", json={})
-    r = server.post("/api/record/tracklist", json={"text": "!!"})
-    assert r.status_code == 400 and server.get("/api/record").json()["tracklist_text"] is None
-    status = server.post("/api/record/tracklist", json={"text": TRACKLIST}).json()
-    assert status["tracklist_text"] == TRACKLIST
-    server.post("/api/record/stop")
-    status = server.recorder.wait(60)
-    assert status["result"]["job"] and status["result"]["problem"] is None
-    r = server.post("/api/record/tracklist", json={"text": TRACKLIST})
-    assert r.status_code == 400 and "Nothing is recording" in r.json()["detail"]
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=8)
+    rip = server.post("/api/record", json={}).json()["job"]
+    r = server.put(f"/api/jobs/{rip}/tracklist", json={"text": "!!"})
+    assert r.status_code == 400 and server.get(f"/api/jobs/{rip}/tracklist").json()["text"] is None
+    assert server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST}).json()["tracklist"]
+    assert server.get(f"/api/jobs/{rip}/tracklist").json()["text"] == TRACKLIST
+    status = server.recorder.wait(60)                       # to the end of the record
+    assert status["result"]["job"] == rip and status["result"]["problem"] is None
+    job = rip_after_find_tracks(server, rip)
+    assert job["status"] == "review", job["error"]
+    r = server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
+    assert r.status_code == 400 and "change them in the review" in r.json()["detail"]
+    r = server.post(f"/api/jobs/{rip}/again")                 # the take is the rip's for good: delete it instead
+    assert r.status_code == 400 and "delete the rip" in r.json()["detail"]
 
 
-def test_stop_keeps_what_was_recorded(server, tmp_path):
+def test_stop_without_a_tracklist_waits_for_one(server, tmp_path, monkeypatch):
+    """What was recorded is kept, and the rip asks what it was; Find tracks starts once it's said."""
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
-    server.post("/api/record", json={})
+    rip = server.post("/api/record", json={}).json()["job"]
     time.sleep(2)
     server.post("/api/record/stop")
     status = server.recorder.wait(30)
-    assert status["result"]["reason"] is None and status["result"]["job"] is None
+    assert status["result"]["reason"] is None and status["result"]["job"] == rip
     seconds = audio.probe(server.inbox / status["result"]["file"])["duration"]
     assert 4 < seconds < 30 and seconds == pytest.approx(status["result"]["seconds"], abs=0.05)
+    job = server.get(f"/api/jobs/{rip}").json()
+    assert job["status"] == "recorded" and job["tracklist"] is None and job["recording"] == status["result"]["file"]
+    assert job["length"] == pytest.approx(seconds, abs=0.05)
+    # Its recording stays in the to-process folder while the rip waits.
+    r = server.delete(f"/api/inbox/{job['recording']}")
+    assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
+    r = server.post(f"/api/jobs/{rip}/find")
+    assert r.status_code == 400 and "Add the tracklist" in r.json()["detail"]
+    server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
+    assert server.post(f"/api/jobs/{rip}/find").json()["status"] in ("queued", "analysing")
+    assert server.post(f"/api/jobs/{rip}/find").status_code == 400           # once
+    job = rip_after_find_tracks(server, rip)       # (on a few seconds of the record: found or not, it's finished)
+    assert job["status"] in ("review", "failed") and job["stage"] == "analyse"
+    if job["status"] == "review":                  # once the tracks are found, Start again is deleting the rip
+        r = server.post(f"/api/jobs/{rip}/again")
+        assert r.status_code == 400 and "delete the rip" in r.json()["detail"]
+
+
+def test_start_again_after_stop(server, tmp_path, monkeypatch):
+    """The needle was in the wrong place: the take recorded goes to the Trash and the rip waits for another."""
+    trashed = []
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=10, tracks=1)))))
+    rip = server.post("/api/record", json={}).json()["job"]
+    name = server.recorder.wait(30)["result"]["file"]
+    job = server.post(f"/api/jobs/{rip}/again").json()
+    assert job["status"] == "new" and job["recording"] is None and trashed == [name]
+    # A file that wasn't recorded here isn't put in the Trash.
+    shutil.copy(tmp_path / "take.wav", server.inbox / "dropped.wav")
+    other = server.post("/api/jobs", json={"recording": "dropped.wav"}).json()
+    assert other["status"] == "recorded" and not other["recorded_here"]
+    r = server.post(f"/api/jobs/{other['id']}/again")
+    assert r.status_code == 400 and (server.inbox / "dropped.wav").exists()
 
 
 def test_it_stops_by_itself_when_the_record_ends_if_asked(server, tmp_path):
@@ -153,29 +224,87 @@ def test_only_one_take_at_a_time(server, tmp_path):
     assert r.status_code == 400 and "already recording" in r.json()["detail"]
     server.post("/api/record/stop")
     server.recorder.wait(30)
+    assert len(server.get("/api/jobs").json()) == 1
 
 
-def test_an_unfinished_take_can_be_recovered(server):
-    """vinylrip or the Mac stopped while recording: the file reads up to its last header, and is offered back."""
+def test_no_take_records_without_its_rip(server, tmp_path, monkeypatch):
+    """If the rip can't be started (its folder can't be written, say), the take stops and Record says why."""
+    def broken(*a, **k):
+        raise OSError("TEST disk refused")
+    monkeypatch.setattr(server.app.state.jobs, "take_started", broken)
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(10)))), speed=2)
+    r = server.post("/api/record", json={})
+    assert r.status_code == 400 and "The rip couldn't be started: TEST disk refused" in r.json()["detail"]
+    server.recorder.wait(30)
+    assert not list(server.inbox.iterdir()) and server.get("/api/jobs").json() == []
+
+
+def test_nothing_starts_while_a_take_records(server, tmp_path):
+    """Find tracks (or making the files) waits for the take to stop, so the recording can't drop out for want
+    of the computer's attention; and a take doesn't start while files are being made."""
+    take = write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))
+    shutil.copy(take, server.inbox / "earlier.wav")
+    server.fake.update(file=str(take), speed=4)
+    server.post("/api/record", json={})
+    waiting = server.post("/api/jobs", json={"recording": "earlier.wav", "tracklist_text": TRACKLIST}).json()["id"]
+    time.sleep(1.5)
+    assert server.get(f"/api/jobs/{waiting}").json()["status"] == "queued"
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+    assert rip_after_find_tracks(server, waiting)["status"] == "review"
+    # While a rip's files are made, Record says when it'll be ready.
+    jobs = server.app.state.jobs
+    jobs.update(waiting, status="rendering")
+    jobs.running = waiting
+    r = server.post("/api/record", json={})
+    assert r.status_code == 400 and "ready when the MP3s are made" in r.json()["detail"]
+    assert server.recorder.phase == "idle"
+    status = server.post("/api/record", json={"mode": "check"}).json()       # checking the level is fine
+    assert status["phase"] == "checking"
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+    jobs.running = None
+
+
+def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch):
+    """vinylrip or the Mac stopped while recording: the file reads up to its last header, and when vinylrip
+    starts again it's made whole and given to its rip, saying what happened; a take with no rip gets one."""
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.unlink())
+    inbox = tmp_path / "inbox"
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), fake_input={})
+    jobs = app.state.jobs
+    jobs.stop()
     name = "vinylrip [2026-12-07 184012].wav"
-    w = wavfile.Writer(server.inbox / f".{name}.recording", 2, T.SR)
+    rip = jobs.take_started(name, Settings(), TRACKLIST).id
+    w = wavfile.Writer(inbox / f".{name}.recording", 2, T.SR)
     w.write(wavfile.quantise(T.take(T.up(2))))
     w.sync()
     w.write(wavfile.quantise(T.take(T.up(1))))
     w.f.write(b"\x00\x01")                       # half a sample frame: where it stopped
     w.f.flush()
-    unfinished = server.get("/api/record").json()["unfinished"]
-    assert [u["name"] for u in unfinished] == [name]
-    assert audio.probe(server.inbox / f".{name}.recording")["duration"] == pytest.approx(2.0)   # readable as it is
-    assert server.post(f"/api/record/unfinished/{name}").json() == {"saved": name}
-    assert audio.probe(server.inbox / name)["duration"] == pytest.approx(3.0)
-    assert server.get("/api/record").json()["unfinished"] == []
-    assert any(f["name"] == name for f in server.get("/api/inbox").json())
-    # Or thrown away.
-    (server.inbox / ".other.wav.recording").write_bytes(wavfile.header(2, T.SR, 0))
-    assert server.delete("/api/record/unfinished/other.wav").status_code == 200
-    assert not (server.inbox / ".other.wav.recording").exists()
-    assert server.post("/api/record/unfinished/..%2Fsettings.json").status_code in (400, 404)
+    assert audio.probe(inbox / f".{name}.recording")["duration"] == pytest.approx(2.0)   # readable as it is
+    w2 = wavfile.Writer(inbox / ".no rip.wav.recording", 2, T.SR)           # one with no rip
+    w2.write(wavfile.quantise(T.take(T.up(1))))
+    w2.f.flush()
+    (inbox / ".empty.wav.recording").write_bytes(wavfile.header(2, T.SR, 0))   # one with nothing in it
+    lost = jobs.take_started("lost.wav", Settings()).id                     # one whose file has gone
+    old = time.time() - 60                         # long still: no recorder is saving them
+    for p in inbox.glob(".*.recording"):
+        os.utime(p, (old, old))
+
+    again = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                       services=lambda opts: offline(), fake_input={})
+    jobs = again.state.jobs
+    job = jobs.get(rip)
+    assert job.status == "recorded" and job.recording == name and job.length == pytest.approx(3.0)
+    assert job.take_problem.startswith("vinylrip stopped while this was recording.")
+    assert audio.probe(inbox / name)["duration"] == pytest.approx(3.0)
+    new = next(j for j in jobs.list() if j.recording == "no rip.wav")
+    assert new.status == "recorded" and new.recorded_here and new.tracklist is None
+    assert jobs.get(lost).status == "new" and "Nothing of the take" in jobs.get(lost).take_problem
+    assert not list(inbox.glob(".*")) and len(jobs.list()) == 3
+    jobs.stop()
 
 
 def test_events_say_what_happened_since_a_page_last_looked(server, tmp_path):
@@ -214,17 +343,21 @@ def test_the_file_turns_into_rf64_past_4_gb(tmp_path):
 
 def test_the_interface_unplugged_while_recording(server, tmp_path):
     """The audio just stops coming (PortAudio says nothing): the take stops by itself, keeping what's recorded,
-    says what happened, and doesn't start Find tracks on a take that may be cut short."""
+    and its rip says what happened, without starting Find tracks on a take that may be cut short."""
     take = T.take(T.up(3), *T.side(music_secs=40))
     server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=8, stall_at=20.0)
-    server.post("/api/record", json={"tracklist_text": TRACKLIST})
+    rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     status = server.recorder.wait(60)
     result = status["result"]
-    assert result["reason"] == "input_lost" and result["job"] is None
+    assert result["reason"] == "input_lost" and result["job"] == rip
     assert result["problem"].startswith("The input, “Test input”, stopped at 0:20: was it unplugged")
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
+    job = server.get(f"/api/jobs/{rip}").json()
+    assert job["status"] == "recorded" and job["take_problem"] == result["problem"] and job["tracklist"]
     status = server.post("/api/record/clear").json()             # dismissed: not said again
     assert status["result"] is None and server.get("/api/record").json()["result"] is None
+    # Find tracks when the user's looked (or Start again).
+    assert server.post(f"/api/jobs/{rip}/find").json()["status"] in ("queued", "analysing")
 
 
 def test_a_take_is_saved_when_letting_go_of_the_input_hangs(server, tmp_path):
@@ -284,14 +417,20 @@ def test_a_recorder_that_doesnt_start_is_stopped(server, stuck, monkeypatch):
 
 
 def test_a_recorder_that_doesnt_stop_is_stopped(server, stuck, monkeypatch):
-    """Its take is offered back as unfinished, rather than the page waiting on Stopping for ever."""
+    """Its take goes to its rip as far as it got, rather than the page waiting on Stopping for ever."""
     stuck()
     monkeypatch.setattr("vinylrip.server.recorder.STOP_S", 0.5)
-    assert server.post("/api/record", json={}).json()["phase"] == "recording"
+    status = server.post("/api/record", json={}).json()
+    assert status["phase"] == "recording"
     assert server.post("/api/record/stop").json()["phase"] == "stopping"
     status = server.recorder.wait(10)
     assert "didn't stop when asked" in status["error"]
     server.recorder.proc.wait(5)
+    deadline = time.time() + 5                       # (the rip is told once the recorder's gone)
+    while server.get(f"/api/jobs/{status['job']}").json()["status"] == "recording" and time.time() < deadline:
+        time.sleep(0.05)
+    job = server.get(f"/api/jobs/{status['job']}").json()      # the stuck recorder wrote nothing
+    assert job["status"] == "new" and "Nothing of the take was saved" in job["take_problem"]
 
 
 def test_the_input_going_away_while_audio_carries_on(server, tmp_path):
@@ -302,4 +441,5 @@ def test_the_input_going_away_while_audio_carries_on(server, tmp_path):
     server.post("/api/record", json={})
     result = server.recorder.wait(60)["result"]
     assert result["reason"] == "input_lost" and "stopped at 0:20" in result["problem"]
+    assert server.get(f"/api/jobs/{result['job']}").json()["take_problem"] == result["problem"]
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=1)

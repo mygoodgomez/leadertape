@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { ACTIVE, api, type AppSettings, type InboxFile, type Job, type RecordStatus, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { UnfinishedTakes } from "./Record";
 import { BRACKETED, Brackets, Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
@@ -46,7 +45,6 @@ export function Home() {
           <span className={BRACKETED}><Brackets>Open</Brackets></span>
         </a>
       )}
-      {take && take.phase === "idle" && <UnfinishedTakes takes={take.unfinished} onChanged={refresh} className="mb-6" />}
       <NewRip inbox={inbox} onChanged={refresh} />
       <Recent jobs={jobs} onDelete={async (j) => {
         try {

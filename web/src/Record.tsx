@@ -5,11 +5,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api, problem, setOnline, type InputDevice, type LiveState, type RecordMessage, type RecordMessages,
-  type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave, type TracklistCheck, type Unfinished,
+  type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave, type TracklistCheck,
 } from "./api";
 import { go } from "./nav";
 import { useTheme } from "./theme";
-import { Button, Callout, Group, Icon, Label, Section, Spinner, colours, CANVAS_FONT, cx, duration, num, size } from "./ui";
+import { Button, Callout, Group, Icon, Label, Section, Spinner, colours, CANVAS_FONT, cx, duration, num } from "./ui";
 
 const STATES: Record<LiveState, string> = {
   waiting: "Waiting for the needle",
@@ -363,9 +363,9 @@ export function RecordPage() {
   useEffect(() => {
     if (!status) return;
     if (status.mode === "record" && ["recording", "stopping", "saving"].includes(status.phase)) saw.current = true;
-    if (status.phase === "idle" && saw.current && status.result?.file && !status.result.problem) {
+    if (status.phase === "idle" && saw.current && status.result?.job) {
       saw.current = false;
-      go(status.result.job ? `/rip/${status.result.job}` : `/?recording=${encodeURIComponent(status.result.file)}`);
+      go(`/rip/${status.result.job}`);
     }
   }, [status]);
 
@@ -391,7 +391,11 @@ export function RecordPage() {
   // cleared), for Find tracks to start with at Stop. `sent` is what the server has for this take.
   const takeOn = !!status && status.mode === "record" && status.phase !== "idle";
   const sent = useRef<string | null>(null);
-  const serverText = status?.tracklist_text ?? "";
+  const rip = takeOn ? status?.job ?? null : null;
+  const [serverText, setServerText] = useState("");
+  useEffect(() => {
+    if (rip) api.tracklist(rip).then((t) => setServerText(t.text ?? "")).catch(() => {});
+  }, [rip]);
   useEffect(() => {
     if (!takeOn) { sent.current = null; return; }
     if (sent.current === null) {                    // this take, first seen: what it was started with (or given elsewhere)
@@ -408,7 +412,8 @@ export function RecordPage() {
     if (unsent === null) return;
     sent.current = unsent;
     try {
-      setStatus(await api.setRecordTracklist(unsent.trim() ? unsent : null));
+      if (rip) await api.setTracklist(rip, unsent.trim() ? unsent : null);
+      setServerText(unsent);
     } catch (e) {
       setError(problem(e));
     }
@@ -454,7 +459,6 @@ export function RecordPage() {
           </Button>
         </Callout></div>
       )}
-      {phase === "idle" && <UnfinishedTakes takes={status.unfinished} onChanged={() => api.recordStatus().then(setStatus).catch(() => {})} />}
 
       {recording ? (
         <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : (
@@ -475,7 +479,7 @@ export function RecordPage() {
             onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
           <div className="mt-4">
             <TracklistBox text={text} onText={setText} check={check} open={showText} onOpen={setShowText}
-              hint={status.tracklist_text ? "Find tracks starts with it at Stop" : "a link or the tracklist, given while it records: Find tracks starts at Stop"} />
+              hint={serverText ? "Find tracks starts with it at Stop" : "a link or the tracklist, given while it records: Find tracks starts at Stop"} />
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
             <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={phase !== "recording"}>
@@ -484,7 +488,7 @@ export function RecordPage() {
             <Button variant="danger" disabled={phase !== "recording"} title="The take goes to the Trash (Put Back in Finder brings it back)"
               onClick={() => act("discard", api.discardTake)}>Start again</Button>
             <p className="ml-auto text-xs text-mute">
-              {status.tracklist_text ? "At Stop, the recording goes into the to-process folder and Find tracks starts." : "At Stop, the recording goes into the to-process folder."}
+              {serverText ? "At Stop, the recording goes into the to-process folder and Find tracks starts." : "At Stop, the recording goes into the to-process folder."}
               {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
             </p>
           </div>
@@ -586,37 +590,3 @@ function DiskLeft({ seconds, className }: { seconds: number; className?: string 
   );
 }
 
-/** Takes that were being recorded when vinylrip or the Mac stopped: made whole up to there, or thrown away. */
-export function UnfinishedTakes({ takes, onChanged, className = "mt-6" }: { takes: Unfinished[]; onChanged: () => void; className?: string }) {
-  const [error, setError] = useState<string | null>(null);
-  if (!takes.length) return null;
-  async function run(fn: () => Promise<unknown>) {
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(problem(e));
-    }
-    onChanged();
-  }
-  return (
-    <div className={className}>
-      <Callout tone="amber" title={takes.length === 1 ? "A take didn't finish recording: vinylrip or the Mac stopped while it recorded." : `${takes.length} takes didn't finish recording: vinylrip or the Mac stopped while they recorded.`}>
-        <ul className="space-y-1">
-          {takes.map((t) => (
-            <li key={t.name} className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{t.name} <span className="text-xs text-mute">· {size(t.bytes)}</span></span>
-              <Button variant="ghost" className="h-7 text-xs" onClick={() => run(async () => {
-                const r = await api.recover(t.name);
-                go(`/?recording=${encodeURIComponent(r.saved)}`);
-              })}>Recover it</Button>
-              <Button variant="danger" className="h-7 text-xs" title="It goes to the Trash" onClick={() => run(() => api.throwAway(t.name))}>Throw away</Button>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-xs text-mute">Recovering keeps it up to a few seconds before it stopped, and puts it in the to-process folder.</p>
-        {error && <p className="mt-2 text-xs text-accent-ink">{error}</p>}
-      </Callout>
-    </div>
-  );
-}

@@ -110,6 +110,9 @@ export function Cover({ url, className = "size-12", bare = false }: { url: strin
 }
 
 const statusLook: Record<Status, [string, string]> = {
+  new: ["No take yet", "border-dashed border-line-strong text-mute"],
+  recording: ["Recording", "border-accent bg-accent text-white"],
+  recorded: ["Recorded", "border-ink text-ink"],
   queued: ["Waiting", "border-dashed border-line-strong text-mute"],
   analysing: ["Finding tracks", "border-accent text-accent-ink"],
   review: ["Ready to review", "border-ink bg-ink text-paper"],

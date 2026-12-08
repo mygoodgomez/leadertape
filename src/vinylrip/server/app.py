@@ -30,7 +30,7 @@ from ..inputs import format_time
 from ..plan import Plan, relative
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, JobManager, Settings
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -281,7 +281,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if not p.is_file():
             raise HTTPException(404, "Not in the to-process folder.")
         for j in jobs.list():
-            if jobs.uses(j, name) and j.status in (*ACTIVE, "review"):
+            if jobs.uses(j, name) and j.status in NEEDS_RECORDING:
                 raise VinylripError(f"“{j.title or j.recording}” is using {name}. Finish or delete that rip first.")
         inputs.trash(p)
         return {"deleted": name}
@@ -343,6 +343,30 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     def retry(job_id: str) -> schemas.Job:
         job_or_404(job_id)
         return dataclasses.asdict(jobs.retry(job_id))
+
+    @app.get("/api/jobs/{job_id}/tracklist")
+    def get_tracklist(job_id: str) -> schemas.RipTracklist:
+        job = job_or_404(job_id)
+        path = jobs.source(job, job.tracklist) if job.tracklist else None
+        return {"text": path.read_text() if path and path.is_file() else None}
+
+    @app.put("/api/jobs/{job_id}/tracklist")
+    def set_tracklist(job_id: str, body: schemas.TracklistEdit) -> schemas.Job:
+        """Before Find tracks (while recording, too): the tracklist or link it starts with."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.set_tracklist(job_id, body.text))
+
+    @app.post("/api/jobs/{job_id}/find")
+    def find_tracks(job_id: str) -> schemas.Job:
+        """Start Find tracks on a rip that was waiting for its tracklist, or that didn't finish finding them."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.find(job_id))
+
+    @app.post("/api/jobs/{job_id}/again")
+    def start_again(job_id: str) -> schemas.Job:
+        """The take goes to the Trash; the rip (its tracklist, its settings) waits for another."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.start_again(job_id))
 
     @app.get("/api/jobs/{job_id}/plan")
     def plan_summary(job_id: str) -> schemas.Plan:
@@ -563,30 +587,27 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
-        """Check the level (nothing is saved), or record a take into the to-process folder. The input and rate
-        are remembered in Settings."""
+        """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
+        `job`'s, waiting for its take. The input and rate are remembered in Settings."""
+        if body.job:
+            job_or_404(body.job)
         d = defaults().model_dump()
         d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
                  record_rate=body.rate)
         home.mkdir(parents=True, exist_ok=True)
         defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
-                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text)
+                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text, job=body.job)
 
     @app.post("/api/record/stop")
     def record_stop() -> schemas.RecordStatus:
-        """Stop: the take goes into the to-process folder (and, given a tracklist, Find tracks starts)."""
+        """Stop: the take goes into the to-process folder (and, if its rip has a tracklist, Find tracks starts)."""
         return recorder.stop()
 
     @app.post("/api/record/discard")
     def record_discard() -> schemas.RecordStatus:
-        """Start again: the take is thrown away."""
+        """Start again: the take goes to the Trash, and its rip waits for another."""
         return recorder.discard()
-
-    @app.post("/api/record/tracklist")
-    def record_tracklist(body: schemas.RecordTracklist) -> schemas.RecordStatus:
-        """While recording: the tracklist or release link, for Find tracks to start with at Stop."""
-        return recorder.set_tracklist(body.text)
 
     @app.post("/api/record/clear")
     def record_clear() -> schemas.RecordStatus:
@@ -603,16 +624,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         """Check level: let go of the peak held, to measure afresh."""
         recorder.reset_hold()
         return recorder.status()
-
-    @app.post("/api/record/unfinished/{name}")
-    def record_recover(name: str) -> schemas.Recovered:
-        """A take that was being recorded when vinylrip or the Mac stopped, made whole up to where it stopped."""
-        return {"saved": recorder.recover(name)}
-
-    @app.delete("/api/record/unfinished/{name}")
-    def record_throw_away(name: str) -> schemas.Deleted:
-        recorder.throw_away(name)
-        return {"deleted": name}
 
     @app.get("/api/record/events")
     async def record_events(request: Request):

@@ -436,8 +436,7 @@ def test_theme_in_the_browser(server):
 
 
 def test_record_in_the_browser(record_server):
-    """Check the level, record, see the meters, what's happening and the advice, stop: the take is chosen in
-    the New rip box."""
+    """Check the level, record, see the meters, what's happening and the advice, stop: on to the take's rip."""
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -462,15 +461,14 @@ def test_record_in_the_browser(record_server):
         page.get_by_role("button", name="Dismiss").first.click()
         expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
         page.get_by_role("button", name="Stop", exact=True).click()
-        expect(page.get_by_text("New rip")).to_be_visible(timeout=20_000)
-        expect(page.get_by_text("vinylrip [").first).to_be_visible()             # chosen as the recording
-        shoot(page, "9-home-after-recording")
+        expect(page).to_have_url(re.compile(r"#/rip/"), timeout=20_000)          # on to its rip
+        shoot(page, "9-rip-after-recording")
         assert not errors, errors
         browser.close()
 
 
 def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server):
-    """The take stops by itself and the page says why, staying on Record rather than going on to the rip."""
+    """The take stops by itself, and its rip says why."""
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -480,14 +478,7 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
         page.goto(unplugged_server + "#/record")
         page.get_by_role("button", name="Record", exact=True).click()
         expect(page.get_by_text("REC", exact=True)).to_be_visible()
-        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped at 0:10"))).to_be_visible(
-            timeout=20_000)
-        assert page.url.endswith("#/record")
+        expect(page).to_have_url(re.compile(r"#/rip/"), timeout=20_000)          # its rip says why
         shoot(page, "8b-record-unplugged")
-        page.get_by_role("button", name="Dismiss").click()
-        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped"))).to_be_hidden()
-        page.reload()                                                     # forgotten, not just hidden
-        expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
-        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped"))).to_be_hidden()
         assert not errors, errors
         browser.close()

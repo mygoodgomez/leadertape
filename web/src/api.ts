@@ -5,14 +5,14 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
   AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
-  OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Recovered, SettingsEdit, Status, SystemInfo,
+  OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Split, Status, TracklistCheck, Unfinished, Variant,
+  RecordStatus, RecordWave, Split, Status, TracklistCheck, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -99,6 +99,13 @@ export const api = {
   render: (id: string) => call<Job>("POST", `/api/jobs/${id}/render`),
   cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
   retry: (id: string) => call<Job>("POST", `/api/jobs/${id}/retry`),
+  /** The tracklist (or link) a rip was given, as text; and, before Find tracks, changing it. */
+  tracklist: (id: string) => call<RipTracklist>("GET", `/api/jobs/${id}/tracklist`),
+  setTracklist: (id: string, text: string | null) => call<Job>("PUT", `/api/jobs/${id}/tracklist`, { text }),
+  /** Find tracks, on a rip whose take is in. */
+  find: (id: string) => call<Job>("POST", `/api/jobs/${id}/find`),
+  /** The take goes to the Trash; the rip waits for another. */
+  startAgain: (id: string) => call<Job>("POST", `/api/jobs/${id}/again`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
   reveal: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`),
   revert: (id: string) => call<Plan>("POST", `/api/jobs/${id}/revert`),
@@ -141,12 +148,9 @@ export const api = {
   record: (body: RecordStart) => call<RecordStatus>("POST", "/api/record", body),
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
-  setRecordTracklist: (text: string | null) => call<RecordStatus>("POST", "/api/record/tracklist", { text }),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
   clearRecordResult: () => call<RecordStatus>("POST", "/api/record/clear"),
-  recover: (name: string) => call<Recovered>("POST", `/api/record/unfinished/${encodeURIComponent(name)}`),
-  throwAway: (name: string) => call<Deleted>("DELETE", `/api/record/unfinished/${encodeURIComponent(name)}`),
   /** Move a file from the to-process folder to the Trash. */
   removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),
 
