@@ -239,6 +239,24 @@ def test_no_take_records_without_its_rip(server, tmp_path, monkeypatch):
     assert not list(server.inbox.iterdir()) and server.get("/api/jobs").json() == []
 
 
+def test_activity_says_whats_happening_anywhere(server, tmp_path):
+    """For the menu bar: the take recording (and its rip), the rip running, and the open tab's rip."""
+    assert server.get("/api/activity").json() == {"take": None, "running": None, "open": None}
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=4)
+    rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
+    now = server.get(f"/api/activity?rip={rip}").json()
+    assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
+    assert now["open"]["id"] == rip and now["open"]["status"] == "recording"
+    server.recorder.wait(60)
+    deadline = time.time() + 30
+    while (now := server.get("/api/activity").json())["running"] is None and time.time() < deadline:
+        time.sleep(0.05)
+    assert now["take"] is None and now["running"]["id"] == rip and now["running"]["status"] == "analysing"
+    rip_after_find_tracks(server, rip)
+    server.delete(f"/api/jobs/{rip}")
+    assert server.get(f"/api/activity?rip={rip}").json()["open"] is None      # deleted: its tab goes
+
+
 def test_nothing_starts_while_a_take_records(server, tmp_path):
     """Find tracks (or making the files) waits for the take to stop, so the recording can't drop out for want
     of the computer's attention; and a take doesn't start while files are being made."""

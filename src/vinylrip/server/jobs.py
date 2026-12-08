@@ -90,6 +90,7 @@ class Job:
     status: str = "queued"           # new | recording | recorded | queued | analysing | review | rendering | done |
                                      # failed | cancelled | interrupted
     step: str | None = None
+    fraction: float | None = None    # how far through its step, 0–1, when known: the tracks made so far
     stage: str = "analyse"           # what the job is doing or last did: analyse | render
     error: str | None = None
     title: str | None = None         # "Artist – Album" once known
@@ -420,7 +421,7 @@ class JobManager:
 
     def _queue(self, job_id: str, stage: str) -> None:
         with self.lock:
-            self.update(job_id, status="queued", stage=stage, step=None, error=None)
+            self.update(job_id, status="queued", stage=stage, step=None, fraction=None, error=None)
             self.cancels[job_id] = threading.Event()
         self.todo.put(job_id)
 
@@ -471,7 +472,9 @@ class JobManager:
             with log.open("a") as f:
                 f.write(json.dumps(dataclasses.asdict(e), ensure_ascii=False) + "\n")
             if e.kind == "step":
-                self.update(job.id, step=e.step)
+                self.update(job.id, step=e.step, fraction=None)
+            elif e.fraction is not None:
+                self.update(job.id, fraction=e.fraction)
 
         sink(events.Event("stage", job.stage))
         self.update(job.id, status="analysing" if job.stage == "analyse" else "rendering")
@@ -481,7 +484,7 @@ class JobManager:
                     opts = self.options(job)
                     plan = pipeline.analyse(opts, self.services(opts))
                     plan.save(self.folder(job.id) / "plan.json")
-                    self.update(job.id, status="review", step=None, **self.summary_fields(job.id, plan))
+                    self.update(job.id, status="review", step=None, fraction=None, **self.summary_fields(job.id, plan))
                     self._notify(f"Ready to review: {self.get(job.id).title}")
                 else:
                     plan = self.plan(job.id)
@@ -491,7 +494,8 @@ class JobManager:
                     report = plan.report_file
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")
-                    self.update(job.id, status="done", step=None, out_dir=str(out), **self.summary_fields(job.id, plan))
+                    self.update(job.id, status="done", step=None, fraction=None, out_dir=str(out),
+                                **self.summary_fields(job.id, plan))
                     words = plan.options.output.words
                     self._notify(f"{words[0].upper()}{words[1:]} made: {self.get(job.id).title}")
         except events.Cancelled:

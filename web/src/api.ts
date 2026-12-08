@@ -4,12 +4,12 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
+  Activity, AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
   OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
-  AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
+  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, Split, Status, TracklistCheck, Variant,
@@ -90,6 +90,8 @@ async function handle<T>(res: Response): Promise<T> {
 
 export const api = {
   system: () => call<System>("GET", "/api/system"),
+  /** What's happening anywhere, and the open rip (`rip`), for the menu bar. */
+  activity: (rip: string | null) => call<Activity>("GET", `/api/activity${rip ? `?rip=${encodeURIComponent(rip)}` : ""}`),
   inbox: () => call<InboxFile[]>("GET", "/api/inbox"),
   jobs: () => call<Job[]>("GET", "/api/jobs"),
   job: (id: string) => call<Job>("GET", `/api/jobs/${id}`),

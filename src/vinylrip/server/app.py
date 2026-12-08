@@ -171,6 +171,20 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             "running": jobs.running,
         }
 
+    @app.get("/api/activity")
+    def activity(rip: str | None = None) -> schemas.Activity:
+        """What's happening anywhere, for the menu bar: the take recording, the rip running, and (given its
+        id) the rip open in the page's tab, which may have changed or gone."""
+        def job(job_id: str | None) -> dict | None:
+            try:
+                return dataclasses.asdict(jobs.get(job_id)) if job_id else None
+            except KeyError:
+                return None
+        with recorder.lock:
+            take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
+                    if recorder.mode == "record" and recorder.busy else None)
+        return {"take": take, "running": job(jobs.running), "open": job(rip)}
+
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
         d = defaults()
@@ -409,7 +423,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.get("/api/jobs/{job_id}/events")
     async def stream_events(job_id: str, request: Request):
         """Server-sent events: every progress event so far, then new ones as they happen, plus the job
-        whenever its status changes. The stream ends once the job stops running."""
+        whenever its status changes. The stream ends once the job stops running (or recording: Find tracks may
+        start by itself at Stop)."""
         job_or_404(job_id)
         path = jobs.events_file(job_id)
 
@@ -434,7 +449,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 if snapshot != last:
                     last = snapshot
                     yield f"event: job\ndata: {snapshot}\n\n"
-                if job.status not in ACTIVE:
+                if job.status not in (*ACTIVE, "recording"):
                     yield "event: end\ndata: {}\n\n"
                     return
                 await asyncio.sleep(0.3)

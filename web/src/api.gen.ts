@@ -17,6 +17,13 @@ export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out
 export type AdviceLevel = "restart" | "fix" | "info";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
+/** What's happening anywhere, for the menu bar. */
+export interface Activity {
+  take: TakeNow | null;
+  running: Job | null;
+  open: Job | null;
+}
+
 export interface AppSettings {
   clean: "none" | "light" | "standard" | "heavy";
   loud: boolean;
@@ -131,6 +138,7 @@ export interface Job {
   settings: JobSettings;
   status: "new" | "recording" | "recorded" | "queued" | "analysing" | "review" | "rendering" | "done" | "failed" | "cancelled" | "interrupted";
   step: string | null;
+  fraction: number | null;
   stage: "analyse" | "render";
   error: string | null;
   title: string | null;
@@ -457,6 +465,12 @@ export interface SystemInfo {
   inbox: string;
   output: string;
   running: string | null;
+}
+
+export interface TakeNow {
+  job: string | null;
+  phase: "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
+  seconds: number;
 }
 
 /** What vinylrip makes of a tracklist, or what it needs. */

@@ -1,74 +1,44 @@
-// Home: start a rip from a recording and its tracklist, and see recent rips.
+// New rip: record one, or start one from a recording file and its tracklist.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ACTIVE, api, type AppSettings, type InboxFile, type Job, type RecordStatus, type Settings, type TracklistCheck } from "./api";
+import { api, problem, type AppSettings, type InboxFile, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { BRACKETED, Brackets, Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
+import { RecordPage } from "./Record";
+import { Button, Icon, Label, RemoveButton, Spinner, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
 };
 
-export function Home() {
+export function NewRipPage() {
   const [inbox, setInbox] = useState<InboxFile[] | null>(null);
-  const [jobs, setJobs] = useState<Job[] | null>(null);
-  const [take, setTake] = useState<RecordStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [i, j] = await Promise.all([api.inbox(), api.jobs()]);
-      setInbox(i);
-      setJobs(j);
+      setInbox(await api.inbox());
     } catch (e) {
-      setError((e as Error).message);
+      setError(problem(e));
     }
-    api.recordStatus().then(setTake).catch(() => {});
   }, []);
 
   useEffect(() => {
     refresh();
-    const t = setInterval(() => {
-      api.jobs().then(setJobs).catch(() => {});
-      api.recordStatus().then(setTake).catch(() => {});
-    }, 3000);
+    const t = setInterval(() => api.inbox().then(setInbox).catch(() => {}), 5000);
     return () => clearInterval(t);
   }, [refresh]);
 
   return (
     <>
       {error && <p className="mb-4 text-sm text-accent-ink">{error}</p>}
-      {take && take.mode === "record" && take.phase !== "idle" && (
-        <a href="#/record" className="mb-6 flex items-center gap-3 border border-ink bg-panel px-4 py-2.5 text-sm hover:bg-ink/[0.04]">
-          <span aria-hidden className="size-2.5 bg-clip" />
-          <span className="flex-1">Recording <span className="tabular">{duration(take.seconds)}</span></span>
-          <span className={BRACKETED}><Brackets>Open</Brackets></span>
-        </a>
-      )}
-      <NewRip inbox={inbox} onChanged={refresh} />
-      <Recent jobs={jobs} onDelete={async (j) => {
-        try {
-          await api.remove(j.id);
-        } catch (e) {
-          setError((e as Error).message);
-        }
-        refresh();
-      }} />
+      <RecordPage />
+      <div className="mt-8"><NewRip inbox={inbox} onChanged={refresh} /></div>
     </>
   );
 }
 
 function RemoveFile({ name, onRemove, className }: { name: string; onRemove: (name: string) => void; className?: string }) {
   return <RemoveButton label={`Remove ${name}`} title="Remove (moves it to the Trash)" onClick={() => onRemove(name)} className={className} />;
-}
-
-function RemoveButton({ label, title, onClick, className }: { label: string; title: string; onClick: () => void; className?: string }) {
-  return (
-    <button type="button" onClick={onClick} aria-label={label} title={title}
-      className={cx("grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink", className)}>
-      <Icon name="close" className="size-3.5" />
-    </button>
-  );
 }
 
 const EXAMPLE = `A link to the release, or one per line for several:
@@ -253,7 +223,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
       <TitleBar title="New rip" />
       <div className="p-4 sm:p-5">
         <p className="text-sm text-mute">
-          Drop a recording and its tracklist here, or put them in the to-process folder, or <a href="#/record" className="underline decoration-dotted underline-offset-4 hover:text-ink">record it</a> from the audio interface.
+          Or drop a recording and its tracklist here, or put them in the to-process folder.
         </p>
         {notice && <p className="mt-3 border border-dashed border-line-strong px-3 py-2 text-sm text-ink-2">{notice}</p>}
 
@@ -384,37 +354,4 @@ function Others({ files, onUse, onRemove }: { files: InboxFile[]; onUse: (f: Inb
 
 function Loading() {
   return <div className="flex h-12 items-center text-mute"><Spinner /></div>;
-}
-
-function Recent({ jobs, onDelete }: { jobs: Job[] | null; onDelete: (j: Job) => void }) {
-  if (!jobs?.length) return null;
-  const shown = jobs.slice(0, 30);
-  return (
-    <Section title="Recent rips" bodyClassName="p-0">
-      <ul className="divide-y divide-dotted divide-line-strong">
-        {shown.map((j, i) => (
-          <li key={j.id} className="flex items-center gap-1 pr-2 hover:bg-ink/[0.04]">
-            <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pr-2 pl-4">
-              <span className="tabular hidden w-5 shrink-0 text-xs text-faint sm:inline">{String(i + 1).padStart(2, "0")}</span>
-              <Cover url={j.art_url} className="size-10" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{j.title ?? j.recording}</div>
-                <div className="truncate text-xs text-mute">
-                  {when(j.created)}
-                  {j.tracks ? ` · ${j.tracks} track${j.tracks === 1 ? "" : "s"}` : ""}
-                  {j.to_check ? <span className="text-accent-ink"> · {j.to_check} thing{j.to_check === 1 ? "" : "s"} to check</span> : ""}
-                </div>
-              </div>
-              <StatusChip status={j.status} files={j.files_word} />
-            </a>
-            {/* A running rip has to be stopped first; the others go to the Trash (Put Back restores them). */}
-            {ACTIVE.includes(j.status) ? <span className="size-7 shrink-0" /> : (
-              <RemoveButton label={`Delete ${j.title ?? j.recording}`} onClick={() => onDelete(j)}
-                title={`Delete this rip from the list (moves it to the Trash). The recording and any ${j.files_word} stay where they are.`} />
-            )}
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
 }

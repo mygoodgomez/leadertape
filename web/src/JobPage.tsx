@@ -121,7 +121,7 @@ export function JobPage({ id }: { id: string }) {
               <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {made(job.created)}</span></Label>
               <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{job.title ?? "New rip"}</h1>
             </div>
-            <StatusChip status={job.status} files={job.files_word} />
+            <StatusChip job={job} />
           </div>
           <div className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-t border-dashed border-line-strong px-4">
             <p className="min-w-0 flex-1 truncate text-xs text-mute">{reviewing ? recordingLine(job, plan) : job.recording}</p>
@@ -155,7 +155,7 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="danger" className="mr-auto" busy={busy === "delete"}
             onClick={() => {
               if (confirm(`Delete this rip from the list? The recording and any ${job.files_word} stay where they are.`)) {
-                act("delete", () => api.remove(id), () => go("/"));
+                act("delete", () => api.remove(id), () => go("/rips"));
               }
             }}>
             Delete

@@ -27,8 +27,8 @@ RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stat
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
 
 
-def log(text: str, step: str | None = None) -> None:
-    events.emit("step" if step else "log", text, step=step)
+def log(text: str, step: str | None = None, fraction: float | None = None) -> None:
+    events.emit("step" if step else "log", text, step=step, fraction=fraction)
 
 
 @dataclass
@@ -365,7 +365,8 @@ def render(plan: Plan) -> Path:
         encode_track(it, source, start, end, info, opts, cache / f"render-{pos:02d}.wav", report, pos - 1, tags)
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
-        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
+        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})",
+            fraction=pos / len(items))
     if cleaned:
         cleaned.unlink(missing_ok=True)   # 1–2 GB of float audio, only needed for this run
     if spec.archive:

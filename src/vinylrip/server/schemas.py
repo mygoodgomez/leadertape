@@ -354,6 +354,7 @@ class Job(Out):
     settings: JobSettings
     status: Status
     step: str | None
+    fraction: float | None           # how far through its step, 0–1, when known: the tracks made so far
     stage: Stage
     error: str | None
     title: str | None
@@ -367,6 +368,19 @@ class Job(Out):
     take_problem: str | None         # why the take stopped before Stop, or what was lost of it
     updated: str
     version: int
+
+
+class TakeNow(Out):
+    job: str | None                  # its rip
+    phase: RecordPhase
+    seconds: float
+
+
+class Activity(Out):
+    """What's happening anywhere, for the menu bar."""
+    take: TakeNow | None             # a take recording (or stopping, or being saved)
+    running: Job | None              # the rip finding tracks or making files
+    open: Job | None                 # the rip asked after (the page's open tab); null if there's none by that id
 
 
 class ProgressEvent(Out):

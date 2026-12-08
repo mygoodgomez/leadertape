@@ -146,7 +146,7 @@ def test_rip_in_the_browser(server):
         box = page.get_by_label("Tracklist or release link")
         box.fill("1. First\n2. Second")
         expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
-        expect(page.get_by_role("button", name="Find tracks")).to_be_disabled()
+        expect(page.get_by_role("button", name="Find tracks", exact=True)).to_be_disabled()
         box.fill("https://www.discogs.com/release/123-TEST")
         expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
         box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
@@ -154,7 +154,7 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
         shoot(page, "1b-home-text")
         box.fill(PAGE)
-        page.get_by_role("button", name="Find tracks").click()
+        page.get_by_role("button", name="Find tracks", exact=True).click()
 
         expect(page.get_by_text("Analysing the audio")).to_be_visible()
         expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
@@ -308,13 +308,20 @@ def test_rip_in_the_browser(server):
         page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
         expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
 
-        page.get_by_role("link", name="Rips").click()
-        expect(page.get_by_text("Recent rips")).to_be_visible()
+        # The open rip has a tab of its own, named after the record.
+        banner = page.get_by_role("banner")
+        expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_visible()
+        banner.get_by_role("link", name="Rips", exact=True).click()
+        expect(page.get_by_role("heading", name="Rips")).to_be_visible()
         expect(page.get_by_text("Done", exact=True)).to_be_visible()
+        shoot(page, "4-rips")
         # The rip's files have left the New rip box.
+        banner.get_by_role("link", name="New rip").click()
         expect(page.get_by_text("Drop the recording here")).to_be_visible()
         expect(page.get_by_label("Tracklist or release link")).to_have_value("")
-        shoot(page, "4-home-with-history")
+        # Closing the rip's tab leaves the rip under Rips.
+        banner.get_by_role("button", name="Close TEST Artist – TEST EP").click()
+        expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_hidden()
         assert not errors, errors
         browser.close()
 
@@ -351,7 +358,7 @@ def test_settings_and_offline(server):
         shoot(page, "5-settings")
 
         # New rips start with the saved default.
-        page.get_by_role("link", name="Rips").click()
+        page.get_by_role("banner").get_by_role("link", name="New rip").click()
         expect(page.get_by_text("Starts with normal cleanup")).to_be_visible()
 
         # With the server unreachable, a banner says so; it goes when the server answers again.
@@ -443,15 +450,14 @@ def test_record_in_the_browser(record_server):
         page = browser.new_page(viewport={"width": 1200, "height": 900})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(record_server)
-        page.get_by_role("link", name="Record", exact=True).click()   # the tab
+        page.goto(record_server)                                          # New rip: recording starts here
         expect(page.get_by_label("Audio input")).to_have_value("Test\u0000Test input")
         shoot(page, "7-record-setup")
         page.get_by_role("button", name="Check level").click()
         expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
         expect(page.get_by_label("L clip light: clipped")).to_be_visible()
         shoot(page, "7b-record-check")
-        page.get_by_role("button", name="Record").click()
+        page.get_by_role("button", name="Record", exact=True).click()
         expect(page.get_by_text("REC", exact=True)).to_be_visible()
         expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
         expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()

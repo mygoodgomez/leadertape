@@ -26,7 +26,7 @@ class Event:
     kind: str                       # step (a new stage begins) | log | warning
     text: str
     step: str | None = None         # for kind "step": tracklist, release, analyse, match, review, clean, encode
-    fraction: float | None = None   # progress through the whole run, 0–1, when known
+    fraction: float | None = None   # how far through its step the run is, 0–1, when known (the tracks made)
     at: float = field(default_factory=time.time)
 
 

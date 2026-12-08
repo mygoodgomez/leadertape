@@ -1,7 +1,7 @@
 // Small building blocks shared by the screens.
 
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import type { Status } from "./api";
+import type { Job, Status } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -109,29 +109,44 @@ export function Cover({ url, className = "size-12", bare = false }: { url: strin
     className={cx("shrink-0 bg-panel object-cover", !bare && "border border-ink", className)} />;
 }
 
+const WAITING = "border-dashed border-line-strong text-mute";
+const WORKING = "border-accent text-accent-ink";
+const YOUR_TURN = "border-ink bg-ink text-paper";
 const statusLook: Record<Status, [string, string]> = {
-  new: ["No take yet", "border-dashed border-line-strong text-mute"],
+  new: ["Ready to record", WAITING],
   recording: ["Recording", "border-accent bg-accent text-white"],
-  recorded: ["Recorded", "border-ink text-ink"],
-  queued: ["Waiting", "border-dashed border-line-strong text-mute"],
-  analysing: ["Finding tracks", "border-accent text-accent-ink"],
-  review: ["Ready to review", "border-ink bg-ink text-paper"],
-  rendering: ["Making", "border-accent text-accent-ink"],
+  recorded: ["Recorded", YOUR_TURN],
+  queued: ["Waiting", WAITING],
+  analysing: ["Finding tracks", WORKING],
+  review: ["Ready to review", YOUR_TURN],
+  rendering: ["Making", WORKING],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
-  cancelled: ["Stopped", "border-dashed border-line-strong text-mute"],
+  cancelled: ["Stopped", WAITING],
   interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
 };
 
-/** A rip's status. `files`: what it makes ("MP3s", "AIFFs", "files"), for "Making MP3s". */
-export function StatusChip({ status, files }: { status: Status; files: string }) {
-  const [shown, look] = statusLook[status];
-  const label = status === "rendering" ? `${shown} ${files}` : shown;
+/** A rip's status, as the list and its page show it: what it's doing, or what it's waiting for. */
+export function StatusChip({ job }: { job: Pick<Job, "status" | "files_word" | "tracklist" | "take_problem"> }) {
+  const [shown, look] = statusLook[job.status];
+  const label = job.status === "rendering" ? `${shown} ${job.files_word}`
+    : job.status !== "recorded" ? shown
+    : job.take_problem ? "Check the take" : !job.tracklist ? "Needs a tracklist" : shown;
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
-      {(status === "analysing" || status === "rendering") && <Spinner />}
+      {(job.status === "analysing" || job.status === "rendering") && <Spinner />}
       <span>{label}</span>
     </span>
+  );
+}
+
+/** A small × that removes something (a file, a rip). */
+export function RemoveButton({ label, title, onClick, className }: { label: string; title: string; onClick: () => void; className?: string }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={title}
+      className={cx("grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink", className)}>
+      <Icon name="close" className="size-3.5" />
+    </button>
   );
 }
 

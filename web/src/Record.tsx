@@ -450,13 +450,15 @@ export function RecordPage() {
       {status.error && phase === "idle" && <div className="mt-6"><Callout tone="red" title={status.error} onDismiss={clearResult} /></div>}
       {status.result?.problem && phase === "idle" && (
         <div className="mt-6"><Callout tone="amber" title={status.result.problem} onDismiss={clearResult}>
-          <Button variant="secondary" className="h-7 text-xs" onClick={() => {
-            const file = status.result?.file ?? "";
-            clearResult();
-            go(`/?recording=${encodeURIComponent(file)}`);
-          }}>
-            Go to Rips
-          </Button>
+          {status.result.job && (
+            <Button variant="secondary" className="h-7 text-xs" onClick={() => {
+              const job = status.result?.job;
+              clearResult();
+              go(`/rip/${job}`);
+            }}>
+              Open its rip
+            </Button>
+          )}
         </Callout></div>
       )}
 
