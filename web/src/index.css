@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "@fontsource-variable/jetbrains-mono";
 
+/* Tailwind's dark: follows the Theme setting, not only the OS. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* Monochrome and digital: ink on a dotted page, hairlines (solid, dashed, dotted), square corners, one
  * monospaced face, and one colour, signal orange, for what's live or needs attention (and red for a meter's clip light). */
 :root {
@@ -19,23 +22,22 @@
   --clip: #e0001b;           /* a meter's clip light, and nothing else: red, as on any meter */
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #0b0b0b;
-    --panel: #121212;
-    --ink: #ececea;
-    --ink-2: #c2c2c0;
-    --mute: #8e8e8c;
-    --faint: #5a5a58;
-    --line: #2a2a29;
-    --line-strong: #5b5b59;
-    --dot: rgb(255 255 255 / 0.09);
-    --accent: #ff5a1a;
-    --accent-ink: #ff7b47;
-    --accent-soft: rgb(255 90 26 / 0.12);
-    --clip: #ff2b40;
-    color-scheme: dark;
-  }
+/* Dark: set by index.html's script and theme.ts, from the Theme setting (System follows the OS). */
+:root[data-theme="dark"] {
+  --paper: #0b0b0b;
+  --panel: #121212;
+  --ink: #ececea;
+  --ink-2: #c2c2c0;
+  --mute: #8e8e8c;
+  --faint: #5a5a58;
+  --line: #2a2a29;
+  --line-strong: #5b5b59;
+  --dot: rgb(255 255 255 / 0.09);
+  --accent: #ff5a1a;
+  --accent-ink: #ff7b47;
+  --accent-soft: rgb(255 90 26 / 0.12);
+  --clip: #ff2b40;
+  color-scheme: dark;
 }
 
 @theme inline {

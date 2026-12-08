@@ -107,6 +107,19 @@ def shoot(page, name):
     page.emulate_media(color_scheme="light")
 
 
+LIGHT_INK, DARK_INK = (17, 17, 17), (236, 236, 234)     # --ink, light and dark (index.css)
+
+
+def canvas_inks(page):
+    """For each canvas, whether it has a pixel in light mode's ink and one in dark mode's."""
+    return page.evaluate("""([light, dark]) => [...document.querySelectorAll('canvas')].map((c) => {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const has = ([r, g, b]) => { for (let i = 0; i < d.length; i += 4)
+          if (d[i + 3] === 255 && d[i] === r && d[i + 1] === g && d[i + 2] === b) return true; return false; };
+        return { light: has(light), dark: has(dark) };
+    })""", [LIGHT_INK, DARK_INK])
+
+
 def two_lines(choice, *fields) -> bool:
     """Loudness's fields, together on one line, under the level choice."""
     top = choice.bounding_box()
@@ -150,6 +163,18 @@ def test_rip_in_the_browser(server):
         first = lambda: page.request.get(plan_url).json()["tracks"][0]
         before = first()["ends_at"]
         shoot(page, "2-review")
+
+        # The canvases draw in the page's colours, so they redraw when the system goes dark with the page open.
+        drawn = [c for c in canvas_inks(page) if c["light"]]
+        assert drawn and not any(c["dark"] for c in drawn)
+        page.emulate_media(color_scheme="dark")
+        redrawn = lambda: all(c["dark"] and not c["light"] for c in canvas_inks(page) if c["light"] or c["dark"])
+        for _ in range(50):
+            if redrawn():
+                break
+            page.wait_for_timeout(100)
+        assert redrawn()
+        page.emulate_media(color_scheme="light")
 
         # Play around the first track change, nudge the out point before it (selected to start with) with the
         # keyboard, then undo the nudge.
@@ -338,6 +363,74 @@ def test_settings_and_offline(server):
         page.unroute("**/api/**")
         expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_hidden(timeout=10_000)
         expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()   # loaded once back
+        assert not errors, errors
+        browser.close()
+
+
+def test_theme_in_the_browser(server):
+    from playwright.sync_api import expect, sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        context = browser.new_context(viewport={"width": 1200, "height": 900}, color_scheme="light")
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        theme = lambda: page.evaluate("document.documentElement.dataset.theme")
+        paper = lambda: page.evaluate("getComputedStyle(document.documentElement).backgroundColor")
+        page.goto(server + "#/settings")
+        group = page.get_by_role("radiogroup", name="Theme")
+
+        # System, to start with: it follows the OS, as it changes, with the page open.
+        expect(group.get_by_role("radio", name="System")).to_have_attribute("aria-checked", "true")
+        assert theme() == "light" and paper() == "rgb(242, 242, 240)"
+        expect(page.get_by_text("Light now, as the system is.", exact=True)).to_be_visible()
+        page.emulate_media(color_scheme="dark")
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        assert paper() == "rgb(11, 11, 11)"
+        expect(page.get_by_text("Dark now, as the system is.", exact=True)).to_be_visible()
+        shoot(page, "7-settings-theme")
+
+        # Light or Dark wins over the OS.
+        group.get_by_role("radio", name="Light").click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        assert paper() == "rgb(242, 242, 240)"
+        page.emulate_media(color_scheme="light")
+        # Switching snaps every control to the other theme, rather than those with a hover fade fading into it
+        # while the page snaps: System, unchosen throughout, is in dark's --ink-2 by the next frame.
+        assert page.evaluate("""async () => {
+            const radio = (name) => [...document.querySelectorAll('[role=radiogroup][aria-label=Theme] button')]
+              .find((b) => b.textContent === name);
+            radio('Dark').click();
+            await new Promise((r) => requestAnimationFrame(r));
+            return getComputedStyle(radio('System')).color;
+        }""") == "rgb(194, 194, 192)"
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        assert page.evaluate("document.querySelector('meta[name=color-scheme]').content") == "dark"
+
+        # It's kept, and set before the app's script runs, so the page never shows light first: with the
+        # script held back, the page is already dark.
+        page.route("**/assets/*.js", lambda route: route.abort())
+        page.reload()
+        assert theme() == "dark" and paper() == "rgb(11, 11, 11)"
+        page.unroute("**/assets/*.js")
+        page.reload()
+        expect(page.get_by_role("radiogroup", name="Theme").get_by_role("radio", name="Dark")).to_have_attribute(
+            "aria-checked", "true")
+
+        # Kept in this browser only: another (the phone over --lan, say) still follows its own system.
+        other = browser.new_context(color_scheme="light").new_page()
+        other.goto(server)
+        expect(other.locator("html")).to_have_attribute("data-theme", "light")
+
+        # A choice made in one tab reaches the others in the same browser.
+        tab = context.new_page()
+        tab.goto(server)
+        expect(tab.locator("html")).to_have_attribute("data-theme", "dark")
+        page.get_by_role("radiogroup", name="Theme").get_by_role("radio", name="System").click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        expect(tab.locator("html")).to_have_attribute("data-theme", "light")
+        assert page.evaluate("localStorage.getItem('vinylrip-theme')") is None   # System is no choice kept
+
         assert not errors, errors
         browser.close()
 

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, problem, type AppSettings, type Settings } from "./api";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { InputPicker, useInputs } from "./Record";
+import { setTheme, useTheme } from "./theme";
 import { Button, Icon, Section, Segmented, Spinner } from "./ui";
 
 export function SettingsPage() {
@@ -37,6 +38,7 @@ export function SettingsPage() {
         <span className="text-xs" aria-live="polite">{saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}</span>
       </div>
       {error && <p className="mt-4 text-sm text-accent-ink">{error}</p>}
+      <Appearance />
       {!s ? <div className="mt-16 flex justify-center text-mute"><Spinner /></div> : (
         <>
           <Section title="New Rips Cleanup">
@@ -100,6 +102,19 @@ export function SettingsPage() {
         </>
       )}
     </>
+  );
+}
+
+/** Light or dark, for this browser only: it doesn't wait for the server's settings, and needs none of them. */
+function Appearance() {
+  const { choice, system } = useTheme();
+  return (
+    <Section title="Appearance">
+      <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is.` : undefined}>
+        <Segmented label="Theme" value={choice} onChange={setTheme}
+          options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+      </Row>
+    </Section>
   );
 }
 

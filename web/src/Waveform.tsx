@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanTrack } from "./api";
 import { player } from "./player";
+import { useTheme } from "./theme";
 import { CANVAS_FONT, Spinner, colours } from "./ui";
 
 export interface View {
@@ -207,6 +208,7 @@ export function clock(t: number, digits = 0) {
 
 export function Waveform(props: Props) {
   const { peaks, duration, tracks, view, selected } = props;
+  const { scheme } = useTheme();   // light or dark: the canvases draw in the page's colours, so they redraw when it changes
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const over = useRef<HTMLCanvasElement>(null);
@@ -403,7 +405,7 @@ export function Waveform(props: Props) {
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [width, view.t0, view.t1, duration]);
+  }, [width, view.t0, view.t1, duration, scheme]);
 
   const timeAt = (e: ReactPointerEvent<HTMLElement>, a: number, b: number) => {
     const r = e.currentTarget.getBoundingClientRect();

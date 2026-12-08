@@ -8,6 +8,7 @@ import {
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave, type TracklistCheck, type Unfinished,
 } from "./api";
 import { go } from "./nav";
+import { useTheme } from "./theme";
 import { Button, Callout, Group, Icon, Label, Section, Spinner, colours, CANVAS_FONT, cx, duration, num, size } from "./ui";
 
 const STATES: Record<LiveState, string> = {
@@ -233,6 +234,7 @@ const AXIS_H = 14;
 /** What's been recorded so far, the whole take across the width (at least two minutes of it), with a mark
  * every minute (or 5, 10… as the take grows) and the minutes under it. The time recorded is the big one above. */
 function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) {
+  useTheme();   // redrawn (it draws on every render) in the page's colours when light or dark changes
   const ref = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {

@@ -5,6 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="vinylrip-token" content="__VINYLRIP_TOKEN__" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      // Light or dark before the first paint, so the page never shows the other one first. The choice is
+      // src/theme.ts's, which keeps it right after this (same key; System is no key).
+      (function () {
+        var choice = null;
+        try { choice = localStorage.getItem("vinylrip-theme"); } catch (e) {}
+        var scheme = choice === "light" || choice === "dark" ? choice
+          : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = scheme;
+        document.querySelector('meta[name="color-scheme"]').setAttribute("content", scheme);
+      })();
+    </script>
     <title>vinylrip</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23111'/%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='%23fafafa' stroke-width='0.9'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23ff4f00'/%3E%3C/svg%3E" />
   </head>
