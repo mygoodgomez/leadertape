@@ -197,6 +197,29 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_role("checkbox", name="Clean “First”")).to_be_checked()
         shoot(page, "2c-review-cleanup")
 
+        # Loudness's two fields stay inside the Cleanup box, so clear of the EQ beside it, at every width.
+        cleanup = page.locator("#cleanup")
+        cleanup.get_by_role("radio", name="Loudness").click()
+        lufs = cleanup.get_by_label("LUFS")
+        expect(lufs).to_be_visible(timeout=10_000)
+        # The box is as tall either way (the EQ beside it sets that), so choosing doesn't move the page.
+        widths, tall = (1024, 1200, 1280, 1440, 1920), {}
+        for width in widths:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(100)
+            box, field = cleanup.bounding_box(), cleanup.get_by_label("Max limit dB").bounding_box()
+            assert field["x"] + field["width"] <= box["x"] + box["width"], width
+            tall[width] = box["height"]
+        page.set_viewport_size({"width": 1200, "height": 900})
+        shoot(page, "2d-review-loudness")
+        cleanup.get_by_role("radio", name="Peak −1 dB").click()
+        expect(lufs).to_be_hidden(timeout=10_000)
+        for width in widths:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(100)
+            assert cleanup.bounding_box()["height"] == tall[width], width
+        page.set_viewport_size({"width": 1200, "height": 900})
+
         # Correct a title; the MP3 is named after it.
         page.get_by_role("button", name="Track 2: Second").click()
         page.get_by_label("Title").fill("Second (Edit)")

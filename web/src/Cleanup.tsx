@@ -57,7 +57,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   return (
     <Group legend="Cleanup" id="cleanup" className="flex flex-col">
       {/* The rows spread over the box's height, which the EQ beside it sets; on a phone, each label is above its row. */}
-      <div className="mt-1 grid flex-1 content-between gap-y-4 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
+      <div className="mt-1 grid flex-1 content-between gap-y-2 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
         <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you zoom in to 2 minutes or less.">
           <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
@@ -88,8 +88,9 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           </div>
         </Row>
         <Row label="Level" tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>
-          {/* One line, as tall whatever's chosen, so choosing doesn't move the page (on a phone it may need two). */}
-          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap xl:h-8 xl:flex-nowrap">
+          {/* Loudness's fields go on a second line where they don't fit beside the choice; the EQ beside the box
+              sets its height, so that doesn't move the page. */}
+          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap">
             <Segmented label="Level" value={level} options={LEVEL_OPTIONS}
               onChange={(v) => onEdit(v === "loudness" ? { loud: start }
                 : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
