@@ -1,5 +1,6 @@
 """Reading the recording, finding where each track starts and ends, and encoding the files."""
 
+import functools
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -45,6 +46,17 @@ LOUD_HOLD = TURNTABLE_MAX   # (s) the music stays loud longer than any of the tu
 DIP_LOUD = 0.5              # (s) dips in the music's level shorter than this don't end it
 NEEDLE_UP_DB = 25.0         # a gap this much quieter than the groove's noise beside it is the needle off the record
 EDGE_SPAN = 60              # (s) how far from a side change to look for the music's level
+
+
+@functools.cache
+def resampler() -> str:
+    """aresample's engine and its settings: soxr where ffmpeg has it, else ffmpeg's own (Homebrew's ffmpeg has
+    no soxr), with a filter four times its default length, for a steeper cut at the new rate's top."""
+    try:
+        conf = subprocess.run(["ffmpeg", "-hide_banner", "-buildconf"], capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        conf = ""
+    return "resampler=soxr:precision=28" if "--enable-libsoxr" in conf else "resampler=swr:filter_size=128"
 
 
 def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = None) -> subprocess.CompletedProcess:
@@ -702,7 +714,7 @@ def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: flo
            end: float | None = None, bits: int = 24, mp3: str = "320", gain_db: float = 0.0, fade_in: float = 0.0,
            fade_out: float = 0.0, duration: float | None = None, metadata: dict[str, str] | None = None) -> None:
     """Encode `src` (or its `start`..`end`, in seconds) to `dest` as `fmt` at `sample_rate`, turned up or down
-    by `gain_db` and converted with soxr if that isn't src's rate. `fade_in` / `fade_out` fade the lead and
+    by `gain_db` and resampled (`resampler`) if that isn't src's rate. `fade_in` / `fade_out` fade the lead and
     tail around the music (the silence or groove noise kept before and after it) along a cubic curve, so the
     file doesn't start or stop on a jump in the noise; `duration` is the encoded stretch's length. A gain of 0
     leaves every sample between the fades as it was.
@@ -716,7 +728,7 @@ def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: flo
         filters.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
     if fade_out > 0.01 and duration:
         filters.append(f"afade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}:curve=cub")
-    rate = f"osr={sample_rate}:resampler=soxr:precision=28"
+    rate = f"osr={sample_rate}:{resampler()}"
     if fmt.lossless:
         sample_fmt = "s16" if bits == 16 else "s32"
         filters.append(f"aresample={rate}:osf={sample_fmt}" + (":dither_method=triangular" if bits == 16 else ""))

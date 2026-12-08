@@ -687,9 +687,9 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
         sr = audio.probe(src)["sample_rate"]
         audio.run_ffmpeg([
             "-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-af",
-            f"volume={gain_db:.3f}dB,aresample=192000:resampler=soxr,"
+            f"volume={gain_db:.3f}dB,aresample=192000:{audio.resampler()},"
             f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
-            f"aresample={sr}:resampler=soxr", "-c:a", "pcm_f32le", str(dest)])
+            f"aresample={sr}:{audio.resampler()}", "-c:a", "pcm_f32le", str(dest)])
 
 
 def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,
