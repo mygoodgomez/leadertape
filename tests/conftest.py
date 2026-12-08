@@ -1,5 +1,8 @@
 import base64
+import shutil
 import subprocess
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -57,10 +60,16 @@ def offline(catalogs=()) -> Services:
     return Services(catalogs=list(catalogs), fetch=refuse_fetch)
 
 
+@pytest.fixture(scope="session")
+def recording_made_once(tmp_path_factory):
+    """The synthetic recording, made once for the whole run: every test that wants it gets its own copy."""
+    return make_recording(tmp_path_factory.mktemp("recording") / "TEST recording.aif")
+
+
 @pytest.fixture
-def offline_rip(tmp_path):
+def offline_rip(tmp_path, recording_made_once):
     """A synthetic two-track recording and its tracklist file."""
-    rec = make_recording(tmp_path / "TEST recording.aif")
+    rec = Path(shutil.copy(recording_made_once, tmp_path / "TEST recording.aif"))
     tl = tmp_path / "tracklist.txt"
     tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
     return rec, tl
@@ -71,3 +80,23 @@ def job(offline_rip, tmp_path):
     """Options for ripping the synthetic recording, made in a folder of the test's own."""
     rec, tl = offline_rip
     return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
+
+
+def recorded(recorder, seconds: float, timeout: float = 20.0) -> None:
+    """Wait until the take being recorded is at least `seconds` long."""
+    deadline = time.monotonic() + timeout
+    while recorder.status()["seconds"] < seconds:
+        assert time.monotonic() < deadline, f"only {recorder.status()['seconds']} s recorded"
+        time.sleep(0.02)
+
+
+def stop_jobs(jobs) -> None:
+    """End a test server's job worker: cancel the rips queued or running, and wait for it to stop. Otherwise
+    one carries on after its test, into the next one in that process, which may have swapped out what it calls
+    (pipeline.analyse, pipeline.notify): it fails there, or notifies there."""
+    for job in jobs.list():
+        if job.status in ("queued", "analysing", "rendering"):
+            jobs.cancel(job.id)
+    jobs.stop()
+    jobs.thread.join(30)
+    assert not jobs.thread.is_alive(), "a rip didn't stop when cancelled"

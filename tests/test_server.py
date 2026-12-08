@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from vinylrip import art
 from vinylrip.server.app import create_app
 
-from conftest import offline
+from conftest import offline, stop_jobs
 
 TOKEN = "TEST-token"
 
@@ -37,7 +37,7 @@ def client(offline_rip, tmp_path, catalogs, monkeypatch):
                      services=lambda opts: offline(catalogs=catalogs))
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         yield c
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 def wait(client, job_id, until, timeout=120):

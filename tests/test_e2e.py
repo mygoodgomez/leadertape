@@ -16,7 +16,7 @@ import uvicorn
 
 from vinylrip.server.app import STATIC, create_app
 
-from conftest import offline
+from conftest import offline, stop_jobs
 
 playwright = pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.skipif(not (STATIC / "index.html").exists(), reason="the page isn't built")
@@ -59,7 +59,7 @@ def serve(app):
     yield f"http://127.0.0.1:{port}/"
     srv.should_exit = True
     thread.join(5)
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 @pytest.fixture
