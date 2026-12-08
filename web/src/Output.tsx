@@ -3,39 +3,24 @@
 
 import { useEffect, useState } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings } from "./api";
-import { BRACKETED, Brackets, Segmented, Switch, Tip, cx } from "./ui";
+import { BRACKETED, Brackets, Row, Segmented, Switch, cx } from "./ui";
 
-export const FORMATS: { value: Format; label: string; hint: string }[] = [
-  { value: "aiff", label: "AIFF", hint: "Lossless. rekordbox, Serato and Traktor all read its tags and cover: the obvious lossless choice for DJs on a Mac." },
-  { value: "wav", label: "WAV", hint: "Lossless. Apps read WAV tags inconsistently: AIFF holds the same audio with tags every DJ app reads." },
-  { value: "flac", label: "FLAC", hint: "The smallest lossless file. Music.app doesn't import it." },
-  { value: "alac", label: "ALAC", hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
-  { value: "mp3", label: "MP3", hint: "Plays everywhere. At most 48 kHz." },
+// As output.FORMATS has them, with what the page says about each.
+const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
+  { value: "aiff", label: "AIFF", lossless: true, hint: "Lossless. rekordbox, Serato and Traktor all read its tags and cover: the obvious lossless choice for DJs on a Mac." },
+  { value: "wav", label: "WAV", lossless: true, hint: "Lossless. Apps read WAV tags inconsistently: AIFF holds the same audio with tags every DJ app reads." },
+  { value: "flac", label: "FLAC", lossless: true, hint: "The smallest lossless file. Music.app doesn't import it." },
+  { value: "alac", label: "ALAC", lossless: true, hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
+  { value: "mp3", label: "MP3", lossless: false, hint: "Plays everywhere. At most 48 kHz." },
 ];
-const LOSSLESS: Format[] = ["aiff", "wav", "flac", "alac"];
-export const FIELDS = ["artist", "title", "album", "album_artist", "label", "catno", "year", "genre", "position", "number", "total", "date"];
+const FIELDS = ["artist", "title", "album", "album_artist", "label", "catno", "year", "genre", "position", "number", "total", "date"];
 const FIELDS_TIP = "Fields: " + FIELDS.map((f) => `{${f}}`).join(" ")
   + ". {position} is the side and track (A1), {number} the track number (01), {date} the recording's. A field with no value "
   + "drops out with the separator next to it.";
 
-export const DEFAULT_OUTPUT: OutputSettings = {
-  formats: ["mp3"], mp3: "320", bits: 24, rate: "source", level: "peak",
-  name: "{artist} - {title}", folder: "Vinyl Rips {date}", archive: false,
-};
-
-/** "MP3s", "AIFFs", or "files" for several formats: what "Make …" makes. */
-export function filesWord(formats: Format[]) {
-  if (formats.length !== 1) return "files";
-  return formats[0] === "alac" ? "ALAC files" : `${FORMATS.find((f) => f.value === formats[0])!.label}s`;
-}
-
-/** The formats in a few words: "AIFF (24-bit) and MP3 (320 kbps)". */
-export function describeOutput(o: OutputSettings) {
-  const parts = o.formats.map((f) => {
-    const name = FORMATS.find((x) => x.value === f)!.label;
-    return f === "mp3" ? `${name} (${o.mp3 === "320" ? "320 kbps" : "V0"})` : `${name} (${o.bits}-bit)`;
-  });
-  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
+/** A format's name for people: "AIFF". */
+export function formatName(format: Format) {
+  return FORMATS.find((f) => f.value === format)!.label;
 }
 
 /** The formats and the rest, a row each. `labels` sizes the column of row names, as the page around it does. */
@@ -43,7 +28,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
   value: OutputSettings; onChange: (next: OutputSettings) => void; labels?: string;
 }) {
   const set = (change: Partial<OutputSettings>) => onChange({ ...value, ...change });
-  const lossless = value.formats.some((f) => LOSSLESS.includes(f));
+  const lossless = FORMATS.some((f) => f.lossless && value.formats.includes(f.value));
   const toggle = (f: Format) => {
     const on = value.formats.includes(f);
     if (on && value.formats.length === 1) return;          // there's always one
@@ -117,19 +102,16 @@ function Names({ value, onChange }: { value: OutputSettings; onChange: (next: Ou
   const [example, setExample] = useState<NameExampleResult | null>(null);
   useEffect(() => setName(value.name), [value.name]);
   useEffect(() => setFolder(value.folder), [value.folder]);
+  const formats = value.formats.join();
   useEffect(() => {
-    const t = setTimeout(() => api.nameExample(name, folder).then(setExample).catch(() => {}), 150);
+    const t = setTimeout(() => api.nameExample({ ...value, name, folder }).then(setExample).catch(() => {}), 150);
     return () => clearTimeout(t);
-  }, [name, folder]);
+  }, [name, folder, formats]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Left empty, a name goes back to the default (the server fills it in).
   const commit = () => {
     if (example?.problem) return;
-    if (name.trim() !== value.name || folder.trim() !== value.folder) {
-      onChange({ ...value, name: name.trim() || DEFAULT_OUTPUT.name, folder: folder.trim() || DEFAULT_OUTPUT.folder });
-    }
+    if (name.trim() !== value.name || folder.trim() !== value.folder) onChange({ ...value, name: name.trim(), folder: folder.trim() });
   };
-  const first = value.formats[0];
-  const ext = first === "alac" ? "m4a" : first;
-  const sub = value.formats.length > 1 ? `${FORMATS.find((f) => f.value === first)!.label}/` : "";
   return (
     <>
       <Row label="File name" tip={FIELDS_TIP}>
@@ -139,7 +121,7 @@ function Names({ value, onChange }: { value: OutputSettings; onChange: (next: Ou
         <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
         <p className={cx("mt-1.5 text-xs break-all", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite"
           title={example?.problem || undefined}>
-          {example?.problem || (example && <>For example <span className="font-mono">{example.folder}/{sub}{example.file}.{ext}</span></>)}
+          {example?.problem || (example && <>For example <span className="font-mono">{example.path}</span></>)}
         </p>
       </Row>
     </>
@@ -156,17 +138,12 @@ function Template({ label, value, onChange, onCommit }: {
   );
 }
 
-function Row({ label, tip, children }: { label: string; tip?: string; children: React.ReactNode }) {
-  return (
-    <div className="grid gap-1.5 sm:contents">
-      <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
-/** The level: the peak at −1 dB, as recorded, or towards a loudness target. */
+/** The level: the peak at −1 dB, as recorded, or towards a loudness target (`loud`, which overrides the
+ * output's level when it's set). */
 export type LevelChoice = "peak" | "as-recorded" | "loudness";
+export function levelOf(loud: unknown, output: OutputSettings): LevelChoice {
+  return loud ? "loudness" : output.level;
+}
 export const LEVEL_OPTIONS: { value: LevelChoice; label: string; hint: string }[] = [
   { value: "peak", label: "Peak −1 dB", hint: "Each track is turned up until its loudest peak is at −1 dB." },
   { value: "as-recorded", label: "As recorded", hint: "No gain: for an archive, or to master elsewhere. A track the EQ or cleanup takes over 0 dB is turned down just enough." },

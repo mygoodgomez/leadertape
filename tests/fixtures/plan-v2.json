@@ -80,7 +80,6 @@
     "abrupt_end": true
    },
    "tags": {},
-   "file": null,
    "files": {},
    "gain": 0.0,
    "out_peak": null,
@@ -119,7 +118,6 @@
     "abrupt_end": true
    },
    "tags": {},
-   "file": null,
    "files": {},
    "gain": 0.0,
    "out_peak": null,
@@ -188,7 +186,6 @@
  "unrecorded": [],
  "stages": [],
  "gap": null,
- "out_dir": "/TEST/out/Vinyl Rips 2026-12-03",
  "cache": "/TEST/cache/8209eef11059660f",
  "analysis_file": "/TEST/cache/8209eef11059660f/analysis-0.000.npy",
  "peaks_file": "/TEST/cache/8209eef11059660f/peaks-0.000.npy",

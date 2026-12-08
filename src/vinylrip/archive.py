@@ -5,11 +5,13 @@ only in 75ths of a second). With it, the original can go and the record still be
 The original recording is only read, never changed.
 """
 
+import functools
 import json
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import __version__, audio
-from .plan import Plan, Report
+from . import audio, output, tagging
+from .plan import Plan, Report, relative
 
 CUE_FPS = 75             # a cue sheet's frames per second
 LOSSY = ("mp3", "aac", "vorbis", "opus")
@@ -30,7 +32,7 @@ def write(plan: Plan, report: Report) -> list[Path]:
     if info.get("bits") is None or codec in LOSSY:
         report.notes.append("The recording isn't lossless, so it isn't kept as FLAC: it's no better than the original.")
         return []
-    bits = info["bits"] if info["bits"] in (16, 24) else 24
+    bits = info["bits"] if info["bits"] in output.BITS else 24
     if bits != info["bits"] or codec.startswith("pcm_f"):
         report.notes.append(f"The recording is {info['bits']}-bit{' float' if codec.startswith('pcm_f') else ''}, "
                             "and the archive's FLAC is 24-bit: keep the original too if that matters.")
@@ -38,19 +40,25 @@ def write(plan: Plan, report: Report) -> list[Path]:
     if not (flac.exists() and old.get("checksum") == plan.checksum and old.get("bits") == bits):
         tmp = flac.with_name(f".{flac.name}.tmp.flac")
         try:
-            audio.run_ffmpeg(["-v", "error", "-y", "-i", str(plan.recording), "-map", "0:a:0", "-map_metadata", "-1",
-                              "-af", f"aresample=osf={'s16' if bits == 16 else 's32'}", "-c:a", "flac",
-                              "-bits_per_raw_sample", str(bits), "-compression_level", "8", str(tmp)])
+            audio.encode(plan.recording, tmp, output.FORMATS["flac"], sample_rate=info["sample_rate"], bits=bits)
             tmp.replace(flac)
         finally:
             tmp.unlink(missing_ok=True)
     rel = plan.releases[plan.items[0].release_id]
-    from .tagging import Tags, write_flac
-    write_flac(flac, Tags(title=f"{rel.album} (the recording)" if rel.album else plan.recording.stem,
-                          artist=rel.artist, album_artist=rel.artist, album=rel.album, year=rel.year, genre=rel.genre))
+    tagging.write(flac, tagging.Tags(title=f"{rel.album} (the recording)" if rel.album else plan.recording.stem,
+                                     artist=rel.artist, album_artist=rel.artist, album=rel.album, year=rel.year,
+                                     genre=rel.genre))
     cue.write_text(cue_sheet(plan, flac.name))
     splits.write_text(json.dumps(splits_doc(plan, flac.name, bits), indent=1, ensure_ascii=False) + "\n")
     return [flac, cue, splits]
+
+
+@functools.cache
+def vinylrip_version() -> str:
+    try:
+        return version("vinylrip")
+    except PackageNotFoundError:          # run from a checkout that isn't installed
+        return "0"
 
 
 def _read(path: Path) -> dict:
@@ -73,7 +81,7 @@ def _quote(text: str) -> str:
 def cue_sheet(plan: Plan, audio_name: str) -> str:
     rel = plan.releases[plan.items[0].release_id]
     lines = [f"REM GENRE {_quote(rel.genre)}" if rel.genre else "", f"REM DATE {rel.year}" if rel.year else "",
-             f'REM COMMENT "vinylrip {__version__}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(rel.album)}",
+             f'REM COMMENT "vinylrip {vinylrip_version()}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(rel.album)}",
              f"FILE {_quote(audio_name)} WAVE"]
     for n, it in enumerate(plan.items, 1):
         lines += [f"  TRACK {n:02d} AUDIO", f"    TITLE {_quote(it.out_title)}", f"    PERFORMER {_quote(it.out_artist)}",
@@ -83,7 +91,7 @@ def cue_sheet(plan: Plan, audio_name: str) -> str:
 
 def splits_doc(plan: Plan, audio_name: str, bits: int) -> dict:
     """Where each track is in the recording (s), exactly: its file's in and out points, and its music's."""
-    tracks = []
+    tracks, out_dir = [], plan.out_dir
     for n, it in enumerate(plan.items, 1):
         seg = it.segment
         rel = plan.releases[it.release_id]
@@ -92,10 +100,9 @@ def splits_doc(plan: Plan, audio_name: str, bits: int) -> dict:
             "artist": it.out_artist, "album": rel.album,
             "in": round(plan.offset + seg.cut_start, 6), "out": round(plan.offset + seg.cut_end, 6),
             "music_start": round(plan.offset + seg.music_start, 6), "music_end": round(plan.offset + seg.music_end, 6),
-            "files": [str(p.relative_to(plan.out_dir)) if plan.out_dir in p.parents else str(p)
-                      for p in it.files.values()],
+            "files": [relative(p, out_dir) for p in it.files.values()],
         })
-    return {"vinylrip": __version__, "recording": plan.recording.name, "checksum": plan.checksum,
+    return {"vinylrip": vinylrip_version(), "recording": plan.recording.name, "checksum": plan.checksum,
             "archive": audio_name, "sample_rate": plan.info["sample_rate"], "channels": plan.info["channels"],
             "bits": bits, "start": plan.offset, "tracks": tracks}
 

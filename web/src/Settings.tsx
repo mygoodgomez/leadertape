@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { api, problem, type AppSettings, type Settings } from "./api";
-import { LEVEL_OPTIONS, OutputFields, type LevelChoice } from "./Output";
+import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { Button, Icon, Section, Segmented, Spinner } from "./ui";
 
 export function SettingsPage() {
@@ -46,9 +46,9 @@ export function SettingsPage() {
                   options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
                     { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
               </Row>
-              <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === level(s))!.hint}>
+              <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
                 <div className="flex flex-wrap items-center gap-3">
-                  <Segmented label="Default level" value={level(s)} options={LEVEL_OPTIONS}
+                  <Segmented label="Default level" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
                     onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
                       : { loud: false, output: { ...s.output, level: v } })} />
                   {s.loud && (
@@ -98,10 +98,6 @@ export function SettingsPage() {
       )}
     </>
   );
-}
-
-function level(s: AppSettings): LevelChoice {
-  return s.loud ? "loudness" : s.output.level;
 }
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {

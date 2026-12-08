@@ -4,11 +4,15 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from . import VinylripError, events
 from .inputs import format_length
+
+if TYPE_CHECKING:
+    from .output import Format
 
 ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
 FPS = 100                   # level frames per second (10 ms)
@@ -676,6 +680,12 @@ def loudness(path: Path, start: float | None = None, end: float | None = None) -
     return to_f(i.group(1)), to_f(tp.group(1))
 
 
+def fixed_point(info: dict) -> bool:
+    """Whether a file (as `probe` reads it) holds whole-number samples, as PCM, FLAC and ALAC do, which can't
+    go over full scale: not floating point, and not lossy (decoded, an MP3 can)."""
+    return info.get("bits") is not None and not info.get("codec", "").startswith("pcm_f")
+
+
 MP3_RATES = (32000, 44100, 48000)   # the sample rates of an MPEG-1 Layer III file: the only ones that take 320 kbps
 
 
@@ -688,57 +698,36 @@ def mp3_rate(sample_rate: int) -> int:
     return 44100 if sample_rate % 11025 == 0 else 48000
 
 
-def render_float(src: Path, dest: Path, start: float | None, end: float | None, gain_db: float) -> None:
-    """src (or its start..end) with `gain_db`, as a 32-bit float WAV: the track as rendered, which each format
-    is then encoded from (see `encode`). A gain of 0 leaves every sample as it was."""
-    span = []
-    if start is not None:
-        span += ["-ss", f"{start:.6f}"]
-    if end is not None:
-        span += ["-to", f"{end:.6f}"]
-    run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
-                *(["-af", f"volume={gain_db:.4f}dB:precision=float"] if gain_db else []),
-                "-c:a", "pcm_f32le", str(dest)])
-
-
-# Each format's encoder and sample format, by bit depth (lossless) or quality (MP3).
-PCM = {("aiff", 16): "pcm_s16be", ("aiff", 24): "pcm_s24be", ("wav", 16): "pcm_s16le", ("wav", 24): "pcm_s24le"}
-
-
-def encode(src: Path, dest: Path, fmt: str, *, sample_rate: int, bits: int = 24, mp3: str = "320",
-           gain_db: float = 0.0, fade_in: float = 0.0, fade_out: float = 0.0, duration: float | None = None,
-           metadata: dict[str, str] | None = None) -> None:
-    """Encode `src` (a track as rendered: see `render_float`) to `dest` as `fmt` (see output.FORMATS) at
-    `sample_rate`, converted with soxr if that isn't src's. `fade_in` / `fade_out` fade the lead and tail
-    around the music (the silence or groove noise kept before and after it) along a cubic curve, so the file
-    doesn't start or stop on a jump in the noise; `duration` is src's length. `gain_db` is for the MP3, turned
-    down when encoding raised its peaks.
+def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: float | None = None,
+           end: float | None = None, bits: int = 24, mp3: str = "320", gain_db: float = 0.0, fade_in: float = 0.0,
+           fade_out: float = 0.0, duration: float | None = None, metadata: dict[str, str] | None = None) -> None:
+    """Encode `src` (or its `start`..`end`, in seconds) to `dest` as `fmt` at `sample_rate`, turned up or down
+    by `gain_db` and converted with soxr if that isn't src's rate. `fade_in` / `fade_out` fade the lead and
+    tail around the music (the silence or groove noise kept before and after it) along a cubic curve, so the
+    file doesn't start or stop on a jump in the noise; `duration` is the encoded stretch's length. A gain of 0
+    leaves every sample between the fades as it was.
     A lossless file is `bits` deep: 16-bit is dithered (TPDF), as everything before it is floating point; 24-bit
     needs none, as the record's own noise is far above its last bit. An MP3 is 320 kbps or V0. `metadata`
-    goes in a WAV's RIFF INFO chunk (the other formats' tags are written by `tagging`)."""
+    (ffmpeg's names) is written as the format's own tags, for a WAV its RIFF INFO; `tagging` writes the rest."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    span = [*(["-ss", f"{start:.6f}"] if start is not None else []), *(["-to", f"{end:.6f}"] if end is not None else [])]
     filters = [f"volume={gain_db:.4f}dB:precision=float"] if gain_db else []
     if fade_in > 0.01:
         filters.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
     if fade_out > 0.01 and duration:
         filters.append(f"afade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}:curve=cub")
     rate = f"osr={sample_rate}:resampler=soxr:precision=28"
-    if fmt == "mp3":
-        filters.append(f"aresample={rate}")
-        codec = ["-c:a", "libmp3lame", *(["-b:a", "320k"] if mp3 == "320" else ["-q:a", "0"]), "-id3v2_version", "3"]
-    else:
-        planar = "p" if fmt == "alac" else ""
-        sample_fmt = ("s16" if bits == 16 else "s32") + planar
+    if fmt.lossless:
+        sample_fmt = "s16" if bits == 16 else "s32"
         filters.append(f"aresample={rate}:osf={sample_fmt}" + (":dither_method=triangular" if bits == 16 else ""))
-        codec = ["-c:a", PCM.get((fmt, bits)) or fmt, "-bits_per_raw_sample", str(bits)]
-        if fmt == "wav":
-            codec += ["-fflags", "+bitexact"]
-            for k, v in (metadata or {}).items():
-                if v:
-                    codec += ["-metadata", f"{k}={v}"]
-    run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
-                "-af", ",".join(filters), *codec, str(dest)])
-    if fmt == "wav":
+        codec = ["-c:a", fmt.codec.format(bits=bits), "-bits_per_raw_sample", str(bits)]
+    else:
+        filters.append(f"aresample={rate}")
+        codec = ["-c:a", fmt.codec, *(["-b:a", "320k"] if mp3 == "320" else ["-q:a", "0"]), "-id3v2_version", "3"]
+    tags = [arg for k, v in (metadata or {}).items() if v for arg in ("-metadata", f"{k}={v}")]
+    run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
+                "-af", ",".join(filters), *codec, "-fflags", "+bitexact", *tags, str(dest)])
+    if fmt.key == "wav":
         plain_wav_header(dest)
 
 

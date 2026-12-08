@@ -1,6 +1,6 @@
 """Tags, in each format's own fields: ID3v2.3 for MP3, and in AIFF's `ID3 ` chunk and WAV's `id3 ` chunk;
 Vorbis comments and a picture block for FLAC; MP4 atoms for ALAC. A WAV also gets the plainest of them in its
-RIFF INFO chunk, which ffmpeg writes when it's encoded (`riff_info`), as apps read WAV tags inconsistently.
+RIFF INFO chunk, which ffmpeg writes when it's encoded (`ffmpeg_metadata`), as apps read WAV tags inconsistently.
 
 Each writer maps the same `Tags`, so a tag added there (BPM, key) is a line per writer."""
 
@@ -8,7 +8,13 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from mutagen.aiff import AIFF
+from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TRCK
+from mutagen.mp4 import MP4, MP4Cover
+from mutagen.wave import WAVE
+
+from .metadata import image_size
 
 
 @dataclass
@@ -28,12 +34,6 @@ class Tags:
         return (f"{self.number}/{self.total}" if self.total else str(self.number)) if self.number else ""
 
 
-def write_tags(path: Path, *, title: str, artist: str, album_artist: str, album: str,
-               number: int, total: int, year: str, genre: str, art: Path | None) -> None:
-    write(path, Tags(title=title, artist=artist, album_artist=album_artist, album=album, number=number, total=total,
-                     year=year, genre=genre, art=art))
-
-
 def write(path: Path, tags: Tags) -> None:
     """Tag the file at `path`, by its extension, replacing any tags it has."""
     writer = WRITERS.get(path.suffix.lower())
@@ -42,8 +42,9 @@ def write(path: Path, tags: Tags) -> None:
     writer(path, tags)
 
 
-def riff_info(tags: Tags) -> dict[str, str]:
-    """A WAV's RIFF INFO, as ffmpeg's metadata names (INAM, IART, IPRD, IPRT, ICRD, IGNR)."""
+def ffmpeg_metadata(tags: Tags) -> dict[str, str]:
+    """The plainest tags, as ffmpeg's metadata names, for it to write when encoding: in a WAV, they're its RIFF
+    INFO (INAM, IART, IPRD, IPRT, ICRD, IGNR). The writers below replace them in the other formats."""
     return {"title": tags.title, "artist": tags.artist, "album": tags.album, "track": tags.track,
             "date": tags.year, "genre": tags.genre}
 
@@ -69,21 +70,18 @@ def write_mp3(path: Path, t: Tags) -> None:
     tags.save(path, v2_version=3)
 
 
-def write_iff(cls):
-    """A writer for an AIFF or WAV file, whose ID3 tag is a chunk (mutagen's `aiff` and `wave`)."""
-    def write(path: Path, t: Tags) -> None:
-        f = cls(path)
-        if f.tags is None:
-            f.add_tags()
-        f.tags.clear()
-        for frame in id3_frames(t):
-            f.tags.add(frame)
-        f.save(v2_version=3)
-    return write
+def write_id3_chunk(path: Path, t: Tags) -> None:
+    """An AIFF's or WAV's tags: ID3, in a chunk of its own."""
+    f = (AIFF if path.suffix.lower() == ".aiff" else WAVE)(path)
+    if f.tags is None:
+        f.add_tags()
+    f.tags.clear()
+    for frame in id3_frames(t):
+        f.tags.add(frame)
+    f.save(v2_version=3)
 
 
 def write_flac(path: Path, t: Tags) -> None:
-    from mutagen.flac import FLAC, Picture
     f = FLAC(path)
     if f.tags is None:
         f.add_tags()
@@ -99,7 +97,6 @@ def write_flac(path: Path, t: Tags) -> None:
     if t.genre:
         f["GENRE"] = t.genre
     if t.art is not None:
-        from .metadata import image_size
         pic = Picture()
         pic.type, pic.mime, pic.desc, pic.data = 3, "image/jpeg", "Cover", t.art.read_bytes()
         pic.width, pic.height = image_size(t.art) or (0, 0)
@@ -109,7 +106,6 @@ def write_flac(path: Path, t: Tags) -> None:
 
 
 def write_mp4(path: Path, t: Tags) -> None:
-    from mutagen.mp4 import MP4, MP4Cover
     f = MP4(path)
     if f.tags is None:
         f.add_tags()
@@ -126,14 +122,7 @@ def write_mp4(path: Path, t: Tags) -> None:
     f.save()
 
 
-def _writers() -> dict:
-    from mutagen.aiff import AIFF
-    from mutagen.wave import WAVE
-    return {".mp3": write_mp3, ".aiff": write_iff(AIFF), ".aif": write_iff(AIFF), ".wav": write_iff(WAVE),
-            ".flac": write_flac, ".m4a": write_mp4}
-
-
-WRITERS = _writers()
+WRITERS = {".mp3": write_mp3, ".aiff": write_id3_chunk, ".wav": write_id3_chunk, ".flac": write_flac, ".m4a": write_mp4}
 
 
 def safe_filename(text: str) -> str:

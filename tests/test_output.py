@@ -15,19 +15,10 @@ from vinylrip.plan import Plan
 from conftest import make_recording, offline
 
 
-@pytest.fixture
-def job(offline_rip, tmp_path):
-    rec, tl = offline_rip
-    return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
-
-
 def stream(path):
-    """(codec, sample format, sample rate, bit depth) as ffprobe reads them."""
-    got = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-                          "stream=codec_name,sample_rate", "-of", "json", str(path)],
-                         capture_output=True, text=True, check=True).stdout
-    s = json.loads(got)["streams"][0]
-    return s["codec_name"], int(s["sample_rate"]), audio.probe(path)["bits"]
+    """(codec, sample rate, bit depth) as ffprobe reads them."""
+    info = audio.probe(path)
+    return info["codec"], info["sample_rate"], info["bits"]
 
 
 def samples(path, fmt="s32le", channels=2):
@@ -63,7 +54,7 @@ def test_each_format_has_its_codec_depth_rate_and_tags(tmp_path, fmt, bits, rate
     tags = tagging.Tags(title="Title", artist="TEST Artist", album_artist="TEST Various", album="TEST EP", number=2,
                         total=4, year="1996", genre="Techno", art=cover(tmp_path))
     out_rate = audio.mp3_rate(rate) if fmt == "mp3" else rate
-    audio.encode(src, dest, fmt, sample_rate=out_rate, bits=bits, metadata=tagging.riff_info(tags), duration=1.0,
+    audio.encode(src, dest, f, sample_rate=out_rate, bits=bits, metadata=tagging.ffmpeg_metadata(tags), duration=1.0,
                  fade_in=0.1, fade_out=0.1)
     tagging.write(dest, tags)
 
@@ -112,7 +103,7 @@ def test_16_bit_is_dithered(tmp_path):
                     "-c:a", "pcm_f32le", str(src)], input=sine.tobytes(), check=True)
     for fmt in ("aiff", "flac"):
         dest = tmp_path / f"TEST quiet{output.FORMATS[fmt].ext}"
-        audio.encode(src, dest, fmt, sample_rate=sr, bits=16)
+        audio.encode(src, dest, output.FORMATS[fmt], sample_rate=sr, bits=16)
         x = samples(dest, "s16le", 1)[:, 0].astype(float)
         assert len(np.unique(x)) >= 5                                  # noise, not three levels
         cycles = x[: len(x) // (sr // f0) * (sr // f0)].reshape(-1, sr // f0).mean(axis=0)
@@ -230,12 +221,11 @@ def test_files_left_behind_are_offered_not_deleted(job, monkeypatch):
     again = Plan.from_dict(json.loads(json.dumps(plan.to_dict())))
     assert again.leftovers == plan.leftovers                   # remembered with the rip
 
-    trashed = []
-    monkeypatch.setattr(inputs, "trash", lambda p: (trashed.append(p), p.unlink()))
-    gone = pipeline.remove_leftovers(again, [old[0]])
-    assert gone == [old[0]] and not old[0].exists() and old[1].exists() and len(again.leftovers) == 2
+    (first / ".DS_Store").write_bytes(b"")                    # Finder's, which doesn't keep a folder
+    monkeypatch.setattr(inputs, "trash", lambda p: p.unlink())
     pipeline.remove_leftovers(again)
-    assert not again.leftovers and not first.exists()          # the emptied folder goes too
+    assert not again.leftovers and not any(p.exists() for p in old)
+    assert not first.exists()                                  # the emptied folder goes too
     assert job.out_root.exists()
 
 

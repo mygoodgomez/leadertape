@@ -20,6 +20,7 @@ export interface AppSettings {
   loud_target: number;
   loud_max_gr_db: number;
   output: OutputSettings;
+  making: string;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
   inbox: string;
@@ -131,10 +132,6 @@ export interface JobSettings {
   output: OutputSettings;
 }
 
-export interface LeftoversEdit {
-  files?: string[] | null;
-}
-
 export interface LoudEdit {
   target_lufs?: number;
   max_gr_db?: number;
@@ -147,15 +144,9 @@ export interface LoudSettings {
   backend: "auto" | "plugin" | "ffmpeg";
 }
 
-export interface NameExample {
-  name?: string;
-  folder?: string;
-}
-
-/** A made-up track's file and folder as the templates name them, or what's wrong with a template. */
+/** Where a made-up track's first file would go (from the output folder), or what's wrong with the settings. */
 export interface NameExampleResult {
-  file: string;
-  folder: string;
+  path: string;
   problem: string;
 }
 
@@ -276,7 +267,7 @@ export interface PlanTrack {
   found_by_preview: boolean;
   has_preview: boolean;
   file: string | null;
-  files: string[];
+  format: "mp3" | "aiff" | "wav" | "flac" | "alac" | null;
   lufs: number | null;
   true_peak: number | null;
   gain: number | null;

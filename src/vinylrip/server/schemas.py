@@ -146,15 +146,6 @@ class NewJob(BaseModel):
     output: OutputEdit = OutputEdit()
 
 
-class NameExample(BaseModel):
-    name: str = Field("", max_length=300)
-    folder: str = Field("", max_length=300)
-
-
-class LeftoversEdit(BaseModel):
-    files: list[str] | None = None               # those to remove, as the plan lists them; null: all of them
-
-
 # --- responses ------------------------------------------------------------------------------------
 
 class OutputSettings(Out):
@@ -169,9 +160,8 @@ class OutputSettings(Out):
 
 
 class NameExampleResult(Out):
-    """A made-up track's file and folder as the templates name them, or what's wrong with a template."""
-    file: str
-    folder: str
+    """Where a made-up track's first file would go (from the output folder), or what's wrong with the settings."""
+    path: str
     problem: str
 
 
@@ -192,6 +182,7 @@ class AppSettings(Out):
     loud_target: float
     loud_max_gr_db: float
     output: OutputSettings
+    making: str                                  # what new rips make, in words: "AIFF (24-bit, …) and MP3 (320 kbps)"
     discogs_token_set: bool
     discogs_from_env: bool
     inbox: str
@@ -310,7 +301,7 @@ class PlanTrack(Out):
     found_by_preview: bool
     has_preview: bool
     file: str | None                 # one of its files, the one a browser is likeliest to play (MP3, FLAC, WAV…)
-    files: list[str]                 # all of them, in the order of the formats
+    format: Format | None            # that file's
     lufs: float | None
     true_peak: float | None
     gain: float | None

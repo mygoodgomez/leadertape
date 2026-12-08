@@ -3,8 +3,8 @@
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
-import { LEVEL_OPTIONS, type LevelChoice } from "./Output";
-import { Group, Segmented, Switch, Tip, cx } from "./ui";
+import { LEVEL_OPTIONS, levelOf } from "./Output";
+import { Group, Row, Segmented, Switch, Tip } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
@@ -47,7 +47,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
-  const level: LevelChoice = loud ? "loudness" : plan.settings.output.level;
+  const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
   const [start, setStart] = useState<{ target_lufs: number; max_gr_db: number }>({ target_lufs: -9.5, max_gr_db: 4 });
   useEffect(() => {
@@ -91,8 +91,8 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           {/* One line, as tall whatever's chosen, so choosing doesn't move the page (on a phone it may need two). */}
           <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap xl:h-8 xl:flex-nowrap">
             <Segmented label="Level" value={level} options={LEVEL_OPTIONS}
-              onChange={(v) => v === "loudness" ? onEdit({ loud: start })
-                : onEdit({ loud: null, output: { ...plan.settings.output, level: v } })} />
+              onChange={(v) => onEdit(v === "loudness" ? { loud: start }
+                : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
             {loud && (
               <>
                 <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
@@ -105,17 +105,6 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
         </Row>
       </div>
     </Group>
-  );
-}
-
-function Row({ label, tip, children, className }: { label: string; tip?: string; children: React.ReactNode; className?: string }) {
-  return (
-    <>
-      <div className="grid gap-1.5 sm:contents">
-        <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
-        <div className={cx("min-w-0", className)}>{children}</div>
-      </div>
-    </>
   );
 }
 

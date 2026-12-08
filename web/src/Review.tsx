@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
-import { OutputFields } from "./Output";
+import { OutputFields, formatName } from "./Output";
 import { player, usePlayer } from "./player";
 import { BRACKETED, Brackets, Button, Callout, Cover, Group, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
@@ -105,7 +105,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
       api.clicks(job.id, view.t0, view.t1).then((r) => setMarks(r.times)).catch(() => setMarks(null));
     }, 300);
     return () => clearTimeout(t);
-  }, [job.id, view?.t0, view?.t1, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [job.id, view?.t0, view?.t1, JSON.stringify(plan.settings.clean)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Changing what to hear, or the settings, carries on from the same moment, also while the stretch
   // is still loading (else the one asked for before would start once ready, under the wrong button).
@@ -433,12 +433,6 @@ function around(t: number, span: number, duration: number): View {
 
 // --- files as made ----------------------------------------------------------------------------------
 
-/** What a made file is, by its name: "MP3", "AIFF", "ALAC"… */
-export function fileKind(name: string) {
-  const ext = name.split(".").pop()!.toLowerCase();
-  return ext === "m4a" ? "ALAC" : ext === "aif" ? "AIFF" : ext.toUpperCase();
-}
-
 /** Playing the files as made (an MP3 or FLAC, where there is one: see the plan's `file`), from the track list. */
 function useMp3(jobId: string) {
   const audio = useRef<HTMLAudioElement>(null);
@@ -702,7 +696,7 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
   onTrim: (i: number, edge: Edge, t: TrimTo) => void; mp3: Mp3;
 }) {
   const mp3s = plan.tracks.some((t) => t.file);
-  const kinds = [...new Set(plan.tracks.filter((t) => t.file).map((t) => fileKind(t.file!)))];
+  const kinds = [...new Set(plan.tracks.flatMap((t) => (t.format ? [formatName(t.format)] : [])))];
   const cleaning = !!plan.settings.clean;
   const cols = columns(mp3s ? (kinds.length === 1 ? kinds[0] : "File") : null, cleaning);
   const grid = {
@@ -765,7 +759,7 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
                   <span className="hidden min-w-0 items-center gap-2 sm:flex">
                     {t.file && (
                       <>
-                        <button type="button" aria-label={`${mp3.playing === t.file ? "Pause" : "Play"} ${fileKind(t.file)}`}
+                        <button type="button" aria-label={`${mp3.playing === t.file ? "Pause" : "Play"} ${formatName(t.format!)}`}
                           onClick={(e) => { e.stopPropagation(); mp3.toggle(t.file!); }}
                           className={cx("grid size-6 shrink-0 place-items-center border border-ink",
                             mp3.playing === t.file ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
@@ -866,7 +860,7 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
         <dl className="mt-4 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 border-t border-dotted border-line-strong pt-4 text-xs">
           {track.file && track.lufs !== null && (
             <>
-              <dt className="tracking-[0.12em] text-mute uppercase">{fileKind(track.file)}</dt>
+              <dt className="tracking-[0.12em] text-mute uppercase">{formatName(track.format!)}</dt>
               <dd className="tabular">
                 {num(track.lufs)} LUFS · {num(track.true_peak ?? 0)} dBTP true peak{track.gain !== null && ` · gain ${signed(track.gain)} dB`}
                 {track.cap_hit && <span className="text-accent-ink"> · reached the limiting cap</span>}

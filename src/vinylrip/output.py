@@ -9,8 +9,10 @@ to it, so '{catno} - {artist} - {title}' gives 'Artist - Title' when there's no 
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from . import VinylripError
+from . import VinylripError, audio
+from .tagging import safe_filename
 
 
 @dataclass(frozen=True)
@@ -19,15 +21,17 @@ class Format:
     name: str            # for people: "AIFF"
     plural: str          # "Make AIFFs"
     ext: str
-    lossless: bool
+    codec: str           # ffmpeg's encoder; a lossless one at {bits}
+    mime: str
+    lossless: bool = True
 
 
 FORMATS = {f.key: f for f in (
-    Format("mp3", "MP3", "MP3s", ".mp3", False),
-    Format("aiff", "AIFF", "AIFFs", ".aiff", True),
-    Format("wav", "WAV", "WAVs", ".wav", True),
-    Format("flac", "FLAC", "FLACs", ".flac", True),
-    Format("alac", "ALAC", "ALAC files", ".m4a", True),
+    Format("mp3", "MP3", "MP3s", ".mp3", "libmp3lame", "audio/mpeg", lossless=False),
+    Format("aiff", "AIFF", "AIFFs", ".aiff", "pcm_s{bits}be", "audio/aiff"),
+    Format("wav", "WAV", "WAVs", ".wav", "pcm_s{bits}le", "audio/wav"),
+    Format("flac", "FLAC", "FLACs", ".flac", "flac", "audio/flac"),
+    Format("alac", "ALAC", "ALAC files", ".m4a", "alac", "audio/mp4"),
 )}
 MP3_QUALITIES = {"320": "320 kbps", "v0": "V0"}
 BITS = (16, 24)
@@ -69,9 +73,8 @@ class OutputSpec:
             raise VinylripError(f"The MP3 quality is {' or '.join(MP3_QUALITIES)}, not {self.mp3!r}.")
         if self.bits not in BITS:
             raise VinylripError(f"The bit depth is 16 or 24, not {self.bits!r}.")
-        if str(self.rate) not in RATES:
+        if self.rate not in RATES:
             raise VinylripError(f"The sample rate is {', '.join(RATES)}, not {self.rate!r}.")
-        self.rate = str(self.rate)
         if self.level not in LEVELS:
             raise VinylripError(f"The level is {' or '.join(LEVELS)}, not {self.level!r}.")
         self.name = check_template(self.name or DEFAULT_NAME, "file name")
@@ -88,16 +91,20 @@ class OutputSpec:
         """With more than one format, each goes in its own folder (AIFF/, MP3/)."""
         return len(self.formats) > 1
 
+    def path(self, folder: Path, name: str, key: str) -> Path:
+        """Where the file of format `key` called `name` goes, for a track in `folder`: in its format's own
+        folder, with more than one format."""
+        fmt = FORMATS[key]
+        return (folder / fmt.name if self.subfolders else folder) / f"{name}{fmt.ext}"
+
     def describe(self) -> str:
         """'AIFF (24-bit, the recording's rate) and MP3 (320 kbps)', for the report."""
-        parts = []
-        for f in self.formats:
-            if FORMATS[f].lossless:
-                parts.append(f"{FORMATS[f].name} ({self.bits}-bit{', dithered' if self.bits == 16 else ''}, "
-                             f"{RATES[self.rate]})")
-            else:
-                parts.append(f"{FORMATS[f].name} ({MP3_QUALITIES[self.mp3]})")
-        return " and ".join([", ".join(parts[:-1]), parts[-1]] if len(parts) > 1 else parts)
+        lossless = f"{self.bits}-bit{', dithered' if self.bits == 16 else ''}, {RATES[self.rate]}"
+        parts = [f"{FORMATS[f].name} ({lossless if FORMATS[f].lossless else MP3_QUALITIES[self.mp3]})"
+                 for f in self.formats]
+        if len(parts) == 1:
+            return parts[0]
+        return ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
 def lossless_rate(rate: str, source: int) -> int:
@@ -105,9 +112,7 @@ def lossless_rate(rate: str, source: int) -> int:
     if rate == "source":
         return source
     if rate == "max48":
-        if source <= 48000:
-            return source
-        return 44100 if source % 11025 == 0 else 48000
+        return source if source <= 48000 else audio.mp3_rate(source)
     return int(rate)
 
 
@@ -129,34 +134,31 @@ def check_template(template: str, what: str, folders: bool = False) -> str:
 def render(template: str, values: dict[str, str]) -> list[str]:
     """The template filled in from `values`, as path parts (one, for a file name), each safe to use as a
     file name. Empty parts (a folder whose fields are all empty) are left out."""
-    from .tagging import safe_filename
     parts = [_fill(part, values) for part in re.split(r"[/\\]", template)]
     return [safe_filename(p) for p in parts if p.strip(SEPARATORS)]
+
+
+def file_name(template: str, values: dict[str, str]) -> str:
+    """A file's name (without its extension), from the template."""
+    return (render(template, values) or ["Untitled"])[0]
 
 
 def _fill(part: str, values: dict[str, str]) -> str:
     """One path part of a template filled in. An empty field takes the separator before it with it (or,
     with nothing before it, the one after), and the brackets around it."""
-    tokens: list[list] = []       # [is_field, text]: literals as written, fields as their values
-    pos = 0
-    for m in FIELD.finditer(part):
-        tokens.append([False, part[pos:m.start()]])
-        tokens.append([True, (values.get(m.group(1)) or "").strip()])
-        pos = m.end()
-    tokens.append([False, part[pos:]])
-    for i in range(1, len(tokens) - 1, 2):
-        if tokens[i][1]:
+    pieces = FIELD.split(part)          # literal, field name, literal, … ending on a literal
+    pieces[1::2] = [(values.get(name) or "").strip() for name in pieces[1::2]]
+    for i in range(1, len(pieces), 2):
+        if pieces[i]:
             continue
-        before, after = tokens[i - 1], tokens[i + 1]
-        opening = before[1].rstrip()
-        if opening and opening[-1] in BRACKETS and after[1].lstrip().startswith(BRACKETS[opening[-1]]):
-            before[1] = opening[:-1]
-            after[1] = after[1].lstrip()[1:]
-        if any(t[1].strip(SEPARATORS) for t in tokens[:i]):
-            before[1] = before[1].rstrip(SEPARATORS)
+        opening = pieces[i - 1].rstrip()
+        if opening[-1:] in BRACKETS and pieces[i + 1].lstrip().startswith(BRACKETS[opening[-1]]):
+            pieces[i - 1], pieces[i + 1] = opening[:-1], pieces[i + 1].lstrip()[1:]
+        if "".join(pieces[:i]).strip(SEPARATORS):
+            pieces[i - 1] = pieces[i - 1].rstrip(SEPARATORS)
         else:
-            after[1] = after[1].lstrip(SEPARATORS)
-    return re.sub(r"\s+", " ", "".join(t[1] for t in tokens)).strip()
+            pieces[i + 1] = pieces[i + 1].lstrip(SEPARATORS)
+    return re.sub(r"\s+", " ", "".join(pieces)).strip()
 
 
 def label_and_catno(label: str | None, catno: str = "") -> tuple[str, str]:

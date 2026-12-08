@@ -390,6 +390,7 @@ def test_output_settings_and_names(client):
     cdj = {**s["output"], "formats": ["aiff", "aiff", "mp3"], "rate": "max48", "name": "{position} {artist} - {title}"}
     s = client.put("/api/settings", json={"output": cdj}).json()
     assert s["output"]["formats"] == ["aiff", "mp3"] and s["output"]["rate"] == "max48"
+    assert s["making"] == "AIFF (24-bit, at most 48 kHz) and MP3 (320 kbps)"
     assert client.get("/api/settings").json()["output"] == s["output"]
     for bad in ({"formats": []}, {"formats": ["ogg"]}, {"bits": 32}, {"name": "{artsit}"}, {"name": "{artist}/{title}"}):
         assert client.put("/api/settings", json={"output": {**cdj, **bad}}).status_code in (400, 422), bad
@@ -400,11 +401,14 @@ def test_output_settings_and_names(client):
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert plan["settings"]["output"]["formats"] == ["aiff", "mp3"] and plan["files_word"] == "files"
 
-    ex = client.post("/api/names/example", json={"name": "{catno} - {artist} - {title}", "folder": "{label}/{album}"}).json()
-    assert ex == {"file": "CAT001 - Artist - Title (Original Mix)", "folder": "Label/Album EP", "problem": ""}
-    ex = client.post("/api/names/example", json={"name": "{artist} - {titel}", "folder": ""}).json()
-    assert ex["problem"] and "{titel}" in ex["problem"] and not ex["file"]
-    assert client.post("/api/names/example", json={"name": "", "folder": ""}).json()["folder"].startswith("Vinyl Rips ")
+    # The example is placed as the files will be: the first format's, in its own folder when there are several.
+    names = {**cdj, "name": "{catno} - {artist} - {title}", "folder": "{label}/{album}"}
+    ex = client.post("/api/names/example", json=names).json()
+    assert ex == {"path": "Label/Album EP/AIFF/CAT001 - Artist - Title (Original Mix).aiff", "problem": ""}
+    ex = client.post("/api/names/example", json={"formats": ["alac"]}).json()
+    assert ex["path"].startswith("Vinyl Rips ") and ex["path"].endswith("/Artist - Title (Original Mix).m4a")
+    ex = client.post("/api/names/example", json={**names, "name": "{artist} - {titel}"}).json()
+    assert "{titel}" in ex["problem"] and not ex["path"]
 
 
 def test_output_edits_and_files_left_behind(client):
@@ -414,7 +418,7 @@ def test_output_edits_and_files_left_behind(client):
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     first = client.get(f"/api/jobs/{job_id}/plan").json()
     assert first["files_word"] == "MP3s" and first["leftovers"] == []
-    assert first["tracks"][0]["files"] == [first["tracks"][0]["file"]] == ["TEST Artist - First.mp3"]
+    assert (first["tracks"][0]["file"], first["tracks"][0]["format"]) == ("TEST Artist - First.mp3", "mp3")
     # What's made is an edit like any other: the files are out of date until made again.
     flac = {**first["settings"]["output"], "formats": ["flac", "mp3"], "level": "as-recorded"}
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"output": flac}).json()
@@ -425,16 +429,15 @@ def test_output_edits_and_files_left_behind(client):
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     track = plan["tracks"][0]
-    assert track["file"] == "TEST Artist - First.mp3"          # the one the page plays
-    assert track["files"] == ["TEST Artist - First.flac", "TEST Artist - First.mp3"]
-    assert (client.app.state.jobs.plan(job_id).items[0].files["flac"].parent.name) == "FLAC"
+    assert (track["file"], track["format"]) == ("TEST Artist - First.mp3", "mp3")     # the one the page plays
+    files = client.app.state.jobs.plan(job_id).items[0].files
+    assert [(k, p.parent.name, p.name) for k, p in files.items()] == [
+        ("flac", "FLAC", "TEST Artist - First.flac"), ("mp3", "MP3", "TEST Artist - First.mp3")]
     got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
     assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
     # The MP3s made first, outside the formats' folders, are still there, and offered for the Trash.
     # (The report is made again in the same place: the formats' folders are inside the rip's.)
     old = plan["leftovers"]
     assert sorted(old) == [f"{Path(plan['out_dir']).name}/TEST Artist - {t}.mp3" for t in ("First", "Second")]
-    plan = client.post(f"/api/jobs/{job_id}/leftovers/remove", json={"files": old[:1]}).json()
-    assert plan["leftovers"] == old[1:] and client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
-    plan = client.post(f"/api/jobs/{job_id}/leftovers/remove", json={}).json()
-    assert plan["leftovers"] == [] and plan["made"]
+    plan = client.post(f"/api/jobs/{job_id}/leftovers/remove").json()
+    assert plan["leftovers"] == [] and plan["made"] and client.get(f"/api/jobs/{job_id}").json()["status"] == "done"

@@ -67,7 +67,6 @@ class Settings:
             if not 0 <= self.loud_max_gr_db <= 12:
                 raise VinylripError("The most limiting must be between 0 and 12 dB.")
             loud = clean.LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
-        self.output.check()
         return spec, loud
 
 

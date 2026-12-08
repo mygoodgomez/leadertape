@@ -20,7 +20,7 @@ from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
 from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
-from .output import FORMATS, OutputSpec
+from .output import OutputSpec
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
 FYI = frozenset({"preview", "limit_cap", "loudness"})
@@ -64,8 +64,7 @@ class Item:
     match: Match | None = None
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
-    file: Path | None = None        # the first format's file (`files[formats[0]]`)
-    files: dict[str, Path] = field(default_factory=dict)    # format → its file
+    files: dict[str, Path] = field(default_factory=dict)    # format → its file, in the order the formats were chosen
     gain: float = 0.0
     out_peak: float | None = None   # the file's true peak (dBTP): the MP3's, if there is one
     out_lufs: float | None = None
@@ -77,6 +76,11 @@ class Item:
     cap_hit: bool = False
     trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
     trim_out: float | None = None   # where it ends, likewise
+
+    @property
+    def file(self) -> Path | None:
+        """The first format's file."""
+        return next(iter(self.files.values()), None)
 
     @property
     def reference(self) -> float | None:
@@ -179,7 +183,6 @@ class Plan:
     unrecorded: list[str]
     stages: list[Stage]
     gap: tuple[float, float] | None
-    out_dir: Path
     cache: Path
     analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
@@ -206,6 +209,12 @@ class Plan:
         return safe_filename(name)
 
     @property
+    def out_dir(self) -> Path:
+        """The rip's folder, where the report goes: the first track's, as the folder's name can come from
+        its tags."""
+        return self.folder_of(self.items[0]) if self.items else self.options.out_root
+
+    @property
     def report_file(self) -> Path:
         return self.out_dir / f"{self.base_name} - vinylrip report.md"
 
@@ -225,11 +234,6 @@ class Plan:
         """The folder a track's files go in (in a subfolder per format, with more than one)."""
         return self.options.out_root.joinpath(*output.render(self.options.output.folder, self.values(it)))
 
-    def refresh_out_dir(self) -> None:
-        """The rip's folder, where the report goes: the first track's, as the folder's name can come from
-        its tags."""
-        self.out_dir = self.folder_of(self.items[0]) if self.items else self.options.out_root
-
     def plan_files(self) -> list[dict[str, Path]]:
         """Each track's file per format, as the templates name them. Names that collide in a folder get
         ' (2)' and so on."""
@@ -238,13 +242,12 @@ class Plan:
         out = []
         for it in self.items:
             folder = self.folder_of(it)
-            base = (output.render(spec.name, self.values(it)) or ["Untitled"])[0]
+            base = output.file_name(spec.name, self.values(it))
             name, n = base, 2
             while (str(folder).lower(), name.lower()) in used:
                 name, n = f"{base} ({n})", n + 1
             used.add((str(folder).lower(), name.lower()))
-            out.append({f: (folder / FORMATS[f].name if spec.subfolders else folder) / f"{name}{FORMATS[f].ext}"
-                        for f in spec.formats})
+            out.append({f: spec.path(folder, name, f) for f in spec.formats})
         return out
 
     def level_db(self) -> np.ndarray:
@@ -422,8 +425,7 @@ class Plan:
 
     def set_output(self, spec: OutputSpec) -> None:
         """Change the formats, level or names. Nothing needs working out again: they're used when encoding."""
-        self.options.output = spec.check()
-        self.refresh_out_dir()
+        self.options.output = spec
 
     def set_eq(self, eq: EqSpec | None) -> None:
         """Change the EQ (None for none). It's applied when encoding, so nothing else needs redoing."""
@@ -446,7 +448,6 @@ class Plan:
                 rel.artist = value
             else:
                 raise VinylripError(f"Unknown tag {key!r}.")
-        self.refresh_out_dir()
 
     # --- saving ------------------------------------------------------------------------------------
 
@@ -482,6 +483,11 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
+
+
+def relative(path: Path, root: Path) -> str:
+    """`path` from `root`, if it's in it (as the page and splits.json show a made file), else whole."""
+    return str(path.relative_to(root)) if root in path.parents else str(path)
 
 
 # --- JSON for dataclasses ---------------------------------------------------------------------------

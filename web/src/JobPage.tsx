@@ -16,7 +16,6 @@ const STEP_LABELS: Record<string, string> = {
   level: "Checking the recording",
   tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
-  encode: "Making the files",
   archive: "Keeping the recording as FLAC",
 };
 
@@ -237,7 +236,6 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   // Only this run's events: everything after the last "stage" marker.
   const lastStage = events.map((e) => e.kind).lastIndexOf("stage");
   const run = lastStage >= 0 ? events.slice(lastStage + 1) : events;
-  const files = job.files_word;
   const expected = job.stage === "render"
     ? [...(job.settings.clean !== "none" ? ["clean"] : []), "encode"]
     : ["tracklist", "release", "checksum", "analyse", "match", "level"];
@@ -265,7 +263,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const at = current ? order.indexOf(current) : -1;
   return order.map((key, i) => ({
     key,
-    label: key === "encode" ? `Making ${files}` : STEP_LABELS[key] ?? key,
+    label: key === "encode" ? `Making ${job.files_word}` : STEP_LABELS[key] ?? key,
     state: i < at ? "done" : i === at ? "current" : "pending",
     detail: detail[key],
     url: urls[key],

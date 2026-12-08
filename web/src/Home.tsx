@@ -1,9 +1,8 @@
 // Home: start a rip from a recording and its tracklist, and see recent rips.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ACTIVE, api, type InboxFile, type Job, type Settings, type TracklistCheck } from "./api";
+import { ACTIVE, api, type AppSettings, type InboxFile, type Job, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { DEFAULT_OUTPUT, describeOutput } from "./Output";
 import { Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
@@ -94,7 +93,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   const [text, setText] = useState("");
   const [textFrom, setTextFrom] = useState<{ name: string; text: string } | null>(null);   // a .txt in the to-process folder
   const [check, setCheck] = useState<TracklistCheck | null>(null);
-  const [defaults, setDefaults] = useState<Pick<Settings, "clean" | "loud" | "loud_target" | "loud_max_gr_db" | "output"> | null>(null);
+  const [defaults, setDefaults] = useState<Pick<AppSettings, "clean" | "loud" | "loud_target" | "loud_max_gr_db" | "output" | "making"> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -105,7 +104,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   // New rips start with the cleanup, level and output from Settings; they're adjusted while reviewing.
   useEffect(() => {
     api.settings().then((s) => setDefaults({ clean: s.clean, loud: s.loud, loud_target: s.loud_target,
-      loud_max_gr_db: s.loud_max_gr_db, output: s.output })).catch(() => {});
+      loud_max_gr_db: s.loud_max_gr_db, output: s.output, making: s.making })).catch(() => {});
   }, []);
 
   // What vinylrip makes of the tracklist, as it's typed.
@@ -212,10 +211,8 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
     setError(null);
     const tracklist = textFrom && textFrom.text === text ? { tracklist: textFrom.name } : { tracklist_text: text };
     try {
-      const job = await api.start({
-        recording: rec.name, start: "0", ...tracklist,
-        ...(defaults ?? { clean: "none", loud: false, loud_target: -9.5, loud_max_gr_db: 4, output: DEFAULT_OUTPUT }),
-      });
+      const { making: _, ...settings } = defaults ?? { clean: "none" as const, loud: false, loud_target: -9.5, loud_max_gr_db: 4 };
+      const job = await api.start({ recording: rec.name, start: "0", ...tracklist, ...settings });
       go(`/rip/${job.id}`);
     } catch (e) {
       setError((e as Error).message);
@@ -307,7 +304,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
             Starts with {CLEAN_NAMES[defaults.clean]} and {defaults.loud
               ? `loudness raised to ${defaults.loud_target} LUFS (at most ${defaults.loud_max_gr_db} dB of limiting)`
               : defaults.output.level === "as-recorded" ? "the level as recorded" : "peaks at −1 dB"},
-            making {describeOutput(defaults.output)}, as in <a href="#/settings" className="underline decoration-dotted underline-offset-4 hover:text-ink">Settings</a>.
+            making {defaults.making}, as in <a href="#/settings" className="underline decoration-dotted underline-offset-4 hover:text-ink">Settings</a>.
             You can change all of it while reviewing.
           </p>
         )}

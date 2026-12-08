@@ -12,12 +12,6 @@ from vinylrip.plan import Plan
 from conftest import offline
 
 
-@pytest.fixture
-def job(offline_rip, tmp_path):
-    rec, tl = offline_rip
-    return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
-
-
 def quiet(fn, *a):
     got = []
     with events.listening(got.append):

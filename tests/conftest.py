@@ -5,6 +5,7 @@ import pytest
 
 import urllib.request
 
+from vinylrip import pipeline
 from vinylrip.services import Services
 
 SR = 48000
@@ -58,3 +59,10 @@ def offline_rip(tmp_path):
     tl = tmp_path / "tracklist.txt"
     tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
     return rec, tl
+
+
+@pytest.fixture
+def job(offline_rip, tmp_path):
+    """Options for ripping the synthetic recording, made in a folder of the test's own."""
+    rec, tl = offline_rip
+    return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
