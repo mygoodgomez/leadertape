@@ -80,7 +80,6 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
   // Where one track ends and the next starts, after track i; those vinylrip is unsure of are to check.
-  const changes = useMemo(() => plan.tracks.slice(0, -1).map((t) => t.index), [plan]);
   const toCheck = useMemo(() => splits.filter((s) => s.flagged).map((s) => s.index), [splits]);
 
   useEffect(() => {
@@ -236,7 +235,8 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   };
   const showCleanup = () => showAndFlash(document.getElementById("cleanup"));
 
-  // Keyboard: space plays, J/K go between track changes, arrows nudge the selected in or out point, ⌘Z undoes.
+  // Keyboard: space plays, J/K go to the previous or next in or out point (track 1's in, its out, track 2's in…),
+  // arrows nudge the selected one, ⌘Z undoes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -252,12 +252,15 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       } else if (e.key === " ") {
         e.preventDefault();
         playOrPause();
-      } else if (e.key === "j" || e.key === "k") {
-        if (!changes.length) return;
-        // The change the selection is beside (an in point's is the one before it), then the next or previous.
-        const at = selected ? (selected.edge === "end" ? selected.track : selected.track - 1) : -1;
-        const to = at + (e.key === "k" ? 1 : selected?.edge === "start" ? 0 : -1);
-        selectChange(Math.min(changes.length - 1, Math.max(0, to)));
+      } else if ((e.key === "j" || e.key === "k") && !e.metaKey && !e.ctrlKey) {
+        if (!plan.tracks.length) return;
+        // In and out points in order, two a track; with none selected, K goes to the first and J stays there.
+        const at = selected ? selected.track * 2 + (selected.edge === "end" ? 1 : 0) : -1;
+        const to = Math.min(plan.tracks.length * 2 - 1, Math.max(0, at + (e.key === "k" ? 1 : -1)));
+        const track = Math.floor(to / 2), edge = to % 2 ? "end" : "start";
+        const t = plan.tracks[track];
+        setSelected({ track, edge });
+        setView(around(edge === "end" ? t.ends_at : t.starts_at, view ? view.t1 - view.t0 : SPAN, plan.duration));
       } else if ((e.key === "i" || e.key === "o") && !e.metaKey && !e.ctrlKey) {
         trimAtPlayhead(e.key === "i" ? "start" : "end");
       } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && selected !== null) {
@@ -994,7 +997,7 @@ export function Notes({ plan }: { plan: Plan }) {
 
 const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
-  ["J / K", "Previous or next track change"],
+  ["J / K", "Previous or next in or out point"],
   ["← / →", "Nudge the selected in or out point 10 ms (⇧ 100 ms)"],
   ["I / O", "Set the track's in or out point at the playhead"],
   ["⌘Z", "Undo the last change"],
