@@ -46,7 +46,7 @@ const OPTIONAL_LINES: [string, string][] = [
   ["Year:", "The year it came out."],
   ["Genre:", "The genre, which wins over the one worked out from the styles."],
   ["Style:", "Styles, from which the genre is worked out."],
-  ["Art:", "A link to a cover image."],
+  ["Art:", "A link to a cover image, or an image file's whole path."],
   ["# …", "A line starting with # is ignored."],
 ];
 

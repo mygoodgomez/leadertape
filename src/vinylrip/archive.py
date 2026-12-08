@@ -23,9 +23,10 @@ def names(plan: Plan) -> tuple[Path, Path, Path]:
     return base.with_suffix(".flac"), base.with_suffix(".cue"), plan.out_dir / f"{plan.base_name} - splits.json"
 
 
-def write(plan: Plan, report: Report) -> list[Path]:
-    """Write the archive (see the module) for a rendered plan. Returns the files written, or none, with a note,
-    when the recording isn't lossless. The FLAC isn't encoded again when it's there, of the same recording."""
+def write(plan: Plan, report: Report, art: Path | None = None) -> list[Path]:
+    """Write the archive (see the module) for a rendered plan, the FLAC with `art` as its cover (the first
+    release's, as its tags are). Returns the files written, or none, with a note, when the recording isn't
+    lossless. The FLAC isn't encoded again when it's there, of the same recording."""
     flac, cue, splits = names(plan)
     info = plan.info
     codec = info.get("codec", "")
@@ -47,7 +48,7 @@ def write(plan: Plan, report: Report) -> list[Path]:
     rel = plan.releases[plan.items[0].release_id]
     tagging.write(flac, tagging.Tags(title=f"{rel.album} (the recording)" if rel.album else plan.recording.stem,
                                      artist=rel.artist, album_artist=rel.artist, album=rel.album, year=rel.year,
-                                     genre=rel.genre))
+                                     genre=rel.genre, art=art))
     cue.write_text(cue_sheet(plan, flac.name))
     splits.write_text(json.dumps(splits_doc(plan, flac.name, bits), indent=1, ensure_ascii=False) + "\n")
     return [flac, cue, splits]

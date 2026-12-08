@@ -16,6 +16,7 @@ import dataclasses
 import datetime as dt
 import json
 import queue
+import re
 import shutil
 import threading
 import time
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, audio, clean, events, inputs, migrate, pipeline
+from .. import VinylripError, art, audio, clean, events, inputs, metadata, migrate, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
@@ -37,6 +38,8 @@ BEFORE_TRACKS = ("new", "recording", "recorded")                  # waiting for 
 NEEDS_RECORDING = (*ACTIVE, "recording", "recorded", "review")    # its recording mustn't leave to-process
 STOPPED = ("failed", "cancelled", "interrupted")
 MADE = "plan-made.json"     # the plan as it was when the files were made
+COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in the page, in the rip's folder
+COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
 STEPS = {   # what each pipeline step is called on the page
@@ -125,6 +128,17 @@ def given_text(text: str | None) -> str | None:
     return text if text and text.strip() else None
 
 
+def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False, made: bool = False) -> str | None:
+    """Where the page gets release `n`'s cover: a small copy (or, `full`, the image as it's tagged), or None
+    when it has none. Which image it is is in the link, so a changed cover isn't the browser's cached one.
+    `made`: from the plan the files were made with, where `rel` is from."""
+    which = rel.art_file or rel.art_url
+    if not which:
+        return None
+    return (f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(which))[:8]}" + ("&size=full" if full else "")
+            + ("&made=1" if made else ""))
+
+
 class JobManager:
     def __init__(self, root: Path, inbox: Path, output: Path, notify: bool = True,
                  services: Callable[[Options], Services] | None = None):
@@ -149,6 +163,40 @@ class JobManager:
         if not job_id or not all(c.isalnum() or c == "-" for c in job_id):
             raise KeyError(job_id)
         return self.root / job_id
+
+    def keep_cover(self, job_id: str, image: Path, shown: str = "That image") -> str:
+        """Keep the image at `image` in the rip's folder, as a cover to choose, and return its name there. A
+        JPEG or PNG is kept as it is; any other image ffmpeg reads (an iPhone's HEIC, a WebP…) is made into one
+        (`art.as_cover`). It's named by its contents, so choosing another doesn't replace the one an earlier
+        plan (the one the files were made with) is tagged with. `shown`: the image's name, for messages. The
+        caller removes `image`."""
+        kind = art.image_type(image)
+        if kind and image.stat().st_size > art.MAX_COVER:
+            raise VinylripError(f"{shown} is over 20 MB: it'd go into every file. Choose a smaller one.")
+        found = art.probe(image)
+        if found is None:
+            raise VinylripError(f"{shown} can't be read: it may be damaged. Choose another." if kind else
+                                f"{shown} isn't an image vinylrip can read. Choose {art.IMAGE_KINDS}.")
+        made = None if kind else art.as_cover(image, image.with_name(f"{image.name}.cover"), found)
+        try:
+            cover = made or image
+            if cover.stat().st_size > art.MAX_COVER:
+                raise VinylripError(f"{shown} is too big to make into a cover under 20 MB. Choose a smaller one.")
+            name = f"cover-{inputs.sha256(cover)[:16]}{COVER_EXT[kind or art.image_type(cover)]}"
+            dest = self.folder(job_id) / name
+            if not dest.exists():
+                cover.replace(dest)
+            return name
+        finally:
+            if made:
+                made.unlink(missing_ok=True)
+
+    def cover_file(self, job_id: str, name: str) -> Path:
+        """A cover kept with `keep_cover`, by its name."""
+        path = self.folder(job_id) / name
+        if not COVER.fullmatch(name) or not path.is_file():
+            raise VinylripError("That cover isn't in this rip's folder any more: choose it again.")
+        return path
 
     def get(self, job_id: str) -> Job:
         path = self.folder(job_id) / "job.json"
@@ -534,7 +582,7 @@ class JobManager:
                  first.artist if first else plan.recording.name)
         if len(rels) > 1:
             title += f" + {len(rels) - 1} more"
-        return {"title": title, "art_url": f"/api/jobs/{job_id}/art/0" if first and first.art_url else None,
+        return {"title": title, "art_url": cover_url(job_id, 0, first) if first else None,
                 "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}
 
     def _notify(self, text: str) -> None:
