@@ -219,7 +219,7 @@ def test_the_interface_unplugged_while_recording(server, tmp_path):
     status = server.recorder.wait(60)
     result = status["result"]
     assert result["reason"] == "input_lost" and result["job"] is None
-    assert result["problem"].startswith("The audio interface stopped sending audio at 0:20")
+    assert result["problem"].startswith("The input, “Test input”, stopped at 0:20: was it unplugged")
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
 
 
@@ -288,3 +288,14 @@ def test_a_recorder_that_doesnt_stop_is_stopped(server, stuck, monkeypatch):
     status = server.recorder.wait(10)
     assert "didn't stop when asked" in status["error"]
     server.recorder.proc.wait(5)
+
+
+def test_the_input_going_away_while_audio_carries_on(server, tmp_path):
+    """Core Audio can carry an input whose device has gone (unplugged, a virtual device switched off) on from
+    the Mac's microphone, as if nothing happened: the device is asked after, and the take stops there."""
+    take = T.take(T.up(3), *T.side(music_secs=40))
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=8, gone_at=20.0)
+    server.post("/api/record", json={})
+    result = server.recorder.wait(60)["result"]
+    assert result["reason"] == "input_lost" and "stopped at 0:20" in result["problem"]
+    assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=1)

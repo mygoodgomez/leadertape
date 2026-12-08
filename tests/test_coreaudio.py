@@ -1,0 +1,28 @@
+"""Finding audio devices in Core Audio by the names PortAudio gives them, and asking whether they're there."""
+
+import json
+import subprocess
+import sys
+
+import pytest
+
+from vinylrip import coreaudio
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Core Audio is macOS's")
+
+
+def test_portaudio_inputs_are_found_by_name():
+    r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True, text=True)
+    inputs = json.loads(r.stdout)
+    if not isinstance(inputs, list) or not inputs:
+        pytest.skip("no audio inputs on this Mac")
+    for d in inputs:
+        found = coreaudio.find(d["name"])
+        assert found is not None, d["name"]
+        assert coreaudio.present(found)
+
+
+def test_a_device_thats_gone_isnt_present():
+    assert coreaudio.find("TEST no such device") is None
+    gone = max(coreaudio.devices(), default=0) + 1000
+    assert not coreaudio.present(gone)

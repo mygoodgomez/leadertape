@@ -20,15 +20,18 @@ in dBFS), status, messages, then done, discarded or error. stdin closing (the se
 what's recorded, and it goes on to save the take with no one to tell.
 
 When things go wrong:
-- The interface unplugged or switched off: PortAudio says nothing, the audio just stops coming. After
-  `NO_AUDIO_S` without any, the take stops by itself (reason "input_lost"), keeping what's recorded. Stopping a
-  stream whose device has gone can hang, so the input is let go of after `CLOSE_WAIT_S` either way.
+- The interface unplugged or switched off: PortAudio says nothing. Either the audio just stops coming, or
+  Core Audio carries the input on from the Mac's default input (its microphone), as if nothing happened. So the
+  device is asked after (`coreaudio`) every `DEVICE_EVERY`, and the take stops by itself (reason "input_lost"),
+  keeping what's recorded, once it's gone or nothing has come for `NO_AUDIO_S`. Stopping a stream whose device
+  has gone can hang, so the input is let go of after `CLOSE_WAIT_S` either way.
 - The file can't be written (the disk full past the margin kept, the drive ejected): an error, and the take
   stays in the to-process folder, hidden, for the Record page to offer back as one that didn't finish.
 
 `fake` plays a file into the recorder instead of an input, as fast as it's read (or `speed` times as fast as
 it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
-from there on, as an interface that's been unplugged, and `hang` makes letting go of it hang.
+from there on, as an interface that's been unplugged, `gone_at` (s) has its device go away there while the audio
+carries on (as Core Audio does, from the default input), and `hang` makes letting go of it hang.
 """
 
 import json
@@ -44,7 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import live, paths, wavfile
+from . import coreaudio, live, paths, wavfile
 from .inputs import sha256
 
 RATES = (44100, 48000, 88200, 96000, 176400, 192000)
@@ -55,6 +58,7 @@ DISK_EVERY = 5.0
 DISK_MARGIN = 200 * 1024 ** 2    # bytes left free when it stops for want of space
 DISK_STOP_S = 15.0          # (s) of recording time left: stop, keeping what's recorded
 NO_AUDIO_S = 3.0            # (s) nothing from the input this long: it's gone (unplugged, switched off)
+DEVICE_EVERY = 0.5          # (s) whether the input's device is still there is asked this often
 CLOSE_WAIT_S = 3.0          # (s) the most letting go of the input may take
 
 _server_gone = False
@@ -128,6 +132,7 @@ class DeviceInput:
             raise RuntimeError(f"“{info['name']}” has {info['max_input_channels']} inputs, not {need}.")
         self.rate = int(job.get("rate") or info["default_samplerate"])
         self.name = info["name"]
+        self.device_id = coreaudio.find(self.name)       # None: not on a Mac; it's known gone by the audio stopping
 
         def callback(indata, frames, at, status):
             q.put((indata[:, first:need].copy(), bool(status.input_overflow)))
@@ -140,6 +145,9 @@ class DeviceInput:
 
     def start(self) -> None:
         self.stream.start()
+
+    def present(self) -> bool:
+        return self.device_id is None or coreaudio.present(self.device_id)
 
     def close(self) -> None:
         """Let go of the input: at once (what it's still holding is the needle up after the music), and in the
@@ -174,6 +182,7 @@ class FakeInput:
         self.fake, self.q = fake, q
         self.stopped = threading.Event()
         self.stall_at = fake.get("stall_at")
+        self.played = 0.0                    # (s) of the file sent
         self.thread = threading.Thread(target=self._play, daemon=True)
 
     def start(self) -> None:
@@ -199,6 +208,7 @@ class FakeInput:
                 while overflows and overflows[0] < end:
                     overflows.pop(0)
                 done += len(x)
+                self.played = end
                 if self.fake.get("speed"):
                     time.sleep(max(0.0, t0 + end / self.fake["speed"] - time.monotonic()))
                 while not self.stopped.is_set():
@@ -211,6 +221,9 @@ class FakeInput:
             proc.kill()
             proc.wait()
             self.q.put((None, False))        # the end of the file: the take stops there
+
+    def present(self) -> bool:
+        return self.fake.get("gone_at") is None or self.played < self.fake["gone_at"]
 
     def close(self) -> None:
         self.stopped.set()
@@ -264,7 +277,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
     send(t="ready", rate=source.rate, channels=source.channels, device=source.name,
          file=None if check else job["name"])
     source.start()
-    last_meter = last_status = last_sync = last_disk = 0.0
+    last_meter = last_status = last_sync = last_disk = last_device = 0.0
     last_audio = time.monotonic()
     ending = None                   # "stop" or "discard", once asked
     reason = None
@@ -300,6 +313,10 @@ def run(job: dict, commands: "queue.Queue") -> None:
                 ending, reason = "stop", "end"
             if now - last_audio > NO_AUDIO_S:
                 ending, reason = "stop", "input_lost"
+            if now - last_device >= DEVICE_EVERY:
+                last_device = now
+                if not source.present():
+                    ending, reason = "stop", "input_lost"
             if now - last_meter >= METER_EVERY:
                 last_meter = now
                 send_meters(take)

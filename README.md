@@ -224,7 +224,7 @@ While it records, the page shows the time recorded, the disk time left, L/R mete
 
 When something goes wrong, what's recorded is kept:
 
-- **The interface unplugged or switched off.** The audio just stops coming, so after 3 s without any the take stops by itself and is saved, and the page says when it stopped. No rip starts, as the take may be cut short. If the interface sends digital silence instead, the page says so (**Start the side again**) and the take carries on.
+- **The interface unplugged or switched off** (or a virtual device). macOS doesn't tell the recorder: the audio either stops coming, or carries on from the Mac's microphone as if nothing happened. So the recorder asks macOS twice a second whether its device is still there, and stops by itself if it's gone, or if no audio has come for 3 s. The take is saved, and the page says when it stopped. No rip starts, as the take may be cut short. If the interface sends digital silence instead, the page says so (**Start the side again**) and the take carries on.
 - **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the page says why, and the take is offered back as one that didn't finish.
 - **vinylrip or the Mac stopping mid-take.** If vinylrip is killed, the recorder (a process of its own) stops and saves the take. If the Mac stops, the file is readable up to a few seconds before, and the Record page offers it back: **Recover it** puts it in `to-process/`.
 - **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and its take is offered back as one that didn't finish.

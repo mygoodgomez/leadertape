@@ -334,8 +334,8 @@ class Recorder:
 
     def _done(self, msg: dict) -> None:
         at = format_length(msg.get("seconds", 0.0))
-        went_wrong = {"input_lost": f"The audio interface stopped sending audio at {at}: was it unplugged or "
-                                    "switched off?",
+        went_wrong = {"input_lost": f"The input, “{self.device}”, stopped at {at}: was it unplugged or switched "
+                                    "off?",
                       "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
         job_id, problem = None, None
         if self.mode == "check":
