@@ -39,7 +39,7 @@ export function SettingsPage() {
       {error && <p className="mt-4 text-sm text-accent-ink">{error}</p>}
       {!s ? <div className="mt-16 flex justify-center text-mute"><Spinner /></div> : (
         <>
-          <Section title="New rips start with">
+          <Section title="New Rips Cleanup">
             <div className="space-y-6">
               <Row label="Cleanup">
                 <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
@@ -63,7 +63,7 @@ export function SettingsPage() {
             </div>
           </Section>
 
-          <Section title="New rips make">
+          <Section title="Output Format">
             <OutputFields value={s.output} onChange={(output) => save({ output })} labels="sm:grid-cols-[9rem_1fr]" />
             <p className="mt-4 text-xs text-mute">Each rip can be changed in its review, under Output format. Changing these doesn&apos;t change rips already started.</p>
           </Section>
