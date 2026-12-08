@@ -11,7 +11,9 @@ so its first second is the audio interface's own noise (`floor`: the quietest se
 down while the level is well above that; the quietest steady second with it down is the groove's noise
 (`groove`: hiss is steady, music mostly isn't), and music is well above that. Some music is steady too (a held
 chord, compressed dance music), so once there's been music, a steady second is only the groove's noise if it's
-far under the loudest second so far (`GROOVE_UNDER_DB`). Hum as loud as the groove's noise makes
+far under the loudest second so far (`GROOVE_UNDER_DB`). Neither noise is ever as loud as music (`FLOOR_MAX_DB`,
+`GROOVE_MAX_DB`): a take that starts in the music, or with digital silence (a digital source, such as another
+app's audio), has its music counted as music, and the silence as nothing playing. Hum as loud as the groove's noise makes
 the needle up and the groove sound alike: then gaps read as the needle up, but music is still told apart. A sound counts as music once it's lasted `CONFIRM_S`: a needle drop's thump, the arm
 settling or the needle lift (`audio.TURNTABLE_MAX`) is shorter. The silence before the needle drops, the lead-in
 groove and the gap while the record is flipped are never music, so they never make the recording "too quiet".
@@ -37,6 +39,8 @@ METER_S = 0.05              # (s) the meters' frames
 BLOCK_S = 0.1               # (s) what's happening is decided this often
 ANALYSIS_SR = audio.ANALYSIS_SR
 UP_GAP_DB = 10.0            # the needle is down when the level is this far above the interface's own noise
+FLOOR_MAX_DB = -50.0        # the interface's own noise is never louder than this: until it's heard, louder is the needle down
+GROOVE_MAX_DB = -40.0       # nor the groove's
 MUSIC_DB = 12.0             # music is this far above the groove's quietest second
 STEADY_DB = 3.0             # a second whose 100 ms levels stay within this is steady: groove noise can be, music mostly isn't
 GROOVE_UNDER_DB = 2 * MUSIC_DB    # once there's been music, the groove's noise is at least this under its loudest second
@@ -255,14 +259,15 @@ class Take:
             window = np.array(self.levels)
             if np.all(np.isfinite(window)):
                 med = float(np.median(window))
-                if self.floor is None or med < self.floor:
+                if med < FLOOR_MAX_DB and (self.floor is None or med < self.floor):
                     self.floor = med
                 down = bool(np.all(window >= self._up_threshold()))
                 if down and (self.loudest is None or med > self.loudest):
                     self.loudest = med
                 # Before any music it's the lead-in's; after, a steady second near the music's level is the music.
                 far_under = self.loudest is not None and self.loudest - med >= GROOVE_UNDER_DB
-                if down and np.ptp(window) <= STEADY_DB and (self.groove is None or med < self.groove) and \
+                if down and med < GROOVE_MAX_DB and np.ptp(window) <= STEADY_DB and \
+                        (self.groove is None or med < self.groove) and \
                         (far_under or not (self.spans or self.groove_doubted)):
                     self.groove = med
                     if not self.open_confirmed:          # what was taken for music by the old level is judged again
@@ -319,13 +324,13 @@ class Take:
 
     def _up_threshold(self) -> float:
         if self.floor is None:
-            return np.inf
+            return FLOOR_MAX_DB
         if self.groove is not None and self.groove - self.floor > 2 * UP_GAP_DB:
             return (self.floor + self.groove) / 2
         return self.floor + UP_GAP_DB
 
     def _label(self, level: float) -> str:
-        if self.floor is None or level < self._up_threshold():
+        if level < self._up_threshold():
             return "up"
         # Until there's been a steady second with the needle down (none, when hum as loud as the groove's noise
         # makes the lead-in sound like the needle up), music is as far above the needle-down threshold.

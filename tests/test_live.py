@@ -191,3 +191,16 @@ def test_the_input_going_silent_mid_take():
     take, _, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), np.zeros((3 * T.SR, 2)),
                                   T.music(5, seed=9)))
     assert set(said) == {"silent"} and said["silent"].startswith("The input went silent at 0:27")
+
+
+@pytest.mark.parametrize("name, parts", [
+    ("a digital source: digital silence, then the music", lambda: [np.zeros((6 * T.SR, 2)), T.music(60)]),
+    ("an analog take that starts in the music", lambda: [T.music(60)]),
+])
+def test_music_first_isnt_taken_for_the_needle_up(name, parts):
+    """No noise before the music to learn the needle up from: the music is still music, and its bass isn't hum
+    (the music at 55 Hz, taken for the interface's own noise, read as hum "with the needle up")."""
+    take, states, said = record(T.take(*parts()))
+    assert states[-1] == "playing" and "needle_up" not in states
+    assert not said, said
+    assert take.music_seconds() > 55
