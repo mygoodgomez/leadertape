@@ -65,14 +65,14 @@ export function useTakeSeconds(activity: Activity | null): number | null {
   return activity.take.seconds + (recording ? (performance.now() - at) / 1000 : 0);
 }
 
-/** What a running rip is doing, in a few words: "Finding tracks", "Cleaning", "Making AIFFs 3 of 12". */
+/** What a running rip is doing, in a few words: "Finding tracks", "Cleaning 3 of 12", "Making AIFFs 3 of 12"
+ * (the track it's on, and how many there are). */
 export function doing(job: Job): string {
   if (job.status === "analysing") return "Finding tracks";
   if (job.status !== "rendering") return "";
-  if (job.step === "clean") return "Cleaning";
   if (job.step === "archive") return "Keeping the FLAC";
-  const made = job.fraction !== null && job.tracks ? ` ${Math.round(job.fraction * job.tracks)} of ${job.tracks}` : "";
-  return `Making ${job.files_word}${made}`;
+  const of = job.track && job.tracks ? ` ${job.track} of ${job.tracks}` : "";
+  return job.step === "clean" ? `Cleaning${of}` : `Making ${job.files_word}${of}`;
 }
 
 /** A rip's name: "Artist – Album" once known, else when it was started. */

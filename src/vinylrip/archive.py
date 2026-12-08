@@ -40,7 +40,8 @@ def write(plan: Plan, report: Report) -> list[Path]:
     if not (flac.exists() and old.get("checksum") == plan.checksum and old.get("bits") == bits):
         tmp = flac.with_name(f".{flac.name}.tmp.flac")
         try:
-            audio.encode(plan.recording, tmp, output.FORMATS["flac"], sample_rate=info["sample_rate"], bits=bits)
+            audio.encode(plan.recording, tmp, output.FORMATS["flac"], sample_rate=info["sample_rate"], bits=bits,
+                         duration=info["duration"])
             tmp.replace(flac)
         finally:
             tmp.unlink(missing_ok=True)

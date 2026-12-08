@@ -39,6 +39,7 @@ STOPPED = ("failed", "cancelled", "interrupted")
 MADE = "plan-made.json"     # the plan as it was when the files were made
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
+PROGRESS_EVERY = 0.5        # (s) how often how far a make is goes to job.json, at most
 STEPS = {   # what each pipeline step is called on the page
     "checksum": "Reading the recording",
     "tracklist": "Reading the tracklist",
@@ -90,7 +91,9 @@ class Job:
     status: str = "queued"           # new | recording | recorded | queued | analysing | review | rendering | done |
                                      # failed | cancelled | interrupted
     step: str | None = None
-    fraction: float | None = None    # how far through its step, 0–1, when known: the tracks made so far
+    fraction: float | None = None    # how far through its step, 0–1, when known: for a make, the track's step
+    track: int | None = None         # the track being cleaned or made (1 = first); the ones before it are made
+    overall: float | None = None     # how far the whole make is, 0–1
     stage: str = "analyse"           # what the job is doing or last did: analyse | render
     error: str | None = None
     title: str | None = None         # "Artist – Album" once known
@@ -422,7 +425,8 @@ class JobManager:
 
     def _queue(self, job_id: str, stage: str) -> None:
         with self.lock:
-            self.update(job_id, status="queued", stage=stage, step=None, fraction=None, error=None)
+            self.update(job_id, status="queued", stage=stage, step=None, fraction=None, track=None, overall=None,
+                        error=None)
             self.cancels[job_id] = threading.Event()
         self.todo.put(job_id)
 
@@ -469,11 +473,19 @@ class JobManager:
         cancel = self.cancels.setdefault(job.id, threading.Event())
         log = self.events_file(job.id)
 
+        said = 0.0              # when progress was last saved
+
         def sink(e: events.Event) -> None:
+            nonlocal said
+            if e.kind == "progress":    # many a second: saved to the job (not the log), every so often
+                if e.at - said >= PROGRESS_EVERY:
+                    said = e.at
+                    self.update(job.id, fraction=e.fraction, track=e.track, overall=e.overall)
+                return
             with log.open("a") as f:
                 f.write(json.dumps(dataclasses.asdict(e), ensure_ascii=False) + "\n")
             if e.kind == "step":
-                self.update(job.id, step=e.step, fraction=None)
+                self.update(job.id, step=e.step, track=e.track, fraction=None)
             elif e.fraction is not None:
                 self.update(job.id, fraction=e.fraction)
 
@@ -495,7 +507,8 @@ class JobManager:
                     report = plan.report_file
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")
-                    self.update(job.id, status="done", step=None, fraction=None, out_dir=str(out),
+                    self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None,
+                                out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
                     words = plan.options.output.words
                     self._notify(f"{words[0].upper()}{words[1:]} made: {self.get(job.id).title}")

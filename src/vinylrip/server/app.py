@@ -472,6 +472,22 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "No such file.")
         return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"))
 
+    @app.get("/api/jobs/{job_id}/made/{index}")
+    def made_now(job_id: str, index: int):
+        """Track `index`'s file (the one a browser is likeliest to play), as soon as it's made, while the rest are
+        being made: plan.json only gets the files once they all are."""
+        job = job_or_404(job_id)
+        made = job.status == "rendering" and (job.step == "archive" or (job.track or 0) > index + 1)
+        plan = jobs.plan(job_id) if made else None
+        if plan is None or not 0 <= index < len(plan.items):
+            raise HTTPException(404, "That track isn't made yet.")
+        files = plan.plan_files()[index]
+        p = next((files[key] for key in PLAY_ORDER if key in files and files[key].exists()), None)
+        if p is None:
+            raise HTTPException(404, "No such file.")
+        return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/api/jobs/{job_id}/report")
     def job_report(job_id: str):
         """The report from the last time the files were made: the rip's own copy, as the one in the output

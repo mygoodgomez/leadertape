@@ -1,7 +1,7 @@
 """Short listening previews: any stretch of the recording as it is, cleaned, or what the cleanup removes.
 
-Only the requested window (plus a little context) is processed, so a preview takes seconds rather than
-the minutes a whole-recording clean takes. The planned gain for the track the window starts in is
+Only the requested window (plus a little context) is processed, so a preview takes seconds. It's cleaned
+as the make cleans each track (clean.Cleaner), so it sounds as the files will. The planned gain for the track the window starts in is
 applied (with the limiter, for --loud), so it sounds roughly like the MP3 will. The limiter's make-up
 gain isn't repeated here, so a limited track's preview can be a few tenths of a dB quieter.
 """
@@ -15,7 +15,6 @@ from . import VinylripError, audio, clean, events
 from .plan import Plan
 
 MAX_SECONDS = 60.0
-PRE_ROLL = 2.0          # context processed before the window and then dropped (filters settle, clicks have sides)
 VARIANTS = ("original", "cleaned", "removed")
 
 
@@ -43,37 +42,6 @@ def planned_gain(plan: Plan, index: int) -> tuple[float, str]:
     return audio.PEAK_TARGET_DB - audio.peak_db(plan.recording, start, end), ""
 
 
-def clean_window(plan: Plan, src: Path, dest: Path, workdir: Path) -> None:
-    """Run the plan's cleanup chain over a short file (a slice of the recording)."""
-    info = audio.probe(src)
-    current = src
-    groups: list[list[clean.Stage]] = []
-    for st in plan.stages:
-        if groups and groups[-1][0].engine == st.engine:
-            groups[-1].append(st)
-        else:
-            groups.append([st])
-    for i, group in enumerate(groups):
-        out = workdir / f"pass{i}.wav"
-        if group[0].engine == "fir":
-            clean.run_fir_pass(current, out, group[0], info)
-        elif group[0].engine == "targeted":
-            clean.run_targeted_pass(current, out, group[0], info)
-        elif group[0].engine == "plugin":
-            try:
-                clean.run_worker(current, out, clean.plugin_specs(group), timeout=300)
-            except VinylripError:
-                clean.run_ffmpeg_pass(current, out, [clean.ffmpeg_equivalent(s) for s in group], plan.gap, info,
-                                      gap_src=plan.recording)
-        else:
-            clean.run_ffmpeg_pass(current, out, group, plan.gap, info, gap_src=plan.recording)
-        current = out
-    if current == src:
-        audio.run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-c:a", "pcm_f32le", str(dest)])
-    else:
-        current.replace(dest)
-
-
 def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, level_match: bool = True,
             gain: tuple[float, str] | None = None) -> Path:
     """Write `variant` of start..end (s, recording) to `dest` as a 16-bit WAV. `gain` is the (dB, limiter)
@@ -88,24 +56,21 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
         raise VinylripError("This rip has no cleanup steps, so nothing is removed.")
     gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0
-    lo = max(0.0, start - PRE_ROLL)
     with tempfile.TemporaryDirectory(prefix="vinylrip-preview-") as tmp:
         work = Path(tmp)
         raw = work / "raw.wav"
-        audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{lo:.6f}", "-to", f"{end:.6f}", "-i", str(plan.recording),
-                          "-c:a", "pcm_f32le", str(raw)])
-        events.checkpoint()
-        a, b = start - lo, end - lo
         if variant == "original":
-            body = raw
+            clean.cut(plan.recording, start, end, raw)
+            body, a, b = raw, 0.0, end - start
         else:
-            cleaned = work / "cleaned.wav"
-            clean_window(plan, raw, cleaned, work)
-            body = cleaned
+            cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [], plugin_timeout=300)
+            body, offset = cleaner.span(start, end)
+            a, b = start - offset, end - offset
+        events.checkpoint()
         if variant == "removed":
-            info = audio.probe(raw)
-            x = clean.read_segment(raw, a, b, info).astype(np.float64)
-            y = clean.read_segment(cleaned, a, b, info).astype(np.float64)
+            info = audio.probe(body)
+            x = clean.read_segment(plan.recording, start, end, info).astype(np.float64)
+            y = clean.read_segment(body, a, b, info).astype(np.float64)
             pcm = ((x - y) * 10 ** (gain / 20)).T
             audio.run_ffmpeg(["-v", "error", "-y", "-f", "f64le", "-ar", str(info["sample_rate"]),
                               "-ac", str(info["channels"]), "-i", "pipe:0", "-c:a", "pcm_s16le", str(dest)],

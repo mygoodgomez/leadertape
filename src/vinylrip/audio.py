@@ -1,8 +1,10 @@
 """Reading the recording, finding where each track starts and ends, and encoding the files."""
 
 import functools
+import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -59,18 +61,37 @@ def resampler() -> str:
     return "resampler=soxr:precision=28" if "--enable-libsoxr" in conf else "resampler=swr:filter_size=128"
 
 
-def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = None) -> subprocess.CompletedProcess:
-    """Run ffmpeg (text output). `input` is raw bytes for `-i pipe:0`."""
+def run_ffmpeg(args: list[str], cwd: Path | None = None, input: bytes | None = None,
+               length: float | None = None) -> subprocess.CompletedProcess:
+    """Run ffmpeg (text output). `input` is raw bytes for `-i pipe:0`. Given the `length` (s) of what it writes,
+    it says how far through that it is as it goes (events.progress), if anyone is following."""
     cmd = ["ffmpeg", "-hide_banner", *([] if input is not None else ["-nostdin"]), *args]
+    tick = said = None
+    if length and events.following():
+        fd, name = tempfile.mkstemp(prefix="vinylrip-", suffix=".progress")
+        os.close(fd)
+        said = Path(name)
+        cmd[2:2] = ["-progress", str(said)]       # key=value lines, every half second: out_time_us is how far
+
+        def tick() -> None:
+            times = OUT_TIME.findall(said.read_text(errors="replace"))
+            if times:
+                events.progress(int(times[-1]) / 1e6 / length)
     try:
-        proc = events.run(cmd, cwd=cwd, input=input, text=input is None)
+        proc = events.run(cmd, cwd=cwd, input=input, text=input is None, tick=tick)
     except FileNotFoundError as e:
         raise VinylripError("ffmpeg isn't installed (brew install ffmpeg).") from e
+    finally:
+        if said:
+            said.unlink(missing_ok=True)
     if input is not None:
         proc.stdout, proc.stderr = (b.decode(errors="replace") if b else "" for b in (proc.stdout, proc.stderr))
     if proc.returncode != 0:
         raise VinylripError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
     return proc
+
+
+OUT_TIME = re.compile(r"^out_time_us=(\d+)", re.M)
 
 
 def probe(path: Path) -> dict:
@@ -738,7 +759,7 @@ def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: flo
         codec = ["-c:a", fmt.codec, *(["-q:a", "0"] if mp3 == "v0" else ["-b:a", f"{mp3}k"]), "-id3v2_version", "3"]
     tags = [arg for k, v in (metadata or {}).items() if v for arg in ("-metadata", f"{k}={v}")]
     run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
-                "-af", ",".join(filters), *codec, "-fflags", "+bitexact", *tags, str(dest)])
+                "-af", ",".join(filters), *codec, "-fflags", "+bitexact", *tags, str(dest)], length=duration)
     if fmt.key == "wav":
         plain_wav_header(dest)
 

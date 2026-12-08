@@ -313,6 +313,9 @@ def test_rip_in_the_browser(server):
         shoot(page, "2b-review-editing")
 
         page.get_by_role("button", name="Make MP3s").click()
+        # While they're made, the tracks are a checklist, made a track at a time (each cleaned first).
+        making = page.locator("section", has=page.get_by_role("heading", name="Making MP3s"))
+        expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
         expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible(timeout=120_000)
         expect(page.get_by_text("2 MP3s made in")).to_be_visible()
         expect(page.get_by_role("button", name="New rip")).to_be_visible()     # the next record, in the bar at the bottom

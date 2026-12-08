@@ -105,11 +105,24 @@ function Running() {
       )}
       {job && (
         <a href={`#/rip/${job.id}`} title={ripName(job)}
-          className="flex min-w-0 shrink-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-ink/[0.07] sm:shrink">
+          className="relative flex min-w-0 shrink-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-ink/[0.07] sm:shrink">
           <Spinner /><span className="truncate max-sm:sr-only">{doing(job)}</span>
+          {job.status === "rendering" && job.overall !== null && <MadeBar fraction={job.overall} />}
         </a>
       )}
     </div>
+  );
+}
+
+/** How far the files are made, as a thin line along the foot of what's running: it shows at phone width too,
+ * where the words don't. The server's answer comes every couple of seconds, so it eases between them. */
+function MadeBar({ fraction }: { fraction: number }) {
+  const percent = Math.round(fraction * 100);
+  return (
+    <span role="progressbar" aria-label="Files made" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-ink/10">
+      <span className="block h-full bg-accent transition-[width] duration-[2s] ease-linear" style={{ width: `${percent}%` }} />
+    </span>
   );
 }
 

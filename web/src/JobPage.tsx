@@ -79,6 +79,11 @@ export function JobPage({ id }: { id: string }) {
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
   // And the other way: what this page sees change (a take saved, Find tracks done), the menu bar shows at once.
   useEffect(() => { if (job) refreshActivity(); }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened while the files are made: the tracks, for the checklist (the plan comes by itself once it's done).
+  const making = job?.stage === "render" && ACTIVE.includes(job.status);
+  useEffect(() => {
+    if (making && !plan) api.plan(id).then(setPlan).catch(() => {});
+  }, [making]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(name: string, fn: () => Promise<unknown>, after?: () => void) {
     setBusy(name);
@@ -139,7 +144,8 @@ export function JobPage({ id }: { id: string }) {
 
       {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
 
-      {active && <Progress job={job} events={events} />}
+      {active && (job.stage === "render" && plan ? <Making id={id} job={job} plan={plan} events={events} />
+        : <Progress job={job} events={events} />)}
 
       {stopped && (
         <div className="mt-8">
@@ -296,49 +302,146 @@ function plainDetail(step: string, text: string, count: number): string {
   return text.replace(/^! /, "");
 }
 
+function useWaitingFor(): string {
+  const activity = useActivity();
+  return activity?.take ? "Waiting for the take that's recording: nothing else runs while a record plays."
+    : "Waiting for the rip before it to finish…";
+}
+
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
-  const activity = useActivity();
-  const waitingFor = activity?.take ? "Waiting for the take that's recording: nothing else runs while a record plays."
-    : "Waiting for the rip before it to finish…";
+  const waitingFor = useWaitingFor();
   return (
     <Section title={job.status === "queued" ? "Waiting" : "Progress"}>
       {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
       <ol>
         {list.map((s, i) => (
-          <li key={s.key} className="flex gap-3">
-            <div className="flex flex-col items-center">
-              <span className={cx("grid size-5 shrink-0 place-items-center text-xs",
-                s.state === "done" && "bg-ink text-paper",
-                s.state === "current" && "border border-accent text-accent-ink",
-                s.state === "pending" && "border border-dashed border-line-strong")}>
-                {s.state === "done" && <Icon name="check" className="size-3" />}
-                {s.state === "current" && <Spinner />}
-              </span>
-              {i < list.length - 1 && <span className="my-1 w-0 flex-1 border-l border-dotted border-line-strong" />}
-            </div>
-            <div className="min-w-0 flex-1 pb-5">
-              <div className="flex items-baseline gap-3 text-sm leading-5">
-                <span className="tabular text-xs text-faint">{String(i + 1).padStart(2, "0")}</span>
-                <span className={cx(s.state === "pending" ? "text-faint" : s.state === "current" ? "font-medium text-accent-ink" : "font-medium")}>{s.label}</span>
+          <Check key={s.key} n={i + 1} state={s.state} last={i === list.length - 1} label={s.label}>
+            {s.detail && s.state !== "pending" && (
+              <div className="truncate pl-8 text-xs text-mute">
+                {s.url ? (
+                  <a href={s.url} target="_blank" rel="noreferrer noopener"
+                    className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
+                    {s.detail} <Icon name="external" className="size-3" />
+                  </a>
+                ) : s.detail}
               </div>
-              {s.detail && s.state !== "pending" && (
-                <div className="truncate pl-8 text-xs text-mute">
-                  {s.url ? (
-                    <a href={s.url} target="_blank" rel="noreferrer noopener"
-                      className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
-                      {s.detail} <Icon name="external" className="size-3" />
-                    </a>
-                  ) : s.detail}
-                </div>
-              )}
-            </div>
-          </li>
+            )}
+          </Check>
         ))}
       </ol>
+      <StillGoing events={events} />
+    </Section>
+  );
+}
+
+/** Making the files, a track at a time: the tracks as a checklist, each ticked off once it's made (and then it
+ * can be played), the one being made with what's being done to it and how far that's got, and the FLAC of the
+ * recording last, when it's kept. */
+function Making({ id, job, plan, events }: { id: string; job: Job; plan: Plan; events: ProgressEvent[] }) {
+  const waitingFor = useWaitingFor();
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState<number | null>(null);
+  const flac = job.status === "rendering" && job.step === "archive";
+  const on = job.status === "rendering" && !flac ? job.track : null;       // the track being cleaned or made
+  const made = (i: number) => flac || (on !== null && i + 1 < on);
+  const one = job.files_word === "files" ? "the files" : `the ${job.files_word.replace(/s$/, "")}`;
+  const toggle = (i: number) => {
+    const a = audio.current!;
+    if (playing === i) {
+      a.pause();
+      setPlaying(null);
+      return;
+    }
+    a.src = api.madeUrl(id, i);
+    a.play().catch(() => setPlaying(null));
+    setPlaying(i);
+  };
+  const archive = job.settings.output.archive;
+  const n = plan.tracks.length;
+  return (
+    <Section title={job.status === "queued" ? "Waiting" : `Making ${job.files_word}`}>
+      {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
+      <ol>
+        {plan.tracks.map((t, i) => {
+          const state = made(i) ? "done" : on === i + 1 ? "current" : "pending";
+          return (
+            <Check key={i} n={i + 1} state={state} last={!archive && i === n - 1} label={t.title}
+              aside={<>
+                <span className="tabular text-xs text-mute">{t.length_text}</span>
+                {state === "done" ? (
+                  <button type="button" aria-label={`${playing === i ? "Pause" : "Play"} “${t.title}”`} onClick={() => toggle(i)}
+                    className={cx("grid size-6 shrink-0 place-items-center border border-ink",
+                      playing === i ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
+                    <Icon name={playing === i ? "pause" : "play"} className="size-3" />
+                  </button>
+                ) : <span aria-hidden className="size-6 shrink-0" />}
+              </>}>
+              {state === "current" && <PartBar label={job.step === "clean" ? "Cleaning" : `Making ${one}`} fraction={job.fraction} />}
+            </Check>
+          );
+        })}
+        {archive && (
+          <Check n={n + 1} state={flac ? "current" : "pending"} last label="Keeping the recording as FLAC">
+            {flac && <PartBar label="With a cue sheet" fraction={job.fraction} />}
+          </Check>
+        )}
+      </ol>
+      <audio ref={audio} onEnded={() => setPlaying(null)} />
+      <StillGoing events={events} />
+    </Section>
+  );
+}
+
+/** What's being done to the track being made, and a thin bar for how far that's got (once it's known). */
+function PartBar({ label, fraction }: { label: string; fraction: number | null }) {
+  const percent = Math.round((fraction ?? 0) * 100);
+  return (
+    <div className="flex items-center gap-3 pl-8 text-xs text-mute">
+      <span className="shrink-0">{label}</span>
+      <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+        className="h-1 max-w-48 flex-1 bg-ink/10">
+        <span className="block h-full bg-accent transition-[width] duration-300 ease-linear" style={{ width: `${percent}%` }} />
+      </span>
+    </div>
+  );
+}
+
+/** One line of a checklist: ticked when done, a spinner while it's being done, dashed until then. */
+function Check({ n, state, last, label, aside, children }: {
+  n: number; state: StepState["state"]; last: boolean; label: string; aside?: React.ReactNode; children?: React.ReactNode;
+}) {
+  return (
+    <li className="flex gap-3">
+      <div className="flex flex-col items-center">
+        <span className={cx("grid size-5 shrink-0 place-items-center text-xs",
+          state === "done" && "bg-ink text-paper",
+          state === "current" && "border border-accent text-accent-ink",
+          state === "pending" && "border border-dashed border-line-strong")}>
+          {state === "done" && <Icon name="check" className="size-3" />}
+          {state === "current" && <Spinner />}
+        </span>
+        {!last && <span className="my-1 w-0 flex-1 border-l border-dotted border-line-strong" />}
+      </div>
+      <div className="min-w-0 flex-1 pb-5">
+        <div className="flex items-center gap-3 text-sm leading-5">
+          <span className="tabular text-xs text-faint">{String(n).padStart(2, "0")}</span>
+          <span className={cx("min-w-0 flex-1 truncate",
+            state === "pending" ? "text-faint" : state === "current" ? "font-medium text-accent-ink" : "font-medium")}>{label}</span>
+          {aside}
+        </div>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function StillGoing({ events }: { events: ProgressEvent[] }) {
+  return (
+    <>
       <p className="border-t border-dashed border-line-strong pt-3 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
       <Log events={events} />
-    </Section>
+    </>
   );
 }
 
