@@ -22,6 +22,7 @@ from .metadata import Release, Track
 from .inputs import format_time
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
+NO_GENRE = "No genre for "      # how the warning that a release has no genre starts, followed by "artist – album"
 FYI = frozenset({"preview", "limit_cap", "loudness"})
 # What setting a track's in or out point settles: where the track sits, so whether it's cut off or is the track
 # its preview wasn't found in. (The track change on that side is settled too: see `Plan.set_trim`.)
@@ -381,6 +382,7 @@ class Plan:
         """Correct a track's title or artist, or its release's album, album artist, year or genre."""
         it = self.items[index]
         rel = self.releases[it.release_id]
+        names = {f"{rel.artist} – {rel.album}"}
         for key, value in tags.items():
             value = value.strip()
             if key in ("title", "artist"):
@@ -394,6 +396,17 @@ class Plan:
                 rel.artist = value
             else:
                 raise VinylripError(f"Unknown tag {key!r}.")
+        if rel.genre:
+            self._genre_given(names | {f"{rel.artist} – {rel.album}"})
+
+    def _genre_given(self, names: set[str]) -> None:
+        """A release's genre was set: the warning that it had none goes, found by the release's name before or
+        after this edit; and every such warning goes once every release has a genre."""
+        every = all(r.genre for r in self.releases.values())
+        for report in (self.report, self.result):
+            for text in list(report.warnings if report else []):
+                if text.startswith(NO_GENRE) and (every or any(text.startswith(NO_GENRE + n) for n in names)):
+                    report.drop(text)
 
     # --- saving ------------------------------------------------------------------------------------
 

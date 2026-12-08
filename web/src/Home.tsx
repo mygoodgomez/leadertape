@@ -1,9 +1,10 @@
 // Home: start a rip from a recording and its tracklist, and see recent rips.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { ACTIVE, api, type InboxFile, type Job, type Settings, type TracklistCheck } from "./api";
+import { ACTIVE, api, type InboxFile, type Job, type RecordStatus, type Settings, type TracklistCheck } from "./api";
 import { go } from "./nav";
-import { Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
+import { UnfinishedTakes } from "./Record";
+import { BRACKETED, Brackets, Button, Cover, Icon, Label, Section, Spinner, StatusChip, TitleBar, Tip, cx, duration, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<Settings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
@@ -12,6 +13,7 @@ const CLEAN_NAMES: Record<Settings["clean"], string> = {
 export function Home() {
   const [inbox, setInbox] = useState<InboxFile[] | null>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [take, setTake] = useState<RecordStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -22,17 +24,29 @@ export function Home() {
     } catch (e) {
       setError((e as Error).message);
     }
+    api.recordStatus().then(setTake).catch(() => {});
   }, []);
 
   useEffect(() => {
     refresh();
-    const t = setInterval(() => api.jobs().then(setJobs).catch(() => {}), 3000);
+    const t = setInterval(() => {
+      api.jobs().then(setJobs).catch(() => {});
+      api.recordStatus().then(setTake).catch(() => {});
+    }, 3000);
     return () => clearInterval(t);
   }, [refresh]);
 
   return (
     <>
       {error && <p className="mb-4 text-sm text-accent-ink">{error}</p>}
+      {take && take.mode === "record" && take.phase !== "idle" && (
+        <a href="#/record" className="mb-6 flex items-center gap-3 border border-ink bg-panel px-4 py-2.5 text-sm hover:bg-ink/[0.04]">
+          <span aria-hidden className="size-2.5 bg-clip" />
+          <span className="flex-1">Recording <span className="tabular">{duration(take.seconds)}</span></span>
+          <span className={BRACKETED}><Brackets>Open</Brackets></span>
+        </a>
+      )}
+      {take && take.phase === "idle" && <UnfinishedTakes takes={take.unfinished} onChanged={refresh} className="mb-6" />}
       <NewRip inbox={inbox} onChanged={refresh} />
       <Recent jobs={jobs} onDelete={async (j) => {
         try {
@@ -100,6 +114,15 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
   const [upload, setUpload] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // A recording just made (#/?recording=<name>) is the one chosen.
+  useEffect(() => {
+    const m = location.hash.match(/[?&]recording=([^&]+)/);
+    if (m) {
+      setRecording(decodeURIComponent(m[1]));
+      history.replaceState(null, "", "#/");
+    }
+  }, []);
 
   // New rips start with the cleanup and loudness from Settings; they're adjusted while reviewing.
   useEffect(() => {
@@ -233,7 +256,7 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
       <TitleBar title="New rip" />
       <div className="p-4 sm:p-5">
         <p className="text-sm text-mute">
-          Drop a recording and its tracklist here, or put them in the to-process folder.
+          Drop a recording and its tracklist here, or put them in the to-process folder, or <a href="#/record" className="underline decoration-dotted underline-offset-4 hover:text-ink">record it</a> from the audio interface.
         </p>
         {notice && <p className="mt-3 border border-dashed border-line-strong px-3 py-2 text-sm text-ink-2">{notice}</p>}
 
@@ -248,6 +271,27 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
         )}
 
         <div className="mt-6 space-y-6">
+          <div>
+            <Label className="mb-2">Recording</Label>
+            {inbox === null ? <Loading /> : rec ? (
+              <>
+                <div className="flex items-center gap-3 border border-line bg-paper py-1 pr-1 pl-3">
+                  <Icon name="note" className="size-4 shrink-0 text-mute" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
+                  <span className="tabular shrink-0 text-xs text-mute">{meta(rec)}</span>
+                  <RemoveFile name={rec.name} onRemove={remove} />
+                </div>
+                {rec.used_by && (
+                  <p className="mt-2 text-xs text-mute">
+                    There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-ink">a rip of this recording</a>; this starts another.
+                  </p>
+                )}
+              </>
+            ) : (
+              <DropSlot onClick={choose}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
+            )}
+          </div>
+
           <div>
             <Label className="mb-2">Tracklist</Label>
             <textarea value={text} onChange={(e) => useText(e.target.value, textFrom)} placeholder={EXAMPLE} spellCheck={false}
@@ -272,27 +316,6 @@ function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: ()
                 </p>
               )}
             </div>
-          </div>
-
-          <div>
-            <Label className="mb-2">Recording</Label>
-            {inbox === null ? <Loading /> : rec ? (
-              <>
-                <div className="flex items-center gap-3 border border-line bg-paper py-1 pr-1 pl-3">
-                  <Icon name="note" className="size-4 shrink-0 text-mute" />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
-                  <span className="tabular shrink-0 text-xs text-mute">{meta(rec)}</span>
-                  <RemoveFile name={rec.name} onRemove={remove} />
-                </div>
-                {rec.used_by && (
-                  <p className="mt-2 text-xs text-mute">
-                    There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-ink">a rip of this recording</a>; this starts another.
-                  </p>
-                )}
-              </>
-            ) : (
-              <DropSlot onClick={choose}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
-            )}
           </div>
 
           {others.length > 0 && <Others files={others} onUse={use} onRemove={remove} />}
@@ -371,8 +394,8 @@ function Recent({ jobs, onDelete }: { jobs: Job[] | null; onDelete: (j: Job) => 
     <Section title="Recent rips" bodyClassName="p-0">
       <ul className="divide-y divide-dotted divide-line-strong">
         {shown.map((j, i) => (
-          <li key={j.id} className="flex items-center gap-1 pr-2">
-            <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pr-2 pl-4 hover:bg-ink/[0.04]">
+          <li key={j.id} className="flex items-center gap-1 pr-2 hover:bg-ink/[0.04]">
+            <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pr-2 pl-4">
               <span className="tabular hidden w-5 shrink-0 text-xs text-faint sm:inline">{String(i + 1).padStart(2, "0")}</span>
               <Cover url={j.art_url} className="size-10" />
               <div className="min-w-0 flex-1">

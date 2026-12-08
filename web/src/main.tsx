@@ -4,6 +4,7 @@ import "./index.css";
 import { api, online, type System } from "./api";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
+import { RecordPage } from "./Record";
 import { useRoute } from "./nav";
 import { SettingsPage } from "./Settings";
 import { cx } from "./ui";
@@ -56,7 +57,7 @@ function Health() {
 }
 
 /** The menu bar: the pages, and anything vinylrip is missing. */
-function MenuBar({ page }: { page: "home" | "rip" | "settings" }) {
+function MenuBar({ page }: { page: "home" | "rip" | "record" | "settings" }) {
   const tab = (on: boolean) => cx("flex items-center border-r border-ink px-3 text-sm transition-colors",
     on ? "bg-ink text-paper" : "hover:bg-ink/[0.07]");
   return (
@@ -65,7 +66,8 @@ function MenuBar({ page }: { page: "home" | "rip" | "settings" }) {
         <a href="#/" className="flex items-center gap-2 border-r border-ink px-3 text-sm font-bold tracking-tight">
           <Mark className="size-4" /> vinylrip
         </a>
-        <a href="#/" className={tab(page !== "settings")}>Rips</a>
+        <a href="#/" className={tab(page === "home" || page === "rip")}>Rips</a>
+        <a href="#/record" className={tab(page === "record")}>Record</a>
         <a href="#/settings" className={tab(page === "settings")}>Settings</a>
         <Health />
       </nav>
@@ -95,7 +97,7 @@ function App() {
       <MenuBar page={route.page} />
       <div key={reconnects} className="px-4 pt-6 pb-32 sm:px-8 sm:pt-8">
         {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
-          : route.page === "settings" ? <SettingsPage /> : <Home />}
+          : route.page === "settings" ? <SettingsPage /> : route.page === "record" ? <RecordPage /> : <Home />}
       </div>
     </>
   );

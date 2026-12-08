@@ -48,6 +48,20 @@ def test_plan_survives_saving(job, tmp_path):
     assert again.items[0].track is None or again.items[0].track in rel.tracks
 
 
+def test_giving_a_genre_takes_its_warning_off(job):
+    """The release had no genre, so it was on the list to check; setting one under Edit release info takes it off,
+    even with the album renamed in an earlier edit."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    rel = plan.releases[plan.items[0].release_id]
+    rel.genre = ""
+    text = f"No genre for {rel.artist} – {rel.album} (it's tagged Electronic): set one under Edit release info."
+    plan.report.warn(text, "release")
+    plan.set_tags(0, album="TEST EP (Remastered)")
+    assert text in [t for t, _ in plan.to_check()]
+    plan.set_tags(0, genre="Techno")
+    assert text not in plan.report.warnings and text not in [t for t, _ in plan.to_check()]
+
+
 def test_edit_then_render(job, tmp_path):
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.report.doubt(0, "a doubt")
