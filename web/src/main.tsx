@@ -27,13 +27,13 @@ function OfflineBanner() {
   );
 }
 
-/** vinylrip's mark: a record, drawn in ink line straight on the bar, with the one orange for its label. */
+/** vinylrip's mark: half a record, in pixels, turning into level bars; the one orange for its label.
+ *  On a 16-unit grid, so at its menu-bar size each square is one pixel. index.html's favicon is the same drawing. */
 function Mark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" className={className} aria-hidden fill="none">
-      <circle cx="8" cy="8" r="7" className="stroke-ink" strokeWidth="1.25" />
-      <circle cx="8" cy="8" r="4.5" className="stroke-ink" strokeWidth="0.6" strokeDasharray="0.9 0.9" />
-      <rect x="6.5" y="6.5" width="3" height="3" className="fill-accent" />
+    <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
+      <path className="fill-ink" d="M5 1h3v1H5zM3 2h2v1H3zM2 3h1v2H2zM1 5h1v6H1zM2 11h1v2H2zM3 13h2v1H3zM5 14h3v1H5zM9 1h1v14H9zM11 2h1v12h-1zM13 3h1v10h-1z" />
+      <rect x="6" y="6" width="2" height="4" className="fill-accent" />
     </svg>
   );
 }
