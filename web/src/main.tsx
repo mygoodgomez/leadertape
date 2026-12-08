@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
+import "./theme";   // keeps <html data-theme> right: an OS switch under System, a choice made in another tab
 import { api, online, type System } from "./api";
 import { Home } from "./Home";
 import { JobPage } from "./JobPage";
