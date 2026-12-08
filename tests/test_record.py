@@ -17,7 +17,7 @@ from vinylrip.server.app import create_app
 from vinylrip.server.jobs import Settings
 
 import takes as T
-from conftest import offline
+from conftest import offline, recorded, stop_jobs
 
 TOKEN = "TEST-token"
 TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:40\nA2  Second  0:40\n"
@@ -39,7 +39,7 @@ def server(tmp_path, monkeypatch):
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         c.fake, c.recorder, c.inbox = fake, app.state.recorder, tmp_path / "inbox"
         yield c
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, tmp_path):
@@ -104,7 +104,7 @@ def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, mo
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append((p.name, p.stat().st_size)), p.unlink()))
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
-    time.sleep(1.5)
+    recorded(server.recorder, 4)
     status = server.post("/api/record/discard").json()
     assert status["phase"] == "stopping"
     status = server.recorder.wait(30)
@@ -129,7 +129,7 @@ def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, mo
 
 
 def test_a_tracklist_given_while_recording_starts_find_tracks(server, tmp_path):
-    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=8)
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=32)
     rip = server.post("/api/record", json={}).json()["job"]
     r = server.put(f"/api/jobs/{rip}/tracklist", json={"text": "!!"})
     assert r.status_code == 400 and server.get(f"/api/jobs/{rip}/tracklist").json()["text"] is None
@@ -149,7 +149,7 @@ def test_stop_without_a_tracklist_waits_for_one(server, tmp_path, monkeypatch):
     """What was recorded is kept, and the rip asks what it was; Find tracks starts once it's said."""
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
     rip = server.post("/api/record", json={}).json()["job"]
-    time.sleep(2)
+    recorded(server.recorder, 5)
     server.post("/api/record/stop")
     status = server.recorder.wait(30)
     assert status["result"]["reason"] is None and status["result"]["job"] == rip
@@ -242,7 +242,7 @@ def test_no_take_records_without_its_rip(server, tmp_path, monkeypatch):
 def test_activity_says_whats_happening_anywhere(server, tmp_path):
     """For the menu bar: the take recording (and its rip), the rip running, and the open tab's rip."""
     assert server.get("/api/activity").json() == {"take": None, "running": None, "open": None}
-    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=4)
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=16)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()
     assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
@@ -265,7 +265,7 @@ def test_nothing_starts_while_a_take_records(server, tmp_path):
     server.fake.update(file=str(take), speed=4)
     server.post("/api/record", json={})
     waiting = server.post("/api/jobs", json={"recording": "earlier.wav", "tracklist_text": TRACKLIST}).json()["id"]
-    time.sleep(1.5)
+    recorded(server.recorder, 4)
     assert server.get(f"/api/jobs/{waiting}").json()["status"] == "queued"
     server.post("/api/record/stop")
     server.recorder.wait(30)
@@ -383,7 +383,7 @@ def test_a_take_is_saved_when_letting_go_of_the_input_hangs(server, tmp_path):
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4,
                        hang=True)
     server.post("/api/record", json={})
-    time.sleep(1.5)
+    recorded(server.recorder, 4)
     t0 = time.monotonic()
     server.post("/api/record/stop")
     status = server.recorder.wait(30)

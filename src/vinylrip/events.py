@@ -62,24 +62,48 @@ def emit(kind: str, text: str, *, step: str | None = None, fraction: float | Non
 
 def run(cmd: list[str], *, input=None, cwd=None, timeout: float | None = None, text: bool = False,
         capture_output: bool = True) -> subprocess.CompletedProcess:
-    """subprocess.run, but the child is killed as soon as the run is cancelled."""
+    """subprocess.run, but the child is killed as soon as the run is cancelled.
+
+    `input` is written by a thread of its own, then stdin is closed, however long the child takes to read it.
+    (communicate() can't do that here: called again after a timeout, with no input, it stops writing what's
+    left, and a child waiting for the end of its input, as ffmpeg reading `pipe:0` does, waits for ever.)"""
     checkpoint()
     pipe = subprocess.PIPE if capture_output else None
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                             stdout=pipe, stderr=pipe, cwd=cwd, text=text)
+    feeding = None
+    if input is not None:
+        stdin, proc.stdin = proc.stdin, None          # so communicate() leaves it to the thread
+
+        def feed() -> None:
+            try:
+                stdin.write(input)
+            except (BrokenPipeError, ValueError):     # the child stopped reading, or was killed
+                pass
+            finally:
+                try:
+                    stdin.close()
+                except BrokenPipeError:
+                    pass
+
+        feeding = threading.Thread(target=feed, name="vinylrip-stdin", daemon=True)
+        feeding.start()
     deadline = None if timeout is None else time.monotonic() + timeout
-    while True:
-        try:
-            out, err = proc.communicate(input=input, timeout=0.25)
-            break
-        except subprocess.TimeoutExpired:
-            input = None              # it's been sent (or is being sent); Python refuses it a second time
-            cancel = _cancel.get()
-            late = deadline is not None and time.monotonic() > deadline
-            if late or (cancel is not None and cancel.is_set()):
-                proc.kill()
-                proc.communicate()
-                if late:
-                    raise subprocess.TimeoutExpired(cmd, timeout) from None
-                raise Cancelled("Cancelled.") from None
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=0.25)
+                break
+            except subprocess.TimeoutExpired:
+                cancel = _cancel.get()
+                late = deadline is not None and time.monotonic() > deadline
+                if late or (cancel is not None and cancel.is_set()):
+                    proc.kill()
+                    proc.communicate()
+                    if late:
+                        raise subprocess.TimeoutExpired(cmd, timeout) from None
+                    raise Cancelled("Cancelled.") from None
+    finally:
+        if feeding:
+            feeding.join()
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
