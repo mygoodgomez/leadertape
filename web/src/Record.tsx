@@ -439,7 +439,9 @@ export function RecordPage() {
       {status.error && phase === "idle" && <div className="mt-6"><Callout tone="red" title={status.error} /></div>}
       {status.result?.problem && phase === "idle" && (
         <div className="mt-6"><Callout tone="amber" title={status.result.problem}>
-          <a className="underline underline-offset-2" href={`#/?recording=${encodeURIComponent(status.result.file ?? "")}`}>Start the rip on the home page</a>
+          <Button variant="secondary" className="h-7 text-xs" onClick={() => go(`/?recording=${encodeURIComponent(status.result?.file ?? "")}`)}>
+            Go to Rips
+          </Button>
         </Callout></div>
       )}
       {phase === "idle" && <UnfinishedTakes takes={status.unfinished} onChanged={() => api.recordStatus().then(setStatus).catch(() => {})} />}

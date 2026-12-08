@@ -313,8 +313,9 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
         expect(page.get_by_text("REC", exact=True)).to_be_visible()
         expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped at 0:10"))).to_be_visible(
             timeout=20_000)
-        expect(page.get_by_text("Start the rip on the home page")).to_be_visible()
         assert page.url.endswith("#/record")
         shoot(page, "8b-record-unplugged")
+        page.get_by_role("button", name="Go to Rips").click()            # the take chosen in the New rip box
+        expect(page.get_by_text("vinylrip [").first).to_be_visible()
         assert not errors, errors
         browser.close()
