@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type TracklistCheck } from "./api";
-import { Icon, Tip, cx } from "./ui";
+import { Button, Icon, Modal, Part, cx } from "./ui";
 
 const EXAMPLE = `A link to the release, or one per line for several:
   https://….bandcamp.com/album/…      (or /track/…)
@@ -22,15 +22,76 @@ A1  Modem            5:41
 A2  Second Track     6:02
 B1  Another One      4:30`;
 
-const FORMAT_TIP = "A link to the release on Bandcamp (an album or track page), Apple Music or Discogs (a release or " +
-  "master page) is the whole release: the recording shows which tracks are on it; put each link on its own line for " +
-  "several releases. So, usually, is a tracklist copied from a Bandcamp or Apple Music page, and always one from a " +
-  "Discogs page. " +
-  "A list you type is what you recorded: a first line “Artist – Album” (or Artist: and Album: lines; a new Album: " +
-  "starts another release), then one track per line, with its position and length if you have them. For a " +
-  "compilation, leave out the artist and write each track as “Artist – Title”. Optional lines: Link:, Cat:, Year:, " +
-  "Genre:, Label:, Style:, Art: (a cover image link), and Tracks: A1, B2 to say which of a linked release's tracks " +
-  "you recorded. Lines starting with # are ignored.";
+/** "What vinylrip reads": the tracklist's forms, in a modal, for anyone who'd rather read than guess. */
+function FormatHelp() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
+        className="cursor-pointer underline decoration-line-strong decoration-dotted underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
+        what vinylrip reads
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="The tracklist" footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
+        <FormatGuide />
+      </Modal>
+    </>
+  );
+}
+
+const OPTIONAL_LINES: [string, string][] = [
+  ["Link:", "The release, so its cover, year and previews come with it."],
+  ["Tracks: A1, B2", "Under a link: which of its tracks you recorded."],
+  ["Cat:", "The catalogue number."],
+  ["Label:", "The label (“Label – CATNO” works too)."],
+  ["Year:", "The year it came out."],
+  ["Genre:", "The genre, which wins over the one worked out from the styles."],
+  ["Style:", "Styles, from which the genre is worked out."],
+  ["Art:", "A link to a cover image, or an image file's whole path."],
+  ["# …", "A line starting with # is ignored."],
+];
+
+function FormatGuide() {
+  const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed whitespace-pre";
+  return (
+    <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
+      <Part title="A link">
+        <p>To the release on Bandcamp, Apple Music or Discogs. A link is the whole release: vinylrip works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
+        <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)
+https://music.apple.com/…/album/…
+https://www.discogs.com/release/…   (or /master/…)`}</div>
+        <p className="text-mute">A Discogs master is read as its earliest vinyl pressing. A link to another shop can't be read: paste its page instead.</p>
+      </Part>
+
+      <Part title="A copied page">
+        <p>On a Discogs release page, select from the artist and title down to the end of the tracklist (or the whole page) and paste it. The title, label, catalogue number, year, genre and styles are read; credits, buttons and everything from Credits or Notes down are left out. A Bandcamp or Apple Music album page usually works the same way. Like a link, a copied page is the whole release.</p>
+      </Part>
+
+      <Part title="A list you type">
+        <p>A typed list is what you recorded, in the order you recorded it. The first line is the artist and the album, then any of the lines below, then one track per line. Positions and lengths are optional, but lengths help when a track has no preview to match against.</p>
+        <div className={code}>{`DJ Chupacabra – Modem       ← artist – album
+Label: Haws                 ← optional lines
+Cat: HAWS009
+Year: 2019
+A1  Modem            5:41   ← position, title, length
+A2  Second Track     6:02
+B1  Another One      4:30`}</div>
+        <p>For a compilation, leave out the artist on the first line and write each track as “Artist – Title”. Artist: and Album: lines work instead of the first line, and a new Album: partway down starts another release.</p>
+      </Part>
+
+      <Part title="Lines you can add">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+          {OPTIONAL_LINES.map(([line, what]) => (
+            <div key={line} className="contents">
+              <dt className="font-mono text-[13px] whitespace-nowrap">{line}</dt>
+              <dd className="text-ink-2">{what}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-mute">Misspelt header lines (Artsit:, Released:) are read too, and the box says how it read them.</p>
+      </Part>
+    </div>
+  );
+}
 
 /** What vinylrip makes of `text`, asked a moment after typing stops; null while there's nothing to ask about. */
 export function useCheck(text: string): TracklistCheck | null {
@@ -75,7 +136,7 @@ export function TracklistField({ text, onText, check, compact = false, disabled 
         ) : <p className="text-accent-ink">{check.problem}</p>) : (
           <p>
             A Bandcamp, Apple Music or Discogs link, a tracklist copied from one of their pages, or one you
-            type: <Tip tip={FORMAT_TIP}>what vinylrip reads</Tip>.
+            type: <FormatHelp />.
           </p>
         )}
       </div>

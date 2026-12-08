@@ -2,12 +2,13 @@
 // made (making them again when something's changed).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
+import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
+import { ReportButton } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity } from "./activity";
 import { go } from "./nav";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -69,6 +70,7 @@ export function JobPage({ id }: { id: string }) {
   }, [id, setPlan, setJob]);
   const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open in Review
 
   // The stream ends once the rip stops running. What changes it then (a take starting or ending, Find tracks
   // started on another page, the queue reaching it) shows in the activity, asked every few seconds: follow it.
@@ -108,6 +110,12 @@ export function JobPage({ id }: { id: string }) {
   const release = plan?.releases[0];
   const reviewing = plan && (job.status === "review" || job.status === "done");
   const several = reviewing && plan.releases.length > 1 ? plan : undefined;
+  /** Open release `n`'s details under its heading in the tracks (or, `open` false, only go to it), scrolled
+   * to and outlined for a moment: from the header's cover, or a thing to check about the release. */
+  const showRelease = (n: number, open = true) => {
+    if (open && plan) setEditingRelease(plan.releases[n].id);
+    setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
+  };
   const make = () => act("render", () => api.render(id));
   const revert = () => act("revert", async () => {
     const p = await api.revert(id);
@@ -120,8 +128,13 @@ export function JobPage({ id }: { id: string }) {
     <>
       {/* The box and the cover are one height (every line beside it truncates), so the cover fills it. */}
       <div className="flex h-[6.5rem] items-stretch border border-ink bg-panel">
-        {several ? <Covers plan={several} className="-my-px -ml-px size-[6.5rem]" />
-          : <Cover url={release?.art_url ?? job.art_url} className="-my-px -ml-px size-[6.5rem]" />}
+        {several ? <Covers plan={several} onShow={showRelease} className="-my-px -ml-px size-[6.5rem]" />
+          : reviewing && release
+            ? <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => showRelease(0)}
+                className="-my-px -ml-px size-[6.5rem] shrink-0">
+                <Cover url={release.art_url} className="size-full" />
+              </EditCover>
+            : <Cover url={release?.art_url ?? job.art_url} className="-my-px -ml-px size-[6.5rem]" />}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-w-0 flex-1 items-center gap-4 px-4">
             <div className="min-w-0 flex-1">
@@ -154,7 +167,8 @@ export function JobPage({ id }: { id: string }) {
 
       {before && <BeforeTracks job={job} onChanged={reconnect} />}
 
-      {reviewing && <Review job={job} plan={plan} editor={editor} />}
+      {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
+        onEditRelease={setEditingRelease} onShowRelease={showRelease} />}
 
       {job.status !== "recording" && <ActionBar>
         {active && (
@@ -211,22 +225,50 @@ function takeLine(job: Job) {
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
- * the last square says how many more. */
-function Covers({ plan, className }: { plan: Plan; className?: string }) {
+ * the last square says how many more. Each opens its release's details (`onShow`); the last square goes to
+ * the fourth release. */
+function Covers({ plan, onShow, className }: { plan: Plan; onShow: (n: number, open?: boolean) => void; className?: string }) {
   const rels = plan.releases;
   const cells = rels.length === 2 ? [rels[0], null, null, rels[1]]
     : rels.length > 4 ? [...rels.slice(0, 3), "more" as const]
     : [...rels, ...Array(4 - rels.length).fill(null)];
   return (
-    <div className={cx("grid shrink-0 grid-cols-2 grid-rows-2 gap-px border border-ink bg-ink", className)} aria-hidden>
+    <div className={cx("grid shrink-0 grid-cols-2 grid-rows-2 gap-px border border-ink bg-ink", className)}>
       {cells.map((c, i) => (
         <div key={i} className="min-h-0 min-w-0 overflow-hidden bg-panel">
-          {c === "more" ? <span className="tabular grid size-full place-items-center text-xs text-mute">+{rels.length - 3}</span>
-            : c && <Cover url={c.art_url} bare className="size-full" />}
+          {c === "more"
+            ? <button type="button" onClick={() => onShow(3, false)} aria-label={`${rels.length - 3} more releases`}
+                className="tabular grid size-full cursor-pointer place-items-center text-xs text-mute hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent">
+                +{rels.length - 3}
+              </button>
+            : c && (
+              <EditCover label={`Edit the cover of ${releaseName(c)}`} onClick={() => onShow(rels.indexOf(c))} className="size-full">
+                <Cover url={c.art_url} bare className="size-full" />
+              </EditCover>
+            )}
         </div>
       ))}
     </div>
   );
+}
+
+/** A cover in the header, as a button that opens its release's details: "Edit" shows over it on hover. */
+function EditCover({ label, onClick, className, children }: {
+  label: string; onClick: () => void; className?: string; children: React.ReactNode;
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label}
+      className={cx("group relative block cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent", className)}>
+      {children}
+      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-ink/80 py-0.5 text-center text-[0.6rem] tracking-[0.18em] text-paper uppercase opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+        Edit
+      </span>
+    </button>
+  );
+}
+
+function releaseName(r: PlanRelease) {
+  return [r.artist, r.album].filter(Boolean).join(" – ") || "this release";
 }
 
 function ActionBar({ children }: { children: React.ReactNode }) {
@@ -421,9 +463,7 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
           </button>
         </span>
       )}
-      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={cx(BRACKETED, "shrink-0")} title={plan.report}>
-        <Brackets>View report</Brackets>
-      </a>
+      <ReportButton jobId={job.id} onReveal={onReveal} />
     </div>
   );
 }

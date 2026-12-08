@@ -75,6 +75,10 @@ export interface Clicks {
   times: number[];
 }
 
+export interface CoverKept {
+  name: string;
+}
+
 export interface Deleted {
   deleted: string;
 }
@@ -287,6 +291,7 @@ export interface PlanEdit {
   loud?: LoudEdit | null;
   eq?: EqEdit | null;
   output?: OutputEdit | null;
+  covers?: Record<string, string | null>;
 }
 
 export interface PlanRelease {
@@ -297,6 +302,8 @@ export interface PlanRelease {
   genre: string;
   label: string | null;
   art_url: string | null;
+  art_full_url: string | null;
+  cover: string | null;
   source: string;
   source_url: string | null;
   total: number;
@@ -441,6 +448,67 @@ export interface RecordWave {
   points: number[];
   per: number;
   frames: number;
+}
+
+/** The report from the last time the files were made, as the Markdown file says it (see vinylrip.reporting). */
+export interface Report {
+  name: string;
+  recording: string;
+  dry_run: boolean;
+  out_dir: string;
+  making: string;
+  usual: boolean;
+  subfolders: boolean;
+  as_recorded: boolean;
+  releases: ReportRelease[];
+  tracks: ReportTrack[];
+  cleanup: ReportCleanup | null;
+  eq: string | null;
+  to_check: string[];
+  splits_to_check: string[];
+  notes: string[];
+  unrecorded: string[];
+  all_clear: string | null;
+  closing: string[];
+}
+
+export interface ReportCleanup {
+  steps: string[];
+  cleaned: boolean;
+  loud: boolean;
+  peak_format: string;
+  measured: boolean;
+}
+
+export interface ReportRelease {
+  artist: string;
+  album: string;
+  year: string;
+  genre: string;
+  total: number | null;
+  art_url: string | null;
+}
+
+export interface ReportTrack {
+  artist: string;
+  title: string;
+  files: string[];
+  formats: string[];
+  folder: string | null;
+  release: number;
+  number: number | null;
+  position: string;
+  starts_at: string;
+  length: string;
+  vs_release: number | null;
+  cleanup: CleanStats | null;
+  lufs_before: number | null;
+  lufs_after: number | null;
+  gain: number;
+  limiting_db: number | null;
+  limiter: string | null;
+  cap_hit: boolean;
+  true_peak: number | null;
 }
 
 export interface RipTracklist {

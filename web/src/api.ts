@@ -4,15 +4,16 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, NotifySent, Opened,
-  OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
+  NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Report, RipTracklist, SettingsEdit, Status,
+  SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Split, Status, TracklistCheck, Variant,
+  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, Split, Status, TracklistCheck, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -65,14 +66,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return handle<T>(res);
 }
 
+/** JSON, or a form (files) as it is: the browser sets its content type, with the boundary. */
 function send(method: string, path: string, body?: unknown) {
+  const json = body !== undefined && !(body instanceof FormData);
   return fetch(path, {
     method,
-    headers: {
-      "x-vinylrip-token": token,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { "x-vinylrip-token": token, ...(json ? { "content-type": "application/json" } : {}) },
+    body: json ? JSON.stringify(body) : (body as FormData | undefined),
   });
 }
 
@@ -119,6 +119,12 @@ export const api = {
   /** Send a notification now, to see that macOS shows them. */
   testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  /** Keep an image in the rip's folder, to choose as a release's cover with `edit`'s `covers`. */
+  keepCover(id: string, file: File) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return call<CoverKept>("POST", `/api/jobs/${id}/covers`, form);
+  },
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
@@ -139,7 +145,10 @@ export const api = {
   clicks: (id: string, start: number, end: number) =>
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
+  /** The report from the last time the files were made, as a Markdown file to download. */
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
+  /** The same report, as data for the page. */
+  report: (id: string) => call<Report>("GET", `/api/jobs/${id}/report/data`),
   async inboxText(name: string): Promise<string> {
     const res = await fetch(`/api/inbox/${encodeURIComponent(name)}`);
     if (!res.ok) throw new ApiError(`Couldn't read ${name}.`);

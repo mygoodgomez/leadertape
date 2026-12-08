@@ -20,23 +20,26 @@ import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, output, pipeline, tracklist
+from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
+MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
 
 
 class PreviewCache:
@@ -421,28 +424,48 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return summarise(jobs.revert(job_id), job_id, True)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
-    def art(job_id: str, n: int):
-        """A release's cover, fetched once by the server and kept with the rip's cached files, so the page
-        never loads images from other sites."""
+    def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small", made: bool = False):
+        """Release `n`'s cover: as it's tagged (`full`), or a copy fitted within 400 px. A catalog's is fetched
+        by the server and kept with the rip's cached files, so the page never loads images from other sites.
+        The link (`cover_url`) names which image it is, so it can be kept for a day. `made`: the cover the
+        files were made with, for the report."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) if made else jobs.plan(job_id)
         rels = list(plan.releases.values()) if plan else []
-        if not 0 <= n < len(rels) or not rels[n].art_url:
+        if not 0 <= n < len(rels):
             raise HTTPException(404, "No cover art.")
-        url = rels[n].art_url
-        dest = plan.cache / f"art-web-{inputs.sha256_text(url)}.jpg"
-        if not dest.exists():
-            raw = dest.with_suffix(".download")
-            try:
-                raw.write_bytes(metadata.fetch(url, attempts=1))
-                audio.run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
-                                  "scale=400:400:force_original_aspect_ratio=increase,crop=400:400",
-                                  "-q:v", "3", "-frames:v", "1", str(dest)])
-            except VinylripError:
-                raise HTTPException(404, "The cover art couldn't be downloaded.") from None
-            finally:
-                raw.unlink(missing_ok=True)
-        return FileResponse(dest, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+        try:
+            plan.cache.mkdir(parents=True, exist_ok=True)
+            path = art.cover(rels[n], plan.cache, fetch=lambda url: metadata.fetch(url, attempts=1))
+            if path is None:
+                raise HTTPException(404, "No cover art.")
+            if size == "small":
+                small = plan.cache / f"art-web-{inputs.sha256_text(f'{path}:{path.stat().st_mtime_ns}')}.jpg"
+                path = small if small.exists() else art.thumbnail(path, small)
+        except VinylripError:
+            raise HTTPException(404, "The cover art couldn't be had.") from None
+        return FileResponse(path, media_type=art.image_type(path) or "image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+
+    @app.post("/api/jobs/{job_id}/covers")
+    async def upload_cover(job_id: str, file: UploadFile = File(...)) -> schemas.CoverKept:
+        """Keep an image in the rip's folder, to choose as a release's cover with the plan edit's `covers`. A JPEG
+        or PNG is tagged as it is; another image (HEIC, WebP, AVIF, GIF, TIFF, BMP) is made into one."""
+        job_or_404(job_id)
+        part = jobs.folder(job_id) / f".cover.{secrets.token_hex(4)}.part"
+        shown = Path(file.filename or "That image").name
+        size = 0
+        try:
+            with part.open("wb") as out:
+                while chunk := await file.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_COVER_UPLOAD:
+                        raise VinylripError(f"{shown} is over 100 MB. Choose a smaller one.")
+                    out.write(chunk)
+            # Reading and converting the image runs ffmpeg: not on the event loop, which streams progress.
+            return {"name": await run_in_threadpool(jobs.keep_cover, job_id, part, shown)}
+        finally:
+            part.unlink(missing_ok=True)
 
     @app.get("/api/jobs/{job_id}/events")
     async def stream_events(job_id: str, request: Request):
@@ -495,16 +518,30 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/jobs/{job_id}/report")
     def job_report(job_id: str):
-        """The report from the last time the files were made: the rip's own copy, as the one in the output
-        folder may since have been replaced."""
+        """The report from the last time the files were made, as a Markdown file to download: the rip's own
+        copy, as the one in the output folder may since have been replaced."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) or jobs.plan(job_id)
         p = jobs.folder(job_id) / "report.md"
         if not p.exists() and plan is not None:
             p = plan.report_file
         if not p.exists():
             raise HTTPException(404, "There's no report yet.")
-        return FileResponse(p, media_type="text/markdown; charset=utf-8")
+        name = plan.report_file.name if plan is not None else "vinylrip report.md"
+        return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=name)
+
+    @app.get("/api/jobs/{job_id}/report/data")
+    def job_report_data(job_id: str) -> schemas.Report:
+        """The same report as data, for the page: gathered from the plan as it was when the files were made,
+        so it says what the Markdown says, whatever has changed since."""
+        job_or_404(job_id)
+        made = jobs.made_plan(job_id)
+        if made is None or made.result is None:
+            raise HTTPException(404, "There's no report yet.")
+        data = dataclasses.asdict(reporting.gather(made, dry_run=False, report=made.result))
+        for n, (rel, was) in enumerate(zip(data["releases"], made.releases.values())):
+            rel["art_url"] = cover_url(job_id, n, was, made=True)
+        return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")
     def reveal(job_id: str) -> schemas.Opened:
@@ -538,6 +575,10 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 plan.set_eq(body.eq.spec() if body.eq else None)
             if body.output is not None:
                 plan.set_output(body.output.spec())
+            for key, name in body.covers.items():
+                if key not in plan.releases:
+                    raise VinylripError("That release isn't in this rip.")
+                plan.set_cover(key, jobs.cover_file(job_id, name) if name else None)
         stale = bool(body.model_fields_set - {"dismiss"})
         return summarise(jobs.edit(job_id, change, stale=stale), job_id, jobs.revertible(job_id))
 
@@ -734,7 +775,9 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     for n, (key, rel) in enumerate(plan.releases.items()):
         releases.append({
             "id": key, "artist": rel.artist, "album": rel.album, "year": rel.year, "genre": rel.genre,
-            "label": rel.label, "art_url": f"/api/jobs/{job_id}/art/{n}" if rel.art_url else None, "source": rel.source, "source_url": rel.source_url,
+            "label": rel.label, "art_url": cover_url(job_id, n, rel),
+            "art_full_url": cover_url(job_id, n, rel, full=True),
+            "cover": rel.art_file.name if rel.art_file else None, "source": rel.source, "source_url": rel.source_url,
             "total": rel.total,
         })
     checks = plan.to_check()

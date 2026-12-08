@@ -451,6 +451,18 @@ class Plan:
         if rel.genre:
             self._genre_given(names | {f"{rel.artist} – {rel.album}"})
 
+    def set_cover(self, key: str, path: Path | None) -> None:
+        """Tag release `key`'s files with the image at `path`, as it is, or (None) with the release's own cover
+        again. Choosing one settles the warnings that it had none, or that its own couldn't be had."""
+        rel = self.releases[key]
+        rel.art_file = path
+        if path is None:
+            return
+        for report in (self.report, self.result):
+            for text in list(report.warnings if report else []):
+                if report.check(text).kind == "art" and (len(self.releases) == 1 or rel.album in text):
+                    report.drop(text)
+
     def _genre_given(self, names: set[str]) -> None:
         """A release's genre was set: the warning that it had none goes, found by the release's name before or
         after this edit; and every such warning goes once every release has a genre."""
