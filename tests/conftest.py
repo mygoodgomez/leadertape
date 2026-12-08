@@ -88,3 +88,15 @@ def recorded(recorder, seconds: float, timeout: float = 20.0) -> None:
     while recorder.status()["seconds"] < seconds:
         assert time.monotonic() < deadline, f"only {recorder.status()['seconds']} s recorded"
         time.sleep(0.02)
+
+
+def stop_jobs(jobs) -> None:
+    """End a test server's job worker: cancel the rips queued or running, and wait for it to stop. Otherwise
+    one carries on after its test, into the next one in that process, which may have swapped out what it calls
+    (pipeline.analyse, pipeline.notify): it fails there, or notifies there."""
+    for job in jobs.list():
+        if job.status in ("queued", "analysing", "rendering"):
+            jobs.cancel(job.id)
+    jobs.stop()
+    jobs.thread.join(30)
+    assert not jobs.thread.is_alive(), "a rip didn't stop when cancelled"

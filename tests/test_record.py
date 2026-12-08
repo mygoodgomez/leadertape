@@ -17,7 +17,7 @@ from vinylrip.server.app import create_app
 from vinylrip.server.jobs import Settings
 
 import takes as T
-from conftest import offline, recorded
+from conftest import offline, recorded, stop_jobs
 
 TOKEN = "TEST-token"
 TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:40\nA2  Second  0:40\n"
@@ -39,7 +39,7 @@ def server(tmp_path, monkeypatch):
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         c.fake, c.recorder, c.inbox = fake, app.state.recorder, tmp_path / "inbox"
         yield c
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, tmp_path):

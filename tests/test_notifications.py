@@ -12,7 +12,7 @@ from vinylrip import VinylripError, events
 from vinylrip.server.app import create_app
 
 import takes as T
-from conftest import offline, recorded
+from conftest import offline, recorded, stop_jobs
 from test_record import write
 
 TOKEN = "TEST-token"
@@ -46,7 +46,7 @@ def client(tmp_path, monkeypatch, offline_rip, sent):
     app, c = serve(tmp_path, monkeypatch, offline_rip)
     with c:
         yield c
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 def wait(client, job_id, until, timeout=120):
@@ -187,7 +187,7 @@ def test_settings_from_before_have_every_notification_on(tmp_path, monkeypatch, 
     with c:
         s = c.get("/api/settings").json()
         assert s["clean"] == "light" and all(s["notify"].values())
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 def test_the_test_notification_is_sent_with_every_switch_off(client, sent):
@@ -207,7 +207,7 @@ def test_no_notify_sends_nothing_whatever_the_switches_say(tmp_path, monkeypatch
         r = c.post("/api/notify/test")
         assert r.status_code == 409 and "--no-notify" in r.json()["detail"]
         assert sent == []
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 # --- takes ---------------------------------------------------------------------------------------
