@@ -508,6 +508,8 @@ class Plan(Out):
     checks: list[PlanCheck]          # the uncertain splits, then warnings
     made: bool                       # the files have been made (they may since be out of date)
     files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
+    making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
+    first_file: str | None           # where the first track's file goes, from the output folder
     leftovers: list[str]             # files an earlier make left that the last one didn't make (other names or formats)
     revertible: bool                 # what they were made with is kept, so the plan can go back to it
     report: str                      # the report's name, in the output folder

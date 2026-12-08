@@ -221,6 +221,8 @@ export interface Plan {
   checks: PlanCheck[];
   made: boolean;
   files_word: string;
+  making: string;
+  first_file: string | null;
   leftovers: string[];
   revertible: boolean;
   report: string;

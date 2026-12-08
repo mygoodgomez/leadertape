@@ -1,9 +1,10 @@
 // What a rip makes: the formats, their bit depth and sample rate, what the files and folders are called, and
-// whether the whole recording is kept too, in Settings; and the level, in Settings and in each rip's Cleanup.
+// whether the whole recording is kept too: for new rips in Settings, and for each rip in its review's Output box.
+// The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState } from "react";
-import { api, type Format, type NameExampleResult, type OutputSettings } from "./api";
-import { BRACKETED, Brackets, Row, Segmented, Switch, cx } from "./ui";
+import { api, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
+import { BRACKETED, Brackets, Group, Row, Segmented, Switch, cx } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -21,6 +22,46 @@ const FIELDS_TIP = "Fields: " + FIELDS.map((f) => `{${f}}`).join(" ")
 /** A format's name for people: "AIFF". */
 export function formatName(format: Format) {
   return FORMATS.find((f) => f.value === format)!.label;
+}
+
+/** A rip's output, at the foot of its review: closed, a line saying what's made and the first track's file as
+ * it'll be named; open, the fields to change them, for this rip only. */
+export function OutputBox({ plan, onChange }: { plan: Plan; onChange: (next: OutputSettings) => void }) {
+  const [open, setOpen] = useState(false);
+  const out = plan.settings.output;
+  return (
+    <Group legend="Output" id="output" className="lg:col-span-2">
+      <button type="button" aria-expanded={open} aria-controls="output-fields" onClick={() => setOpen(!open)}
+        className="group/b mt-1 flex w-full min-w-0 items-start gap-3 text-left">
+        <span aria-hidden className="w-2 shrink-0 pt-px text-xs text-mute">{open ? "▾" : "▸"}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm">
+            {plan.making}{out.archive && <span className="text-mute"> · and the whole recording as FLAC</span>}
+          </span>
+          {plan.first_file && (
+            // Short of room, the folder gives way first, so the file's name stays readable.
+            <span className="mt-1 flex min-w-0 text-xs whitespace-nowrap text-mute" title={plan.first_file}>
+              <span className="shrink-0 whitespace-pre">First file: </span>
+              <span className="min-w-[2ch] truncate">{plan.first_file.slice(0, plan.first_file.lastIndexOf("/") + 1)}</span>
+              <span className="min-w-0 shrink-[0.001] truncate">{plan.first_file.slice(plan.first_file.lastIndexOf("/") + 1)}</span>
+            </span>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-2 text-sm text-ink-2 transition-colors group-hover/b:text-accent-ink">
+          <Brackets>{open ? "Done" : "Change"}</Brackets>
+        </span>
+      </button>
+      {open && (
+        <div id="output-fields" className="mt-4 border-t border-dashed border-line-strong pt-4">
+          <OutputFields value={out} onChange={onChange} />
+          <p className="mt-4 text-xs text-mute">
+            For this rip only. New rips start with what&apos;s in{" "}
+            <a href="#/settings" className="underline decoration-dotted underline-offset-4 hover:text-ink">Settings</a>.
+          </p>
+        </div>
+      )}
+    </Group>
+  );
 }
 
 /** The formats and the rest, a row each. `labels` sizes the column of row names, as the page around it does. */

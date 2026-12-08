@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
-import { formatName } from "./Output";
+import { OutputBox, formatName } from "./Output";
 import { player, usePlayer } from "./player";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
@@ -338,6 +338,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
           <EqPanel eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
+          <OutputBox plan={plan} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />
         </div>
         </div>
       </section>

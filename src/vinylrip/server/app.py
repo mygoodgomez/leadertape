@@ -677,6 +677,12 @@ def is_loopback(request: Request) -> bool:
     return request.client is not None and request.client.host in ("127.0.0.1", "::1", "testclient")
 
 
+def first_file(plan: Plan) -> str | None:
+    """Where the first track's file goes (its first format's), from the output folder: the names, for the page."""
+    files = plan.plan_files()
+    return relative(files[0][plan.options.output.formats[0]], plan.options.out_root) if files else None
+
+
 def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
@@ -725,6 +731,8 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
         "checks": [{"text": text, "kind": c.kind, "track": c.track, "at": c.at} for text, c in checks],
         "made": plan.result is not None and made,
         "files_word": plan.options.output.words,
+        "making": plan.options.output.describe(),
+        "first_file": first_file(plan),
         "leftovers": [relative(p, plan.options.out_root) for p in plan.leftovers if p.exists()],
         "revertible": revertible,
         "report": plan.report_file.name,

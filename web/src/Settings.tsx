@@ -63,8 +63,9 @@ export function SettingsPage() {
             </div>
           </Section>
 
-          <Section title="What's made">
+          <Section title="New rips make">
             <OutputFields value={s.output} onChange={(output) => save({ output })} labels="sm:grid-cols-[9rem_1fr]" />
+            <p className="mt-4 text-xs text-mute">Each rip can be changed in its review, under Output. Changing these doesn&apos;t change rips already started.</p>
           </Section>
 
           <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />

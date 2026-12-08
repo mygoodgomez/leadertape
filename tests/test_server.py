@@ -422,10 +422,15 @@ def test_output_edits_and_files_left_behind(client):
     first = client.get(f"/api/jobs/{job_id}/plan").json()
     assert first["files_word"] == "MP3s" and first["leftovers"] == []
     assert (first["tracks"][0]["file"], first["tracks"][0]["format"]) == ("TEST Artist - First.mp3", "mp3")
+    # The review's Output box sums it up: what's made, and where the first track's file goes.
+    assert first["making"] == "MP3 (320 kbps)"
+    assert first["first_file"].startswith("Vinyl Rips ") and first["first_file"].endswith("/TEST Artist - First.mp3")
     # What's made is an edit like any other: the files are out of date until made again.
     flac = {**first["settings"]["output"], "formats": ["flac", "mp3"], "level": "as-recorded"}
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"output": flac}).json()
     assert plan["settings"]["output"]["level"] == "as-recorded" and plan["files_word"] == "files"
+    assert plan["making"] == "FLAC (24-bit, the recording's rate) and MP3 (320 kbps)"
+    assert plan["first_file"].endswith("/FLAC/TEST Artist - First.flac")
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"output": {**flac, "rate": "22050"}}).status_code in (400, 422)
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200

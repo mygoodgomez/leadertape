@@ -233,6 +233,24 @@ def test_rip_in_the_browser(server):
             assert cleanup.bounding_box()["height"] == tall[width], width
         page.set_viewport_size({"width": 1200, "height": 900})
 
+        # Output, at the foot: closed, a line on what's made and the first file; open, the fields, for this rip.
+        out = page.locator("#output")
+        summary = out.get_by_role("button", name="MP3 (320 kbps)")
+        expect(summary).to_have_attribute("aria-expanded", "false")
+        expect(summary).to_contain_text("First file: Vinyl Rips 2026-12-03/TEST Artist - First.mp3")
+        expect(out.get_by_role("radiogroup", name="Format")).to_have_count(0)
+        shoot(page, "2e-review-output")
+        summary.click()
+        fmt = out.get_by_role("radiogroup", name="Format")
+        fmt.get_by_role("radio", name="AIFF").click()
+        expect(out.get_by_role("button", name="AIFF (24-bit, the recording's rate)")).to_have_attribute("aria-expanded", "true")
+        expect(out.get_by_role("button", name="AIFF")).to_contain_text("TEST Artist - First.aiff")
+        expect(out.get_by_text("For this rip only")).to_be_visible()
+        shoot(page, "2f-review-output-open")
+        fmt.get_by_role("radio", name="MP3").click()
+        out.get_by_role("button", name="MP3 (320 kbps)").click()
+        expect(fmt).to_have_count(0)
+
         # Correct a title; the MP3 is named after it.
         page.get_by_role("button", name="Track 2: Second").click()
         page.get_by_label("Title").fill("Second (Edit)")
