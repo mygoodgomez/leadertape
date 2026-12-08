@@ -156,8 +156,18 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
         shoot(page, "1b-home-text")
 
-        # A recording ripped with the box empty is a rip at once, asking what it was.
+        # Empty, the box offers what vinylrip reads, in a modal over the page.
         box.fill("")
+        page.get_by_role("button", name="what vinylrip reads").click()
+        guide = page.get_by_role("dialog", name="The tracklist")
+        expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
+        expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
+        shoot(page, "1b2-home-tracklist-guide")
+        page.keyboard.press("Escape")
+        expect(guide).to_be_hidden()
+        expect(page.get_by_role("button", name="what vinylrip reads")).to_be_focused()
+
+        # A recording ripped with the box empty is a rip at once, asking what it was.
         page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
         expect(page).to_have_url(re.compile(r"#/rip/"))
         expect(page.get_by_role("heading", name="What was it?")).to_be_visible()
@@ -321,8 +331,50 @@ def test_rip_in_the_browser(server):
         page.get_by_role("button", name="Play MP3", exact=True).first.click()
         page.wait_for_function("() => document.querySelector('audio[data-mp3]').currentTime > 0.2", timeout=10_000)
         page.get_by_role("button", name="Pause MP3", exact=True).click()
-        assert page.request.get(server.rstrip("/") + page.get_by_role("link", name="Report").get_attribute("href")).ok
         shoot(page, "3-done")
+        # The report opens over the page, laid out, rather than as Markdown in a new tab.
+        view = page.get_by_role("button", name="View report")
+        view.click()
+        report = page.get_by_role("dialog", name="Report")
+        expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
+        expect(report.get_by_text("TEST Artist - Second (Edit)").first).to_be_visible()
+        expect(report.get_by_text("Made as MP3 (320 kbps).")).to_be_visible()
+        assert len(page.context.pages) == 1
+        shoot(page, "3a-report")
+        # Its keys are its own: Space presses its button, rather than playing the recording behind it.
+        report.get_by_role("button", name="Close").last.focus()
+        page.keyboard.press(" ")
+        expect(report).to_be_hidden()
+        expect(view).to_be_focused()                    # back to what opened it
+        expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+        view.click()
+        page.keyboard.press("Escape")
+        expect(report).to_be_hidden()
+        expect(view).to_be_focused()
+        # A click on the page around it closes it; one inside, or selecting text inside, doesn't.
+        view.click()
+        report.get_by_role("heading", name="Tracks", exact=True).click()
+        box = report.get_by_role("heading", name="Tracks", exact=True).bounding_box()
+        page.mouse.move(box["x"] + 2, box["y"] + 2)
+        page.mouse.down()
+        page.mouse.move(5, 5)
+        page.mouse.up()
+        expect(report).to_be_visible()
+        page.mouse.click(5, 5)
+        expect(report).to_be_hidden()
+        # The Markdown is a download, named as it is in the output folder.
+        view.click()
+        with page.expect_download() as download:
+            report.get_by_role("link", name="Download Markdown").click()
+        assert download.value.suggested_filename == "TEST Artist - TEST EP - vinylrip report.md"
+        assert "| TEST Artist - Second (Edit).mp3 |" in Path(download.value.path()).read_text()
+        # On a phone it fills the screen, and the tables scroll inside it.
+        page.set_viewport_size({"width": 390, "height": 800})
+        assert report.bounding_box()["width"] == 390
+        assert page.evaluate("() => document.documentElement.scrollWidth") <= 390
+        page.set_viewport_size({"width": 1200, "height": 900})
+        report.get_by_role("button", name="Close").last.click()
+        expect(report).to_be_hidden()
         page.keyboard.press("?")
         expect(page.get_by_text("Previous or next track change")).to_be_visible()
         # Changing something after the MP3s are made says they're out of date.

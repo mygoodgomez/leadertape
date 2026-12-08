@@ -174,3 +174,13 @@
     content: "⠿";
   }
 }
+
+/* Behind a modal (ui.tsx): the rest of the app, dimmed, so the modal stands out from it. More in the dark theme,
+ * whose page is near black already. Plain colours, as some browsers still in use don't give ::backdrop the
+ * page's variables. */
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+:root[data-theme="dark"] dialog::backdrop {
+  background: rgb(0 0 0 / 0.7);
+}

@@ -478,6 +478,43 @@ def test_output_edits_and_files_left_behind(client):
     assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
 
 
+def test_the_report_as_data_says_what_the_markdown_says(client):
+    """View report lays out the report the files were made with, from data gathered as the Markdown file's is; the
+    Markdown downloads under its own name. Changes after the make don't change either."""
+    from urllib.parse import unquote
+    from vinylrip import reporting
+    job_id = start(client, tracklist_text=TRACKLIST.replace("TEST Artist", "TEST Artïst"))
+    wait(client, job_id, ("review",))
+    assert client.get(f"/api/jobs/{job_id}/report/data").status_code == 404      # nothing made yet
+    assert client.get(f"/api/jobs/{job_id}/report").status_code == 404
+    client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"derumble": True}})     # so it has a cleanup section
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+
+    data = client.get(f"/api/jobs/{job_id}/report/data").json()
+    md = client.get(f"/api/jobs/{job_id}/report")
+    name = "TEST Artïst - TEST EP - vinylrip report.md"
+    assert data["name"] == name
+    kind, _, given = md.headers["content-disposition"].partition("; filename*=utf-8''")
+    assert kind == "attachment" and unquote(given) == name
+    # The same words: the Markdown is written from the same data, gathered from the plan the files were made with.
+    made = client.app.state.jobs.made_plan(job_id)
+    assert reporting.render_report(made, dry_run=False, report=made.result) == md.text
+    assert [t["files"] for t in data["tracks"]] == [["TEST Artïst - First.mp3"], ["TEST Artïst - Second.mp3"]]
+    for line in data["to_check"] + data["notes"] + data["cleanup"]["steps"] + data["closing"]:
+        assert line in md.text
+    assert data["releases"] == [{"artist": "TEST Artïst", "album": "TEST EP", "year": "", "genre": data["releases"][0]["genre"],
+                                 "total": 0, "art_url": None}]
+
+    # A tag changed and a check ticked off after the make: the files are out of date, the report isn't changed.
+    client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
+    if data["to_check"]:
+        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [data["to_check"][0]]})
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}/report/data").json() == data
+    assert client.get(f"/api/jobs/{job_id}/report").text == md.text
+
+
 # --- covers -------------------------------------------------------------------------------------------
 
 def make_image(path, w, h):
@@ -623,3 +660,24 @@ def test_a_recording_can_be_bigger_than_a_cover(client):
     assert app.MAX_UPLOAD == 8 * 1024 ** 3 and app.MAX_COVER_UPLOAD == 100 * 1024 ** 2
     r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(app.MAX_COVER_UPLOAD + 1), "audio/wav"))])
     assert r.status_code == 200, r.text
+
+
+def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_path):
+    """Chosen again after the make, a release's cover is the new one on the page, but the report keeps the one
+    the files were tagged with."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
+    png = make_image(tmp_path / "TEST sleeve.png", 64, 64)
+    first = keep_cover(client, job_id, "TEST sleeve.png", png).json()["name"]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: first}})
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    jpg = make_image(tmp_path / "TEST other.jpg", 32, 32)
+    other = keep_cover(client, job_id, "TEST other.jpg", jpg).json()["name"]
+    now = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: other}}).json()["releases"][0]
+
+    reported = client.get(f"/api/jobs/{job_id}/report/data").json()["releases"][0]["art_url"]
+    assert "made=1" in reported and reported != now["art_url"]
+    assert client.get(reported + "&size=full").content == png
+    assert client.get(now["art_full_url"]).content == jpg
