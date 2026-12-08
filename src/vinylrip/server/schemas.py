@@ -123,6 +123,7 @@ class PlanEdit(BaseModel):
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
     eq: EqEdit | None = None                    # given (even as null): the new EQ
     output: OutputEdit | None = None            # given: the new formats, level and names
+    covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
 
 
 class Defaults(BaseModel):
@@ -322,6 +323,10 @@ class TracklistCheck(Out):
     problem: str                     # what's missing, if it can't be read
 
 
+class CoverKept(Out):
+    name: str                        # for PlanEdit.covers
+
+
 class Saved(Out):
     saved: list[str]                 # the names the files have in the to-process folder, in the order sent
     already: list[str] = []          # those that were there already, with the same contents, so weren't copied
@@ -464,7 +469,9 @@ class PlanRelease(Out):
     year: str
     genre: str
     label: str | None
-    art_url: str | None
+    art_url: str | None              # a small copy of its cover, for the page
+    art_full_url: str | None         # the cover as it's tagged
+    cover: str | None                # the cover chosen for it in the page (its name), else null: its own
     source: str
     source_url: str | None
     total: int

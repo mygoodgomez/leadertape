@@ -1,9 +1,12 @@
 """Release metadata from the iTunes Search API and Bandcamp pages."""
 
 import difflib
+import hashlib
 import html
 import json
+import os
 import re
+import threading
 import time
 import unicodedata
 import urllib.parse
@@ -15,7 +18,8 @@ from . import VinylripError
 
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 STOREFRONTS = ["us", "gb", "de", "nl", "fr", "ca", "au", "jp"]
-ART_SIZE = 1400
+ART_SIZE = 1400          # a catalog's cover is cropped to a square and brought down to this, never up
+IMAGE_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}   # covers tagged as they are
 
 
 @dataclass
@@ -36,12 +40,13 @@ class Release:
     genre: str
     total: int
     tracks: list[Track]
-    art_url: str | None
+    art_url: str | None              # the catalog's cover, or an Art: line's: a link, or a file's path
     source: str                      # "apple", "bandcamp" or "web"
     source_url: str | None = None
     label: str | None = None
     style_hints: list[str] = field(default_factory=list)
     format: str = ""                 # e.g. 'Vinyl 12" 33 ⅓ RPM EP' (Discogs)
+    art_file: Path | None = None     # a cover chosen in the page (kept in the rip's folder): beats `art_url`
 
     def track(self, title: str) -> Track | None:
         return best_title_match(title, self.tracks)
@@ -181,20 +186,62 @@ def split_bandcamp_title(title: str, artist: str) -> tuple[str, str, str]:
     return position, artist, title.strip()
 
 
-def download_art(url: str, dest: Path) -> Path:
-    """Save cover art as a 1400x1400 JPEG."""
+def image_type(path: Path) -> str | None:
+    """A cover's MIME type, "image/jpeg" or "image/png", from its first bytes; None for anything else. These
+    are the two that ID3, FLAC pictures and MP4 `covr` all hold, and every DJ app reads."""
+    with path.open("rb") as f:
+        head = f.read(8)
+    return next((t for magic, t in IMAGE_TYPES.items() if head.startswith(magic)), None)
+
+
+def is_link(art: str) -> bool:
+    return bool(re.match(r"https?://", art, re.I))
+
+
+def cover(rel: Release, cache: Path, fetch=fetch) -> Path | None:
+    """The image a release's files are tagged with, or None when it has none. One chosen in the page, or an
+    Art: line's file, is used as it is. A link's (the catalog's, or an Art: line's) is downloaded once into
+    `cache`, made square and no bigger than 1400 (`download_art`). Raises when it can't be had."""
+    if rel.art_file:
+        if not rel.art_file.is_file():
+            raise VinylripError(f"the cover chosen for it, {rel.art_file.name}, isn't in the rip's folder any more")
+        return rel.art_file
+    if not rel.art_url:
+        return None
+    if not is_link(rel.art_url):
+        path = Path(rel.art_url).expanduser()
+        if not path.is_file():
+            raise VinylripError(f"{path} isn't there any more")
+        return path
+    dest = cache / f"art-{hashlib.sha256(rel.art_url.encode()).hexdigest()[:16]}.jpg"
+    return dest if dest.exists() else download_art(rel.art_url, dest, fetch)
+
+
+def download_art(url: str, dest: Path, fetch=fetch) -> Path:
+    """Save a catalog's cover as a JPEG: the middle square of it, brought down to 1400×1400 if it's bigger,
+    and left at its size if it's smaller (scaling up adds bytes to every file, not detail)."""
     from .audio import run_ffmpeg
 
-    raw = dest.with_suffix(".orig")
-    raw.write_bytes(fetch(url))
-    if raw.read_bytes()[:3] == b"\xff\xd8\xff" and image_size(raw) == (ART_SIZE, ART_SIZE):
-        raw.replace(dest)  # already right: don't recompress
+    raw = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.orig")
+    tmp = raw.with_suffix(".jpg")
+    try:
+        raw.write_bytes(fetch(url))
+        size = image_size(raw)
+        if size is None:
+            raise VinylripError(f"{url} isn't an image")
+        w, h = size
+        if image_type(raw) == "image/jpeg" and w == h <= ART_SIZE:
+            raw.replace(dest)  # already right: don't recompress
+            return dest
+        side = min(w, h, ART_SIZE)
+        run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
+                    f"crop={min(w, h)}:{min(w, h)},scale={side}:{side}:flags=lanczos",
+                    "-q:v", "2", "-frames:v", "1", str(tmp)])
+        tmp.replace(dest)
         return dest
-    run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
-                f"scale={ART_SIZE}:{ART_SIZE}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={ART_SIZE}:{ART_SIZE}", "-q:v", "2", "-frames:v", "1", str(dest)])
-    raw.unlink()
-    return dest
+    finally:
+        raw.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
 
 
 def image_size(path: Path) -> tuple[int, int] | None:
@@ -204,6 +251,15 @@ def image_size(path: Path) -> tuple[int, int] | None:
                            str(path)], capture_output=True, text=True)
     try:
         w, h = proc.stdout.strip().split(",")[:2]
-        return int(w), int(h)
+        size = int(w), int(h)
     except ValueError:
         return None
+    return size if min(size) > 0 else None       # ffprobe reads a damaged JPEG's header as 0×0
+
+
+def decodes(path: Path) -> bool:
+    """Whether ffmpeg can decode the image at `path` (its header can be fine when the rest isn't)."""
+    import subprocess
+
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-f", "null", "-"],
+                          capture_output=True).returncode == 0

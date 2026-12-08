@@ -16,6 +16,7 @@ import dataclasses
 import datetime as dt
 import json
 import queue
+import re
 import shutil
 import threading
 import time
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, audio, clean, events, inputs, migrate, pipeline
+from .. import VinylripError, audio, clean, events, inputs, metadata, migrate, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
@@ -37,6 +38,8 @@ BEFORE_TRACKS = ("new", "recording", "recorded")                  # waiting for 
 NEEDS_RECORDING = (*ACTIVE, "recording", "recorded", "review")    # its recording mustn't leave to-process
 STOPPED = ("failed", "cancelled", "interrupted")
 MADE = "plan-made.json"     # the plan as it was when the files were made
+COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in the page, in the rip's folder
+COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
 STEPS = {   # what each pipeline step is called on the page
@@ -125,6 +128,15 @@ def given_text(text: str | None) -> str | None:
     return text if text and text.strip() else None
 
 
+def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False) -> str | None:
+    """Where the page gets release `n`'s cover: a small copy (or, `full`, the image as it's tagged), or None
+    when it has none. Which image it is is in the link, so a changed cover isn't the browser's cached one."""
+    art = rel.art_file or rel.art_url
+    if not art:
+        return None
+    return f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(art))[:8]}" + ("&size=full" if full else "")
+
+
 class JobManager:
     def __init__(self, root: Path, inbox: Path, output: Path, notify: bool = True,
                  services: Callable[[Options], Services] | None = None):
@@ -149,6 +161,31 @@ class JobManager:
         if not job_id or not all(c.isalnum() or c == "-" for c in job_id):
             raise KeyError(job_id)
         return self.root / job_id
+
+    def keep_cover(self, job_id: str, image: Path) -> str:
+        """Keep an image chosen as a cover in the rip's folder, moved from `image`, and return its name there.
+        It's named by its contents, so choosing another doesn't replace the one an earlier plan (the one the
+        files were made with) is tagged with. Only a JPEG or PNG that ffmpeg can read is kept."""
+        kind = metadata.image_type(image)
+        if kind is None:
+            raise VinylripError("Choose a JPEG or PNG: those are the covers every format's tags hold, and every "
+                                "DJ app reads.")
+        if metadata.image_size(image) is None or not metadata.decodes(image):
+            raise VinylripError("That image can't be read: it may be damaged. Choose another.")
+        name = f"cover-{inputs.sha256(image)[:16]}{COVER_EXT[kind]}"
+        dest = self.folder(job_id) / name
+        if dest.exists():
+            image.unlink()
+        else:
+            image.replace(dest)
+        return name
+
+    def cover_file(self, job_id: str, name: str) -> Path:
+        """A cover kept with `keep_cover`, by its name."""
+        path = self.folder(job_id) / name
+        if not COVER.fullmatch(name) or not path.is_file():
+            raise VinylripError("That cover isn't in this rip's folder any more: choose it again.")
+        return path
 
     def get(self, job_id: str) -> Job:
         path = self.folder(job_id) / "job.json"
@@ -530,7 +567,7 @@ class JobManager:
                  first.artist if first else plan.recording.name)
         if len(rels) > 1:
             title += f" + {len(rels) - 1} more"
-        return {"title": title, "art_url": f"/api/jobs/{job_id}/art/0" if first and first.art_url else None,
+        return {"title": title, "art_url": cover_url(job_id, 0, first) if first else None,
                 "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}
 
     def _notify(self, text: str) -> None:

@@ -8,7 +8,7 @@ import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup"
 import { EqPanel } from "./Eq";
 import { OutputBox, formatName } from "./Output";
 import { player, usePlayer } from "./player";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Disc, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
@@ -46,21 +46,29 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const saveTags = useCallback((i: number, tags: Record<string, string>, before: Record<string, string>) =>
     edit({ tags: { [i]: tags } }, { tags: { [i]: before } }), [edit]);
 
+  /** Choose a release's cover: one kept with `api.keepCover` (its name), or null for the release's own. */
+  const saveCover = useCallback((release: string, cover: string | null, before: string | null) =>
+    edit({ covers: { [release]: cover } }, { covers: { [release]: before } }), [edit]);
+
   /** After the plan is replaced wholesale (going back to what the files were made with): nothing to undo. */
   const forget = useCallback(() => { history.current = []; }, []);
 
-  return { edit, undo, saveTags, forget, saving, error, setError, canUndo: history.current.length > 0 };
+  return { edit, undo, saveTags, saveCover, forget, saving, error, setError, canUndo: history.current.length > 0 };
 }
 export type PlanEditor = ReturnType<typeof usePlanEdits>;
 
-export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: PlanEditor }) {
+/** `editingRelease` is whose details are open under its heading in the tracks; the rip page holds it, so its
+ * header's cover can open them too (`onShowRelease`, by the release's index). */
+export function Review({ job, plan, editor, editingRelease, onEditRelease, onShowRelease }: {
+  job: Job; plan: Plan; editor: PlanEditor;
+  editingRelease: string | null; onEditRelease: (id: string | null) => void; onShowRelease: (n: number) => void;
+}) {
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [selected, setSelected] = useState<EdgeRef | null>(null);   // the in or out point the arrow keys nudge
   const [draft, setDraft] = useState<EdgeAt | null>(null);           // where it's been nudged to, not saved yet
   const [editing, setEditing] = useState<number | null>(null);
-  const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open
   const nudge = useRef<number | null>(null);
   const playerState = usePlayer();
   const [help, setHelp] = useState(false);
@@ -261,11 +269,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 
   /** A check about a release: the release it names (by its album; else the first), its details open on its
    * heading in the tracks, outlined for a moment. */
-  const showRelease = (c: PlanCheck) => {
-    const n = Math.max(0, plan.releases.findIndex((r) => r.album && c.text.includes(r.album)));
-    setEditingRelease(plan.releases[n].id);
-    setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
-  };
+  const showRelease = (c: PlanCheck) =>
+    onShowRelease(Math.max(0, plan.releases.findIndex((r) => r.album && c.text.includes(r.album))));
 
   // The track change the selected in or out point is beside, when it's one to check.
   const near = selected && splits.find((sp) => sp.flagged && sp.index === (selected.edge === "end" ? selected.track : selected.track - 1));
@@ -345,7 +350,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
         <span className="hidden text-xs md:inline">Click a track to correct its metadata</span>
       }>
         <TrackList plan={plan} editing={editing} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
-          editingRelease={editingRelease} onEditRelease={setEditingRelease}
+          editingRelease={editingRelease} onEditRelease={onEditRelease} jobId={job.id} onCover={editor.saveCover}
           onPlay={(a, b) => {
             // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.
             setView({ t0: Math.max(0, a - 2), t1: Math.min(plan.duration, b + 2) });
@@ -683,9 +688,9 @@ function creditedIn(artist: string, albumArtist: string) {
   return norm(artist) === norm(albumArtist) || names.includes(norm(artist));
 }
 
-function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSave, onPlay, onClean, loading, onTrim, mp3 }: {
+function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, jobId, onCover, onSave, onPlay, onClean, loading, onTrim, mp3 }: {
   plan: Plan; editing: number | null; onEdit: (i: number | null) => void;
-  editingRelease: string | null; onEditRelease: (id: string | null) => void;
+  editingRelease: string | null; onEditRelease: (id: string | null) => void; jobId: string; onCover: OnCover;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; onClean: (i: number) => void; loading: string | null;
   onTrim: (i: number, edge: Edge, t: TrimTo) => void; mp3: Mp3;
@@ -722,7 +727,8 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
             <Fragment key={t.index}>
             {heading && (
               <ReleaseHeading plan={plan} release={rel} first={i === 0} open={editingRelease === rel.id}
-                onToggle={() => onEditRelease(editingRelease === rel.id ? null : rel.id)} onSave={onSave} />
+                onToggle={() => onEditRelease(editingRelease === rel.id ? null : rel.id)} onSave={onSave}
+                jobId={jobId} onCover={onCover} />
             )}
             {/* Open, the row and its panel are one grey block, the full width of the table. */}
             <li id={`track-${t.index}`} className={cx("-mx-3 scroll-mt-14 scroll-mb-20", !heading && i > 0 && "border-t border-dotted border-line-strong", open && "bg-ink/[0.04]")}>
@@ -892,10 +898,11 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
 }
 
 /** A release's heading over its tracks: its cover, what it is, and how many of its tracks were recorded.
- * "Edit release info" opens its album, album artist, year and genre (the only place they're edited). */
-function ReleaseHeading({ plan, release, first, open, onToggle, onSave }: {
+ * "Edit release info" opens its cover, album, album artist, year and genre (the only place they're edited). */
+function ReleaseHeading({ plan, release, first, open, onToggle, onSave, jobId, onCover }: {
   plan: Plan; release: PlanRelease; first: boolean; open: boolean; onToggle: () => void;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  jobId: string; onCover: OnCover;
 }) {
   const n = plan.releases.indexOf(release);
   const recorded = plan.tracks.filter((t) => t.release === release.id).length;
@@ -911,7 +918,7 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onSave }: {
         <SourceLink release={release} className="hidden sm:inline-flex" />
         <Button variant="ghost" className="h-7 text-xs" aria-expanded={open} onClick={onToggle}>{open ? "Done" : "Edit release info"}</Button>
       </div>
-      {open && <div className="border-t border-dotted border-line-strong px-3 pt-4 pb-4"><ReleaseFields plan={plan} release={release} onSave={onSave} bare /></div>}
+      {open && <div className="border-t border-dotted border-line-strong px-3 pt-4 pb-4"><ReleaseFields plan={plan} release={release} onSave={onSave} jobId={jobId} onCover={onCover} bare /></div>}
     </li>
   );
 }
@@ -922,20 +929,93 @@ function labelName(label: string | null) {
   return name && !/^\d{4}$/.test(name) ? name : null;   // only a year: nothing to show
 }
 
-/** A release's album, album artist, year and genre, saved through its first track. */
-export function ReleaseFields({ plan, release, onSave, bare = false }: {
+type OnCover = (release: string, cover: string | null, before: string | null) => void;
+
+/** A release's cover, album, album artist, year and genre: the tags saved through its first track. */
+export function ReleaseFields({ plan, release, onSave, jobId, onCover, bare = false }: {
   plan: Plan; release: PlanRelease; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  jobId: string; onCover: OnCover;
   bare?: boolean;   // without its own box: in the tracks table
 }) {
   const first = plan.tracks.find((t) => t.release === release.id);
   if (!first) return null;
   const save = (key: string, before: string) => (v: string) => onSave(first.index, { [key]: v }, { [key]: before });
   return (
-    <div className={cx("grid gap-3 sm:grid-cols-4", !bare && "border border-dashed border-line-strong bg-panel p-4")}>
-      <Field label="Album" value={release.album} onCommit={save("album", release.album)} />
-      <Field label="Album artist" value={release.artist} onCommit={save("album_artist", release.artist)} />
-      <Field label="Year" value={release.year} onCommit={save("year", release.year)} />
-      <Field label="Genre" value={release.genre} onCommit={save("genre", release.genre)} />
+    <div className={cx("flex flex-col gap-4 sm:flex-row", !bare && "border border-dashed border-line-strong bg-panel p-4")}>
+      <ReleaseCover jobId={jobId} release={release} onCover={onCover} />
+      <div className="grid flex-1 content-start gap-3 sm:grid-cols-4">
+        <Field label="Album" value={release.album} onCommit={save("album", release.album)} />
+        <Field label="Album artist" value={release.artist} onCommit={save("album_artist", release.artist)} />
+        <Field label="Year" value={release.year} onCommit={save("year", release.year)} />
+        <Field label="Genre" value={release.genre} onCommit={save("genre", release.genre)} />
+      </div>
+    </div>
+  );
+}
+
+/** The cover a release's files are tagged with, shown whole, with its size. Another is chosen with the file
+ * dialog or by dropping an image on it: a JPEG or PNG, tagged as it is (not cropped or resized). */
+function ReleaseCover({ jobId, release, onCover }: { jobId: string; release: PlanRelease; onCover: OnCover }) {
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [size, setSize] = useState<{ url: string; w: number; h: number } | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const url = release.art_full_url;
+
+  const take = async (files: FileList | null | undefined) => {
+    const file = files?.[0];
+    if (!file) {
+      setError("Drop the image file itself: a JPEG or PNG from the Finder.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const { name } = await api.keepCover(jobId, file);
+      if (name !== release.cover) onCover(release.id, name, release.cover);
+    } catch (e) {
+      setError(problem(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const holdsFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+
+  return (
+    <div className="w-full shrink-0 sm:w-44">
+      <span className="text-[0.68rem] tracking-[0.15em] text-mute uppercase">Cover</span>
+      <div data-testid="cover-drop"
+        onDragOver={(e) => { if (holdsFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setOver(true); } }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files); }}
+        className={cx("relative mt-1 grid aspect-square w-44 max-w-full place-items-center border bg-panel",
+          over ? "border-dashed border-accent" : "border-ink")}>
+        {url
+          ? <img key={url} src={url} alt={`The cover of ${release.album || release.artist}`}
+              onLoad={(e) => setSize({ url, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+              className="max-h-full max-w-full object-contain" />
+          : <Disc bare className="size-3/5" />}
+        {(over || busy) && (
+          <span className="absolute inset-0 grid place-items-center bg-panel/85 text-xs text-ink">
+            {busy ? <span>Adding<Spinner /></span> : "Drop to use"}
+          </span>
+        )}
+      </div>
+      <p className="tabular mt-1 truncate text-xs text-mute">
+        {!url ? "None yet" : [size?.url === url ? `${size.w} × ${size.h}` : null, release.cover ? "chosen here" : "the release's"]
+          .filter(Boolean).join(" · ")}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1">
+        <Button className="h-7 px-2 text-xs" disabled={busy} onClick={() => input.current?.click()}>Choose an image…</Button>
+        {release.cover && (
+          <Button variant="ghost" className="h-7 text-xs" disabled={busy}
+            onClick={() => onCover(release.id, null, release.cover)}>Use the release's</Button>
+        )}
+      </div>
+      <input ref={input} type="file" accept="image/jpeg,image/png" hidden aria-label="Choose a cover image"
+        onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
+      {error && <p className="mt-2 text-xs text-accent-ink">{error}</p>}
     </div>
   );
 }

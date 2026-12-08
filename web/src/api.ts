@@ -4,7 +4,7 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
   OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
@@ -117,6 +117,20 @@ export const api = {
     call<AppSettings>("PUT", "/api/settings", body),
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  /** Keep an image in the rip's folder, to choose as a release's cover with `edit`'s `covers`. */
+  async keepCover(id: string, file: File): Promise<CoverKept> {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    let res: Response;
+    try {
+      res = await fetch(`/api/jobs/${id}/covers`, { method: "POST", headers: { "x-vinylrip-token": token }, body: form });
+    } catch {
+      setOnline(false);
+      throw new OfflineError("vinylrip isn't running. Start it again with `vinylrip serve`.");
+    }
+    setOnline(true);
+    return handle<CoverKept>(res);
+  },
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),

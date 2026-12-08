@@ -29,7 +29,7 @@ const FORMAT_TIP = "A link to the release on Bandcamp (an album or track page), 
   "A list you type is what you recorded: a first line “Artist – Album” (or Artist: and Album: lines; a new Album: " +
   "starts another release), then one track per line, with its position and length if you have them. For a " +
   "compilation, leave out the artist and write each track as “Artist – Title”. Optional lines: Link:, Cat:, Year:, " +
-  "Genre:, Label:, Style:, Art: (a cover image link), and Tracks: A1, B2 to say which of a linked release's tracks " +
+  "Genre:, Label:, Style:, Art: (a cover image link, or a JPEG or PNG's whole path), and Tracks: A1, B2 to say which of a linked release's tracks " +
   "you recorded. Lines starting with # are ignored.";
 
 /** What vinylrip makes of `text`, asked a moment after typing stops; null while there's nothing to ask about. */
