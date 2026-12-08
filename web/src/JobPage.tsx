@@ -144,10 +144,6 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )}
 
-      {reviewing && plan.leftovers.length > 0 && (
-        <Leftovers plan={plan} busy={busy === "leftovers"}
-          onRemove={() => act("leftovers", async () => onPlan(await api.removeLeftovers(id)), () => {})} />
-      )}
 
       {reviewing && <Review job={job} plan={plan} editor={editor} />}
 
@@ -367,25 +363,6 @@ function linkify(text: string): React.ReactNode {
 }
 
 // --- the files ------------------------------------------------------------------------------------
-
-/** Files an earlier make left (named or made differently then), offered to be moved to the Trash. They're
- * never removed without asking. */
-function Leftovers({ plan, busy, onRemove }: { plan: Plan; busy: boolean; onRemove: () => void }) {
-  const n = plan.leftovers.length;
-  return (
-    <div className="mt-8">
-      <Callout tone="zinc" title={`${n} file${n === 1 ? "" : "s"} from making them before ${n === 1 ? "is" : "are"} still in the output folder`}>
-        <p>They were made with other names or formats than the last time, so making them again didn't replace them.</p>
-        <ul className="mt-2 max-h-32 overflow-y-auto font-mono text-xs text-mute">
-          {plan.leftovers.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}
-        </ul>
-        <div className="mt-3">
-          <Button onClick={onRemove} busy={busy}>Move {n === 1 ? "it" : `the ${n}`} to the Trash</Button>
-        </div>
-      </Callout>
-    </div>
-  );
-}
 
 /** In the bar at the bottom, beside the button it's about: where the files are (Show in Finder is the button),
  * or that they're out of date after a change (Make … again is the button, or going back to what they were

@@ -280,9 +280,6 @@ class JobManager:
                 raise VinylripError("There's no record of what the files were made with: they were made before "
                                     "vinylrip kept one. Make them again to start keeping it.")
             plan = Plan.load(made)
-            current = self.plan(job_id)
-            if current is not None:
-                plan.leftovers = current.leftovers      # what's still to remove is as it is now
             plan.save(self.folder(job_id) / "plan.json")
             self.update(job_id, status="done", **self.summary_fields(job_id, plan))
             return plan

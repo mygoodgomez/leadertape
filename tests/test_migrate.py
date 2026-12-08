@@ -70,8 +70,6 @@ def test_a_plan_from_before_formats_makes_mp3s():
     assert plan.options.output.formats == ["mp3"] and plan.options.output.level == "peak"
     assert plan.items[0].files == {"mp3": Path("/somewhere/TEST Artist - First.mp3")}
     assert plan.items[0].file == Path("/somewhere/TEST Artist - First.mp3") and plan.items[1].files == {}
-    # The MP3 it made is known to be its own, so if it's made again under another name, it's offered for the Trash.
-    assert plan.made_files == [Path("/somewhere/TEST Artist - First.mp3")] and plan.leftovers == []
     v2 = Plan.from_dict(fixture("plan-v2.json"))
     assert v2.options.output.formats == ["aiff", "mp3"] and v2.options.output.archive
 

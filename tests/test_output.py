@@ -228,24 +228,15 @@ def test_names_from_templates_collide_into_numbers(job):
     assert plan.out_dir == folder
 
 
-def test_files_left_behind_are_offered_not_deleted(job, monkeypatch):
+def test_files_from_before_are_left_as_they_are(job):
+    """Made again in another format, a rip's old files aren't deleted, or listed: they're the user's."""
     plan = pipeline.analyse(job, offline())
     first = pipeline.render(plan)
     old = sorted(first.glob("*.mp3"))
     plan.set_output(OutputSpec(formats=["flac"], folder="{album}"))
     pipeline.render(plan)
-    assert all(p.exists() for p in old)                       # never removed without asking
-    assert sorted(plan.leftovers) == sorted(old + [first / "TEST Artist - TEST EP - vinylrip report.md"])
-    assert "3 files made before, under other names or formats, are still there" in plan.report_file.read_text()
-    again = Plan.from_dict(json.loads(json.dumps(plan.to_dict())))
-    assert again.leftovers == plan.leftovers                   # remembered with the rip
-
-    (first / ".DS_Store").write_bytes(b"")                    # Finder's, which doesn't keep a folder
-    monkeypatch.setattr(inputs, "trash", lambda p: p.unlink())
-    pipeline.remove_leftovers(again)
-    assert not again.leftovers and not any(p.exists() for p in old)
-    assert not first.exists()                                  # the emptied folder goes too
-    assert job.out_root.exists()
+    assert old and all(p.exists() for p in old)
+    assert ".mp3" not in plan.report_file.read_text()
 
 
 def test_the_archive(job, monkeypatch):
@@ -272,14 +263,14 @@ def test_the_archive(job, monkeypatch):
     # Made again, the FLAC isn't encoded again (its tags are written again, in case the release's names changed).
     calls.clear()
     pipeline.render(plan)
-    assert calls and not encodes() and flac.exists() and flac in plan.made_files
+    assert calls and not encodes() and flac.exists()
 
 
 def test_a_plan_from_before_still_makes_mp3s(job):
     plan = pipeline.analyse(job, offline())
     d = plan.to_dict()
     d["version"] = 1
-    del d["options"]["output"], d["made_files"], d["leftovers"]
+    del d["options"]["output"]
     for row in d["items"]:
         del row["files"]
     d["items"][0]["file"] = str(job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3")

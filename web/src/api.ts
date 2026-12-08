@@ -108,7 +108,6 @@ export const api = {
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
   /** Move the files an earlier make left behind to the Trash. */
-  removeLeftovers: (id: string) => call<Plan>("POST", `/api/jobs/${id}/leftovers/remove`),
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
   async peaks(id: string): Promise<Peaks> {

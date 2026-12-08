@@ -478,12 +478,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         stale = bool(body.model_fields_set - {"dismiss"})
         return summarise(jobs.edit(job_id, change, stale=stale), job_id, jobs.revertible(job_id))
 
-    @app.post("/api/jobs/{job_id}/leftovers/remove")
-    def remove_leftovers(job_id: str) -> schemas.Plan:
-        """Move the files an earlier make left behind (under other names or formats) to the Trash."""
-        job_or_404(job_id)
-        return summarise(jobs.edit(job_id, pipeline.remove_leftovers, stale=False), job_id, jobs.revertible(job_id))
-
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
         """Where declick would repair clicks between start and end (s, recording), with its current setting."""
@@ -733,7 +727,6 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),
         "first_file": first_file(plan),
-        "leftovers": [relative(p, plan.options.out_root) for p in plan.leftovers if p.exists()],
         "revertible": revertible,
         "report": plan.report_file.name,
         "notes": plan.notes(r), "unrecorded": plan.unrecorded,

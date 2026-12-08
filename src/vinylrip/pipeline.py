@@ -323,7 +323,6 @@ def render(plan: Plan) -> Path:
             f = Item.__dataclass_fields__[name]
             setattr(it, name, f.default_factory() if callable(f.default_factory) else f.default)
     out_dir = plan.out_dir
-    before = plan.made_files + plan.leftovers
 
     # 8. Encode and tag
     log(f"Making {spec.describe()} in {out_dir}…", step="encode")
@@ -345,7 +344,6 @@ def render(plan: Plan) -> Path:
             cleaned = clean.clean_recording(src, cache, stages, plan.gap, report.notes, log, refresh=opts.refresh)
         except VinylripError as e:
             report.warn(f"The cleanup failed ({e}), so the tracks are uncleaned.", "cleanup")
-    made: list[Path] = []
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
         events.checkpoint()
         rel = releases[it.release_id]
@@ -365,7 +363,6 @@ def render(plan: Plan) -> Path:
                             number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
                             genre=rel.genre, art=art_files[it.release_id])
         encode_track(it, source, start, end, info, opts, cache / f"render-{pos:02d}.wav", report, pos - 1, tags)
-        made += files.values()
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
         log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
@@ -373,15 +370,11 @@ def render(plan: Plan) -> Path:
         cleaned.unlink(missing_ok=True)   # 1–2 GB of float audio, only needed for this run
     if spec.archive:
         log("Keeping the recording as FLAC, with a cue sheet…", step="archive")
-        made += archive.write(plan, report)
+        archive.write(plan, report)
 
     if inputs.sha256(src) != plan.checksum:
         report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.")
 
-    made.append(plan.report_file)
-    now = set(made)
-    plan.made_files = made
-    plan.leftovers = list(dict.fromkeys(p for p in before if p not in now and p.exists()))
     for text, c in report.checks.items():
         c.made = c.made or text not in plan.report.checks
     plan.result = report
@@ -394,22 +387,6 @@ def render(plan: Plan) -> Path:
                + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
 
-
-def remove_leftovers(plan: Plan) -> None:
-    """Move the files an earlier render made, and the last one didn't, to the Trash, and any folder of the
-    output they leave empty (but for Finder's .DS_Store)."""
-    for p in plan.leftovers:
-        if p.exists():
-            inputs.trash(p)
-    root = plan.options.out_root.resolve()
-    for folder in sorted({p.parent for p in plan.leftovers}, key=lambda f: len(f.parts), reverse=True):
-        while folder.exists() and root in folder.resolve().parents:
-            if any(c.name != ".DS_Store" for c in folder.iterdir()):
-                break
-            (folder / ".DS_Store").unlink(missing_ok=True)
-            folder.rmdir()
-            folder = folder.parent
-    plan.leftovers = []
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
@@ -755,10 +732,6 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
     if opts.eq:
         lines += ["## EQ", "", f"- {opts.eq.describe()}, on every track", ""]
     notes = plan.notes(report)
-    if plan.leftovers and not dry_run:
-        n, names = len(plan.leftovers), ", ".join(p.name for p in plan.leftovers[:5])
-        notes.append(f"{n} file{'s' if n != 1 else ''} made before, under other names or formats, are still there: "
-                     f"{names}{' and more' if n > 5 else ''}.")
     sections = [("Check these", report.actionable()), ("Track changes to check", report.uncertain),
                 ("Notes", notes),
                 ("Tracks on these releases that weren't recorded", unrecorded)]

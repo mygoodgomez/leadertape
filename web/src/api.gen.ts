@@ -223,7 +223,6 @@ export interface Plan {
   files_word: string;
   making: string;
   first_file: string | null;
-  leftovers: string[];
   revertible: boolean;
   report: string;
   notes: string[];

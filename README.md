@@ -143,7 +143,7 @@ vinylrip [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -] [
 - `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
 - `--refresh`: redo the analysis and download the previews again instead of using the cache. The cache is in `data/cache/` in the repo (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
 
-Running it again on the same recording overwrites the files it made before, with the same names. Files made before under other names or formats aren't deleted: the report lists them (and the web app offers to move them to the Trash).
+Running it again on the same recording overwrites the files it made before, with the same names. Files made before under other names or formats are left as they are.
 
 ### What's made
 
@@ -255,7 +255,7 @@ The same rip, in the browser:
    - **Output format**, at the foot: closed, a line saying what this rip makes and its first track's folder and file name (`Vinyl Rips 2026-12-03/Artist - Title.aiff`); click it to change them, for this rip: the format (one; `--format` can make several), MP3 quality, bit depth and sample rate, the file and folder names, and the archive, as under [What's made](#whats-made). **For CDJs** sets AIFF, 24-bit, at most 48 kHz.
 
    Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
-4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). The page stays as it was, with a bar at the bottom saying where they are (with **View report** and **Show in Finder**), and a play button on each track for its file (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the files are out of date, with **Make MP3s again**, or **Undo changes since** to go back to what they were made with (settings, in and out points, and tags), which makes them up to date again. Ticking off things to check doesn't count as a change. If making them again leaves files from before (under other names, or in formats no longer chosen), the page lists them, with a button that moves them to the Trash.
+4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). The page stays as it was, with a bar at the bottom saying where they are (with **View report** and **Show in Finder**), and a play button on each track for its file (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the files are out of date, with **Make MP3s again**, or **Undo changes since** to go back to what they were made with (settings, in and out points, and tags), which makes them up to date again. Ticking off things to check doesn't count as a change.
 
 Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the files made stay.
 

@@ -189,8 +189,6 @@ class Plan:
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
-    made_files: list[Path] = field(default_factory=list)    # every file the last render made
-    leftovers: list[Path] = field(default_factory=list)     # files an earlier render made that the last one didn't
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 

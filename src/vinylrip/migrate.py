@@ -19,9 +19,8 @@ MP3_OUTPUT = {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "l
 def _plan_2(d: dict) -> dict:
     """2: the output is chosen (formats, level, names), and each track can have a file per format. (The rip's
     folder, out_dir, is worked out from the folder name now: for these, it's the same.)"""
-    made = [it["file"] for it in d.get("items", []) if it.get("file")]
     items = [{**it, "files": {"mp3": it["file"]} if it.get("file") else {}} for it in d.get("items", [])]
-    return {**d, "options": {**d.get("options", {}), "output": dict(MP3_OUTPUT)}, "items": items, "made_files": made}
+    return {**d, "options": {**d.get("options", {}), "output": dict(MP3_OUTPUT)}, "items": items}
 
 
 PLAN_VERSION = 2

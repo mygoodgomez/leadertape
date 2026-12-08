@@ -420,7 +420,7 @@ def test_output_edits_and_files_left_behind(client):
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     first = client.get(f"/api/jobs/{job_id}/plan").json()
-    assert first["files_word"] == "MP3s" and first["leftovers"] == []
+    assert first["files_word"] == "MP3s"
     assert (first["tracks"][0]["file"], first["tracks"][0]["format"]) == ("TEST Artist - First.mp3", "mp3")
     # The review's Output box sums it up: what's made, and where the first track's file goes.
     assert first["making"] == "MP3 (320 kbps)"
@@ -443,9 +443,6 @@ def test_output_edits_and_files_left_behind(client):
         ("flac", "FLAC", "TEST Artist - First.flac"), ("mp3", "MP3", "TEST Artist - First.mp3")]
     got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
     assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
-    # The MP3s made first, outside the formats' folders, are still there, and offered for the Trash.
-    # (The report is made again in the same place: the formats' folders are inside the rip's.)
-    old = plan["leftovers"]
-    assert sorted(old) == [f"{Path(plan['out_dir']).name}/TEST Artist - {t}.mp3" for t in ("First", "Second")]
-    plan = client.post(f"/api/jobs/{job_id}/leftovers/remove").json()
-    assert plan["leftovers"] == [] and plan["made"] and client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+    # The MP3s made first, outside the formats' folders, are left as they were.
+    out = Path(plan["out_dir"])
+    assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
