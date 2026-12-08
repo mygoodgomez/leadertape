@@ -17,11 +17,18 @@ Otherwise the first line on stdin is the job, as JSON:
 and the lines after it are commands: {"cmd": "stop" | "discard" | "dismiss" | "reset_hold", "id": "..."}.
 The worker answers with JSON lines on stdout (`t` says which): ready, meter (the 50 ms peaks since the last,
 in dBFS), status, messages, then done, discarded or error. stdin closing (the server's gone) stops it, keeping
-what's recorded.
+what's recorded, and it goes on to save the take with no one to tell.
+
+When things go wrong:
+- The interface unplugged or switched off: PortAudio says nothing, the audio just stops coming. After
+  `NO_AUDIO_S` without any, the take stops by itself (reason "input_lost"), keeping what's recorded. Stopping a
+  stream whose device has gone can hang, so the input is let go of after `CLOSE_WAIT_S` either way.
+- The file can't be written (the disk full past the margin kept, the drive ejected): an error, and the take
+  stays in the to-process folder, hidden, for the Record page to offer back as one that didn't finish.
 
 `fake` plays a file into the recorder instead of an input, as fast as it's read (or `speed` times as fast as
-it plays), so the whole
-path is tested without an audio interface.
+it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
+from there on, as an interface that's been unplugged, and `hang` makes letting go of it hang.
 """
 
 import json
@@ -47,11 +54,22 @@ SYNC_EVERY = 5.0            # (s) the file's header is brought up to date this o
 DISK_EVERY = 5.0
 DISK_MARGIN = 200 * 1024 ** 2    # bytes left free when it stops for want of space
 DISK_STOP_S = 15.0          # (s) of recording time left: stop, keeping what's recorded
+NO_AUDIO_S = 3.0            # (s) nothing from the input this long: it's gone (unplugged, switched off)
+CLOSE_WAIT_S = 3.0          # (s) the most letting go of the input may take
+
+_server_gone = False
 
 
 def send(**msg) -> None:
-    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    """Tell the server. Once it's gone, nothing is said, and the take is still saved."""
+    global _server_gone
+    if _server_gone:
+        return
+    try:
+        sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):
+        _server_gone = True
 
 
 # --- inputs ----------------------------------------------------------------------------------------
@@ -114,15 +132,33 @@ class DeviceInput:
         def callback(indata, frames, at, status):
             q.put((indata[:, first:need].copy(), bool(status.input_overflow)))
 
-        self.stream = sd.InputStream(device=index, channels=need, samplerate=self.rate, dtype="float32",
-                                     latency="high", callback=callback)
+        try:
+            self.stream = sd.InputStream(device=index, channels=need, samplerate=self.rate, dtype="float32",
+                                         latency="high", callback=callback)
+        except sd.PortAudioError as e:
+            raise RuntimeError(f"Couldn't open “{self.name}” at {self.rate / 1000:g} kHz: {e}.") from None
 
     def start(self) -> None:
         self.stream.start()
 
     def close(self) -> None:
-        self.stream.stop()
-        self.stream.close()
+        """Let go of the input: at once (what it's still holding is the needle up after the music), and in the
+        background, as a stream whose device has gone can hang PortAudio."""
+        let_go(self._shut)
+
+    def _shut(self) -> None:
+        try:
+            self.stream.abort()
+            self.stream.close()
+        except Exception:  # noqa: BLE001  (a device that's gone fails in many ways; the take is what matters)
+            pass
+
+
+def let_go(shut) -> None:
+    """Run `shut`, waiting at most CLOSE_WAIT_S for it."""
+    t = threading.Thread(target=shut, daemon=True)
+    t.start()
+    t.join(CLOSE_WAIT_S)
 
 
 class FakeInput:
@@ -137,6 +173,7 @@ class FakeInput:
         self.rate, self.channels, self.name = info["sample_rate"], info["channels"], "Test input"
         self.fake, self.q = fake, q
         self.stopped = threading.Event()
+        self.stall_at = fake.get("stall_at")
         self.thread = threading.Thread(target=self._play, daemon=True)
 
     def start(self) -> None:
@@ -155,6 +192,9 @@ class FakeInput:
                     break
                 x = np.frombuffer(data, np.float32).reshape(-1, self.channels)
                 end = (done + len(x)) / self.rate
+                if self.stall_at is not None and end > self.stall_at:
+                    self.stopped.wait()                   # unplugged: nothing more, and no end either
+                    return
                 flag = bool(overflows and overflows[0] < end)
                 while overflows and overflows[0] < end:
                     overflows.pop(0)
@@ -174,6 +214,8 @@ class FakeInput:
 
     def close(self) -> None:
         self.stopped.set()
+        if self.fake.get("hang"):
+            let_go(lambda: time.sleep(3600))
 
 
 # --- the take --------------------------------------------------------------------------------------
@@ -193,10 +235,13 @@ def partial(folder: Path, name: str) -> Path:
 
 def save_scan(path: Path, take: live.Take) -> None:
     """The take's scan, kept as the recording's in the cache (as pipeline.recording_checks does), so Find tracks
-    doesn't read the whole file again for it."""
-    cache = paths.cache() / sha256(path)[:16]
-    cache.mkdir(parents=True, exist_ok=True)
-    take.scanner.result().save(cache / "levels.npz")
+    doesn't read the whole file again for it. Only a saving: if it can't be kept, Find tracks reads the file."""
+    try:
+        cache = paths.cache() / sha256(path)[:16]
+        cache.mkdir(parents=True, exist_ok=True)
+        take.scanner.result().save(cache / "levels.npz")
+    except OSError:
+        pass
 
 
 def send_meters(take: live.Take) -> None:
@@ -220,6 +265,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
          file=None if check else job["name"])
     source.start()
     last_meter = last_status = last_sync = last_disk = 0.0
+    last_audio = time.monotonic()
     ending = None                   # "stop" or "discard", once asked
     reason = None
     try:
@@ -242,6 +288,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
             if x is None and overflow is False:      # a fake input's end
                 ending, reason = "stop", "end"
             elif x is not None:
+                last_audio = now
                 if overflow:
                     take.overflow()
                 # What's written, exactly, is what's analysed: so the take's scan is the file's.
@@ -251,6 +298,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
                 take.add((q24 / wavfile.FULL).astype(np.float32))
             if take.should_stop:
                 ending, reason = "stop", "end"
+            if now - last_audio > NO_AUDIO_S:
+                ending, reason = "stop", "input_lost"
             if now - last_meter >= METER_EVERY:
                 last_meter = now
                 send_meters(take)
@@ -323,6 +372,10 @@ def main() -> int:
     threading.Thread(target=read, daemon=True).start()
     try:
         run(job, commands)
+    except OSError as e:                                # writing the file: what's written is offered back
+        send(t="error", text=f"Couldn't write the recording in {job['folder']}: {e.strerror or e}. What was "
+                             "recorded up to then is offered back on the Record page, if the disk still has it.")
+        return 1
     except Exception as e:  # noqa: BLE001  (said to the server, which shows it)
         send(t="error", text=str(e) or repr(e))
         return 1

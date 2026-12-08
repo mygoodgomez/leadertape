@@ -177,14 +177,13 @@ class RecordResult(Out):
     file: str | None                 # the recording's name in the to-process folder
     job: str | None                  # the rip started of it, given a tracklist
     seconds: float
-    reason: str | None               # why it stopped by itself: "end" (the record's done), "disk"; null: Stop
-    problem: str | None
+    reason: Literal["end", "disk", "input_lost"] | None   # why it stopped by itself (input_lost: unplugged); null: Stop
+    problem: str | None              # what went wrong, when something did: no rip is started
 
 
 class Unfinished(Out):
     """A take that was being recorded when vinylrip or the Mac stopped."""
     name: str
-    size: int
     bytes: int                       # of audio
 
 
@@ -204,7 +203,6 @@ class RecordStatus(Out):
     peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
     gain_advice: str | None
     stop_at_end: bool
-    tracklist: bool
     tracklist_text: str | None       # the tracklist or link Find tracks starts with at Stop
     error: str | None
     result: RecordResult | None      # how the last take ended

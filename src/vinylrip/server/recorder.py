@@ -8,10 +8,13 @@ the event stream (`/api/record/events`) sends every page what's new since it las
 When a take stops, its file is in the to-process folder; given a tracklist (before or while recording), a rip of
 it starts. A take thrown away (Start again) goes to the Trash, so Finder's Put Back brings it back.
 A take that was being recorded when vinylrip or the Mac stopped is left in the to-process folder, hidden, and
-offered back (`unfinished`, `recover`).
+offered back (`unfinished`, `recover`). So is one whose recorder got stuck: it's stopped if it hasn't started
+within READY_S or finished stopping within STOP_S. A take that stopped by itself because something went wrong
+(the interface unplugged, the disk full) is saved, but no rip starts: the page says what happened.
 """
 
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,10 +24,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import VinylripError, inputs, tracklist, wavfile
+from ..inputs import format_length
 from .jobs import JobManager, Settings
 
 LOG = 4000                 # events kept for pages to catch up with; one further behind gets the whole take again
 WAVE_POINTS = 3000         # the waveform's most points: past that, two become one
+READY_S = 20.0             # (s) the most the interface may take to start
+STOP_S = 20.0              # (s) the most the recorder may take to stop, before it's stopped (saving can take longer)
 
 
 class Wave:
@@ -92,8 +98,7 @@ class Recorder:
                     "channels": self.channels, "file": self.file, "seconds": self.seconds, "state": self.state,
                     "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
                     "free_bytes": free_bytes(self.inbox), "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
-                    "stop_at_end": self.stop_at_end, "tracklist": self.tracklist is not None,
-                    "tracklist_text": self.tracklist,
+                    "stop_at_end": self.stop_at_end, "tracklist_text": self.tracklist,
                     "error": self.error, "result": self.result, "unfinished": self.unfinished()}
 
     def snapshot(self) -> dict:
@@ -146,9 +151,14 @@ class Recorder:
             threading.Thread(target=self._listen, args=(self.proc,), daemon=True, name="vinylrip-recorder").start()
             threading.Thread(target=self._drain, args=(self.proc,), daemon=True).start()
             self._event("status", self.status())
-        if not self.ready.wait(20):
-            self._command("discard")
-            raise VinylripError("The audio interface didn't start.")
+            proc = self.proc
+        if not self.ready.wait(READY_S):
+            with self.lock:
+                if self.proc is proc and self.phase == "starting":
+                    self.phase = "idle"
+                    proc.kill()
+                    self._event("status", self.status())
+            raise VinylripError("The audio interface didn't start. Unplug it and plug it in again, or restart it.")
         with self.lock:
             if self.error:
                 raise VinylripError(self.error)
@@ -169,21 +179,31 @@ class Recorder:
             self.lock.acquire()
 
     def stop(self) -> dict:
-        with self.lock:
-            if self.phase in ("checking", "recording"):
-                self.phase = "stopping"
-                self._command("stop")
-                self._event("status", self.status())
-            return self.status()
+        return self._end("stop", ("checking", "recording"))
 
     def discard(self) -> dict:
         """Start again: the take is thrown away."""
+        return self._end("discard", ("checking", "recording", "starting"))
+
+    def _end(self, cmd: str, phases: tuple[str, ...]) -> dict:
         with self.lock:
-            if self.phase in ("checking", "recording", "starting"):
+            if self.phase in phases:
                 self.phase = "stopping"
-                self._command("discard")
+                self._command(cmd)
                 self._event("status", self.status())
+                threading.Timer(STOP_S, self._unstick, [self.proc]).start()
             return self.status()
+
+    def _unstick(self, proc: subprocess.Popen) -> None:
+        """The recorder hasn't stopped when asked: it's stopped, and its take is offered back as unfinished."""
+        with self.lock:
+            if self.proc is not proc or self.phase != "stopping" or proc.poll() is not None:
+                return
+            proc.kill()
+            self.error = ("The recorder didn't stop when asked, so it was stopped. What it recorded is offered back "
+                          "below, as a take that didn't finish.")
+            self.phase = "idle"
+            self._event("status", self.status())
 
     def set_tracklist(self, text: str | None) -> dict:
         """Give (or change, or take back) the tracklist or link while recording: Find tracks starts with it at Stop."""
@@ -313,8 +333,16 @@ class Recorder:
             self.error = f"Couldn't move the take to the Trash, so it's kept in the to-process folder as {dest.name}."
 
     def _done(self, msg: dict) -> None:
+        at = format_length(msg.get("seconds", 0.0))
+        went_wrong = {"input_lost": f"The audio interface stopped sending audio at {at}: was it unplugged or "
+                                    "switched off?",
+                      "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
         job_id, problem = None, None
-        if self.mode == "record" and msg.get("file") and self.tracklist:
+        if self.mode == "check":
+            self.error = went_wrong
+        elif went_wrong:                       # no rip: the take may be cut short; it's for the user to look first
+            problem = f"{went_wrong} What was recorded is saved in the to-process folder."
+        elif msg.get("file") and self.tracklist:
             try:
                 job_id = self.jobs.create(msg["file"], None, self.settings(), text=self.tracklist).id
             except VinylripError as e:
@@ -334,8 +362,7 @@ class Recorder:
         current = f".{self.file}.recording" if self.file and self.phase != "idle" else None
         for p in sorted(self.inbox.glob(".*.recording")):
             if p.name != current and p.is_file():
-                frames = max(p.stat().st_size - wavfile.HEADER, 0)
-                out.append({"name": p.name[1:-len(".recording")], "size": p.stat().st_size, "bytes": frames})
+                out.append({"name": p.name[1:-len(".recording")], "bytes": max(p.stat().st_size - wavfile.HEADER, 0)})
         return out
 
     def _partial(self, name: str) -> Path:
@@ -366,7 +393,6 @@ class Recorder:
 
 
 def free_bytes(folder: Path) -> int:
-    import shutil
     p = folder
     while not p.exists():
         p = p.parent

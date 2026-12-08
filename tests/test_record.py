@@ -98,7 +98,7 @@ def test_a_tracklist_given_while_recording_starts_find_tracks(server, tmp_path):
     r = server.post("/api/record/tracklist", json={"text": "!!"})
     assert r.status_code == 400 and server.get("/api/record").json()["tracklist_text"] is None
     status = server.post("/api/record/tracklist", json={"text": TRACKLIST}).json()
-    assert status["tracklist"] and status["tracklist_text"] == TRACKLIST
+    assert status["tracklist_text"] == TRACKLIST
     server.post("/api/record/stop")
     status = server.recorder.wait(60)
     assert status["result"]["job"] and status["result"]["problem"] is None
@@ -206,3 +206,85 @@ def test_the_file_turns_into_rf64_past_4_gb(tmp_path):
         assert f.read(4) == b"RF64"
     assert audio.probe(big)["duration"] == pytest.approx(800_000_000 / 48000)
     assert len(wavfile.header(2, 48000, 10)) == len(wavfile.header(2, 48000, 1 << 33)) == wavfile.HEADER
+
+
+# --- when things go wrong ------------------------------------------------------------------------------
+
+def test_the_interface_unplugged_while_recording(server, tmp_path):
+    """The audio just stops coming (PortAudio says nothing): the take stops by itself, keeping what's recorded,
+    says what happened, and doesn't start Find tracks on a take that may be cut short."""
+    take = T.take(T.up(3), *T.side(music_secs=40))
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=8, stall_at=20.0)
+    server.post("/api/record", json={"tracklist_text": TRACKLIST})
+    status = server.recorder.wait(60)
+    result = status["result"]
+    assert result["reason"] == "input_lost" and result["job"] is None
+    assert result["problem"].startswith("The audio interface stopped sending audio at 0:20")
+    assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
+
+
+def test_a_take_is_saved_when_letting_go_of_the_input_hangs(server, tmp_path):
+    """Stopping a stream whose device has gone can hang PortAudio: the take is saved anyway."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4,
+                       hang=True)
+    server.post("/api/record", json={})
+    time.sleep(1.5)
+    t0 = time.monotonic()
+    server.post("/api/record/stop")
+    status = server.recorder.wait(30)
+    assert time.monotonic() - t0 < 10 and status["error"] is None
+    assert (server.inbox / status["result"]["file"]).exists()
+
+
+def test_the_take_is_saved_when_the_server_goes_away(tmp_path):
+    """vinylrip killed mid-take: the recorder stops, and saves the take, with no one left to tell."""
+    import json
+    import sys
+    take = write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))
+    folder = tmp_path / "inbox"
+    folder.mkdir()
+    proc = subprocess.Popen([sys.executable, "-m", "vinylrip.record_worker"], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    proc.stdin.write(json.dumps({"mode": "record", "folder": str(folder), "name": "take [TEST].wav",
+                                 "fake": {"file": str(take), "speed": 4}}) + "\n")
+    proc.stdin.flush()
+    assert json.loads(proc.stdout.readline())["t"] == "ready"
+    time.sleep(1.5)
+    proc.stdout.close()                 # the server's end of both pipes gone, as when it's killed
+    proc.stdin.close()
+    proc.wait(30)
+    assert [p.name for p in folder.iterdir()] == ["take [TEST].wav"]
+    assert audio.probe(folder / "take [TEST].wav")["duration"] > 2
+
+
+@pytest.fixture
+def stuck(tmp_path, monkeypatch):
+    """A recorder process that's stuck: it says it's ready (or not, with `ready=False`), then never answers."""
+    def make(ready: bool = True):
+        script = tmp_path / "stuck-recorder"
+        said = '{"t": "ready", "device": "Test input", "rate": 48000, "channels": 2, "file": "stuck.wav"}'
+        script.write_text("#!/bin/sh\nread job\n" + (f"echo '{said}'\n" if ready else "") + "exec sleep 60\n")
+        script.chmod(0o755)
+        monkeypatch.setattr("vinylrip.server.recorder.sys.executable", str(script))
+    return make
+
+
+def test_a_recorder_that_doesnt_start_is_stopped(server, stuck, monkeypatch):
+    stuck(ready=False)
+    monkeypatch.setattr("vinylrip.server.recorder.READY_S", 0.5)
+    r = server.post("/api/record", json={})
+    assert r.status_code == 400 and "didn't start" in r.json()["detail"]
+    status = server.get("/api/record").json()
+    assert status["phase"] == "idle"
+    server.recorder.proc.wait(5)                       # stopped, not left running
+
+
+def test_a_recorder_that_doesnt_stop_is_stopped(server, stuck, monkeypatch):
+    """Its take is offered back as unfinished, rather than the page waiting on Stopping for ever."""
+    stuck()
+    monkeypatch.setattr("vinylrip.server.recorder.STOP_S", 0.5)
+    assert server.post("/api/record", json={}).json()["phase"] == "recording"
+    assert server.post("/api/record/stop").json()["phase"] == "stopping"
+    status = server.recorder.wait(10)
+    assert "didn't stop when asked" in status["error"]
+    server.recorder.proc.wait(5)

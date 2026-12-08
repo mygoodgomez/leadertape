@@ -222,6 +222,13 @@ While it records, the page shows the time recorded, the disk time left, L/R mete
 
 **Stop** puts the file in `to-process/` and chooses it in the New rip box (or opens its rip, with a tracklist). **Start again** throws the take away, to the Trash (Put Back in Finder brings it back to `to-process/`). **Stop when the record ends** stops by itself once the needle's been up for 2 minutes after the music. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
 
+When something goes wrong, what's recorded is kept:
+
+- **The interface unplugged or switched off.** The audio just stops coming, so after 3 s without any the take stops by itself and is saved, and the page says when it stopped. No rip starts, as the take may be cut short. If the interface sends digital silence instead, the page says so (**Start the side again**) and the take carries on.
+- **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the page says why, and the take is offered back as one that didn't finish.
+- **vinylrip or the Mac stopping mid-take.** If vinylrip is killed, the recorder (a process of its own) stops and saves the take. If the Mac stops, the file is readable up to a few seconds before, and the Record page offers it back: **Recover it** puts it in `to-process/`.
+- **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and its take is offered back as one that didn't finish.
+
 The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If vinylrip or the Mac stops while recording, the take is offered on the Record page and the New rip box, to recover or throw away (into the Trash). What was measured while recording is kept, so **Find tracks** doesn't read the file again.
 
 The first time, macOS asks whether the app that started `vinylrip serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.

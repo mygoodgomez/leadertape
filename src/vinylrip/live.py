@@ -27,6 +27,7 @@ from collections import deque
 from dataclasses import asdict, dataclass
 
 import numpy as np
+from scipy.ndimage import median_filter
 from scipy.signal import butter, sosfilt
 
 from . import audio, levels, rig
@@ -51,6 +52,7 @@ HOLD_S = 0.5                # (s) and Check level's peak hold
 HUM_EVERY_S = 6.0           # (s) and hum this often
 HUM_KEEP_S = 120.0          # (s) of each kind of non-music (needle up, groove noise) kept to look for hum in
 NO_SIGNAL_S = 10.0          # (s) every sample exactly 0 this long after Record: no signal
+SILENT_S = 2.0              # (s) every sample exactly 0 this long after there's been signal: the input's gone silent
 QUIET_AFTER_S = 120.0       # (s) of music, or the first track change, before saying it's too quiet
 DEAD_AFTER_S = 10.0         # (s) of music before saying a channel is dead
 POLARITY_AFTER_S = 30.0     # (s) of music with bass before saying a channel is the wrong way round
@@ -428,6 +430,13 @@ class Take:
                       "System Settings → Privacy & Security → Microphone, then start vinylrip again.")
         elif self.signal:
             self._unsay("no_signal")
+        # Gone silent: a live input always has some noise, so a run of exact zeros is the interface unplugged,
+        # switched off or muted (or, if it doesn't stop sending, the recorder stops by itself: record_worker).
+        zeros = self.scanner.zeros
+        if self.signal and zeros.open is not None and self.scanner.done - zeros.open >= SILENT_S * self.rate:
+            self._say("silent", RESTART,
+                      f"The input went silent at {format_length(zeros.open / self.rate)}: every sample since is 0. "
+                      "Check the interface is plugged in, on and not muted, then start the side again.")
 
         spans = self.spans
         music = self.music_seconds()
@@ -555,7 +564,6 @@ class Take:
         x = lv.frame_peak[self.hold_from:]
         if len(x) < levels.CLICK_FRAMES:
             return
-        from scipy.ndimage import median_filter
         hold = levels.to_db(float(median_filter(x, levels.CLICK_FRAMES, mode="nearest").max()))
         if self.peak_hold is None or hold > self.peak_hold:
             self.peak_hold = hold

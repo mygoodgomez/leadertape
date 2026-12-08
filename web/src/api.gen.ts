@@ -297,7 +297,7 @@ export interface RecordResult {
   file: string | null;
   job: string | null;
   seconds: number;
-  reason: string | null;
+  reason: "end" | "disk" | "input_lost" | null;
   problem: string | null;
 }
 
@@ -318,7 +318,6 @@ export interface RecordSnapshot {
   peak_hold: number | null;
   gain_advice: string | null;
   stop_at_end: boolean;
-  tracklist: boolean;
   tracklist_text: string | null;
   error: string | null;
   result: RecordResult | null;
@@ -353,7 +352,6 @@ export interface RecordStatus {
   peak_hold: number | null;
   gain_advice: string | null;
   stop_at_end: boolean;
-  tracklist: boolean;
   tracklist_text: string | null;
   error: string | null;
   result: RecordResult | null;
@@ -440,6 +438,5 @@ export interface TrimEdit {
 /** A take that was being recorded when vinylrip or the Mac stopped. */
 export interface Unfinished {
   name: string;
-  size: number;
   bytes: number;
 }

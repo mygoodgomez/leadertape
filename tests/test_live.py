@@ -184,3 +184,10 @@ def test_the_scan_while_recording_is_the_files(tmp_path):
         assert np.array_equal(getattr(ours, name), getattr(file, name)), name
     assert ours.ceiling_db == file.ceiling_db and ours.fps == file.fps
     assert np.allclose(ours.bass, file.bass, rtol=1e-9, atol=1e-12)
+
+
+def test_the_input_going_silent_mid_take():
+    """Every sample exactly 0 after there's been signal: the interface unplugged, switched off or muted."""
+    take, _, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), np.zeros((3 * T.SR, 2)),
+                                  T.music(5, seed=9)))
+    assert set(said) == {"silent"} and said["silent"].startswith("The input went silent at 0:27")

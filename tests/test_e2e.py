@@ -78,6 +78,20 @@ def record_server(tmp_path):
     yield from serve(app)
 
 
+@pytest.fixture
+def unplugged_server(tmp_path):
+    """A server whose recorder's input stops sending anything 10 s into the take, as when it's unplugged."""
+    import subprocess
+    import takes as T
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), *T.side(music_secs=30)).astype("float32").tobytes(),
+                   check=True)
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0})
+    yield from serve(app)
+
+
 def shoot(page, name):
     folder = os.environ.get("VINYLRIP_SHOTS")
     if not folder:
@@ -282,5 +296,25 @@ def test_record_in_the_browser(record_server):
         expect(page.get_by_text("New rip")).to_be_visible(timeout=20_000)
         expect(page.get_by_text("vinylrip [").first).to_be_visible()             # chosen as the recording
         shoot(page, "9-home-after-recording")
+        assert not errors, errors
+        browser.close()
+
+
+def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server):
+    """The take stops by itself and the page says why, staying on Record rather than going on to the rip."""
+    from playwright.sync_api import expect, sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(unplugged_server + "#/record")
+        page.get_by_role("button", name="Record", exact=True).click()
+        expect(page.get_by_text("REC", exact=True)).to_be_visible()
+        expect(page.get_by_text(re.compile(r"The audio interface stopped sending audio at 0:10"))).to_be_visible(
+            timeout=20_000)
+        expect(page.get_by_text("Start the rip on the home page")).to_be_visible()
+        assert page.url.endswith("#/record")
+        shoot(page, "8b-record-unplugged")
         assert not errors, errors
         browser.close()

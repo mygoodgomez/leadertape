@@ -463,7 +463,7 @@ export function RecordPage() {
             onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
           <div className="mt-4">
             <TracklistBox text={text} onText={setText} check={check} open={showText} onOpen={setShowText}
-              hint={status.tracklist ? "Find tracks starts with it at Stop" : "a link or the tracklist, given while it records: Find tracks starts at Stop"} />
+              hint={status.tracklist_text ? "Find tracks starts with it at Stop" : "a link or the tracklist, given while it records: Find tracks starts at Stop"} />
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
             <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={phase !== "recording"}>
@@ -472,7 +472,7 @@ export function RecordPage() {
             <Button variant="danger" disabled={phase !== "recording"} title="The take goes to the Trash (Put Back in Finder brings it back)"
               onClick={() => act("discard", api.discardTake)}>Start again</Button>
             <p className="ml-auto text-xs text-mute">
-              {status.tracklist ? "At Stop, the recording goes into the to-process folder and Find tracks starts." : "At Stop, the recording goes into the to-process folder."}
+              {status.tracklist_text ? "At Stop, the recording goes into the to-process folder and Find tracks starts." : "At Stop, the recording goes into the to-process folder."}
               {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
             </p>
           </div>
@@ -577,8 +577,7 @@ function DiskLeft({ seconds, className }: { seconds: number; className?: string 
 /** Takes that were being recorded when vinylrip or the Mac stopped: made whole up to there, or thrown away. */
 export function UnfinishedTakes({ takes, onChanged, className = "mt-6" }: { takes: Unfinished[]; onChanged: () => void; className?: string }) {
   const [error, setError] = useState<string | null>(null);
-  const shown = takes;
-  if (!shown.length) return null;
+  if (!takes.length) return null;
   async function run(fn: () => Promise<unknown>) {
     setError(null);
     try {
@@ -590,9 +589,9 @@ export function UnfinishedTakes({ takes, onChanged, className = "mt-6" }: { take
   }
   return (
     <div className={className}>
-      <Callout tone="amber" title={shown.length === 1 ? "A take didn't finish recording: vinylrip or the Mac stopped while it recorded." : `${shown.length} takes didn't finish recording: vinylrip or the Mac stopped while they recorded.`}>
+      <Callout tone="amber" title={takes.length === 1 ? "A take didn't finish recording: vinylrip or the Mac stopped while it recorded." : `${takes.length} takes didn't finish recording: vinylrip or the Mac stopped while they recorded.`}>
         <ul className="space-y-1">
-          {shown.map((t) => (
+          {takes.map((t) => (
             <li key={t.name} className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1 truncate">{t.name} <span className="text-xs text-mute">· {size(t.bytes)}</span></span>
               <Button variant="ghost" className="h-7 text-xs" onClick={() => run(async () => {

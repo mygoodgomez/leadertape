@@ -49,10 +49,6 @@ class Writer:
         self.f.write(b.tobytes())
         self.data_bytes += len(q) * self.block
 
-    @property
-    def frames(self) -> int:
-        return self.data_bytes // self.block
-
     def sync(self) -> None:
         """Make the header say how much has been written, and get it all to the disk."""
         self.f.flush()

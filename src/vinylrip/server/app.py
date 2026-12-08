@@ -16,6 +16,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -527,16 +528,17 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             return {"devices": [{"name": "Test input", "hostapi": "Test", "channels": info["channels"],
                                  "default_rate": info["sample_rate"], "rates": [info["sample_rate"]], "default": True}],
                     "problem": None}
-        import sys
         try:
             r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
                                text=True, timeout=20)
-            found = json.loads(r.stdout or "null")
-        except (subprocess.TimeoutExpired, ValueError):
+            found = json.loads(r.stdout)
+        except subprocess.TimeoutExpired:
             return {"devices": [], "problem": "The audio inputs didn't answer."}
-        if isinstance(found, dict):
-            return {"devices": [], "problem": found.get("error") or "The audio inputs couldn't be listed."}
-        return {"devices": found or [], "problem": None if found is not None else (r.stderr.strip()[-400:] or None)}
+        except ValueError:                     # it crashed before saying anything: its traceback says why
+            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio inputs couldn't be listed."}
+        if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
+            return {"devices": [], "problem": found["error"]}
+        return {"devices": found, "problem": None}
 
     @app.get("/api/record")
     def record_status() -> schemas.RecordStatus:
