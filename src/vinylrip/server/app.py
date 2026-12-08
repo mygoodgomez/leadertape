@@ -37,7 +37,7 @@ from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
-MAX_COVER = 20 * 1024 ** 2            # a cover's tagged as it is, into every file
+MAX_UPLOAD = 100 * 1024 ** 2          # an image to choose as a cover: a big TIFF or BMP is smaller once made a cover
 THUMB = 400                           # the page's copy of a cover, at most this wide and high (px)
 
 
@@ -438,20 +438,20 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/jobs/{job_id}/covers")
     async def keep_cover(job_id: str, file: UploadFile = File(...)) -> schemas.CoverKept:
-        """Keep an image in the rip's folder, to choose as a release's cover with the plan edit's `covers`.
-        It's tagged as it is, so only a JPEG or PNG is taken."""
+        """Keep an image in the rip's folder, to choose as a release's cover with the plan edit's `covers`. A JPEG
+        or PNG is tagged as it is; another image (HEIC, WebP, AVIF, GIF, TIFF, BMP) is made into one."""
         job_or_404(job_id)
         part = jobs.folder(job_id) / f".cover.{secrets.token_hex(4)}.part"
+        shown = Path(file.filename or "That image").name
         size = 0
         try:
             with part.open("wb") as out:
                 while chunk := await file.read(1 << 20):
                     size += len(chunk)
-                    if size > MAX_COVER:
-                        raise VinylripError(f"{Path(file.filename or 'That image').name} is over 20 MB: it'd go "
-                                            "into every file. Choose a smaller one.")
+                    if size > MAX_UPLOAD:
+                        raise VinylripError(f"{shown} is over 100 MB. Choose a smaller one.")
                     out.write(chunk)
-            return {"name": jobs.keep_cover(job_id, part)}
+            return {"name": jobs.keep_cover(job_id, part, shown)}
         finally:
             part.unlink(missing_ok=True)
 

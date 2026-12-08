@@ -954,7 +954,8 @@ export function ReleaseFields({ plan, release, onSave, jobId, onCover, bare = fa
 }
 
 /** The cover a release's files are tagged with, shown whole, with its size. Another is chosen with the file
- * dialog or by dropping an image on it: a JPEG or PNG, tagged as it is (not cropped or resized). */
+ * dialog or by dropping an image on it: a JPEG or PNG is tagged as it is (not cropped or resized); another image
+ * (an iPhone's HEIC, a WebP…) is made into one by the server. */
 function ReleaseCover({ jobId, release, onCover }: { jobId: string; release: PlanRelease; onCover: OnCover }) {
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -966,7 +967,7 @@ function ReleaseCover({ jobId, release, onCover }: { jobId: string; release: Pla
   const take = async (files: FileList | null | undefined) => {
     const file = files?.[0];
     if (!file) {
-      setError("Drop the image file itself: a JPEG or PNG from the Finder.");
+      setError("Drop the image file itself, from the Finder.");
       return;
     }
     setBusy(true);
@@ -1002,18 +1003,19 @@ function ReleaseCover({ jobId, release, onCover }: { jobId: string; release: Pla
           </span>
         )}
       </div>
-      <p className="tabular mt-1 truncate text-xs text-mute">
-        {!url ? "None yet" : [size?.url === url ? `${size.w} × ${size.h}` : null, release.cover ? "chosen here" : "the release's"]
-          .filter(Boolean).join(" · ")}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1">
-        <Button className="h-7 px-2 text-xs" disabled={busy} onClick={() => input.current?.click()}>Choose an image…</Button>
+      {/* Its size; and, for one chosen here, Revert: back to the cover the release came with (if any). */}
+      <div className="mt-1 flex h-5 items-center justify-between gap-2 text-xs text-mute">
+        <span className="tabular truncate">{!url ? "None yet" : size?.url === url ? `${size.w} × ${size.h}` : ""}</span>
         {release.cover && (
-          <Button variant="ghost" className="h-7 text-xs" disabled={busy}
-            onClick={() => onCover(release.id, null, release.cover)}>Use the release's</Button>
+          <button type="button" className={cx(BRACKETED, "shrink-0")} disabled={busy}
+            title="Go back to the cover the release came with (from where its tracklist came from, or none)"
+            onClick={() => onCover(release.id, null, release.cover)}><Brackets>Revert</Brackets></button>
         )}
       </div>
-      <input ref={input} type="file" accept="image/jpeg,image/png" hidden aria-label="Choose a cover image"
+      <div className="mt-2">
+        <Button className="h-7 px-2 text-xs" disabled={busy} onClick={() => input.current?.click()}>Choose an image…</Button>
+      </div>
+      <input ref={input} type="file" accept="image/*,.heic,.heif,.avif,.webp" hidden aria-label="Choose a cover image"
         onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       {error && <p className="mt-2 text-xs text-accent-ink">{error}</p>}
     </div>

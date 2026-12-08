@@ -354,7 +354,7 @@ def test_rip_in_the_browser(server):
 
 def test_cover_in_the_browser(server, tmp_path):
     """The header's cover opens Edit release info, where a cover is chosen with the file dialog or by dropping
-    it; ⌘Z and "Use the release's" put the release's own back. With two releases, each cover opens its own."""
+    it; ⌘Z and Revert put the release's own back. With two releases, each cover opens its own."""
     import base64
     import subprocess
     from playwright.sync_api import expect, sync_playwright
@@ -384,9 +384,9 @@ def test_cover_in_the_browser(server, tmp_path):
         header.click()
         expect(release.get_by_role("button", name="Done")).to_be_visible()
         expect(release.get_by_text("None yet")).to_be_visible()
-        expect(release.get_by_role("button", name="Use the release's")).to_be_hidden()
+        expect(release.get_by_role("button", name="Revert", exact=True)).to_be_hidden()
         page.get_by_label("Choose a cover image").set_input_files(image("TEST sleeve.png", 300, 200))
-        expect(release.get_by_text("300 × 200 · chosen here")).to_be_visible(timeout=10_000)
+        expect(release.get_by_text("300 × 200")).to_be_visible(timeout=10_000)
         thumb = header.locator("img")
         expect(thumb).to_have_attribute("src", re.compile(r"/art/0\?v="))
         page.wait_for_function("(img) => img.complete && img.naturalWidth > 0", arg=thumb.element_handle())
@@ -406,14 +406,20 @@ def test_cover_in_the_browser(server, tmp_path):
             const box = document.querySelector("[data-testid=cover-drop]");
             for (const type of ["dragover", "drop"]) box.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
         }""", b64)
-        expect(release.get_by_text("64 × 64 · chosen here")).to_be_visible(timeout=10_000)
-        release.get_by_role("button", name="Use the release's").click()
+        expect(release.get_by_text("64 × 64")).to_be_visible(timeout=10_000)
+        release.get_by_role("button", name="Revert", exact=True).click()
         expect(release.get_by_text("None yet")).to_be_visible(timeout=10_000)
-        # What isn't a JPEG or PNG is refused, and says why.
+        # Any image will do: a GIF is made into a PNG, at its own size.
+        from test_covers import other_image
+        page.get_by_label("Choose a cover image").set_input_files(other_image(tmp_path / "TEST art.gif"))
+        expect(release.get_by_text("96 × 64")).to_be_visible(timeout=10_000)
+        release.get_by_role("button", name="Revert", exact=True).click()
+        expect(release.get_by_text("None yet")).to_be_visible(timeout=10_000)
+        # What isn't an image is refused, and says why.
         notes = tmp_path / "TEST notes.jpg"
         notes.write_text("Artist: TEST Artist")
         page.get_by_label("Choose a cover image").set_input_files(notes)
-        expect(release.get_by_text("Choose a JPEG or PNG")).to_be_visible(timeout=10_000)
+        expect(release.get_by_text("TEST notes.jpg isn't an image vinylrip can read")).to_be_visible(timeout=10_000)
 
         # Two releases: each cover in the header's grid opens its own.
         token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")

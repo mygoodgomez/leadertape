@@ -497,7 +497,7 @@ def apic(path):
 
 def test_choosing_a_cover(client, tmp_path):
     """An image kept with the rip, chosen as its cover with a plan edit: the page shows it, the files are tagged
-    with it as it is, and Revert and "Use the release's" work as for any other tag."""
+    with it as it is, and Revert (the plan's, and the cover's own) work as for any other tag."""
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
@@ -549,10 +549,10 @@ def test_what_isnt_taken_as_a_cover(client, tmp_path):
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
     for name, data, problem in [
-        ("TEST cover.webp", b"RIFF\x10\x00\x00\x00WEBPVP8 " + bytes(64), "Choose a JPEG or PNG"),
-        ("TEST notes.jpg", b"Artist: TEST Artist\n", "Choose a JPEG or PNG"),
-        ("TEST broken.jpg", b"\xff\xd8\xff\xe0" + bytes(64), "can't be read"),
-        ("TEST huge.jpg", b"\xff\xd8\xff" + bytes(20 * 1024 ** 2), "over 20 MB"),
+        ("TEST cover.webp", b"RIFF\x10\x00\x00\x00WEBPVP8 " + bytes(64), "TEST cover.webp isn't an image vinylrip can read"),
+        ("TEST notes.jpg", b"Artist: TEST Artist\n", "TEST notes.jpg isn't an image vinylrip can read"),
+        ("TEST broken.jpg", b"\xff\xd8\xff\xe0" + bytes(64), "TEST broken.jpg can't be read"),
+        ("TEST huge.jpg", b"\xff\xd8\xff" + bytes(20 * 1024 ** 2), "TEST huge.jpg is over 20 MB"),
     ]:
         r = keep_cover(client, job_id, name, data)
         assert r.status_code == 400 and problem in r.json()["detail"], (name, r.text)
@@ -566,6 +566,38 @@ def test_what_isnt_taken_as_a_cover(client, tmp_path):
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {"no-such-release": name}})
     assert r.status_code == 400
     assert client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]["cover"] is None
+
+
+def test_an_upload_over_100_mb_isnt_kept(client, monkeypatch):
+    monkeypatch.setattr("vinylrip.server.app.MAX_UPLOAD", 1000)
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    r = keep_cover(client, job_id, "TEST scan.tiff", bytes(2000))
+    assert r.status_code == 400 and "TEST scan.tiff is over 100 MB" in r.json()["detail"]
+    assert not [p for p in client.app.state.jobs.folder(job_id).iterdir() if "cover" in p.name]
+
+
+@pytest.mark.parametrize("name, ext", [("TEST photo.heic", ".jpg"), ("TEST photo.webp", ".jpg"),
+                                       ("TEST art.gif", ".png")])
+def test_any_image_can_be_chosen_as_a_cover(client, tmp_path, name, ext):
+    """An image that isn't a JPEG or PNG is made into one as it's kept, and the files are tagged with that."""
+    from test_covers import other_image
+    data = other_image(tmp_path / name).read_bytes()
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    r = keep_cover(client, job_id, name, data)
+    assert r.status_code == 200, r.text
+    kept = r.json()["name"]
+    assert kept.startswith("cover-") and kept.endswith(ext)
+    folder = client.app.state.jobs.folder(job_id)
+    assert [p.name for p in folder.iterdir() if "cover" in p.name] == [kept]   # nothing else left behind
+    rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: kept}})
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    mime = {".jpg": "image/jpeg", ".png": "image/png"}[ext]
+    made = client.app.state.jobs.plan(job_id)
+    assert all(apic(it.file) == ((folder / kept).read_bytes(), mime) for it in made.items)
 
 
 def test_each_release_has_its_own_cover(client, tmp_path):

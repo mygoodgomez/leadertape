@@ -1,6 +1,7 @@
-"""Covers: a chosen one is tagged as it is (JPEG or PNG, any shape); a catalog's is made square and never scaled
-up; an Art: line can name a file; the archive gets the cover too."""
+"""Covers: a chosen one is tagged as it is (JPEG or PNG, any shape), and any other image is made into one; a
+catalog's is made square and never scaled up; an Art: line can name a file; the archive gets the cover too."""
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,13 +12,81 @@ from mutagen.mp4 import MP4Cover
 from vinylrip import VinylripError, audio, metadata, output, pipeline, tagging
 from vinylrip.output import OutputSpec
 
-from conftest import offline
+from conftest import WEBP_LOSSLESS, WEBP_LOSSY, offline
 
 
 def image(path: Path, w: int, h: int, colour: str = "red") -> Path:
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s={w}x{h}", "-frames:v", "1",
                     str(path)], check=True)
     return path
+
+
+def other_image(path: Path, w: int = 96, h: int = 64) -> Path:
+    """An image in a format other than JPEG or PNG, by its suffix: GIF, TIFF and BMP (RGB, as a scan is) by
+    ffmpeg; AVIF by ffmpeg's SVT-AV1 and HEIC by macOS's sips (each skipped without it); WebP (1×1) from
+    WEBP_LOSSY, or WEBP_LOSSLESS for `.lossless.webp`."""
+    if path.suffix == ".webp":
+        path.write_bytes(WEBP_LOSSLESS if path.name.endswith(".lossless.webp") else WEBP_LOSSY)
+        return path
+    if path.suffix == ".heic":
+        if not shutil.which("sips"):
+            pytest.skip("HEIC is made with macOS's sips")
+        src = image(path.with_suffix(".src.png"), w, h)
+        subprocess.run(["sips", "-s", "format", "heic", str(src), "--out", str(path)], check=True, capture_output=True)
+        src.unlink()
+        return path
+    codec = []
+    if path.suffix == ".avif":
+        encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+        if "libsvtav1" not in encoders:
+            pytest.skip("AVIF is made with ffmpeg's SVT-AV1")
+        codec = ["-c:v", "libsvtav1", "-pix_fmt", "yuv420p"]
+    fmt = "" if path.suffix in (".gif", ".avif") else ",format=rgb24"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}{fmt}", "-frames:v", "1",
+                    *codec, str(path)], check=True, capture_output=True)
+    return path
+
+
+def pix_fmt(path: Path) -> str:
+    return subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", str(path)],
+                          capture_output=True, text=True).stdout.strip()
+
+
+@pytest.mark.parametrize("name, made, size", [
+    ("TEST photo.heic", "image/jpeg", (96, 64)), ("TEST photo.avif", "image/jpeg", (96, 64)),
+    ("TEST photo.webp", "image/jpeg", (1, 1)), ("TEST art.lossless.webp", "image/png", (1, 1)),
+    ("TEST art.gif", "image/png", (96, 64)), ("TEST scan.tiff", "image/png", (96, 64)),
+    ("TEST scan.bmp", "image/png", (96, 64))])
+def test_other_images_are_made_into_a_jpeg_or_png(tmp_path, name, made, size):
+    """A photo (HEIC, AVIF, a lossy WebP) becomes a JPEG; the rest a PNG; each at its own size."""
+    src = other_image(tmp_path / name)
+    assert metadata.image_type(src) is None
+    cover = metadata.as_cover(src, tmp_path / "TEST cover")
+    assert cover.stem == "TEST cover" and metadata.image_type(cover) == made
+    assert metadata.image_size(cover) == size and metadata.decodes(cover)
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []     # nothing half-made left
+
+
+def test_a_made_cover_keeps_its_transparency(tmp_path):
+    src = tmp_path / "TEST logo.tiff"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red@0.5:s=40x40,format=rgba",
+                    "-frames:v", "1", str(src)], check=True)
+    cover = metadata.as_cover(src, tmp_path / "TEST cover")
+    assert metadata.image_type(cover) == "image/png" and "a" in pix_fmt(cover)
+
+
+def test_a_made_cover_too_big_as_a_png_is_a_jpeg(tmp_path, monkeypatch):
+    monkeypatch.setattr(metadata, "MAX_COVER", 200)                   # a 96×64 PNG is more than 200 bytes
+    cover = metadata.as_cover(other_image(tmp_path / "TEST scan.bmp"), tmp_path / "TEST cover")
+    assert metadata.image_type(cover) == "image/jpeg" and not (tmp_path / "TEST cover.png").exists()
+
+
+def test_what_isnt_an_image_isnt_made_a_cover(tmp_path):
+    notes = tmp_path / "TEST notes.gif"
+    notes.write_text("Artist: TEST Artist")
+    with pytest.raises(VinylripError):
+        metadata.as_cover(notes, tmp_path / "TEST cover")
+    assert [p.name for p in tmp_path.iterdir()] == ["TEST notes.gif"]
 
 
 def release(**given) -> metadata.Release:
@@ -119,8 +188,23 @@ def test_an_art_line_can_name_a_file(job, tmp_path):
     assert picture(flac) == (art.read_bytes(), "image/png")
 
 
+def test_an_art_line_can_name_any_image(job, tmp_path):
+    """An Art: line's GIF is made into a PNG once, in the cache, and every file is tagged with that."""
+    art = other_image(tmp_path / "TEST sleeve.gif", 80, 80)
+    plan = pipeline.analyse(with_art(job, str(art)), offline())
+    assert not [w for w in plan.report.warnings if "Art:" in w]
+    pipeline.render(plan)
+    tagged = {picture(it.file) for it in plan.items}
+    assert len(tagged) == 1 and next(iter(tagged))[1] == "image/png"
+    made = list(plan.cache.glob("art-*.png"))
+    assert len(made) == 1 and made[0].read_bytes() == next(iter(tagged))[0]
+    stamp = made[0].stat().st_mtime_ns
+    pipeline.render(plan)                                         # made once
+    assert made[0].stat().st_mtime_ns == stamp
+
+
 @pytest.mark.parametrize("given, problem", [("TEST sleeve.png", "needs its whole path"),
-                                            ("/nowhere/TEST sleeve.png", "isn't a JPEG or PNG file")])
+                                            ("/nowhere/TEST sleeve.png", "isn't an image vinylrip can read")])
 def test_an_art_line_with_a_file_that_cant_be_used(job, given, problem):
     plan = pipeline.analyse(with_art(job, given), offline())
     warned = [w for w in plan.report.warnings if problem in w]

@@ -20,6 +20,8 @@ USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.
 STOREFRONTS = ["us", "gb", "de", "nl", "fr", "ca", "au", "jp"]
 ART_SIZE = 1400          # a catalog's cover is cropped to a square and brought down to this, never up
 IMAGE_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}   # covers tagged as they are
+MAX_COVER = 20 * 1024 ** 2   # a cover goes into every file
+IMAGE_KINDS = "a JPEG, PNG, HEIC, WebP, AVIF, GIF, TIFF or BMP"     # what's taken as a cover, for messages
 
 
 @dataclass
@@ -194,13 +196,44 @@ def image_type(path: Path) -> str | None:
     return next((t for magic, t in IMAGE_TYPES.items() if head.startswith(magic)), None)
 
 
+def as_cover(src: Path, dest_stem: Path) -> Path:
+    """An image that isn't a JPEG or PNG (HEIC, WebP, AVIF, GIF, TIFF, BMP: anything ffmpeg reads) made into one
+    every format's tags hold, at its own size, as `dest_stem` with .jpg or .png. A photo (stored as YUV with no
+    transparency, as HEIC, AVIF and most WebPs are) becomes a JPEG at high quality; the rest a PNG, losslessly
+    and keeping any transparency, unless that's over MAX_COVER: then a JPEG. Its first frame, if it moves.
+    Raises VinylripError if ffmpeg can't read it."""
+    import subprocess
+
+    from .audio import run_ffmpeg
+
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt",
+                            "-of", "csv=p=0", str(src)], capture_output=True, text=True)
+    pix = probe.stdout.strip().split("\n")[0].strip(",") if probe.returncode == 0 else ""
+    if not pix or image_size(src) is None:
+        raise VinylripError("not an image ffmpeg reads")
+    photo = pix.startswith("yuv") and not pix.startswith("yuva")
+    part = dest_stem.with_name(f".{dest_stem.name}.{os.getpid()}.{threading.get_ident()}.part")
+    jpeg, png = part.with_suffix(".jpg"), part.with_suffix(".png")       # made whole, then named
+    try:
+        if not photo:
+            run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-frames:v", "1", "-update", "1", str(png)])
+            if png.stat().st_size <= MAX_COVER:
+                return png.replace(dest_stem.with_suffix(".png"))
+        run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-frames:v", "1", "-update", "1", "-q:v", "2", str(jpeg)])
+        return jpeg.replace(dest_stem.with_suffix(".jpg"))
+    finally:
+        jpeg.unlink(missing_ok=True)
+        png.unlink(missing_ok=True)
+
+
 def is_link(art: str) -> bool:
     return bool(re.match(r"https?://", art, re.I))
 
 
 def cover(rel: Release, cache: Path, fetch=fetch) -> Path | None:
     """The image a release's files are tagged with, or None when it has none. One chosen in the page, or an
-    Art: line's file, is used as it is. A link's (the catalog's, or an Art: line's) is downloaded once into
+    Art: line's JPEG or PNG, is used as it is (an Art: line's other image is made into one once, in `cache`).
+    A link's (the catalog's, or an Art: line's) is downloaded once into
     `cache`, made square and no bigger than 1400 (`download_art`). Raises when it can't be had."""
     if rel.art_file:
         if not rel.art_file.is_file():
@@ -212,7 +245,13 @@ def cover(rel: Release, cache: Path, fetch=fetch) -> Path | None:
         path = Path(rel.art_url).expanduser()
         if not path.is_file():
             raise VinylripError(f"{path} isn't there any more")
-        return path
+        if image_type(path):
+            return path
+        from .inputs import sha256
+
+        stem = cache / f"art-{sha256(path)[:16]}"
+        made = next((p for p in (stem.with_suffix(".jpg"), stem.with_suffix(".png")) if p.exists()), None)
+        return made or as_cover(path, stem)
     dest = cache / f"art-{hashlib.sha256(rel.art_url.encode()).hexdigest()[:16]}.jpg"
     return dest if dest.exists() else download_art(rel.art_url, dest, fetch)
 

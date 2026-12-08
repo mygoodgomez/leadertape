@@ -648,8 +648,9 @@ def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, r
         path = Path(block.art).expanduser()
         if not path.is_absolute():
             report.warn(f"{name}: the Art: line's {block.art} needs its whole path, as in ~/Pictures/cover.jpg.", "art")
-        elif not path.is_file() or metadata.image_type(path) is None:
-            report.warn(f"{name}: the Art: line's {block.art} isn't a JPEG or PNG file.", "art")
+        elif not path.is_file() or metadata.image_size(path) is None:
+            report.warn(f"{name}: the Art: line's {block.art} isn't an image vinylrip can read "
+                        f"({metadata.IMAGE_KINDS}).", "art")
         else:
             rel.art_url = str(path)
     else:
