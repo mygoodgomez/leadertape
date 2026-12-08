@@ -15,7 +15,7 @@ from . import VinylripError
 
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 STOREFRONTS = ["us", "gb", "de", "nl", "fr", "ca", "au", "jp"]
-ART_SIZE = 1400
+ART_SIZE = 1400          # the largest cover asked of a catalog (and the largest a catalog's is made: see art.py)
 
 
 @dataclass
@@ -36,12 +36,13 @@ class Release:
     genre: str
     total: int
     tracks: list[Track]
-    art_url: str | None
+    art_url: str | None              # the catalog's cover, or an Art: line's: a link, or a file's path
     source: str                      # "apple", "bandcamp" or "web"
     source_url: str | None = None
     label: str | None = None
     style_hints: list[str] = field(default_factory=list)
     format: str = ""                 # e.g. 'Vinyl 12" 33 ⅓ RPM EP' (Discogs)
+    art_file: Path | None = None     # a cover chosen in the page (kept in the rip's folder): beats `art_url`
 
     def track(self, title: str) -> Track | None:
         return best_title_match(title, self.tracks)
@@ -179,31 +180,3 @@ def split_bandcamp_title(title: str, artist: str) -> tuple[str, str, str]:
         elif not artist:
             artist, title = head, rest
     return position, artist, title.strip()
-
-
-def download_art(url: str, dest: Path) -> Path:
-    """Save cover art as a 1400x1400 JPEG."""
-    from .audio import run_ffmpeg
-
-    raw = dest.with_suffix(".orig")
-    raw.write_bytes(fetch(url))
-    if raw.read_bytes()[:3] == b"\xff\xd8\xff" and image_size(raw) == (ART_SIZE, ART_SIZE):
-        raw.replace(dest)  # already right: don't recompress
-        return dest
-    run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
-                f"scale={ART_SIZE}:{ART_SIZE}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={ART_SIZE}:{ART_SIZE}", "-q:v", "2", "-frames:v", "1", str(dest)])
-    raw.unlink()
-    return dest
-
-
-def image_size(path: Path) -> tuple[int, int] | None:
-    import subprocess
-
-    proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0",
-                           str(path)], capture_output=True, text=True)
-    try:
-        w, h = proc.stdout.strip().split(",")[:2]
-        return int(w), int(h)
-    except ValueError:
-        return None

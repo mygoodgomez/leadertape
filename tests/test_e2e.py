@@ -352,6 +352,91 @@ def test_rip_in_the_browser(server):
         browser.close()
 
 
+def test_cover_in_the_browser(server, tmp_path):
+    """The header's cover opens Edit release info, where a cover is chosen with the file dialog or by dropping
+    it; ⌘Z and Revert put the release's own back. With two releases, each cover opens its own."""
+    import base64
+    import subprocess
+    from playwright.sync_api import expect, sync_playwright
+
+    def image(name, w, h):
+        path = tmp_path / name
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=red:s={w}x{h}", "-frames:v", "1",
+                        str(path)], check=True)
+        return path
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(server)
+        page.get_by_role("button", name="2 files waiting in to-process").click()
+        page.get_by_role("button", name="Use TEST tracklist.txt").click()
+        page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
+        expect(page.get_by_text("Analysing the audio")).to_be_visible()
+        header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
+        expect(header).to_have_count(0)                     # nothing to open yet
+        expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+
+        release = page.locator("#release-0")
+        expect(release.get_by_text("Cover", exact=True)).to_be_hidden()
+        header.click()
+        expect(release.get_by_role("button", name="Done")).to_be_visible()
+        expect(release.get_by_text("None yet")).to_be_visible()
+        expect(release.get_by_role("button", name="Revert", exact=True)).to_be_hidden()
+        page.get_by_label("Choose a cover image").set_input_files(image("TEST sleeve.png", 300, 200))
+        expect(release.get_by_text("300 × 200")).to_be_visible(timeout=10_000)
+        thumb = header.locator("img")
+        expect(thumb).to_have_attribute("src", re.compile(r"/art/0\?v="))
+        page.wait_for_function("(img) => img.complete && img.naturalWidth > 0", arg=thumb.element_handle())
+        shoot(page, "8-cover")
+        # ⌘Z: the release's own again (none, here).
+        page.evaluate("document.activeElement?.blur()")
+        page.keyboard.press("Meta+z")
+        expect(release.get_by_text("None yet")).to_be_visible(timeout=10_000)
+        expect(header.locator("img")).to_have_count(0)
+
+        # Dropped on it: a JPEG, square this time.
+        b64 = base64.b64encode(image("TEST dropped.jpg", 64, 64).read_bytes()).decode()
+        page.evaluate("""(b64) => {
+            const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+            const dt = new DataTransfer();
+            dt.items.add(new File([bytes], "TEST dropped.jpg", { type: "image/jpeg" }));
+            const box = document.querySelector("[data-testid=cover-drop]");
+            for (const type of ["dragover", "drop"]) box.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+        }""", b64)
+        expect(release.get_by_text("64 × 64")).to_be_visible(timeout=10_000)
+        release.get_by_role("button", name="Revert", exact=True).click()
+        expect(release.get_by_text("None yet")).to_be_visible(timeout=10_000)
+        # Any image will do: a GIF is made into a PNG, at its own size.
+        from test_covers import other_image
+        page.get_by_label("Choose a cover image").set_input_files(other_image(tmp_path / "TEST art.gif"))
+        expect(release.get_by_text("96 × 64")).to_be_visible(timeout=10_000)
+        release.get_by_role("button", name="Revert", exact=True).click()
+        expect(release.get_by_text("None yet")).to_be_visible(timeout=10_000)
+        # What isn't an image is refused, and says why.
+        notes = tmp_path / "TEST notes.jpg"
+        notes.write_text("Artist: TEST Artist")
+        page.get_by_label("Choose a cover image").set_input_files(notes)
+        expect(release.get_by_text("TEST notes.jpg isn't an image vinylrip can read")).to_be_visible(timeout=10_000)
+
+        # Two releases: each cover in the header's grid opens its own.
+        token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
+        r = page.request.post(server + "api/jobs", headers={"x-vinylrip-token": token}, data={
+            "recording": "TEST 1-Audio 0001 [2026-12-03 121950].aif",
+            "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\n\n"
+                              "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:45\n"})
+        assert r.ok, r.text()
+        page.goto(f"{server}#/rip/{r.json()['id']}")
+        expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+        page.get_by_role("button", name="Edit the cover of TEST Other – TEST LP").click()
+        expect(page.locator("#release-1").get_by_role("button", name="Done")).to_be_visible()
+        expect(page.locator("#release-0").get_by_role("button", name="Edit release info")).to_be_visible()
+        assert not errors, errors
+        browser.close()
+
+
 def test_settings_and_offline(server):
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
