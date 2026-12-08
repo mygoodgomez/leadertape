@@ -126,6 +126,16 @@ class PlanEdit(BaseModel):
     covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
 
 
+class NotifyEdit(BaseModel):
+    """Which macOS notifications the server sends (see server/notices.py): all, unless switched off."""
+    on: bool = True                              # Show system notifications: off, none are (the rest are kept)
+    review: bool = True                          # Find tracks finished
+    made: bool = True                            # Make files finished
+    failed: bool = True                          # Find tracks or Make files stopped with an error
+    take_stopped: bool = True                    # a take stopped by itself: the input went away, the disk's full...
+    take_end: bool = True                        # a take stopped by itself at the end of the record
+
+
 class Defaults(BaseModel):
     """The web app's own defaults for new rips (the CLI keeps its flags), and the input to record from."""
     clean: Preset = "none"
@@ -137,6 +147,7 @@ class Defaults(BaseModel):
     record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
     record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
     record_rate: int | None = None               # Hz; None: the rate the interface is set to
+    notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
 
 
 class SettingsEdit(Defaults):
@@ -281,6 +292,15 @@ class SystemInfo(Out):
     running: str | None
 
 
+class NotifySettings(Out):
+    on: bool
+    review: bool
+    made: bool
+    failed: bool
+    take_stopped: bool
+    take_end: bool
+
+
 class AppSettings(Out):
     clean: Preset
     loud: bool
@@ -292,6 +312,8 @@ class AppSettings(Out):
     record_hostapi: str | None
     record_first: int
     record_rate: int | None
+    notify: NotifySettings
+    notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
     discogs_token_set: bool
     discogs_from_env: bool
     inbox: str
@@ -338,6 +360,10 @@ class Deleted(Out):
 
 class Opened(Out):
     opened: str
+
+
+class NotifySent(Out):
+    sent: str                                    # the notification's text
 
 
 class JobSettings(Out):

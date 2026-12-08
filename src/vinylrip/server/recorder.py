@@ -289,10 +289,12 @@ class Recorder:
         err = self.stderr_tail
         with self.lock:
             current = self.proc is proc
+            unasked = current and self.phase == "recording"     # not after Stop: the page in front of you says
             if current and self.phase != "idle":         # it stopped without saying so
                 self.error = "The recorder stopped unexpectedly." + (f" {err.strip()[-400:]}" if err.strip() else "")
                 self.phase = "idle"
                 self.ready.set()
+            result = None
             if mode == "record":                         # if the take didn't finish, its rip is told
                 result = self._settle(self.file if current and self.file else name,
                                       "The recording stopped unexpectedly.")
@@ -300,6 +302,9 @@ class Recorder:
                     self.result = result
             if current:
                 self._event("status", self.status())
+        if unasked and result and result["job"]:
+            at = format_length(result["seconds"])
+            self._notify("take_stopped", result["job"], lambda name: f"Recording stopped unexpectedly at {at}: {name}")
 
     def _drain(self, proc: subprocess.Popen) -> None:
         """What the worker says on stderr (a crash's traceback), kept short, and read so it can't block it."""
@@ -311,6 +316,7 @@ class Recorder:
         t = msg.get("t")
         if t == "discarded" and msg.get("partial"):
             self._trash_take(Path(msg["partial"]), msg["name"])
+        notice = None
         with self.lock:
             if t == "ready":
                 self.phase = "checking" if self.mode == "check" else "recording"
@@ -339,7 +345,7 @@ class Recorder:
                 self.phase, self.file, self.seconds = "saving", msg["file"], msg["seconds"]
                 self._event("status", self.status())
             elif t == "done":
-                self._done(msg)
+                notice = self._done(msg)
             elif t == "discarded":
                 if self.job:
                     self._to_rip(lambda: self.jobs.take_gone(self.job))
@@ -350,6 +356,8 @@ class Recorder:
                 self.phase = "idle"
                 self.ready.set()
                 self._event("status", self.status())
+        if notice:                               # once the lock's let go: osascript can take a moment
+            self._notify(*notice)
 
     def _trash_take(self, partial: Path, name: str) -> None:
         """A take thrown away: to the Trash under its own name, so Put Back gives a recording in to-process."""
@@ -362,7 +370,8 @@ class Recorder:
         except VinylripError:
             self.error = f"Couldn't move the take to the Trash, so it's kept in the to-process folder as {dest.name}."
 
-    def _done(self, msg: dict) -> None:
+    def _done(self, msg: dict) -> tuple[str, str, Callable[[str], str]] | None:
+        """The take is saved. Returns the notification to send if it stopped by itself, for `_notify`."""
         seconds = msg.get("seconds", 0.0)
         at = format_length(seconds)
         went_wrong = {"input_lost": f"The input, “{self.device}”, stopped at {at}: was it unplugged or switched "
@@ -378,6 +387,22 @@ class Recorder:
         self.seconds = msg.get("seconds", self.seconds)
         self.phase = "idle"
         self._event("status", self.status())
+        if self.mode != "record" or not self.job:   # a Check level that stops says so on the page in front of you
+            return None
+        why = {"input_lost": "the input went away", "disk": "the disk is almost full"}.get(msg.get("reason"))
+        if why:
+            return "take_stopped", self.job, lambda name: f"Recording stopped at {at}: {why}. {name}"
+        if msg.get("reason") == "end":
+            return "take_end", self.job, lambda name: f"Needle's up: {name}, {at} recorded"
+        return None
+
+    def _notify(self, kind: str, rip: str, text: Callable[[str], str]) -> None:
+        """A notification about the take of `rip` (see notices.py), with the rip's name put in by `text`."""
+        try:
+            name = self.jobs.name(rip)
+        except KeyError:                         # the rip was deleted in the meantime
+            return
+        self.jobs.notify(kind, text(name))
 
     def _to_rip(self, change: Callable) -> None:
         """Tell the rip what happened to its take; if that can't be done, the take is still kept, and said where."""

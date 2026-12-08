@@ -93,6 +93,28 @@ def unplugged_server(tmp_path):
     yield from serve(app)
 
 
+def resize(page, width: int, height: int = 900) -> None:
+    """Make the window `width` wide (and `height` tall) and wait for the page to settle there. Some of it is sized from JavaScript
+    after a resize (the EQ watches its own width, and the Cleanup box beside it is as tall as it), so a fixed
+    wait can be too short when the machine is busy. Settled: the window is that wide, and nothing that has an id,
+    nor any canvas, has moved or changed size for three frames running."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_function("w => window.innerWidth === w", arg=width)
+    page.evaluate("""() => new Promise((done, fail) => {
+        const shape = () => JSON.stringify([...document.querySelectorAll('[id], canvas')].map((el) => {
+          const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+        let last = shape(), still = 0, frames = 0;
+        const tick = () => {
+          const now = shape();
+          still = now === last ? still + 1 : 0; last = now;
+          if (still >= 3) done();
+          else if (++frames > 600) fail(new Error("the page kept moving after the resize"));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    })""")
+
+
 def shoot(page, name):
     folder = os.environ.get("VINYLRIP_SHOTS")
     if not folder:
@@ -101,8 +123,7 @@ def shoot(page, name):
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
         for label, width in (("desktop", 1200), ("phone", 390)):
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(150)
+            resize(page, width)
             page.screenshot(path=f"{folder}/{name}-{label}-{scheme}.png", full_page=True)
     page.set_viewport_size({"width": 1200, "height": 900})
     page.emulate_media(color_scheme="light")
@@ -276,8 +297,7 @@ def test_rip_in_the_browser(server):
         # The box is as tall either way (the EQ beside it sets that), so choosing doesn't move the page.
         widths, tall = (1024, 1200, 1280, 1440, 1920), {}
         for width in widths:
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(100)
+            resize(page, width)
             box, field = cleanup.bounding_box(), cleanup.get_by_label("Max limit dB").bounding_box()
             assert field["x"] + field["width"] <= box["x"] + box["width"], width
             assert two_lines(cleanup.get_by_role("radiogroup", name="Level"), lufs, cleanup.get_by_label("Max limit dB")), width
@@ -287,8 +307,7 @@ def test_rip_in_the_browser(server):
         cleanup.get_by_role("radio", name="Peak −1 dB").click()
         expect(lufs).to_be_hidden(timeout=10_000)
         for width in widths:
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(100)
+            resize(page, width)
             assert cleanup.bounding_box()["height"] == tall[width], width
         page.set_viewport_size({"width": 1200, "height": 900})
 
@@ -372,7 +391,7 @@ def test_rip_in_the_browser(server):
         assert download.value.suggested_filename == "TEST Artist - TEST EP - vinylrip report.md"
         assert "| TEST Artist - Second (Edit).mp3 |" in Path(download.value.path()).read_text()
         # On a phone it fills the screen, and the tables scroll inside it.
-        page.set_viewport_size({"width": 390, "height": 800})
+        resize(page, 390, 800)
         assert report.bounding_box()["width"] == 390
         assert page.evaluate("() => document.documentElement.scrollWidth") <= 390
         page.set_viewport_size({"width": 1200, "height": 900})
@@ -536,6 +555,60 @@ def test_settings_and_offline(server):
         page.unroute("**/api/**")
         expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_hidden(timeout=10_000)
         expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()   # loaded once back
+        assert not errors, errors
+        browser.close()
+
+
+@pytest.fixture
+def notifying_server(offline_rip, tmp_path, monkeypatch):
+    """A server that sends notifications, into `.sent` instead of macOS."""
+    sent: list[str] = []
+    monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
+    here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
+    app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline())
+    for url in serve(app):
+        yield url, sent
+
+
+def test_notifications_in_the_browser(notifying_server, server):
+    from playwright.sync_api import expect, sync_playwright
+    url, sent = notifying_server
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url)
+        page.get_by_role("banner").get_by_role("link", name="Settings").click()
+        expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
+        # Switched off, the notifications to choose from go; back on, they're as they were.
+        show = page.get_by_role("switch", name="Show system notifications")
+        expect(show).to_have_attribute("aria-checked", "true")
+        made = page.get_by_role("switch", name="Files made")
+        expect(made).to_have_attribute("aria-checked", "true")
+        made.click()
+        expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+        page.reload()
+        expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
+        expect(page.get_by_role("switch", name="Ready to review")).to_have_attribute("aria-checked", "true")
+        show.click()
+        expect(page.get_by_text("Off: vinylrip shows no system notifications")).to_be_visible()
+        expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
+        expect(page.get_by_role("button", name="Send a test notification")).to_have_count(0)
+        show.click()
+        expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
+        # The test is sent whichever are switched on.
+        page.get_by_role("button", name="Send a test notification").click()
+        expect(page.get_by_text("Sent. If nothing appeared")).to_be_visible()
+        assert sent == ["vinylrip notifications are working"]
+        shoot(page, "7-notifications")
+
+        # Started with --no-notify: the switches can't be changed, and it says why.
+        page.goto(server)
+        page.get_by_role("banner").get_by_role("link", name="Settings").click()
+        expect(page.get_by_text("Off: vinylrip was started with")).to_be_visible()
+        expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
+        expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
         assert not errors, errors
         browser.close()
 

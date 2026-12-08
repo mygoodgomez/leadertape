@@ -209,11 +209,14 @@ export function Segmented<T extends string>({
 }
 
 /** On or off: a square that slides along a hairline box, the box filled in ink when on. */
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Switch({ checked, onChange, label, disabled }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+}) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={cx("relative h-[1.125rem] w-9 shrink-0 border border-ink transition-colors",
-        checked ? "bg-ink" : "bg-panel hover:bg-ink/[0.07]")}>
+      disabled={disabled}
+      className={cx("relative h-[1.125rem] w-9 shrink-0 border border-ink transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        checked ? "bg-ink" : "bg-panel enabled:hover:bg-ink/[0.07]")}>
       <span className={cx("absolute top-[2px] left-[2px] size-3 transition-transform",
         checked ? "translate-x-[1.125rem] bg-paper" : "border border-ink bg-panel")} />
     </button>

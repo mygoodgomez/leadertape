@@ -288,9 +288,21 @@ The recording runs in its own process, through PortAudio, with a large buffer, s
 
 The first time, macOS asks whether the app that started `vinylrip serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.
 
-**Settings** sets what new rips start with (cleanup, level, and what they make, with an example of the names; each rip's review can change them for that rip) and the recording input, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
+**Settings** sets what new rips start with (cleanup, level, and what they make, with an example of the names; each rip's review can change them for that rip), the recording input and which notifications are sent, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
 
-Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify`, and:
+### Notifications
+
+The Mac running `vinylrip serve` shows a notification when something happens that you may not be watching. **Show system notifications**, under **Notifications** in **Settings**, turns them all off or on; while it's on, each can be switched off on its own. They're all on to start with:
+
+- **Ready to review**: Find tracks finished.
+- **Files made**: Make files finished.
+- **Something failed**: Find tracks or Make files stopped with an error (not when you stopped it).
+- **A take stopped by itself**: the input went away, the disk is almost full, or the recorder stopped, while the record is still playing.
+- **A take reached the end of the record**: with **Stop by itself when the record ends**, the needle's been up 2 minutes after the music.
+
+Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`), so with `--lan` the phone and the Mac share it. **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings → Notifications they're listed under Script Editor. `--no-notify` turns them all off until vinylrip starts again, whatever Settings says.
+
+Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify` (no notifications), and:
 
 - `--lan` also listens on the home network, for a phone. It prints a link and a QR code that sign the phone in. The key in it is kept in `data/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
 
@@ -379,6 +391,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
   - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the tracklist it was given); Find tracks and Make files run one at a time in a background thread, held while a take records.
   - `recorder.py`: the take: starts the recording process for its rip, keeps what it says for the page, gives the take to the rip at Stop, and settles takes left unfinished.
+  - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
   - `launch.py`: `--lan`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
