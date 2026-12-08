@@ -1,6 +1,6 @@
 # vinylrip
 
-Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged tracks, using its tracklist: a link to the release on Discogs, Apple Music or Bandcamp, a tracklist copied from a Discogs page, or one typed by hand (see [The tracklist](#the-tracklist)). It makes 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC files, or several of these at once (see [What's made](#whats-made)).
+Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged tracks, using its tracklist: a link to the release on Bandcamp, Apple Music or Discogs, a tracklist copied from a Discogs page, or one typed by hand (see [The tracklist](#the-tracklist)). It makes 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC files, or several of these at once (see [What's made](#whats-made)).
 
 ```
 vinylrip
@@ -200,7 +200,7 @@ A field that's empty for a track drops out, with the separator next to it and an
 
 Any of these, pasted into the web page or saved as a `.txt`:
 
-**A link** to the release: a Discogs release or master page (a master is read as its earliest vinyl pressing), an Apple Music album, or a Bandcamp album. vinylrip reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
+**A link** to the release: a Bandcamp album, an Apple Music album, or a Discogs release or master page (a master is read as its earliest vinyl pressing). vinylrip reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
 
 **A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp or Apple Music album page pasted the same way usually works too, and is the whole release as well.
 
@@ -240,10 +240,10 @@ B1  Another One      4:30
 vinylrip serve            # at http://127.0.0.1:8765/
 ```
 
-The same rip, in the browser:
+The same rip, in the browser. **New rip** is where a record starts: press **Record** (see [Recording from the audio interface](#recording-from-the-audio-interface)), or drop a recording file anywhere on the page. Either way the rip exists at once, with a page of its own, and a strip across its top says how far it's got: **Record** (for a take recorded here), **Tracklist** (while it waits for one), **Find tracks**, **Review**, **Make MP3s**.
 
-1. Drop the recording onto the page, and paste the tracklist or a release link into the box. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. The newest recording and `.txt` tracklist in `to-process/` that no rip has used are chosen for you; other files wait under **other files**. When a rip starts, its tracklist moves into the rip's own folder, and its files leave the New rip box. The cleanup and loudness start as set in **Settings**; you change them while reviewing.
-2. **Find tracks** shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
+1. Paste the tracklist or a release link into the box, on New rip or on the rip's page (**What was it?**), before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On the rip's page it's kept as you type. Files in `to-process/` that no rip has used are under **N files waiting in to-process**: **Rip it** starts a rip of a recording (with the box's tracklist, if there is one), **Use it** puts a `.txt` tracklist in the box. Dropping a `.txt` file puts it in the box too. When a rip starts, its tracklist moves into the rip's own folder. The cleanup, level and output start as set in **Settings** (New rip says which); you change them while reviewing.
+2. **Find tracks** starts by itself when there's a tracklist (at Stop, for a take), and shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
 3. Review what was found, with the whole recording as a waveform:
    - Next to **Play**, the playhead's time in the recording and in the track playing (from its in point, as in its file).
    - **Things to check** are only what asks for something: a track change vinylrip is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a track that's clipped or drops out (**Show on waveform** goes to where it first does), a recording that's too quiet, hum, the wrong speed or a channel fault, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's in or out point takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have an amber mark in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
@@ -255,34 +255,36 @@ The same rip, in the browser:
    - **Output format**, at the foot: closed, a line saying what this rip makes and its first track's folder and file name (`Vinyl Rips 2026-12-03/Artist - Title.aiff`); click it to change them, for this rip: the format (one; `--format` can make several), MP3 quality, bit depth and sample rate, the file and folder names, and the archive, as under [What's made](#whats-made). **For CDJs** sets AIFF, 24-bit, at most 48 kHz.
 
    Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
-4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). The page stays as it was, with a bar at the bottom saying where they are (with **View report** and **Show in Finder**), and a play button on each track for its file (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the files are out of date, with **Make MP3s again**, or **Undo changes since** to go back to what they were made with (settings, in and out points, and tags), which makes them up to date again. Ticking off things to check doesn't count as a change.
+4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). That's the moment to move on: **New rip** takes its place in the bar at the bottom. The page stays as it was, with that bar saying where they are (with **View report** and **Show in Finder**), and a play button on each track for its file (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) and its loudness; open a track for its true peak, gain and what the cleanup did to it. Change anything afterwards and the bar says the files are out of date, with **Make MP3s again**, or **Undo changes since** to go back to what they were made with (settings, in and out points, and tags), which makes them up to date again. Ticking off things to check doesn't count as a change.
 
-Every rip is listed on the home page, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip only removes it from the list: the recording and the files made stay.
+Every rip is listed under **Rips**, and can be opened, retried if it failed or was stopped, or made again. The rip last opened keeps a tab of its own in the menu bar, named after the record (× closes it; the rip stays under Rips), and the right of the menu bar shows what's running anywhere: the take recording, and the rip finding tracks or making files, each a link to its rip. Deleting a rip only removes it from the list: the recording and the files made stay.
 
 ### Recording from the audio interface
 
-**Record** (a tab, and a link in the New rip box) records straight into `to-process/`, as a 24-bit WAV, a whole record side after side:
+**Record**, on New rip, records straight into `to-process/`, as a 24-bit WAV, a whole record side after side. The input doesn't listen until you press Record (or **Check level**). Pressing Record makes the rip, and its page shows the take as it records:
 
-1. Choose the input, and which pair of its inputs for an interface with more than two (or one, for mono), and the sample rate. Both are remembered, and can be set in **Settings** too. An optional tracklist or release link, given now or while it records, starts **Find tracks** by itself at Stop.
+1. The input, and which pair of its inputs for an interface with more than two (or one, for mono), and the sample rate, are under **Change**. They're remembered, and can be set in **Settings** too. An optional tracklist or release link, given now or while it records, starts **Find tracks** by itself at Stop.
 2. **Check level** listens without saving anything: play the loudest part of the record, and it says how many dB to turn the gain up if the loudest parts peak below −12 dBFS, or down if they clipped. Loud but not clipped is fine.
 3. Press **Record**, then drop the needle. The first seconds with the needle up are how it tells the needle up from the groove's noise and the music.
 
-While it records, the page shows the time recorded, the disk time left, L/R meters with peak hold and clip lights (click a clip light to reset it), the take as a waveform with a mark every minute (or 5, 10… as it grows), and what's happening: Waiting for the needle, Lead-in, Playing, Between tracks, Run-out, Needle up. Playing holds for 2 s after the music dips, so a fade doesn't flicker to Between tracks. Advice comes while the part it's about is playing, with the same measures and thresholds as **Things to check** after a rip:
+While it records, the page shows the time recorded, the disk time left, L/R meters with peak hold and clip lights (click a clip light to reset it), the take as a waveform with a mark every minute (every 5 once it passes 10 minutes, every 10 once it passes 50; a label that would run into the one before is left off), and what's happening: Waiting for the needle, Lead-in, Playing, Between tracks, Run-out, Needle up. Playing holds for 2 s after the music dips, so a fade doesn't flicker to Between tracks. Advice comes while the part it's about is playing, with the same measures and thresholds as **Things to check** after a rip:
 
 - **Start the side again**: no signal, clipping (in the music, not a needle drop's thump), a dead channel, or the computer missing audio.
 - **To fix before the next record**: too quiet, hum, a channel wired the wrong way round, unbalanced channels.
 - Notes, with no heading: the side has finished, the needle's been up a while, the disk is getting full.
 
-**Stop** puts the file in `to-process/` and chooses it in the New rip box (or opens its rip, with a tracklist). **Start again** throws the take away, to the Trash (Put Back in Finder brings it back to `to-process/`). **Stop when the record ends** stops by itself once the needle's been up for 2 minutes after the music. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
+**Stop** puts the file in `to-process/` and gives it to the rip: Find tracks starts, with a tracklist, and otherwise the rip asks what it was. **Start again** (while it records, or after, until the tracks are found) throws the take away, to the Trash (Put Back in Finder brings it back to `to-process/`), and keeps the rip, waiting for you to press Record again. **Stop when the record ends** stops by itself once the needle's been up for 2 minutes after the music. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
+
+One take records at a time, and a take and making a rip's files never run at once (both are heavy on the disk): Record waits, saying why, while files are made, and rips waiting to find tracks or make files wait while a take records.
 
 When something goes wrong, what's recorded is kept:
 
-- **The interface unplugged or switched off** (or a virtual device). macOS doesn't tell the recorder: the audio either stops coming, or carries on from the Mac's microphone as if nothing happened. So the recorder asks macOS twice a second whether its device is still there, and stops by itself if it's gone, or if no audio has come for 3 s. The take is saved, and the page says when it stopped. No rip starts, as the take may be cut short. If the interface sends digital silence instead, the page says so (**Start the side again**) and the take carries on.
-- **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the page says why, and the take is offered back as one that didn't finish.
-- **vinylrip or the Mac stopping mid-take.** If vinylrip is killed, the recorder (a process of its own) stops and saves the take. If the Mac stops, the file is readable up to a few seconds before, and the Record page offers it back: **Recover it** puts it in `to-process/`.
-- **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and its take is offered back as one that didn't finish.
+- **The interface unplugged or switched off** (or a virtual device). macOS doesn't tell the recorder: the audio either stops coming, or carries on from the Mac's microphone as if nothing happened. So the recorder asks macOS twice a second whether its device is still there, and stops by itself if it's gone, or if no audio has come for 3 s. The take is saved, and its rip says when and why it stopped. Find tracks doesn't start by itself, as the take may be cut short: **Find tracks** or **Start again**. If the interface sends digital silence instead, the page says so (**Start the side again**) and the take carries on.
+- **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the rip says why, keeping what was written.
+- **vinylrip or the Mac stopping mid-take.** If vinylrip is killed, the recorder (a process of its own) stops and saves the take. If the Mac stops, the file is readable up to a few seconds before: the next time vinylrip starts, it's repaired and given to its rip (or, if that rip is gone, to a new one), which asks what it was.
+- **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and what it recorded goes to its rip.
 
-The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If vinylrip or the Mac stops while recording, the take is offered on the Record page and the New rip box, to recover or throw away (into the Trash). What was measured while recording is kept, so **Find tracks** doesn't read the file again.
+The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If vinylrip or the Mac stops while recording, the take goes to its rip when vinylrip starts again. What was measured while recording is kept, so **Find tracks** doesn't read the file again.
 
 The first time, macOS asks whether the app that started `vinylrip serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.
 
@@ -309,7 +311,7 @@ vinylrip --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 |---|---|---|
 | `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard): light is derumble + gentle declick, standard adds a normal declick, heavy adds decrackle and 8 dB dehiss | see above; the step options below override it |
 | `--derumble` | removes rumble below 20 Hz; kick and bass are untouched, in shape as well as level | vinylrip's own zero-phase high-pass (below) |
-| `--declick [gentle\|normal\|strong]` | removes clicks: spikes at least 24 / 20 / 16 dB above the audio just before and after them, that don't start a new sound | vinylrip's own targeted repair (below) |
+| `--declick [gentle\|normal\|strong]` | removes clicks: spikes at least 24 / 20 / 16 dB above the audio just before and after them, that don't start a new sound and don't come in bursts | vinylrip's own targeted repair (below) |
 | `--decrackle [gentle\|normal\|strong]` | removes dense crackle | a decrackle plugin; ffmpeg has no real decrackler, so it falls back to gentle noise reduction |
 | `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from the longest clean stretch of groove noise: a gap between tracks, the lead-in or the run-out |
 | `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
@@ -332,7 +334,7 @@ How it works:
   - loudness before and after, gain, limiting, and the true peak of the MP3 (or, with no MP3, of the first format made).
 
   It warns when any of these looks wrong.
-- **Declick only touches clicks.** A vinyl click is a spike far louder than its surroundings that's over within a few milliseconds. A drum hit is loud too, but its energy lasts. So a spike counts as a click only if it stands well above the level both 1–10 ms before and 1–10 ms after it, above 2 kHz. A kick's beater attack is as short as a click, but something always changes after it: the 150 Hz–1 kHz punch, the bass or the treble jumps by 10 dB or more and stays up. After a click, the music carries on unchanged. So a spike followed by a jump like that is left alone. Those few milliseconds are rebuilt from the audio on both sides (least-squares autoregressive interpolation), and every other sample is left exactly as it was.
+- **Declick only touches clicks.** A vinyl click is a spike far louder than its surroundings that's over within a few milliseconds. A drum hit is loud too, but its energy lasts. So a spike counts as a click only if it stands well above the level both 1–10 ms before and 1–10 ms after it, above 2 kHz. A kick's beater attack is as short as a click, but something always changes after it: the 150 Hz–1 kHz punch, the bass or the treble jumps by 10 dB or more and stays up. After a click, the music carries on unchanged. So a spike followed by a jump like that is left alone. And a click is a single event: a buzzy or gritty synth sets the detector off in bursts, dozens of times a second for as long as it plays. So 5 or more spikes within 100 ms are taken as the music, along with any spike within 1 s of them. A double click, or a few on a dusty stretch, isn't a burst. A click within 1 s of the synth isn't repaired either, but the synth mostly covers it. Those few milliseconds are rebuilt from the audio on both sides (least-squares autoregressive interpolation), and every other sample is left exactly as it was.
 
   a declick plugin and ffmpeg's `adeclick` aren't used. On a techno record, at every setting that removed anything, nearly all of what they removed was kick and hat transients. Music that has very short ticks in it can still trigger the detector, so listen to the removed files. If they're on the beat, use a gentler level.
 - **The rumble filter doesn't shift the bass in time.** An ordinary steep high-pass (such as ffmpeg's `asubcut`) delays the bass more the lower it goes (about 6 ms at 60 Hz, 28 ms at 30 Hz), which reshapes the kick and lifts peaks a mastering limiter had flattened: by 1–3 dB on the records tried. vinylrip's is zero-phase instead: a symmetric filter a second long, −3 dB at 20 Hz and 48 dB/octave below, which leaves 25 Hz and up as it was and raised those peaks by 0.2 dB at most. Its one cost is a little ringing before a sudden sound, only at the frequencies it removes.
@@ -344,7 +346,7 @@ How it works:
 - **Which tracks were recorded** is only as good as the evidence: previews settle it, and lengths usually do, but two tracks of nearly the same length can't be told apart without a preview. Those are flagged, and a typed list or `Tracks:` line settles it.
 - **Discogs pages change.** The pasted-page reader goes by the page as it is in 2026; if Discogs changes its layout and a paste stops reading, the link always works.
 - **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
-- **Recording with loud hum:** when the hum is as loud as the groove's own noise, the Record page can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
+- **Recording with loud hum:** when the hum is as loud as the groove's own noise, the recorder can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
 - **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
 - **Only declick has been checked by ear so far**, on a real record with clicks. Decrackle, dehiss and the loudness settings are still starting points; see the last point under Cleaning up dirty vinyl.
 
@@ -362,7 +364,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `genres.py`: the table of styles to broad genres.
 - `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
 - `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
-- `live.py`: what the Record page says while it records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
+- `live.py`: what a rip's page says while its take records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
 - `wavfile.py`: the recording's 24-bit WAV, with its header kept up to date as it grows, RF64 past 4 GB, and the repair of one left unfinished.
 - `record_worker.py`: the recording process: PortAudio (or a file, for tests), the WAV and `live.py`, talking to the server in JSON lines.
 - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
@@ -373,16 +375,18 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `server/`: the web app.
   - `app.py`: the API.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m vinylrip.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
-  - `jobs.py`: the rips, one at a time in a background thread, each in its own folder (with the tracklist it was given).
-  - `recorder.py`: the Record page's take: starts the recording process, keeps what it says for the page, and makes the rip at Stop.
+  - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the tracklist it was given); Find tracks and Make files run one at a time in a background thread, held while a take records.
+  - `recorder.py`: the take: starts the recording process for its rip, keeps what it says for the page, gives the take to the rip at Stop, and settles takes left unfinished.
   - `launch.py`: `--lan`.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/vinylrip/server/static/` (git-ignored).
-  - `JobPage.tsx`: a rip's page: its progress, then the review (which stays after the files are made).
+  - `JobPage.tsx`: a rip's page: its stage before the tracks are found (`RipStages.tsx`: Record, the take recording, What was it?), its progress, then the review (which stays after the files are made).
+  - `Home.tsx`: New rip. `Rips.tsx`: every rip. `nav.ts`: the routes and the open rip; `activity.ts`: what's running, for the menu bar.
+  - `Tracklist.tsx`: the tracklist box, what's read from it, and keeping a rip's.
   - `Output.tsx`: what's made, in Settings and each rip's Output format box; the level, set with the cleanup.
   - `Review.tsx`: the review, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx` and the EQ in `Eq.tsx`.
   - `player.ts`: the single audio player every Play button shares.
-  - `Record.tsx`: the Record page, and the unfinished takes on the home page.
+  - `Record.tsx`: Record (the input, Check level and the meters) and the take as it records.
 
 ## Tests
 

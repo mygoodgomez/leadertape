@@ -30,7 +30,7 @@ from ..inputs import format_time
 from ..plan import Plan, relative
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, JobManager, Settings
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -60,7 +60,7 @@ class PreviewCache:
             with self.lock:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, gain]))
+                                             plan.gap, gain, clean.clicks.VERSION]))
         folder = self.jobs.folder(job_id) / "previews"
         folder.mkdir(exist_ok=True)
         dest = folder / f"{key}.wav"
@@ -171,6 +171,20 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             "running": jobs.running,
         }
 
+    @app.get("/api/activity")
+    def activity(rip: str | None = None) -> schemas.Activity:
+        """What's happening anywhere, for the menu bar: the take recording, the rip running, and (given its
+        id) the rip open in the page's tab, which may have changed or gone."""
+        def job(job_id: str | None) -> dict | None:
+            try:
+                return dataclasses.asdict(jobs.get(job_id)) if job_id else None
+            except KeyError:
+                return None
+        with recorder.lock:
+            take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
+                    if recorder.mode == "record" and recorder.busy else None)
+        return {"take": take, "running": job(jobs.running), "open": job(rip)}
+
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
         d = defaults()
@@ -248,7 +262,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
                 raise VinylripError(f"{name}: screenshots aren't read any more. Paste the tracklist, or a link to the "
-                                    "release on Discogs, Apple Music or Bandcamp.")
+                                    "release on Bandcamp, Apple Music or Discogs.")
             inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
@@ -281,7 +295,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if not p.is_file():
             raise HTTPException(404, "Not in the to-process folder.")
         for j in jobs.list():
-            if jobs.uses(j, name) and j.status in (*ACTIVE, "review"):
+            if jobs.uses(j, name) and j.status in NEEDS_RECORDING:
                 raise VinylripError(f"“{j.title or j.recording}” is using {name}. Finish or delete that rip first.")
         inputs.trash(p)
         return {"deleted": name}
@@ -312,11 +326,14 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/jobs")
     def new_job(body: schemas.NewJob) -> schemas.Job:
+        """A rip of a file in the to-process folder. The cleanup, level and output not given are Settings'."""
         inbox_file(body.recording, inputs.AUDIO_EXTS)
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
-        settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
-                            loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db, output=body.output.spec())
+        given = body.model_dump(include=body.model_fields_set & {"clean", "loud", "loud_target", "loud_max_gr_db"})
+        if "output" in body.model_fields_set:
+            given["output"] = body.output.spec()
+        settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
         return dataclasses.asdict(jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text))
 
     @app.get("/api/jobs/{job_id}")
@@ -343,6 +360,30 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     def retry(job_id: str) -> schemas.Job:
         job_or_404(job_id)
         return dataclasses.asdict(jobs.retry(job_id))
+
+    @app.get("/api/jobs/{job_id}/tracklist")
+    def get_tracklist(job_id: str) -> schemas.RipTracklist:
+        job = job_or_404(job_id)
+        path = jobs.source(job, job.tracklist) if job.tracklist else None
+        return {"text": path.read_text() if path and path.is_file() else None}
+
+    @app.put("/api/jobs/{job_id}/tracklist")
+    def set_tracklist(job_id: str, body: schemas.TracklistEdit) -> schemas.Job:
+        """Before Find tracks (while recording, too): the tracklist or link it starts with."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.set_tracklist(job_id, body.text))
+
+    @app.post("/api/jobs/{job_id}/find")
+    def find_tracks(job_id: str) -> schemas.Job:
+        """Start Find tracks on a rip that was waiting for its tracklist, or that didn't finish finding them."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.find(job_id))
+
+    @app.post("/api/jobs/{job_id}/again")
+    def start_again(job_id: str) -> schemas.Job:
+        """The take goes to the Trash; the rip (its tracklist, its settings) waits for another."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.start_again(job_id))
 
     @app.get("/api/jobs/{job_id}/plan")
     def plan_summary(job_id: str) -> schemas.Plan:
@@ -385,7 +426,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.get("/api/jobs/{job_id}/events")
     async def stream_events(job_id: str, request: Request):
         """Server-sent events: every progress event so far, then new ones as they happen, plus the job
-        whenever its status changes. The stream ends once the job stops running."""
+        whenever its status changes. The stream ends once the job stops running (or recording: Find tracks may
+        start by itself at Stop)."""
         job_or_404(job_id)
         path = jobs.events_file(job_id)
 
@@ -410,7 +452,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 if snapshot != last:
                     last = snapshot
                     yield f"event: job\ndata: {snapshot}\n\n"
-                if job.status not in ACTIVE:
+                if job.status not in (*ACTIVE, "recording"):
                     yield "event: end\ndata: {}\n\n"
                     return
                 await asyncio.sleep(0.3)
@@ -488,8 +530,9 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return {"times": []}
         if not 0 < end - start <= 120:
             raise VinylripError("Look for clicks in at most 2 minutes at a time.")
-        lo = max(0.0, start - 0.05)
-        x = clean.read_segment(plan.recording, lo, end + 0.05, plan.info)
+        margin = clean.clicks.NEAR_BURST + clean.clicks.BURST_WINDOW + 0.05      # to see a burst just out of view
+        lo = max(0.0, start - margin)
+        x = clean.read_segment(plan.recording, lo, end + margin, plan.info)
         sr = plan.info["sample_rate"]
         times = [lo + c.start / sr for c in clean.clicks.detect(x, sr, stage.params["threshold_db"])]
         return {"times": [round(t, 4) for t in times if start <= t <= end]}
@@ -563,30 +606,27 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
-        """Check the level (nothing is saved), or record a take into the to-process folder. The input and rate
-        are remembered in Settings."""
+        """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
+        `job`'s, waiting for its take. The input and rate are remembered in Settings."""
+        if body.job:
+            job_or_404(body.job)
         d = defaults().model_dump()
         d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
                  record_rate=body.rate)
         home.mkdir(parents=True, exist_ok=True)
         defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
-                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text)
+                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text, job=body.job)
 
     @app.post("/api/record/stop")
     def record_stop() -> schemas.RecordStatus:
-        """Stop: the take goes into the to-process folder (and, given a tracklist, Find tracks starts)."""
+        """Stop: the take goes into the to-process folder (and, if its rip has a tracklist, Find tracks starts)."""
         return recorder.stop()
 
     @app.post("/api/record/discard")
     def record_discard() -> schemas.RecordStatus:
-        """Start again: the take is thrown away."""
+        """Start again: the take goes to the Trash, and its rip waits for another."""
         return recorder.discard()
-
-    @app.post("/api/record/tracklist")
-    def record_tracklist(body: schemas.RecordTracklist) -> schemas.RecordStatus:
-        """While recording: the tracklist or release link, for Find tracks to start with at Stop."""
-        return recorder.set_tracklist(body.text)
 
     @app.post("/api/record/clear")
     def record_clear() -> schemas.RecordStatus:
@@ -603,16 +643,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         """Check level: let go of the peak held, to measure afresh."""
         recorder.reset_hold()
         return recorder.status()
-
-    @app.post("/api/record/unfinished/{name}")
-    def record_recover(name: str) -> schemas.Recovered:
-        """A take that was being recorded when vinylrip or the Mac stopped, made whole up to where it stopped."""
-        return {"saved": recorder.recover(name)}
-
-    @app.delete("/api/record/unfinished/{name}")
-    def record_throw_away(name: str) -> schemas.Deleted:
-        recorder.throw_away(name)
-        return {"deleted": name}
 
     @app.get("/api/record/events")
     async def record_events(request: Request):

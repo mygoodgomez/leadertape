@@ -63,9 +63,10 @@ def serve(app):
 
 
 @pytest.fixture
-def record_server(tmp_path):
+def record_server(tmp_path, monkeypatch):
     """A server whose recorder records a synthetic side (with hum, and a clipped track) a few times faster than
-    real time, instead of an audio interface."""
+    real time, instead of an audio interface. (The Trash is macOS's: a take thrown away is deleted.)"""
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.unlink())
     import subprocess
     import takes as T
     x = T.take(T.up(6, hum=3e-3), T.thump(), T.groove(4, hum=3e-3), T.clipped_music(25, over=1.3), T.groove(4),
@@ -136,32 +137,54 @@ def test_rip_in_the_browser(server):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(server)
 
-        # The newest recording and tracklist are the pair to rip; the box says what vinylrip makes of it.
-        expect(page.get_by_text("TEST 1-Audio 0001 [2026-12-03 121950].aif")).to_be_visible()
-        expect(page.get_by_label("Tracklist or release link")).to_have_value(PAGE)
-        expect(page.get_by_text("TEST Artist – TEST EP: 3 tracks (the whole release; the recording shows which are on it)")).to_be_visible()
-        expect(page.get_by_text("Starts with no cleanup")).to_be_visible()      # the defaults from Settings
-        shoot(page, "1-home")
-        # What it can't read, it says what to add, and the rip can't start.
+        # New rip: Record, or a file. The files waiting in the to-process folder are out of the way until wanted.
+        expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
+        expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
+        page.get_by_role("button", name="2 files waiting in to-process").click()
+        page.get_by_role("button", name="Use TEST tracklist.txt").click()
         box = page.get_by_label("Tracklist or release link")
+        expect(box).to_have_value(PAGE)
+        expect(page.get_by_text("TEST Artist – TEST EP: 3 tracks (the whole release; the recording shows which are on it)")).to_be_visible()
+        shoot(page, "1-home")
+        # What it can't read, it says what to add.
         box.fill("1. First\n2. Second")
         expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
-        expect(page.get_by_role("button", name="Find tracks")).to_be_disabled()
         box.fill("https://www.discogs.com/release/123-TEST")
         expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
         box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
         expect(page.get_by_text("TEST Artist – TEST EP: 2 tracks")).to_be_visible()
         expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
         shoot(page, "1b-home-text")
+
+        # A recording ripped with the box empty is a rip at once, asking what it was.
+        box.fill("")
+        page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
+        expect(page).to_have_url(re.compile(r"#/rip/"))
+        expect(page.get_by_role("heading", name="What was it?")).to_be_visible()
+        expect(page.get_by_text("Needs a tracklist")).to_be_visible()
+        stages = page.get_by_role("list", name="Stages")
+        expect(stages.locator("[aria-current=step]")).to_have_text("Tracklist")
+        expect(stages).not_to_contain_text("Record")                 # not recorded here
+        find = page.get_by_role("button", name="Find tracks", exact=True)
+        expect(find).to_be_disabled()
+        box = page.get_by_label("Tracklist or release link")
+        box.fill("1. First\n2. Second")
+        expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
+        expect(find).to_be_disabled()
         box.fill(PAGE)
-        page.get_by_role("button", name="Find tracks").click()
+        expect(find).to_be_enabled()
+        shoot(page, "1c-what-was-it")
+        page.wait_for_timeout(1000)
+        page.reload()                                                 # kept on the rip as it's typed
+        expect(page.get_by_label("Tracklist or release link")).to_have_value(PAGE)
+        page.get_by_role("button", name="Find tracks", exact=True).click()
 
         expect(page.get_by_text("Analysing the audio")).to_be_visible()
         expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
         expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
         plan_url = f"{server.rstrip('/')}/api/jobs/{page.url.split('/rip/')[1]}/plan"
         first = lambda: page.request.get(plan_url).json()["tracks"][0]
-        before = first()["ends_at"]
+        before = first()["starts_at"]
         shoot(page, "2-review")
 
         # The canvases draw in the page's colours, so they redraw when the system goes dark with the page open.
@@ -176,20 +199,21 @@ def test_rip_in_the_browser(server):
         assert redrawn()
         page.emulate_media(color_scheme="light")
 
-        # Play around the first track change, nudge the out point before it (selected to start with) with the
-        # keyboard, then undo the nudge.
+        # With no track change to check, it opens on the first track's in point, 20 seconds around it and
+        # selected: play there, nudge it with the keyboard, then undo the nudge.
+        expect(page.get_by_title("Seconds in view")).to_have_text("20s")
         page.get_by_role("button", name="Play", exact=True).click()
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
         page.keyboard.press("Space")
         page.keyboard.press("Shift+ArrowLeft")
         expect(page.get_by_text("Saved · ⌘Z undoes")).to_be_visible(timeout=10_000)
-        assert first()["ends_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["end_set"]
+        assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["start_set"]
         page.keyboard.press("Meta+z")
         for _ in range(50):
-            if not first()["end_set"]:
+            if not first()["start_set"]:
                 break
             page.wait_for_timeout(200)
-        assert first()["ends_at"] == pytest.approx(before, abs=0.002) and not first()["end_set"]
+        assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
 
         # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
         # removes, then add hiss reduction.
@@ -291,6 +315,7 @@ def test_rip_in_the_browser(server):
         page.get_by_role("button", name="Make MP3s").click()
         expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible(timeout=120_000)
         expect(page.get_by_text("2 MP3s made in")).to_be_visible()
+        expect(page.get_by_role("button", name="New rip")).to_be_visible()     # the next record, in the bar at the bottom
         expect(page.get_by_text("Second (Edit)").first).to_be_visible()
         # The MP3s play from the track list, which stays editable.
         page.get_by_role("button", name="Play MP3", exact=True).first.click()
@@ -308,13 +333,21 @@ def test_rip_in_the_browser(server):
         page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
         expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
 
-        page.get_by_role("link", name="Rips").click()
-        expect(page.get_by_text("Recent rips")).to_be_visible()
+        # The open rip has a tab of its own, named after the record.
+        banner = page.get_by_role("banner")
+        expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_visible()
+        banner.get_by_role("link", name="Rips", exact=True).click()
+        expect(page.get_by_role("heading", name="Rips")).to_be_visible()
         expect(page.get_by_text("Done", exact=True)).to_be_visible()
-        # The rip's files have left the New rip box.
-        expect(page.get_by_text("Drop the recording here")).to_be_visible()
+        shoot(page, "4-rips")
+        # The rip's files are no longer waiting.
+        banner.get_by_role("link", name="New rip").click()
+        expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
         expect(page.get_by_label("Tracklist or release link")).to_have_value("")
-        shoot(page, "4-home-with-history")
+        expect(page.get_by_text("files waiting in to-process")).to_be_hidden()
+        # Closing the rip's tab leaves the rip under Rips.
+        banner.get_by_role("button", name="Close TEST Artist – TEST EP").click()
+        expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_hidden()
         assert not errors, errors
         browser.close()
 
@@ -351,8 +384,8 @@ def test_settings_and_offline(server):
         shoot(page, "5-settings")
 
         # New rips start with the saved default.
-        page.get_by_role("link", name="Rips").click()
-        expect(page.get_by_text("Starts with normal cleanup")).to_be_visible()
+        page.get_by_role("banner").get_by_role("link", name="New rip").click()
+        expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
 
         # With the server unreachable, a banner says so; it goes when the server answers again.
         page.route("**/api/**", lambda route: route.abort())
@@ -436,24 +469,28 @@ def test_theme_in_the_browser(server):
 
 
 def test_record_in_the_browser(record_server):
-    """Check the level, record, see the meters, what's happening and the advice, stop: the take is chosen in
-    the New rip box."""
+    """Check the level, record (on the rip's own page at once), see the meters, what's happening and the advice,
+    stop: the rip asks what it was. Start again keeps the rip, waiting for another take."""
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1200, "height": 900})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(record_server)
-        page.get_by_role("link", name="Record", exact=True).click()   # the tab
-        expect(page.get_by_label("Audio input")).to_have_value("Test\u0000Test input")
+        page.goto(record_server)                                          # New rip: recording starts here
+        expect(page.get_by_text("Test input · 48 kHz")).to_be_visible()
+        expect(page.get_by_text("The input listens once you press Record.")).to_be_visible()
         shoot(page, "7-record-setup")
         page.get_by_role("button", name="Check level").click()
         expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
         expect(page.get_by_label("L clip light: clipped")).to_be_visible()
         shoot(page, "7b-record-check")
-        page.get_by_role("button", name="Record").click()
-        expect(page.get_by_text("REC", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Record", exact=True).click()
+        expect(page).to_have_url(re.compile(r"#/rip/"))                  # the rip exists from Record
+        expect(page.get_by_role("heading", name="Recording")).to_be_visible()
+        banner = page.get_by_role("banner")
+        expect(banner.get_by_text("REC")).to_be_visible()                # what's running, on every page
+        expect(banner.get_by_role("link", name=re.compile(r"^Rip of "))).to_be_visible()     # its tab
         expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
         expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
         expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
@@ -461,33 +498,43 @@ def test_record_in_the_browser(record_server):
         shoot(page, "8-recording")
         page.get_by_role("button", name="Dismiss").first.click()
         expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
+
+        # One take at a time: New rip waits for it.
+        banner.get_by_role("link", name="New rip").click()
+        expect(page.get_by_role("button", name="Record", exact=True)).to_be_disabled()
+        page.get_by_role("link", name="open it").click()
         page.get_by_role("button", name="Stop", exact=True).click()
-        expect(page.get_by_text("New rip")).to_be_visible(timeout=20_000)
-        expect(page.get_by_text("vinylrip [").first).to_be_visible()             # chosen as the recording
-        shoot(page, "9-home-after-recording")
+
+        expect(page.get_by_role("heading", name="What was it?")).to_be_visible(timeout=20_000)
+        stages = page.get_by_role("list", name="Stages")
+        expect(stages.locator("[aria-current=step]")).to_have_text("Tracklist")
+        expect(page.get_by_role("button", name="Find tracks", exact=True)).to_be_disabled()
+        shoot(page, "9-rip-after-recording")
+
+        page.get_by_role("button", name="Start again").click()          # the take to the Trash; the rip stays
+        expect(page.get_by_text("Waiting for its take")).to_be_visible()
+        expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
+        expect(stages.locator("[aria-current=step]")).to_have_text("Record")
         assert not errors, errors
         browser.close()
 
 
 def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server):
-    """The take stops by itself and the page says why, staying on Record rather than going on to the rip."""
+    """The take stops by itself, and its rip says why, keeping what was recorded."""
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1200, "height": 900})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(unplugged_server + "#/record")
+        page.goto(unplugged_server + "#/record")                        # (the old address: New rip)
+        page.get_by_label("Tracklist or release link").fill("TEST Artist – TEST EP\nA1  First  0:30\n")
         page.get_by_role("button", name="Record", exact=True).click()
-        expect(page.get_by_text("REC", exact=True)).to_be_visible()
-        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped at 0:10"))).to_be_visible(
-            timeout=20_000)
-        assert page.url.endswith("#/record")
+        expect(page).to_have_url(re.compile(r"#/rip/"))
+        expect(page.get_by_text("What was recorded is kept.")).to_be_visible(timeout=30_000)
+        expect(page.get_by_text("Check the take")).to_be_visible()
+        expect(page.get_by_label("Tracklist or release link")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
+        expect(page.get_by_role("button", name="Find tracks", exact=True)).to_be_enabled()   # not started: look first
         shoot(page, "8b-record-unplugged")
-        page.get_by_role("button", name="Dismiss").click()
-        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped"))).to_be_hidden()
-        page.reload()                                                     # forgotten, not just hidden
-        expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
-        expect(page.get_by_text(re.compile(r"The input, “Test input”, stopped"))).to_be_hidden()
         assert not errors, errors
         browser.close()

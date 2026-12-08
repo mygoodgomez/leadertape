@@ -195,6 +195,8 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
         if s.engine == "plugin":
             plist = Path(s.params["vst3"]) / "Contents" / "Info.plist"
             d["plugin_version"] = plist.stat().st_mtime if plist.exists() else None
+        if s.step == "declick":
+            d["detector"] = clicks.VERSION
         data.append(d)
     data.append(gap)
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -458,7 +460,8 @@ def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[fl
 
 
 def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
-    """Declick the whole file a chunk at a time (with 50 ms of overlap for context). Returns the count."""
+    """Declick the whole file a chunk at a time, with context either side: 50 ms for each click, and enough
+    to see a burst of them just beyond the chunk (clicks.NEAR_BURST). Returns the count."""
     sr = info["sample_rate"]
     found = 0
 
@@ -469,7 +472,7 @@ def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
         return clicks.repair(x, spots)[:, lead:lead + keep]
 
     try:
-        run_chunked(src, dest, info, int(0.05 * sr), process)
+        run_chunked(src, dest, info, int((clicks.NEAR_BURST + clicks.BURST_WINDOW + 0.05) * sr), process)
     except VinylripError:
         raise VinylripError("ffmpeg couldn't write the declicked audio") from None
     return found

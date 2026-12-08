@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import VinylripError, clean, output
 
-Status = Literal["queued", "analysing", "review", "rendering", "done", "failed", "cancelled", "interrupted"]
+Status = Literal["new", "recording", "recorded", "queued", "analysing", "review", "rendering", "done", "failed",
+                 "cancelled", "interrupted"]
 Stage = Literal["analyse", "render"]
 Preset = Literal["none", "light", "standard", "heavy"]
 Level = Literal["gentle", "normal", "strong"]
@@ -144,7 +145,7 @@ class SettingsEdit(Defaults):
 class NewJob(BaseModel):
     recording: str
     tracklist: str | None = None                 # a text file in the to-process folder
-    tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted
+    tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted; neither: it waits
     start: str = "0"
     clean: Preset = "none"
     loud: bool = False
@@ -160,7 +161,8 @@ class RecordStart(BaseModel):
     first: int = Field(1, ge=1, le=64)
     rate: int | None = Field(None, ge=8000, le=384000)
     stop_at_end: bool = False                    # stop by itself when the needle's been up a long time after music
-    tracklist_text: str | None = Field(None, max_length=100_000)   # given: Find tracks starts at Stop
+    job: str | None = None                       # the rip to record into (one waiting for its take); None: a new one
+    tracklist_text: str | None = Field(None, max_length=100_000)   # a new rip's: given, Find tracks starts at Stop
 
 
 # --- responses ------------------------------------------------------------------------------------
@@ -182,8 +184,12 @@ class NameExampleResult(Out):
     problem: str
 
 
-class RecordTracklist(BaseModel):
-    text: str | None = Field(None, max_length=100_000)   # empty: none, so nothing starts at Stop
+class TracklistEdit(BaseModel):
+    text: str | None = Field(None, max_length=100_000)   # empty: none (Find tracks waits for one)
+
+
+class RipTracklist(Out):
+    text: str | None                 # the tracklist or link the rip was given, as text
 
 
 class InputDevice(Out):
@@ -211,16 +217,10 @@ class RecordMessage(Out):
 
 class RecordResult(Out):
     file: str | None                 # the recording's name in the to-process folder
-    job: str | None                  # the rip started of it, given a tracklist
+    job: str | None                  # its rip
     seconds: float
     reason: Literal["end", "disk", "input_lost"] | None   # why it stopped by itself (input_lost: unplugged); null: Stop
-    problem: str | None              # what went wrong, when something did: no rip is started
-
-
-class Unfinished(Out):
-    """A take that was being recorded when vinylrip or the Mac stopped."""
-    name: str
-    bytes: int                       # of audio
+    problem: str | None              # what went wrong, when something did: Find tracks doesn't start
 
 
 class RecordStatus(Out):
@@ -239,10 +239,9 @@ class RecordStatus(Out):
     peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
     gain_advice: str | None
     stop_at_end: bool
-    tracklist_text: str | None       # the tracklist or link Find tracks starts with at Stop
+    job: str | None                  # the rip the take is for
     error: str | None
     result: RecordResult | None      # how the last take ended
-    unfinished: list[Unfinished]
 
 
 class RecordWave(Out):
@@ -268,10 +267,6 @@ class RecordMessages(Out):
     """/api/record/events, as `messages`: the advice, and what's happening."""
     messages: list[RecordMessage]
     state: LiveState | None
-
-
-class Recovered(Out):
-    saved: str
 
 
 class SystemInfo(Out):
@@ -353,12 +348,13 @@ class JobSettings(Out):
 class Job(Out):
     id: str
     created: str
-    recording: str
+    recording: str | None            # its file in the to-process folder; null: no take yet
     screenshot: str | None
     tracklist: str | None
     settings: JobSettings
     status: Status
     step: str | None
+    fraction: float | None           # how far through its step, 0–1, when known: the tracks made so far
     stage: Stage
     error: str | None
     title: str | None
@@ -367,8 +363,24 @@ class Job(Out):
     to_check: int
     out_dir: str | None
     files_word: str                  # what it makes: "MP3s", "AIFFs", or "files" for several formats
+    recorded_here: bool              # its recording is a take made in vinylrip
+    length: float | None             # (s) the recording's
+    take_problem: str | None         # why the take stopped before Stop, or what was lost of it
     updated: str
     version: int
+
+
+class TakeNow(Out):
+    job: str | None                  # its rip
+    phase: RecordPhase
+    seconds: float
+
+
+class Activity(Out):
+    """What's happening anywhere, for the menu bar."""
+    take: TakeNow | None             # a take recording (or stopping, or being saved)
+    running: Job | None              # the rip finding tracks or making files
+    open: Job | None                 # the rip asked after (the page's open tab); null if there's none by that id
 
 
 class ProgressEvent(Out):

@@ -205,6 +205,59 @@ def test_kick_attack_is_not_a_click():
     assert clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["strong"]) == []
 
 
+def gritty_synth(sr: int, seconds: float, at: tuple[float, float], rng) -> np.ndarray:
+    """A pad, with a gritty synth from at[0] to at[1] s: a spike every 23 ms, each a sharp edge the detector
+    would take for a click on its own, at an even level (so nothing starts a sound)."""
+    n = int(sr * seconds)
+    t = np.arange(n) / sr
+    x = 0.1 * np.sin(2 * np.pi * 220 * t) + rng.normal(0, 0.003, n)
+    for s in np.arange(at[0], at[1], 0.023):
+        p = int(s * sr)
+        x[p:p + 6] += np.array([0.5, -0.4, 0.3, -0.2, 0.1, -0.05])
+    return np.stack([x, x])
+
+
+def click(x: np.ndarray, sr: int, s: float) -> None:
+    p = int(s * sr)
+    x[:, p:p + 6] += np.array([0.6, -0.5, 0.4, -0.3, 0.2, -0.1])
+
+
+def test_a_gritty_synth_is_not_clicks():
+    """Spikes that come in bursts, as a synth's do, are the music; a click on its own (even 1.5 s from the
+    synth) is still a click. Without the burst rule the synth is nearly a hundred clicks."""
+    from vinylrip import clicks
+    sr = 48000
+    x = gritty_synth(sr, 8, (3.0, 5.0), np.random.default_rng(4))
+    for s in (0.7, 1.5, 6.5, 7.4):
+        click(x, sr, s)
+    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])]
+    assert found == pytest.approx([0.7, 1.5, 6.5, 7.4], abs=0.002)
+    burst = clicks.BURST
+    try:
+        clicks.BURST = 10 ** 6                                   # no burst rule
+        assert len(clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])) > 80
+    finally:
+        clicks.BURST = burst
+
+
+def test_clicks_close_together_are_still_clicks():
+    """A double click, or a few on a dusty stretch, isn't a burst; a run of them, and those near it, is."""
+    from vinylrip.clicks import Click, not_in_bursts
+    sr = 1000
+    at = lambda *ms: [Click(m, m + 2, 30.0) for m in ms]
+    assert not_in_bursts(at(1000, 1040, 3000, 3020, 3060, 3500), sr) == at(1000, 1040, 3000, 3020, 3060, 3500)
+    run = at(*range(5000, 5100, 20))                             # 5 in 100 ms
+    assert not_in_bursts(at(1000, 3900) + run + at(5900, 6200, 8000), sr) == at(1000, 3900, 6200, 8000)
+
+
+def test_cleaned_audio_is_made_again_when_the_click_detector_changes(monkeypatch):
+    from vinylrip import clicks
+    stages = clean.plan(clean.CleanSpec(declick="normal", backend="ffmpeg"), [])
+    before = clean.chain_key(stages, None)
+    monkeypatch.setattr(clicks, "VERSION", clicks.VERSION + 1)
+    assert clean.chain_key(stages, None) != before
+
+
 def rbj(kind: str, hz: float, db: float, q: float, sr: int):
     """The RBJ cookbook biquad, as the Web Audio lowshelf, highshelf (slope 1) and peaking filters define it."""
     A, w0 = 10 ** (db / 40), 2 * np.pi * hz / sr

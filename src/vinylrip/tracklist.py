@@ -16,7 +16,7 @@ Without `Artist:` (a compilation), each track is written `Artist – Title`. One
 order they were recorded. The vinyl position (A1, B2, 1.) and the length (m:ss) are optional. Lines
 starting with # are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, is read too.
 
-More header lines, all optional: `Cat:` (catalogue number), `Link:` (a Discogs, Apple Music or Bandcamp
+More header lines, all optional: `Cat:` (catalogue number), `Link:` (a Bandcamp, Apple Music or Discogs
 page for the release), `Year:`, `Genre:`, `Label:`, `Style:` (style tags, which choose the genre),
 `Art:` (a cover image URL) and `Tracks:` (which of the release's tracks were recorded, by position:
 `Tracks: A1, B2`). Header names may be misspelt a little ("Albm:").
@@ -218,7 +218,7 @@ def split_header(text: str) -> tuple[str, str, str, str]:
     return "", text.strip(), catno, year
 
 
-NOTHING = ("No tracks or release link found. Paste a Discogs, Apple Music or Bandcamp link, or the tracklist: "
+NOTHING = ("No tracks or release link found. Paste a Bandcamp, Apple Music or Discogs link, or the tracklist: "
            "an “Artist – Album” line, then one track per line.")
 
 

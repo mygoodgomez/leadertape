@@ -26,12 +26,15 @@ def _plan_2(d: dict) -> dict:
 PLAN_VERSION = 2
 PLAN: Migrations = {1: _plan_2}       # version n → a function from version n to n + 1
 
-JOB_VERSION = 3
+JOB_VERSION = 4
 JOB: Migrations = {
     # 2: no more Claude, so no settings for it
     1: lambda d: {**d, "settings": {k: v for k, v in d.get("settings", {}).items() if k not in ("claude", "model")}},
     # 3: the output is chosen
     2: lambda d: {**d, "settings": {**d.get("settings", {}), "output": dict(MP3_OUTPUT)}},
+    # 4: a rip starts as its take does, so it can have no recording yet (and says how its take went): nothing
+    # to change in an older one
+    3: lambda d: d,
 }
 
 

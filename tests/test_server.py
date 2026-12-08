@@ -76,12 +76,39 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     job2 = start(client)
     assert client.get(f"/api/jobs/{job2}").json()["tracklist"] == "tracklist.txt"
     assert wait(client, job2, ("review", "failed"))["status"] == "review"
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif"})
-    assert r.status_code == 400 and "Add the tracklist" in r.json()["detail"]
     r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": "1. A\n2. B"})
     assert r.status_code == 400 and "has no artist" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt",
+                                       "tracklist_text": TRACKLIST})
+    assert r.status_code == 400 and "Give one tracklist" in r.json()["detail"]
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
     assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
+
+
+def test_a_file_with_no_tracklist_waits_for_one(client):
+    """A recording dropped on the page is a rip at once; Find tracks starts when it's told what it is."""
+    client.put("/api/settings", json={"clean": "light", "output": {"formats": ["aiff"]}})
+    job = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()
+    assert job["status"] == "recorded" and job["tracklist"] is None and not job["recorded_here"]
+    assert job["settings"]["clean"] == "light" and job["files_word"] == "AIFFs"    # as Settings say
+    assert job["settings"]["output"]["formats"] == ["aiff"]
+    assert job["length"] == pytest.approx(111, abs=0.1)
+    assert client.get(f"/api/jobs/{job['id']}/tracklist").json() == {"text": None}
+    client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})
+    client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": "  "})          # taken back
+    assert client.get(f"/api/jobs/{job['id']}").json()["tracklist"] is None
+    client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})
+    client.post(f"/api/jobs/{job['id']}/find")
+    assert wait(client, job["id"], ("review", "failed"))["status"] == "review"
+    # A tracklist that was wrong: Find tracks fails, the tracklist is changed, and it's found again.
+    bad = client.post("/api/jobs", json={"recording": "TEST recording.aif",
+                                         "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Only  9:00\n"})
+    done = wait(client, bad.json()["id"], ("review", "failed"))
+    if done["status"] == "failed":
+        client.put(f"/api/jobs/{done['id']}/tracklist", json={"text": TRACKLIST})
+        client.post(f"/api/jobs/{done['id']}/find")
+        assert wait(client, done["id"], ("review", "failed"))["status"] == "review"
+    assert client.delete(f"/api/jobs/{job['id']}").status_code == 200
 
 
 def test_tracklist_check(client):
