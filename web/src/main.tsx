@@ -58,7 +58,8 @@ function Health() {
   );
 }
 
-const TAB = "flex min-w-0 items-center border-r border-ink px-3 text-sm transition-colors";
+// On a phone everything but the open rip's tab keeps its width; that one is cut short (its name in full on hover).
+const TAB = "flex min-w-0 items-center border-r border-ink px-3 text-sm whitespace-nowrap transition-colors";
 const tabLook = (on: boolean) => cx(TAB, on ? "bg-ink text-paper" : "hover:bg-ink/[0.07]");
 
 /** The open rip's tab, named after the record, with a button to close it. Gone once the rip is. */
@@ -93,19 +94,19 @@ function Running() {
   const take = activity?.take;
   const job = activity?.running;
   return (
-    <div className="ml-auto flex min-w-0 items-stretch" aria-live="polite">
+    <div className="ml-auto flex min-w-0 items-stretch max-sm:shrink-0" aria-live="polite">
       {take && (
         <a href={take.job ? `#/rip/${take.job}` : "#/"} title="The take recording: open its rip"
-          className="flex items-center gap-2 border-l border-ink px-3 text-xs font-medium tracking-[0.14em] hover:bg-ink/[0.07]">
+          className="flex shrink-0 items-center gap-2 border-l border-ink px-2 text-xs font-medium tracking-[0.14em] whitespace-nowrap hover:bg-ink/[0.07] sm:px-3">
           {take.phase === "recording" ? (
-            <><span aria-hidden className="rec-light size-2 rounded-full bg-accent" />REC <span className="tabular tracking-normal">{duration(seconds ?? 0)}</span></>
-          ) : <><Spinner />SAVING</>}
+            <><span aria-hidden className="rec-light size-2 rounded-full bg-accent" /><span className="max-sm:sr-only">REC</span> <span className="tabular tracking-normal">{duration(seconds ?? 0)}</span></>
+          ) : <><Spinner /><span className="max-sm:sr-only">SAVING</span></>}
         </a>
       )}
       {job && (
         <a href={`#/rip/${job.id}`} title={ripName(job)}
-          className="flex min-w-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-ink/[0.07]">
-          <Spinner /><span className="truncate">{doing(job)}</span>
+          className="flex min-w-0 shrink-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-ink/[0.07] sm:shrink">
+          <Spinner /><span className="truncate max-sm:sr-only">{doing(job)}</span>
         </a>
       )}
     </div>
@@ -120,10 +121,10 @@ function MenuBar({ page }: { page: Route["page"] }) {
         <a href="#/" className="flex items-center gap-2 border-r border-ink px-3 text-sm font-bold tracking-tight">
           <Mark className="size-4" /> <span className="hidden sm:inline">vinylrip</span>
         </a>
-        <a href="#/" className={tabLook(page === "new")}>New rip</a>
-        <a href="#/rips" className={tabLook(page === "rips")}>Rips</a>
+        <a href="#/" className={cx(tabLook(page === "new"), "shrink-0")}>New rip</a>
+        <a href="#/rips" className={cx(tabLook(page === "rips"), "shrink-0")}>Rips</a>
         <OpenRipTab on={page === "rip"} />
-        <a href="#/settings" className={tabLook(page === "settings")}>Settings</a>
+        <a href="#/settings" className={cx(tabLook(page === "settings"), "shrink-0")}>Settings</a>
         <Running />
         <Health />
       </nav>

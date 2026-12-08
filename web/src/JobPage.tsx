@@ -4,7 +4,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
 import { Review, usePlanEdits } from "./Review";
+import { refreshActivity, ripName, useActivity } from "./activity";
 import { go } from "./nav";
+import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
@@ -68,6 +70,16 @@ export function JobPage({ id }: { id: string }) {
   const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // The stream ends once the rip stops running. What changes it then (a take starting or ending, Find tracks
+  // started on another page, the queue reaching it) shows in the activity, asked every few seconds: follow it.
+  const activity = useActivity();
+  const fresh = activity?.asked === id ? activity.open?.status : undefined;
+  useEffect(() => {
+    if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
+  }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  // And the other way: what this page sees change (a take saved, Find tracks done), the menu bar shows at once.
+  useEffect(() => { if (job) refreshActivity(); }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function act(name: string, fn: () => Promise<unknown>, after?: () => void) {
     setBusy(name);
     setActionError(null);
@@ -98,6 +110,9 @@ export function JobPage({ id }: { id: string }) {
   }
 
   const active = ACTIVE.includes(job.status);
+  const before = beforeTracks(job);
+  const stopped = job.status === "failed" || job.status === "cancelled" || job.status === "interrupted";
+  const filesStarted = job.status === "done" || job.status === "rendering" || (job.status === "queued" && job.stage === "render");
   const release = plan?.releases[0];
   const reviewing = plan && (job.status === "review" || job.status === "done");
   const several = reviewing && plan.releases.length > 1 ? plan : undefined;
@@ -118,22 +133,23 @@ export function JobPage({ id }: { id: string }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-w-0 flex-1 items-center gap-4 px-4">
             <div className="min-w-0 flex-1">
-              <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {made(job.created)}</span></Label>
-              <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{job.title ?? "New rip"}</h1>
+              <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {started(job.created)}</span></Label>
+              <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{ripName(job)}</h1>
             </div>
             <StatusChip job={job} />
           </div>
           <div className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-t border-dashed border-line-strong px-4">
-            <p className="min-w-0 flex-1 truncate text-xs text-mute">{reviewing ? recordingLine(job, plan) : job.recording}</p>
+            <p className="min-w-0 flex-1 truncate text-xs text-mute">{reviewing ? recordingLine(job, plan) : takeLine(job)}</p>
           </div>
         </div>
       </div>
+      <StageStrip job={job} />
 
       {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
 
       {active && <Progress job={job} events={events} />}
 
-      {(job.status === "failed" || job.status === "cancelled" || job.status === "interrupted") && (
+      {stopped && (
         <div className="mt-8">
           <Callout tone={job.status === "failed" ? "red" : "zinc"}
             title={job.status === "failed" ? `It didn't finish: ${job.error}`
@@ -144,10 +160,11 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )}
 
+      {before && <BeforeTracks job={job} onChanged={reconnect} />}
 
       {reviewing && <Review job={job} plan={plan} editor={editor} />}
 
-      <ActionBar>
+      {job.status !== "recording" && <ActionBar>
         {active && (
           <Button onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
         )}
@@ -155,31 +172,37 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="danger" className="mr-auto" busy={busy === "delete"}
             onClick={() => {
               if (confirm(`Delete this rip from the list? The recording and any ${job.files_word} stay where they are.`)) {
-                act("delete", () => api.remove(id), () => go("/rips"));
+                act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); });
               }
             }}>
             Delete
           </Button>
         )}
         {reviewing && plan.made && <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal} />}
-        {(job.status === "failed" || job.status === "cancelled" || job.status === "interrupted") && (
+        {stopped && !before && (
           <Button variant="primary" onClick={() => act("retry", () => api.retry(id))} busy={busy === "retry"}>Try again</Button>
         )}
         {job.status === "review" && (
           <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${plan?.files_word ?? job.files_word}${plan?.made ? " again" : ""}`}</Button>
         )}
         {job.status === "done" && (
-          <Button variant="primary" onClick={reveal} busy={busy === "reveal"}>
+          <Button onClick={reveal} busy={busy === "reveal"}>
             <Icon name="folder" /> Show in Finder
           </Button>
         )}
-      </ActionBar>
+        {filesStarted && <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>}
+      </ActionBar>}
     </>
   );
 }
 
+/** Whether the rip's events are streaming in: while it runs, or records. */
+function streaming(job: Job) {
+  return ACTIVE.includes(job.status) || job.status === "recording";
+}
+
 /** When the rip was started, in full: "Dec 4, 2026, 11:08 AM". */
-function made(iso: string) {
+function started(iso: string) {
   const d = new Date(iso);
   return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
@@ -189,6 +212,13 @@ function made(iso: string) {
 function recordingLine(job: Job, plan: Plan) {
   const n = plan.tracks.length, r = plan.releases.length;
   return [`${r} release${r === 1 ? "" : "s"}`, `${n} track${n === 1 ? "" : "s"}`, duration(plan.duration), job.recording].join(" · ");
+}
+
+/** Before the tracks are found: the take, as far as there is one. */
+function takeLine(job: Job) {
+  if (job.status === "new") return "Waiting for its take";
+  if (job.status === "recording") return `Recording · ${job.recording}`;
+  return [job.length && duration(job.length), job.recording].filter(Boolean).join(" · ");
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
@@ -280,10 +310,13 @@ function plainDetail(step: string, text: string, count: number): string {
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
   const done = list.filter((s) => s.state === "done").length;
+  const activity = useActivity();
+  const waitingFor = activity?.take ? "Waiting for the take that's recording: nothing else runs while a record plays."
+    : "Waiting for the rip before it to finish…";
   return (
     <Section title={job.status === "queued" ? "Waiting" : "Progress"}
       aside={<span className="tabular">{String(done).padStart(2, "0")}/{String(list.length).padStart(2, "0")}</span>}>
-      {job.status === "queued" && <p className="mb-4 text-sm text-mute">Waiting for the rip before it to finish…</p>}
+      {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
       <ol>
         {list.map((s, i) => (
           <li key={s.key} className="flex gap-3">

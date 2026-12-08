@@ -87,8 +87,11 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
 
 def test_a_file_with_no_tracklist_waits_for_one(client):
     """A recording dropped on the page is a rip at once; Find tracks starts when it's told what it is."""
+    client.put("/api/settings", json={"clean": "light", "output": {"formats": ["aiff"]}})
     job = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()
     assert job["status"] == "recorded" and job["tracklist"] is None and not job["recorded_here"]
+    assert job["settings"]["clean"] == "light" and job["files_word"] == "AIFFs"    # as Settings say
+    assert job["settings"]["output"]["formats"] == ["aiff"]
     assert job["length"] == pytest.approx(111, abs=0.1)
     assert client.get(f"/api/jobs/{job['id']}/tracklist").json() == {"text": None}
     client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})

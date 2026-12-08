@@ -237,7 +237,8 @@ class JobManager:
         settings.specs()
         inputs.parse_time(settings.start)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        job = Job(id=f"{stamp}-{uuid.uuid4().hex[:6]}", created=now(), settings=settings, **fields)
+        job = Job(id=f"{stamp}-{uuid.uuid4().hex[:6]}", created=now(), settings=settings,
+                  files_word=settings.output.words, **fields)
         (self.folder(job.id) / TRACKLIST).mkdir(parents=True)
         self.events_file(job.id).touch()
         return job

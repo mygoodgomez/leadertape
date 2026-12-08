@@ -1,15 +1,16 @@
-// Record: from the audio interface, a whole record side after side, into the to-process folder, with advice
-// while it records. The recording happens in the server (see src/vinylrip/server/recorder.py), so it carries on
-// if this page is closed, and a phone (with --lan) can be the remote at the turntable.
+// Recording: from the audio interface, a whole record side after side, into the to-process folder, with advice
+// while it records. Set up and Record on New rip (or on a rip waiting for its take); the take then shows on its
+// rip. The recording happens in the server (see src/vinylrip/server/recorder.py), so it carries on if this page
+// is closed, and a phone (with --lan) can be the remote at the turntable.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { refreshActivity, useActivity } from "./activity";
 import {
-  api, problem, setOnline, type InputDevice, type LiveState, type RecordMessage, type RecordMessages,
-  type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave, type TracklistCheck,
+  api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
+  type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
 } from "./api";
-import { go } from "./nav";
 import { useTheme } from "./theme";
-import { Button, Callout, Group, Icon, Label, Section, Spinner, colours, CANVAS_FONT, cx, duration, num } from "./ui";
+import { Button, Callout, Icon, Label, Section, Spinner, colours, CANVAS_FONT, cx, duration, num } from "./ui";
 
 const STATES: Record<LiveState, string> = {
   waiting: "Waiting for the needle",
@@ -55,7 +56,7 @@ function nextMeters(prev: Channel[], m: RecordMeter): Channel[] {
 }
 
 /** The take: its status, waveform and meters, live from /api/record/events. */
-export function useTake() {
+function useTake() {
   const [status, setStatus] = useState<RecordStatus | null>(null);
   const [meters, setMeters] = useState<Channel[]>([]);
   const wave = useRef<RecordWave>({ points: [], per: 1, frames: 0 });
@@ -99,7 +100,7 @@ export function useTake() {
 
 // --- choosing the input ------------------------------------------------------------------------------
 
-export interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
+interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
 
 /** The inputs there are now (asked afresh, so an interface just plugged in shows). */
 export function useInputs() {
@@ -113,7 +114,7 @@ export function useInputs() {
   return { devices, why, reload: load };
 }
 
-export function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
+function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
   return devices.find((d) => d.name === c.device && (!c.hostapi || d.hostapi === c.hostapi))
     ?? (c.device === null ? devices.find((d) => d.default) : undefined);
 }
@@ -217,7 +218,7 @@ function Scale() {
   );
 }
 
-export function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
+function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
   const labels = channels === 1 ? ["M"] : ["L", "R"];
   return (
     <div className="space-y-1.5">
@@ -323,27 +324,20 @@ function Advice({ messages, onDismiss, onStop }: { messages: RecordMessage[]; on
   );
 }
 
-// --- the page ----------------------------------------------------------------------------------------
+// --- setting up ------------------------------------------------------------------------------------
 
-export function RecordPage() {
-  const { status, meters, wave, setStatus, resetClips } = useTake();
+const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
+
+/** The input to record from: the one last recorded from (kept in Settings), or the Mac's default input if that
+ * isn't plugged in now. */
+function useInputChoice() {
   const { devices, why, reload } = useInputs();
   const [choice, setChoice] = useState<InputChoice | null>(null);
-  const [text, setText] = useState("");
-  const [showText, setShowText] = useState(false);
-  const [check, setCheck] = useState<TracklistCheck | null>(null);
-  const [stopAtEnd, setStopAtEnd] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const saw = useRef(false);        // this page saw a take recording, so goes on to it when it stops
-
   useEffect(() => {
     api.settings().then((s) => setChoice((c) => c ?? {
       device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate,
     })).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
   }, []);
-
-  // A remembered input that isn't plugged in now: the Mac's default input instead.
   const dev = devices && choice ? findDevice(devices, choice) : undefined;
   useEffect(() => {
     if (devices?.length && choice && !dev) {
@@ -351,233 +345,208 @@ export function RecordPage() {
       setChoice({ device: d.name, hostapi: d.hostapi, first: 1, rate: null });
     }
   }, [devices, choice, dev]);
+  return { devices, why, reload, choice, setChoice, dev };
+}
 
-  useEffect(() => {
-    if (!text.trim()) { setCheck(null); return; }
-    let live = true;
-    const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck(c)).catch(() => {}), 250);
-    return () => { live = false; clearTimeout(t); };
-  }, [text]);
+/** "Scarlett 2i2 · inputs 1–2 · 48 kHz" */
+function inputLine(dev: InputDevice, c: InputChoice) {
+  return [dev.name, dev.channels > 2 && `inputs ${c.first}–${c.first + 1}`, khz(c.rate ?? dev.default_rate)].filter(Boolean).join(" · ");
+}
 
-  // Once the take this page saw is saved: on to its rip, or to the New rip box with it chosen.
-  useEffect(() => {
-    if (!status) return;
-    if (status.mode === "record" && ["recording", "stopping", "saving"].includes(status.phase)) saw.current = true;
-    if (status.phase === "idle" && saw.current && status.result?.job) {
-      saw.current = false;
-      go(`/rip/${status.result.job}`);
-    }
-  }, [status]);
+/** Set up and press Record, for a new rip (`rip` not given: New rip) or a rip waiting for its take. The input
+ * doesn't listen until Record, or Check level. `tracklist` is the tracklist's field; a new rip's text goes with
+ * Record. Record waits while a rip's files are made (the two never run at once), or another take records. */
+export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, onRecording }: {
+  rip?: Job; tracklist: ReactNode; tracklistText: string | null; tracklistProblem: string | null;
+  onRecording: (job: string) => void;
+}) {
+  const { status, meters, setStatus, resetClips } = useTake();
+  const { devices, why, reload, choice, setChoice, dev } = useInputChoice();
+  const activity = useActivity();
+  const [changing, setChanging] = useState(false);
+  const [stopAtEnd, setStopAtEnd] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  async function act(name: string, fn: () => Promise<RecordStatus | unknown>) {
+  async function act(name: string, fn: () => Promise<RecordStatus>) {
     setBusy(name);
     setError(null);
     try {
       const s = await fn();
-      if (s && typeof s === "object" && "phase" in s) setStatus(s as RecordStatus);
+      setStatus(s);
+      return s;
+    } catch (e) {
+      setError(problem(e));
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const start = async (mode: "check" | "record") => {
+    const s = await act(mode, () => api.record({
+      mode, device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
+      rate: choice?.rate ?? null, stop_at_end: stopAtEnd, job: rip?.id ?? null,
+      tracklist_text: mode === "record" && !rip ? tracklistText : null,
+    }));
+    if (s?.job && mode === "record") {
+      refreshActivity();
+      onRecording(s.job);
+    }
+  };
+
+  if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
+
+  const phase = status.phase;
+  const checking = status.mode === "check" && phase !== "idle";
+  const elsewhere = status.mode === "record" && phase !== "idle" ? status.job : undefined;
+  const making = activity?.running?.status === "rendering" ? activity.running : null;
+  const waitFor = elsewhere !== undefined ? "Another rip is recording."
+    : making ? `Ready when the ${making.files_word} are made.`
+    : !dev ? "Choose the audio interface first." : tracklistProblem;
+  const rate = choice?.rate ?? dev?.default_rate ?? 48000;
+  const diskLeft = status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE);
+
+  return (
+    <Section title="Record" aside={<DiskLeft seconds={diskLeft} />}>
+      {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+      {/* What went wrong with the last take, said once (Record may have said it already). */}
+      {status.error && phase === "idle" && status.error !== error && (
+        <div className="mb-5"><Callout tone="red" title={status.error} onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
+      )}
+      <div className="space-y-6">
+        <div>
+          <Label className="mb-2">Input</Label>
+          {devices === null || choice === null ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
+            : devices.length === 0 ? (
+              <p className="text-sm text-accent-ink">{why ?? "No audio input found. Plug the interface in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+            ) : changing || !dev ? (
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={checking} /></div>
+                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} title="List the inputs again (an interface just plugged in)"><Icon name="reset" className="size-3.5" /></Button>
+                {dev && <Button variant="ghost" className="text-xs" onClick={() => setChanging(false)}>Done</Button>}
+              </div>
+            ) : (
+              <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                <span className="font-medium">{inputLine(dev, choice)}</span>
+                <button type="button" className={cx(LINK, "text-xs text-mute")} onClick={() => setChanging(true)} disabled={checking}>Change</button>
+              </p>
+            )}
+          <div className="mt-4">
+            <Meters channels={checking ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={checking ? meters : []} onResetClips={resetClips} />
+          </div>
+          <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+            {checking ? (
+              <>
+                <p className="min-w-0 flex-1 font-medium" aria-live="polite">
+                  {status.peak_hold !== null && <span className="tabular mr-2 text-mute">Peak {num(status.peak_hold)} dBFS ·</span>}
+                  {status.gain_advice ?? "Play the loudest part of the record…"}
+                </p>
+                <button type="button" className={cx(LINK, "text-xs")} onClick={() => { resetClips(); act("hold", async () => { await api.resetHold(); return api.recordStatus(); }); }}>Measure again</button>
+                <button type="button" className={cx(LINK, "text-xs")} onClick={() => act("stop", api.stopRecording)}>Stop checking</button>
+              </>
+            ) : (
+              <p className="text-xs text-mute">
+                The input listens once you press Record. <button type="button" className={LINK} disabled={!dev || phase !== "idle"}
+                  onClick={() => start("check")}>Check level</button>{busy === "check" && <Spinner />} first, if the gain wants setting (nothing is saved).
+              </p>
+            )}
+          </div>
+          {checking && <p className="mt-1 text-xs text-mute">The meter holds the peak (clicks don't count). vinylrip can't change the interface's gain: turn its knob by about that much.</p>}
+        </div>
+
+        <div>
+          <Label className="mb-2">Tracklist <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), Find tracks starts at Stop</span></Label>
+          {tracklist}
+        </div>
+
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="check" checked={stopAtEnd} onChange={(e) => setStopAtEnd(e.target.checked)} />
+          Stop by itself when the record ends <span className="text-xs text-mute">(the needle up for 2 minutes after the music)</span>
+        </label>
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dotted border-line-strong pt-4">
+        <span title={waitFor ?? undefined}>
+          <Button variant="primary" onClick={() => start("record")} busy={busy === "record"}
+            disabled={!!waitFor || !(phase === "idle" || phase === "checking")}>
+            <span aria-hidden className="size-2.5 bg-clip" /> Record
+          </Button>
+        </span>
+        <p className="min-w-0 flex-1 text-xs text-mute">
+          {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+            : waitFor ?? "Press Record, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}
+        </p>
+      </div>
+    </Section>
+  );
+}
+
+// --- recording ---------------------------------------------------------------------------------------
+
+/** The rip's take as it records: the time, what's happening, the meters and waveform, advice, its tracklist
+ * (Find tracks starts with it at Stop), and Stop or Start again. `beforeStop`: the tracklist typed, sent. */
+export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
+  rip: Job; tracklist: ReactNode; hasTracklist: boolean; beforeStop: () => Promise<void>;
+}) {
+  const { status, meters, wave, setStatus, resetClips } = useTake();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function act(name: string, fn: () => Promise<RecordStatus>) {
+    setBusy(name);
+    setError(null);
+    try {
+      setStatus(await fn());
     } catch (e) {
       setError(problem(e));
     } finally {
       setBusy(null);
     }
   }
+  const stop = () => act("stop", async () => { await beforeStop(); return api.stopRecording(); });
 
-  const start = (mode: "check" | "record") => act(mode, () => api.record({
-    mode, device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-    rate: choice?.rate ?? null, stop_at_end: stopAtEnd, tracklist_text: mode === "record" && text.trim() ? text : null,
-  }));
-
-  // While recording, the tracklist or link can be given (or changed) too: it's sent once it reads (or is
-  // cleared), for Find tracks to start with at Stop. `sent` is what the server has for this take.
-  const takeOn = !!status && status.mode === "record" && status.phase !== "idle";
-  const sent = useRef<string | null>(null);
-  const rip = takeOn ? status?.job ?? null : null;
-  const [serverText, setServerText] = useState("");
-  useEffect(() => {
-    if (rip) api.tracklist(rip).then((t) => setServerText(t.text ?? "")).catch(() => {});
-  }, [rip]);
-  useEffect(() => {
-    if (!takeOn) { sent.current = null; return; }
-    if (sent.current === null) {                    // this take, first seen: what it was started with (or given elsewhere)
-      sent.current = serverText;
-      if (serverText && !text.trim()) { setText(serverText); setShowText(true); }
-    } else if (serverText !== sent.current && serverText !== text) {   // changed on another page (a phone)
-      sent.current = serverText;
-      setText(serverText);
-    }
-  }, [takeOn, serverText]); // eslint-disable-line react-hooks/exhaustive-deps
-  const unsent = takeOn && sent.current !== null && text.trim() !== sent.current.trim()
-    && (!text.trim() || !!check?.readable) ? text : null;
-  async function sendTracklist() {
-    if (unsent === null) return;
-    sent.current = unsent;
-    try {
-      if (rip) await api.setTracklist(rip, unsent.trim() ? unsent : null);
-      setServerText(unsent);
-    } catch (e) {
-      setError(problem(e));
-    }
+  // Between the take ending and the rip saying so: a moment.
+  if (!status || status.job !== rip.id || status.phase === "idle") {
+    return <div className="mt-16 flex justify-center gap-2 text-sm text-mute">Saving the recording<Spinner /></div>;
   }
-  useEffect(() => {
-    if (unsent === null) return;
-    const t = setTimeout(sendTracklist, 600);
-    return () => clearTimeout(t);
-  }, [unsent]); // eslint-disable-line react-hooks/exhaustive-deps
-  const stop = () => act("stop", async () => { await sendTracklist(); return api.stopRecording(); });
-
-  // What went wrong with the last take, said until it's dismissed (or another take starts): the server forgets it,
-  // so it doesn't come back on another visit, or on another page.
-  const clearResult = () => { api.clearRecordResult().then(setStatus).catch(() => {}); };
-
-  if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
-
   const phase = status.phase;
-  const recording = status.mode === "record" && phase !== "idle";
-  const checking = status.mode === "check" && phase !== "idle";
-  const textProblem = text.trim() && check && !check.readable ? check.problem : null;
-  const rate = choice?.rate ?? dev?.default_rate ?? 48000;
-  const perSecond = rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE;
-  const diskLeft = recording && status.disk_seconds !== null ? status.disk_seconds : status.free_bytes / perSecond;
-
   return (
-    <>
-      <div className="flex items-end justify-between border-b border-ink pb-2">
-        <h1 className="text-lg font-bold tracking-tight">Record</h1>
-        <span className="text-xs text-mute">{recording ? `${status.device} · ${khz(status.rate ?? 0)}` : "From the audio interface, into the to-process folder"}</span>
-      </div>
-
-      {error && <div className="mt-6"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
-      {status.error && phase === "idle" && <div className="mt-6"><Callout tone="red" title={status.error} onDismiss={clearResult} /></div>}
-      {status.result?.problem && phase === "idle" && (
-        <div className="mt-6"><Callout tone="amber" title={status.result.problem} onDismiss={clearResult}>
-          {status.result.job && (
-            <Button variant="secondary" className="h-7 text-xs" onClick={() => {
-              const job = status.result?.job;
-              clearResult();
-              go(`/rip/${job}`);
-            }}>
-              Open its rip
-            </Button>
-          )}
-        </Callout></div>
-      )}
-
-      {recording ? (
-        <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : (
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="rec-light size-2 rounded-full bg-accent" />REC
-          </span>
-        )}>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-            <div className="tabular text-3xl font-bold tracking-tight">{duration(status.seconds)}</div>
-            <div className="text-sm" aria-live="polite">
-              {phase === "recording" && status.state ? STATES[status.state] : phase === "saving" ? <>Saving the recording<Spinner /></> : <>Stopping<Spinner /></>}
-            </div>
-            <DiskLeft seconds={diskLeft} />
-          </div>
-          <div className="mt-4"><Meters channels={status.channels ?? 2} meters={meters} onResetClips={resetClips} /></div>
-          <div className="mt-4"><TakeWave wave={wave} /></div>
-          {status.messages.length > 0 && <div className="mt-4"><Advice messages={status.messages}
-            onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
-          <div className="mt-4">
-            <TracklistBox text={text} onText={setText} check={check} open={showText} onOpen={setShowText}
-              hint={serverText ? "Find tracks starts with it at Stop" : "a link or the tracklist, given while it records: Find tracks starts at Stop"} />
-          </div>
-          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
-            <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={phase !== "recording"}>
-              <span aria-hidden className="size-2.5 bg-current" /> Stop
-            </Button>
-            <Button variant="danger" disabled={phase !== "recording"} title="The take goes to the Trash (Put Back in Finder brings it back)"
-              onClick={() => act("discard", api.discardTake)}>Start again</Button>
-            <p className="ml-auto text-xs text-mute">
-              {serverText ? "At Stop, the recording goes into the to-process folder and Find tracks starts." : "At Stop, the recording goes into the to-process folder."}
-              {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
-            </p>
-          </div>
-        </Section>
-      ) : (
-        <Section title="Set up">
-          <div className="space-y-6">
-            <div>
-              <Label className="mb-2">Input</Label>
-              {devices === null || choice === null ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
-                : devices.length === 0 ? (
-                  <p className="text-sm text-accent-ink">{why ?? "No audio input found. Plug the interface in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
-                ) : (
-                  <div className="flex items-start gap-2">
-                    <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={checking} /></div>
-                    <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} title="List the inputs again (an interface just plugged in)"><Icon name="reset" className="size-3.5" /></Button>
-                  </div>
-                )}
-            </div>
-
-            {checking ? (
-              <Group legend="Check level" aside="nothing is saved">
-                <p className="mb-3 text-sm text-mute">Play the loudest part of the record. The meter holds the peak (clicks don't count).</p>
-                <Meters channels={status.channels ?? 2} meters={meters} onResetClips={resetClips} />
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <p className="min-w-0 flex-1 text-sm font-medium" aria-live="polite">
-                    {status.peak_hold !== null && <span className="tabular mr-2 text-mute">Peak {num(status.peak_hold)} dBFS ·</span>}
-                    {status.gain_advice ?? "Listening…"}
-                  </p>
-                  <Button variant="ghost" className="text-xs" onClick={() => { resetClips(); act("hold", api.resetHold); }}>Measure again</Button>
-                  <Button variant="ghost" className="text-xs" onClick={() => act("stop", api.stopRecording)}>Stop checking</Button>
-                </div>
-                <p className="mt-2 text-xs text-mute">vinylrip can't change the interface's gain: turn its knob by about that much.</p>
-              </Group>
-            ) : null}
-
-            <TracklistBox text={text} onText={setText} check={check} open={showText} onOpen={setShowText}
-              hint="optional: given now, Find tracks starts at Stop" />
-
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="check" checked={stopAtEnd} onChange={(e) => setStopAtEnd(e.target.checked)} />
-              Stop when the record ends <span className="text-xs text-mute">(the needle up for 2 minutes after the music)</span>
-            </label>
-          </div>
-
-          <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
-            {!checking && (
-              <Button variant="secondary" onClick={() => start("check")} busy={busy === "check"} disabled={!dev || phase !== "idle"}>
-                Check level
-              </Button>
-            )}
-            <span title={textProblem || undefined}>
-              <Button variant="primary" onClick={() => start("record")} busy={busy === "record"} disabled={!dev || !!textProblem || !(phase === "idle" || phase === "checking")}>
-                <span aria-hidden className="size-2.5 bg-clip" /> Record
-              </Button>
-            </span>
-            <p className="text-xs text-mute">Press Record, then drop the needle: the first seconds, with the needle up, are how the app tells the needle up from the groove and the music.</p>
-            <DiskLeft seconds={diskLeft} className="ml-auto" />
-          </div>
-        </Section>
-      )}
-    </>
-  );
-}
-
-/** The tracklist or release link, folded away until wanted, with what's read from it (or what's wrong) under it. */
-function TracklistBox({ text, onText, check, open, onOpen, hint }: {
-  text: string; onText: (t: string) => void; check: TracklistCheck | null; open: boolean; onOpen: (o: boolean) => void; hint: string;
-}) {
-  return (
-    <div>
-      <button type="button" onClick={() => onOpen(!open)} aria-expanded={open} className="text-xs text-mute hover:text-ink">
-        <span aria-hidden className="mr-1.5 inline-block w-2">{open ? "▾" : "▸"}</span>
-        Tracklist <span className="text-faint">({hint})</span>
-      </button>
-      {open && (
-        <div className="mt-2">
-          <textarea value={text} onChange={(e) => onText(e.target.value)} rows={6} spellCheck={false}
-            aria-label="Tracklist or release link" placeholder="A link to the release, or the tracklist"
-            className="block w-full resize-y border border-line-strong bg-paper px-3 py-2 font-mono text-[13px] placeholder:text-faint focus:border-ink focus:outline-none" />
-          <div className="mt-1.5 text-xs">
-            {text.trim() && check ? (check.readable ? check.releases.map((r) => <p key={r} className="text-ink">{r}</p>)
-              : <p className="text-accent-ink">{check.problem}</p>) : null}
-          </div>
+    <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : (
+      <span className="inline-flex items-center gap-1.5">
+        <span aria-hidden className="rec-light size-2 rounded-full bg-accent" />REC
+      </span>
+    )}>
+      {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <div className="tabular text-3xl font-bold tracking-tight">{duration(status.seconds)}</div>
+        <div className="text-sm" aria-live="polite">
+          {phase === "recording" && status.state ? STATES[status.state] : phase === "saving" ? <>Saving the recording<Spinner /></> : <>Stopping<Spinner /></>}
         </div>
-      )}
-    </div>
+        {status.disk_seconds !== null && <DiskLeft seconds={status.disk_seconds} />}
+      </div>
+      <p className="mt-1 text-xs text-mute">{status.device} · {khz(status.rate ?? 0)}</p>
+      <div className="mt-4"><Meters channels={status.channels ?? 2} meters={meters} onResetClips={resetClips} /></div>
+      <div className="mt-4"><TakeWave wave={wave} /></div>
+      {status.messages.length > 0 && <div className="mt-4"><Advice messages={status.messages}
+        onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
+      <div className="mt-5">
+        <Label className="mb-2">Tracklist <span className="normal-case tracking-normal text-faint">· Find tracks starts with it at Stop</span></Label>
+        {tracklist}
+      </div>
+      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
+        <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={phase !== "recording"}>
+          <span aria-hidden className="size-2.5 bg-current" /> Stop
+        </Button>
+        <Button variant="danger" disabled={phase !== "recording"} busy={busy === "discard"}
+          title="The take goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again"
+          onClick={() => act("discard", api.discardTake)}>Start again</Button>
+        <p className="ml-auto text-xs text-mute">
+          {hasTracklist ? "At Stop, Find tracks starts." : "At Stop, the rip asks what it was."}
+          {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
+        </p>
+      </div>
+    </Section>
   );
 }
 

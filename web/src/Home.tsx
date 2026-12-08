@@ -1,311 +1,191 @@
-// New rip: record one, or start one from a recording file and its tracklist.
+// New rip: record one, or drop a recording file anywhere on the page (or use one waiting in the to-process
+// folder). Either way the rip starts at once, and its page takes it from there.
 
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import { api, problem, type AppSettings, type InboxFile, type Settings, type TracklistCheck } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, problem, type AppSettings, type InboxFile } from "./api";
 import { go } from "./nav";
-import { RecordPage } from "./Record";
-import { Button, Icon, Label, RemoveButton, Spinner, TitleBar, Tip, cx, duration, size, when } from "./ui";
+import { RecordPanel } from "./Record";
+import { TracklistField, useCheck } from "./Tracklist";
+import { Button, Icon, RemoveButton, Spinner, duration, size, when } from "./ui";
 
-const CLEAN_NAMES: Record<Settings["clean"], string> = {
+const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
 };
+const AUDIO = /\.(aiff?|wav|flac|mp3)$/i;
+const ACCEPT = ".aif,.aiff,.wav,.flac,.mp3,.txt";
+const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
+
+type FromFile = { name: string; text: string };        // a .txt in the to-process folder, as it was read
 
 export function NewRipPage() {
+  const [text, setText] = useState("");
+  const [textFrom, setTextFrom] = useState<FromFile | null>(null);
+  const check = useCheck(text);
   const [inbox, setInbox] = useState<InboxFile[] | null>(null);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [showFiles, setShowFiles] = useState(false);
+  const [upload, setUpload] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => {
-    try {
-      setInbox(await api.inbox());
-    } catch (e) {
-      setError(problem(e));
-    }
-  }, []);
-
+  const refresh = useCallback(() => api.inbox().then(setInbox).catch(() => {}), []);
   useEffect(() => {
     refresh();
-    const t = setInterval(() => api.inbox().then(setInbox).catch(() => {}), 5000);
+    api.settings().then(setSettings).catch(() => {});
+    const t = setInterval(refresh, 5000);
     return () => clearInterval(t);
   }, [refresh]);
 
-  return (
-    <>
-      {error && <p className="mb-4 text-sm text-accent-ink">{error}</p>}
-      <RecordPage />
-      <div className="mt-8"><NewRip inbox={inbox} onChanged={refresh} /></div>
-    </>
-  );
-}
+  const tracklistProblem = text.trim() && check && !check.readable ? check.problem : null;
+  const waiting = inbox?.filter((f) => !f.used_by) ?? [];
 
-function RemoveFile({ name, onRemove, className }: { name: string; onRemove: (name: string) => void; className?: string }) {
-  return <RemoveButton label={`Remove ${name}`} title="Remove (moves it to the Trash)" onClick={() => onRemove(name)} className={className} />;
-}
-
-const EXAMPLE = `A link to the release, or one per line for several:
-  https://www.discogs.com/release/…   (or /master/…)
-  https://music.apple.com/…/album/…
-  https://….bandcamp.com/album/…      (or /track/…)
-
-Or the tracklist, copied from a Discogs, Bandcamp or Apple Music page,
-or typed. Positions, lengths and lines like Label: are optional;
-Link: (with Tracks: A1, B2), Genre:, Style: and Art: work too.
-
-DJ Chupacabra – Modem
-Label: Haws
-Cat: HAWS009
-Year: 2019
-A1  Modem            5:41
-A2  Second Track     6:02
-B1  Another One      4:30`;
-
-const FORMAT_TIP = "A link to the release on Discogs (a release or master page), Apple Music or Bandcamp (an album or " +
-  "track page) is the whole release: the recording shows which tracks are on it; put each link on its own line for " +
-  "several releases. So is a tracklist copied from a Discogs page, and usually one from a Bandcamp or Apple Music page. " +
-  "A list you type is what you recorded: a first line “Artist – Album” (or Artist: and Album: lines; a new Album: " +
-  "starts another release), then one track per line, with its position and length if you have them. For a " +
-  "compilation, leave out the artist and write each track as “Artist – Title”. Optional lines: Link:, Cat:, Year:, " +
-  "Genre:, Label:, Style:, Art: (a cover image link), and Tracks: A1, B2 to say which of a linked release's tracks " +
-  "you recorded. Lines starting with # are ignored.";
-
-const RECORDING = ".aif,.aiff,.wav,.flac,.mp3";
-
-/** One recording and its tracklist. Files a rip has used leave it; others wait under "other files". */
-function NewRip({ inbox, onChanged }: { inbox: InboxFile[] | null; onChanged: () => void }) {
-  const [recording, setRecording] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [textFrom, setTextFrom] = useState<{ name: string; text: string } | null>(null);   // a .txt in the to-process folder
-  const [check, setCheck] = useState<TracklistCheck | null>(null);
-  const [defaults, setDefaults] = useState<Pick<AppSettings, "clean" | "loud" | "loud_target" | "loud_max_gr_db" | "output" | "making"> | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [upload, setUpload] = useState<number | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
-
-  // A recording just made (#/?recording=<name>) is the one chosen.
-  useEffect(() => {
-    const m = location.hash.match(/[?&]recording=([^&]+)/);
-    if (m) {
-      setRecording(decodeURIComponent(m[1]));
-      history.replaceState(null, "", "#/");
-    }
-  }, []);
-
-  // New rips start with the cleanup, level and output from Settings; they're adjusted while reviewing.
-  useEffect(() => {
-    api.settings().then((s) => setDefaults({ clean: s.clean, loud: s.loud, loud_target: s.loud_target,
-      loud_max_gr_db: s.loud_max_gr_db, output: s.output, making: s.making })).catch(() => {});
-  }, []);
-
-  // What vinylrip makes of the tracklist, as it's typed.
-  useEffect(() => {
-    if (!text.trim()) { setCheck(null); return; }
-    let live = true;
-    const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck(c)).catch(() => {}), 250);
-    return () => { live = false; clearTimeout(t); };
-  }, [text]);
-
-  const free = inbox?.filter((f) => !f.used_by) ?? [];
-  // The newest tracklist in the to-process folder that no rip has used goes in the box, once, if it's empty.
-  const loaded = useRef(false);
-  useEffect(() => {
-    if (loaded.current || !inbox) return;
-    loaded.current = true;
-    const newest = inbox.find((f) => f.kind === "tracklist" && !f.used_by);
-    if (newest && !text) api.inboxText(newest.name).then((t) => useText(t, { name: newest.name, text: t })).catch(() => {});
-  }, [inbox]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The file chosen (even one a rip has used, added again to rip again), else the newest not yet used.
-  const pick = (kind: InboxFile["kind"], name: string | null) =>
-    (name ? inbox?.find((f) => f.kind === kind && f.name === name) : undefined) ?? free.find((f) => f.kind === kind);
-  const rec = pick("recording", recording);
-  const hasText = text.trim() !== "";
-  const others = free.filter((f) => f !== rec && f.name !== textFrom?.name);
-  const missing = !rec ? "Add the recording first." : !hasText ? "Paste the tracklist or a link first."
-    : check && !check.readable ? check.problem : null;
-
-  function choose() {
-    if (!fileInput.current) return;
-    fileInput.current.accept = RECORDING;
-    fileInput.current.click();
-  }
-
-  function useText(value: string, from: { name: string; text: string } | null = null) {
+  function putText(value: string, from: FromFile | null = null) {
     setText(value);
     setTextFrom(from);
   }
 
+  /** A rip of a recording in the to-process folder, with the tracklist in the box (if any); then on to it. */
+  async function ripOf(name: string) {
+    if (tracklistProblem) {
+      setError(`The tracklist can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
+      return;
+    }
+    const tracklist = !text.trim() ? {} : textFrom?.text === text ? { tracklist: textFrom.name } : { tracklist_text: text };
+    setBusy(name);
+    setError(null);
+    try {
+      const job = await api.start({ recording: name, ...tracklist });
+      go(`/rip/${job.id}`);
+    } catch (e) {
+      setError(problem(e));
+      setBusy(null);
+      refresh();
+    }
+  }
+
+  /** Files dropped or chosen: a tracklist goes in the box; a recording goes to the to-process folder and is ripped. */
   async function add(files: File[]) {
-    if (!files.length) return;
     setError(null);
     setNotice(null);
-    // A text tracklist goes in the text box: it needn't be in the to-process folder.
     const texts = files.filter((f) => /\.txt$/i.test(f.name));
-    if (texts.length) useText(await texts[0].text());
-    files = files.filter((f) => !texts.includes(f));
-    if (!files.length) return;
+    const audio = files.filter((f) => AUDIO.test(f.name));
+    if (texts.length) putText(await texts[0].text());
+    if (audio.length > 1) return setError("Drop one recording at a time: each is a rip of its own.");
+    if (!audio.length) {
+      if (!texts.length && files.length) setError(`“${files[0].name}” isn't a recording vinylrip can use (AIFF, WAV, FLAC or MP3).`);
+      return;
+    }
     setUpload(0);
     try {
-      const { saved, already = [] } = await api.upload(files, setUpload);
-      if (already.length) {
-        setNotice(`${already.map((n) => `“${n}”`).join(" and ")} ${already.length === 1 ? "was" : "were"} already in the to-process folder, so ${already.length === 1 ? "it's" : "they're"} chosen rather than added again.`);
-      }
-      for (const name of saved) {
-        if (/\.(aiff?|wav|flac|mp3)$/i.test(name)) setRecording(name);
-      }
-      onChanged();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
+      const { saved, already = [] } = await api.upload(audio, setUpload);
+      if (already.length) setNotice(`“${already[0]}” was already in the to-process folder, so that one is used.`);
       setUpload(null);
+      const name = saved[0] ?? already[0];
+      if (name) await ripOf(name);
+    } catch (e) {
+      setError(problem(e));
+      setUpload(null);
+    }
+  }
+
+  // A file dropped anywhere on the page. The listeners stay put; they call whatever `add` is now.
+  const latestAdd = useRef(add);
+  latestAdd.current = add;
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDragging(true);
+    };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setDragging(false); };   // left the window
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;                         // text dropped in the box is the box's business
+      e.preventDefault();
+      setDragging(false);
+      latestAdd.current(Array.from(e.dataTransfer?.files ?? []));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+
+  async function use(f: InboxFile) {
+    setError(null);
+    if (f.kind === "recording") return ripOf(f.name);
+    try {
+      const t = await api.inboxText(f.name);
+      putText(t, { name: f.name, text: t });
+    } catch (e) {
+      setError(problem(e));
     }
   }
 
   async function remove(name: string) {
     setError(null);
-    setNotice(null);
     try {
       await api.removeInboxFile(name);
-      if (recording === name) setRecording(null);
       if (textFrom?.name === name) setTextFrom(null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(problem(e));
     }
-    onChanged();
-  }
-
-  async function use(f: InboxFile) {
-    setError(null);
-    if (f.kind === "recording") setRecording(f.name);
-    else {
-      try {
-        const t = await api.inboxText(f.name);
-        useText(t, { name: f.name, text: t });
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    }
-  }
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    const files = Array.from(e.dataTransfer.files);
-    const dropped = e.dataTransfer.getData("text/plain");
-    if (!files.length && dropped.trim()) useText(dropped);        // text dragged from a web page
-    else add(files);
-  }
-
-  async function startRip() {
-    if (missing || !rec) return;
-    setBusy(true);
-    setError(null);
-    const tracklist = textFrom && textFrom.text === text ? { tracklist: textFrom.name } : { tracklist_text: text };
-    try {
-      const { making: _, ...settings } = defaults ?? { clean: "none" as const, loud: false, loud_target: -9.5, loud_max_gr_db: 4 };
-      const job = await api.start({ recording: rec.name, start: "0", ...tracklist, ...settings });
-      go(`/rip/${job.id}`);
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
+    refresh();
   }
 
   return (
-    <section
-      className={cx("border bg-panel transition-colors", dragging ? "border-accent outline outline-accent" : "border-ink")}
-      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
-      onDrop={onDrop}
-    >
-      <input ref={fileInput} type="file" multiple hidden
-        onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-      <TitleBar title="New rip" />
-      <div className="p-4 sm:p-5">
-        <p className="text-sm text-mute">
-          Or drop a recording and its tracklist here, or put them in the to-process folder.
-        </p>
-        {notice && <p className="mt-3 border border-dashed border-line-strong px-3 py-2 text-sm text-ink-2">{notice}</p>}
+    <>
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-30 grid place-items-center bg-paper/85 p-6">
+          <p className="w-full max-w-xl border-2 border-dashed border-ink bg-panel px-6 py-16 text-center text-lg font-bold tracking-tight">
+            Drop a recording to rip it<span className="mt-1 block text-sm font-normal text-mute">or a .txt tracklist, for the box</span>
+          </p>
+        </div>
+      )}
+      {error && <p role="alert" className="mb-4 text-sm text-accent-ink">{error}</p>}
+      {notice && <p className="mb-4 text-sm text-ink-2">{notice}</p>}
 
+      <RecordPanel tracklistText={text.trim() ? text : null} tracklistProblem={tracklistProblem}
+        onRecording={(id) => go(`/rip/${id}`)}
+        tracklist={<TracklistField text={text} onText={(t) => putText(t, textFrom)} check={check} compact />} />
+
+      {settings && (
+        <p className="mt-3 text-xs text-mute">
+          Makes {settings.making} with {CLEAN_NAMES[settings.clean]} and {settings.loud
+            ? `loudness raised to ${settings.loud_target} LUFS (at most ${settings.loud_max_gr_db} dB of limiting)`
+            : settings.output.level === "as-recorded" ? "the level as recorded" : "peaks at −1 dB"},
+          as in <a href="#/settings" className={LINK}>Settings</a>. You can change all of it while reviewing.
+        </p>
+      )}
+
+      <div className="mt-8 border-t border-dotted border-line-strong pt-4 text-sm text-mute">
+        <input ref={fileInput} type="file" accept={ACCEPT} hidden
+          onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        <p>
+          Or drop a recording file anywhere on this page (or <button type="button" className={LINK}
+            onClick={() => fileInput.current?.click()}>choose one</button>)
+          {waiting.length > 0 && <> · <button type="button" className={LINK} aria-expanded={showFiles}
+            onClick={() => setShowFiles(!showFiles)}>{waiting.length} file{waiting.length === 1 ? "" : "s"} waiting in to-process</button></>}
+        </p>
         {upload !== null && (
-          <div className="mt-4">
-            <div className="flex justify-between text-xs text-mute"><span>Adding files<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>
+          <div className="mt-3 max-w-md">
+            <div className="flex justify-between text-xs"><span>Adding the recording<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>
             <div className="mt-1.5 h-2.5 border border-ink p-px">
               <div className="h-full transition-[width]" style={{ width: `${upload * 100}%`,
                 backgroundImage: "repeating-linear-gradient(to right, var(--ink) 0 2px, transparent 2px 4px)" }} />
             </div>
           </div>
         )}
-
-        <div className="mt-6 space-y-6">
-          <div>
-            <Label className="mb-2">Recording</Label>
-            {inbox === null ? <Loading /> : rec ? (
-              <>
-                <div className="flex items-center gap-3 border border-line bg-paper py-1 pr-1 pl-3">
-                  <Icon name="note" className="size-4 shrink-0 text-mute" />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{rec.name}</span>
-                  <span className="tabular shrink-0 text-xs text-mute">{meta(rec)}</span>
-                  <RemoveFile name={rec.name} onRemove={remove} />
-                </div>
-                {rec.used_by && (
-                  <p className="mt-2 text-xs text-mute">
-                    There's already <a href={`#/rip/${rec.used_by}`} className="underline underline-offset-2 hover:text-ink">a rip of this recording</a>; this starts another.
-                  </p>
-                )}
-              </>
-            ) : (
-              <DropSlot onClick={choose}>Drop the recording here (AIFF, WAV, FLAC or MP3), or click to choose it</DropSlot>
-            )}
-          </div>
-
-          <div>
-            <Label className="mb-2">Tracklist</Label>
-            <textarea value={text} onChange={(e) => useText(e.target.value, textFrom)} placeholder={EXAMPLE} spellCheck={false}
-              aria-label="Tracklist or release link" rows={16}
-              className="block w-full resize-y border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed placeholder:text-faint focus:border-ink focus:outline-none" />
-            <div className="mt-2 space-y-1 text-xs text-mute">
-              {check ? (check.readable ? (
-                <>
-                  {check.releases.map((r) => (
-                    <p key={r} className="flex items-baseline gap-1.5 text-ink">
-                      <Icon name="check" className="size-3.5 shrink-0 translate-y-0.5" /><span>{r}</span>
-                    </p>
-                  ))}
-                  {check.notes.map((n) => <p key={n} className="pl-5">{n}</p>)}
-                </>
-              ) : (
-                <p className="text-accent-ink">{check.problem}</p>
-              )) : (
-                <p>
-                  A Discogs, Apple Music or Bandcamp link, a tracklist copied from one of their pages, or one
-                  you type: <Tip tip={FORMAT_TIP}>what vinylrip reads</Tip>.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {others.length > 0 && <Others files={others} onUse={use} onRemove={remove} />}
-        </div>
+        {showFiles && waiting.length > 0 && <Waiting files={waiting} busy={busy} onUse={use} onRemove={remove} />}
       </div>
-
-      <div className="flex items-center justify-end gap-4 border-t border-ink px-4 py-3 sm:px-5">
-        {error ? <p className="mr-auto text-sm text-accent-ink">{error}</p> : defaults && (
-          <p className="mr-auto text-xs text-mute">
-            Starts with {CLEAN_NAMES[defaults.clean]} and {defaults.loud
-              ? `loudness raised to ${defaults.loud_target} LUFS (at most ${defaults.loud_max_gr_db} dB of limiting)`
-              : defaults.output.level === "as-recorded" ? "the level as recorded" : "peaks at −1 dB"},
-            making {defaults.making}, as in <a href="#/settings" className="underline decoration-dotted underline-offset-4 hover:text-ink">Settings</a>.
-            You can change all of it while reviewing.
-          </p>
-        )}
-        <span title={missing || undefined} className="shrink-0">
-          <Button variant="primary" onClick={startRip} busy={busy} disabled={!!missing}>
-            Find tracks <span aria-hidden>→</span>
-          </Button>
-        </span>
-      </div>
-    </section>
+    </>
   );
 }
 
@@ -314,44 +194,27 @@ function meta(f: InboxFile): string {
   return `${size(f.size)} · ${when(new Date(f.modified * 1000).toISOString())}`;
 }
 
-/** An empty slot: a drop target that also opens the file chooser. */
-function DropSlot({ children, onClick, tall = false }: { children: React.ReactNode; onClick: () => void; tall?: boolean }) {
+/** Files in the to-process folder no rip has used: a recording becomes a rip; a tracklist goes in the box. */
+function Waiting({ files, busy, onUse, onRemove }: {
+  files: InboxFile[]; busy: string | null; onUse: (f: InboxFile) => void; onRemove: (name: string) => void;
+}) {
   return (
-    <button type="button" onClick={onClick}
-      className={cx("relative flex w-full flex-col items-center justify-center gap-1.5 border border-dotted border-line-strong bg-paper px-4 text-center text-sm text-mute",
-        "hover:border-ink hover:text-ink", tall ? "h-48" : "h-12")}>
-      {children}
-    </button>
+    <ul className="mt-3 divide-y divide-dotted divide-line-strong border border-line bg-panel">
+      {files.map((f) => {
+        const recording = f.kind === "recording";
+        return (
+          <li key={f.name} className="flex items-center gap-3 py-1 pr-1 pl-2">
+            <span className="grid h-8 w-8 shrink-0 place-items-center"><Icon name={recording ? "note" : "text"} /></span>
+            <span className="min-w-0 flex-1 truncate text-ink">{f.name}</span>
+            <span className="tabular hidden shrink-0 text-xs sm:inline">{meta(f)}</span>
+            <Button variant="ghost" className="h-7 text-xs" aria-label={`${recording ? "Rip" : "Use"} ${f.name}`}
+              busy={busy === f.name} disabled={busy !== null} onClick={() => onUse(f)}>
+              {recording ? "Rip it" : "Use it"}
+            </Button>
+            <RemoveButton label={`Remove ${f.name}`} title="Remove (moves it to the Trash)" onClick={() => onRemove(f.name)} />
+          </li>
+        );
+      })}
+    </ul>
   );
-}
-
-/** Files in the to-process folder that no rip has used and that aren't chosen: out of the way until wanted. */
-function Others({ files, onUse, onRemove }: { files: InboxFile[]; onUse: (f: InboxFile) => void; onRemove: (name: string) => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-        className="text-xs text-mute hover:text-ink">
-        <span aria-hidden className="mr-1.5 inline-block w-2">{open ? "▾" : "▸"}</span>
-        {files.length} other file{files.length === 1 ? "" : "s"} in the to-process folder · <span className="underline decoration-dotted underline-offset-4">{open ? "Hide" : "Show"}</span>
-      </button>
-      {open && (
-        <ul className="mt-2 divide-y divide-dotted divide-line-strong border border-line">
-          {files.map((f) => (
-            <li key={f.name} className="flex items-center gap-3 py-1 pr-1 pl-2">
-              <span className="grid h-8 w-12 shrink-0 place-items-center text-mute"><Icon name={f.kind === "recording" ? "note" : "text"} /></span>
-              <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
-              <span className="tabular hidden shrink-0 text-xs text-mute sm:inline">{meta(f)}</span>
-              <Button variant="ghost" className="h-7 text-xs" aria-label={`Use ${f.name}`} onClick={() => onUse(f)}>Use</Button>
-              <RemoveFile name={f.name} onRemove={onRemove} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function Loading() {
-  return <div className="flex h-12 items-center text-mute"><Spinner /></div>;
 }

@@ -326,11 +326,14 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/jobs")
     def new_job(body: schemas.NewJob) -> schemas.Job:
+        """A rip of a file in the to-process folder. The cleanup, level and output not given are Settings'."""
         inbox_file(body.recording, inputs.AUDIO_EXTS)
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
-        settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
-                            loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db, output=body.output.spec())
+        given = body.model_dump(include=body.model_fields_set & {"clean", "loud", "loud_target", "loud_max_gr_db"})
+        if "output" in body.model_fields_set:
+            given["output"] = body.output.spec()
+        settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
         return dataclasses.asdict(jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text))
 
     @app.get("/api/jobs/{job_id}")
