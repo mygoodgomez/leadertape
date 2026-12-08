@@ -15,7 +15,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="vinylrip",
         description="Split a vinyl recording into tagged files (320 kbps MP3s unless asked for others), using its "
                     "tracklist: a text file, or a "
-                    "Discogs, Apple Music or Bandcamp link for the release. With no files given, it uses the newest "
+                    "Bandcamp, Apple Music or Discogs link for the release. With no files given, it uses the newest "
                     "recording and the newest .txt tracklist in the repo's to-process/ folder.",
     )
     ap.add_argument("files", nargs="*", help="the recording (.aif, .wav, .flac or .mp3), and the tracklist as a .txt file "
@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
                 text_file = Path(f)
             elif Path(f).suffix.lower() in inputs.IMAGE_EXTS:
                 raise VinylripError(f"{f}: screenshots aren't read any more. Give the tracklist as text, "
-                                    "or a link to the release on Discogs, Apple Music or Bandcamp.")
+                                    "or a link to the release on Bandcamp, Apple Music or Discogs.")
             else:
                 raise VinylripError(f"Don't know what to do with {f}.")
         if args.tracklist == "-":
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             text_file = inputs.newest(args.folder, inputs.TEXT_EXTS)
             if text_file is None:
                 raise VinylripError(f"No tracklist (.txt) in {args.folder}. Put one there, or give a .txt file or a "
-                                    "Discogs, Apple Music or Bandcamp link.")
+                                    "Bandcamp, Apple Music or Discogs link.")
             if not args.files:
                 gap_h = abs(text_file.stat().st_mtime - audio_file.stat().st_mtime) / 3600
                 if gap_h > 12:

@@ -625,7 +625,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
         if rel:
             log(f"  Found on {cat.label}: {rel.source_url}")
             return rel if cat.own_album else keep_screen_album(rel, first)
-    hint = "Add its Discogs, Apple Music or Bandcamp link to the tracklist to fill in the rest."
+    hint = "Add its Bandcamp, Apple Music or Discogs link to the tracklist to fill in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets vinylrip find "

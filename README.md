@@ -1,6 +1,6 @@
 # vinylrip
 
-Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged tracks, using its tracklist: a link to the release on Discogs, Apple Music or Bandcamp, a tracklist copied from a Discogs page, or one typed by hand (see [The tracklist](#the-tracklist)). It makes 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC files, or several of these at once (see [What's made](#whats-made)).
+Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged tracks, using its tracklist: a link to the release on Bandcamp, Apple Music or Discogs, a tracklist copied from a Discogs page, or one typed by hand (see [The tracklist](#the-tracklist)). It makes 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC files, or several of these at once (see [What's made](#whats-made)).
 
 ```
 vinylrip
@@ -200,7 +200,7 @@ A field that's empty for a track drops out, with the separator next to it and an
 
 Any of these, pasted into the web page or saved as a `.txt`:
 
-**A link** to the release: a Discogs release or master page (a master is read as its earliest vinyl pressing), an Apple Music album, or a Bandcamp album. vinylrip reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
+**A link** to the release: a Bandcamp album, an Apple Music album, or a Discogs release or master page (a master is read as its earliest vinyl pressing). vinylrip reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
 
 **A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp or Apple Music album page pasted the same way usually works too, and is the whole release as well.
 

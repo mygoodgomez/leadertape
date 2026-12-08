@@ -66,7 +66,7 @@ def test_a_catalog_can_keep_its_own_album_name():
 def test_not_found_is_tagged_from_the_tracklist():
     (g,), report = groups(TYPED, offline(catalogs=[Catalog("apple")]))
     assert g.release.source == "tracklist" and "wasn't found on TEST apple" in report.warnings[0]
-    assert "Discogs, Apple Music or Bandcamp link" in report.warnings[0]
+    assert "Bandcamp, Apple Music or Discogs link" in report.warnings[0]
     assert any("Discogs token" in n for n in report.notes)
 
 

@@ -45,5 +45,5 @@ def describe(url: str) -> str:
     return url
 
 
-UNKNOWN = ("vinylrip can read links to Discogs releases, Apple Music albums and Bandcamp pages. "
+UNKNOWN = ("vinylrip can read links to Bandcamp pages, Apple Music albums and Discogs releases. "
            "For a release elsewhere, copy the tracklist from its page and paste it instead.")

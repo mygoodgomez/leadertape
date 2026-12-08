@@ -6,11 +6,11 @@ import { api, problem, type TracklistCheck } from "./api";
 import { Icon, Tip, cx } from "./ui";
 
 const EXAMPLE = `A link to the release, or one per line for several:
-  https://www.discogs.com/release/…   (or /master/…)
-  https://music.apple.com/…/album/…
   https://….bandcamp.com/album/…      (or /track/…)
+  https://music.apple.com/…/album/…
+  https://www.discogs.com/release/…   (or /master/…)
 
-Or the tracklist, copied from a Discogs, Bandcamp or Apple Music page,
+Or the tracklist, copied from a Bandcamp, Apple Music or Discogs page,
 or typed. Positions, lengths and lines like Label: are optional;
 Link: (with Tracks: A1, B2), Genre:, Style: and Art: work too.
 
@@ -22,9 +22,10 @@ A1  Modem            5:41
 A2  Second Track     6:02
 B1  Another One      4:30`;
 
-const FORMAT_TIP = "A link to the release on Discogs (a release or master page), Apple Music or Bandcamp (an album or " +
-  "track page) is the whole release: the recording shows which tracks are on it; put each link on its own line for " +
-  "several releases. So is a tracklist copied from a Discogs page, and usually one from a Bandcamp or Apple Music page. " +
+const FORMAT_TIP = "A link to the release on Bandcamp (an album or track page), Apple Music or Discogs (a release or " +
+  "master page) is the whole release: the recording shows which tracks are on it; put each link on its own line for " +
+  "several releases. So, usually, is a tracklist copied from a Bandcamp or Apple Music page, and always one from a " +
+  "Discogs page. " +
   "A list you type is what you recorded: a first line “Artist – Album” (or Artist: and Album: lines; a new Album: " +
   "starts another release), then one track per line, with its position and length if you have them. For a " +
   "compilation, leave out the artist and write each track as “Artist – Title”. Optional lines: Link:, Cat:, Year:, " +
@@ -73,7 +74,7 @@ export function TracklistField({ text, onText, check, compact = false, disabled 
           </>
         ) : <p className="text-accent-ink">{check.problem}</p>) : (
           <p>
-            A Discogs, Apple Music or Bandcamp link, a tracklist copied from one of their pages, or one you
+            A Bandcamp, Apple Music or Discogs link, a tracklist copied from one of their pages, or one you
             type: <Tip tip={FORMAT_TIP}>what vinylrip reads</Tip>.
           </p>
         )}

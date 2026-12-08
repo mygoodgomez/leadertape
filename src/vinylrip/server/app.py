@@ -262,7 +262,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
                 raise VinylripError(f"{name}: screenshots aren't read any more. Paste the tracklist, or a link to the "
-                                    "release on Discogs, Apple Music or Bandcamp.")
+                                    "release on Bandcamp, Apple Music or Discogs.")
             inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
