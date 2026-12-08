@@ -16,6 +16,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -30,6 +31,7 @@ from ..plan import Plan, relative
 from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, STEPS, JobManager, Settings
+from .recorder import Recorder
 from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
@@ -86,14 +88,34 @@ class PreviewCache:
 
 def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
-               services: Callable[[pipeline.Options], Services] | None = None) -> FastAPI:
+               services: Callable[[pipeline.Options], Services] | None = None,
+               fake_input: dict | None = None) -> FastAPI:
+    """`fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
     home = home or paths.home()
     inbox.mkdir(parents=True, exist_ok=True)
     jobs = JobManager(home / "jobs", inbox, out_root, notify=notify, services=services)
     previews = PreviewCache(jobs)
     token = token or secrets.token_urlsafe(24)
-    app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.jobs, app.state.token = jobs, token
+    defaults_file = home / "settings.json"
+
+    def defaults() -> schemas.Defaults:
+        try:
+            return schemas.Defaults(**json.loads(defaults_file.read_text()))
+        except (OSError, ValueError, TypeError):
+            return schemas.Defaults()
+
+    def rip_settings() -> Settings:
+        d = defaults()
+        return Settings(clean=d.clean, loud=d.loud, loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db,
+                        output=d.output.spec())
+
+    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)
+    app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
+                  on_shutdown=[recorder.close])
+    app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
+    # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
+    # request to finish before it stops, and a page left open would otherwise keep it running.
+    stopping = app.state.stopping = threading.Event()
     hosts = {"localhost", "127.0.0.1", "testserver"}
 
     @app.middleware("http")
@@ -149,14 +171,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             "running": jobs.running,
         }
 
-    defaults_file = home / "settings.json"
-
-    def defaults() -> schemas.Defaults:
-        try:
-            return schemas.Defaults(**json.loads(defaults_file.read_text()))
-        except (OSError, ValueError, TypeError):
-            return schemas.Defaults()
-
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
         d = defaults()
@@ -166,7 +180,9 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.put("/api/settings")
     def put_settings(body: schemas.SettingsEdit) -> schemas.AppSettings:
-        d = schemas.Defaults(**body.model_dump(exclude={"discogs_token"}))
+        """Change the defaults for new rips and the input to record from: what's given; the rest is kept."""
+        given = body.model_dump(include=body.model_fields_set - {"discogs_token"})
+        d = schemas.Defaults(**{**defaults().model_dump(), **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise VinylripError("Unknown cleanup preset.")
         if not -20 <= d.loud_target <= -5:
@@ -376,7 +392,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         async def gen():
             pos, last = 0, None
             while True:
-                if await request.is_disconnected():
+                if stopping.is_set() or await request.is_disconnected():
                     return
                 if path.exists():
                     with path.open("rb") as f:
@@ -524,6 +540,113 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.get("/api/steps")
     def steps() -> dict[str, str]:
         return STEPS
+
+    # --- recording ----------------------------------------------------------------------------------
+
+    @app.get("/api/record/inputs")
+    def record_inputs() -> schemas.InputDevices:
+        """The audio inputs there are now, asked of a recorder process of its own (see record_worker)."""
+        if fake_input is not None:
+            info = audio.probe(Path(fake_input["file"]))
+            return {"devices": [{"name": "Test input", "hostapi": "Test", "channels": info["channels"],
+                                 "default_rate": info["sample_rate"], "rates": [info["sample_rate"]], "default": True}],
+                    "problem": None}
+        try:
+            r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
+                               text=True, timeout=20)
+            found = json.loads(r.stdout)
+        except subprocess.TimeoutExpired:
+            return {"devices": [], "problem": "The audio inputs didn't answer."}
+        except ValueError:                     # it crashed before saying anything: its traceback says why
+            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio inputs couldn't be listed."}
+        if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
+            return {"devices": [], "problem": found["error"]}
+        return {"devices": found, "problem": None}
+
+    @app.get("/api/record")
+    def record_status() -> schemas.RecordStatus:
+        return recorder.status()
+
+    @app.post("/api/record")
+    def record(body: schemas.RecordStart) -> schemas.RecordStatus:
+        """Check the level (nothing is saved), or record a take into the to-process folder. The input and rate
+        are remembered in Settings."""
+        d = defaults().model_dump()
+        d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
+                 record_rate=body.rate)
+        home.mkdir(parents=True, exist_ok=True)
+        defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
+        return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
+                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text)
+
+    @app.post("/api/record/stop")
+    def record_stop() -> schemas.RecordStatus:
+        """Stop: the take goes into the to-process folder (and, given a tracklist, Find tracks starts)."""
+        return recorder.stop()
+
+    @app.post("/api/record/discard")
+    def record_discard() -> schemas.RecordStatus:
+        """Start again: the take is thrown away."""
+        return recorder.discard()
+
+    @app.post("/api/record/tracklist")
+    def record_tracklist(body: schemas.RecordTracklist) -> schemas.RecordStatus:
+        """While recording: the tracklist or release link, for Find tracks to start with at Stop."""
+        return recorder.set_tracklist(body.text)
+
+    @app.post("/api/record/clear")
+    def record_clear() -> schemas.RecordStatus:
+        """Dismiss what went wrong with the last take."""
+        return recorder.clear()
+
+    @app.post("/api/record/dismiss/{mid}")
+    def record_dismiss(mid: str) -> schemas.RecordStatus:
+        recorder.dismiss(mid)
+        return recorder.status()
+
+    @app.post("/api/record/hold")
+    def record_hold() -> schemas.RecordStatus:
+        """Check level: let go of the peak held, to measure afresh."""
+        recorder.reset_hold()
+        return recorder.status()
+
+    @app.post("/api/record/unfinished/{name}")
+    def record_recover(name: str) -> schemas.Recovered:
+        """A take that was being recorded when vinylrip or the Mac stopped, made whole up to where it stopped."""
+        return {"saved": recorder.recover(name)}
+
+    @app.delete("/api/record/unfinished/{name}")
+    def record_throw_away(name: str) -> schemas.Deleted:
+        recorder.throw_away(name)
+        return {"deleted": name}
+
+    @app.get("/api/record/events")
+    async def record_events(request: Request):
+        """Server-sent events: the take as it is (`snapshot`), then what's new as it happens: `meter` (the 50 ms
+        peaks), `status`, `messages`. A page that falls far behind is sent the snapshot again."""
+        def sse(name: str, data: dict) -> str:
+            return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        async def gen():
+            snap = recorder.snapshot()
+            seq = snap["seq"]
+            yield sse("snapshot", snap)
+            while True:
+                if stopping.is_set() or await request.is_disconnected():
+                    return
+                new = recorder.since(seq)
+                if new is None:
+                    snap = recorder.snapshot()
+                    seq = snap["seq"]
+                    yield sse("snapshot", snap)
+                else:
+                    for n, name, data in new:
+                        seq = n
+                        yield sse(name, {k: v for k, v in data.items() if k != "t"})
+                await asyncio.sleep(0.1)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     # --- the page ---------------------------------------------------------------------------------
 

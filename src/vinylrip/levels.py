@@ -138,22 +138,90 @@ class _Ceiling:
         return [int(x) for x in f[starts]]
 
 
+class Scanner:
+    """The scan's accumulators: the recording fed in as it's read (`add`, any number of sample frames at a
+    time), and what was found (`result`). `scan` feeds it a file, read by ffmpeg; the recorder (`live`) feeds
+    it the audio interface's input as it records, so a take's scan is ready when it stops. However the
+    recording is cut into chunks, the result is the same (the bass's sums to within rounding)."""
+
+    def __init__(self, sample_rate: int, channels: int) -> None:
+        self.sample_rate, self.channels = sample_rate, channels
+        self.hop = max(sample_rate // FPS, 1)
+        self.peaks = _Rows(np.float32)
+        self.powers = _Rows(np.float32, channels)
+        self.rest = np.zeros((0, channels), np.float32)       # samples short of a whole 10 ms frame
+        self.up, self.down = _Ceiling(), _Ceiling()
+        self.bass = _Bass(sample_rate) if channels >= 2 else None
+        self.zeros = _Zeros(int(ZERO_MIN_S * sample_rate))
+        self.done = 0                                         # sample frames so far
+
+    def add(self, x: np.ndarray) -> None:
+        """Sample frames (n, channels), float32, ±1 full scale."""
+        if not len(x):
+            return
+        hop = self.hop
+        framed = np.concatenate([self.rest, x]) if len(self.rest) else x
+        n = len(framed) // hop
+        if n:
+            a = np.abs(framed[: n * hop]).max(axis=1)
+            self.peaks.add(a.reshape(n, hop).max(axis=1))
+            sq = framed[: n * hop].astype(np.float64) ** 2
+            self.powers.add(sq.reshape(n, hop, self.channels).mean(axis=1).astype(np.float32))
+        self.rest = framed[n * hop:]
+        self.up.add(x, self.done)
+        self.down.add(-x, self.done)
+        if self.bass:
+            self.bass.add(x[:, :2])
+        self.zeros.add(np.all(x == 0, axis=1), self.done)
+        self.done += len(x)
+
+    def overs(self) -> tuple[np.ndarray, float | None]:
+        """Where each flat top so far starts (s), and the level the waveform is cut flat at (dBFS)."""
+        places = {c: c.places(int(MERGE_S * self.sample_rate)) for c in (self.up, self.down)}
+        overs = np.array(sorted(a / self.sample_rate for p in places.values() for a in p), dtype=np.float64)
+        return overs, max((to_db(c.top) for c, p in places.items() if p), default=None)
+
+    def result(self, *, final: bool = True) -> Levels:
+        """What the scan found. With `final` false, so far: the recording can go on being added to."""
+        overs, ceiling = self.overs()
+        sr = self.sample_rate
+        runs = self.zeros.done(self.done) if final else self.zeros.so_far(self.done)
+        return Levels(frame_peak=self.peaks.view(), overs=overs, ceiling_db=ceiling, fps=sr / self.hop,
+                      power=self.powers.view(),
+                      bass=self.bass.result() if self.bass else np.zeros((0, 3)),
+                      zeros=np.array([(a / sr, n / sr) for a, n in runs]).reshape(-1, 2))
+
+
+class _Rows:
+    """An array that grows at its end without copying all of it each time (as a list of chunks would to be read)."""
+
+    def __init__(self, dtype, width: int | None = None) -> None:
+        self.shape = () if width is None else (width,)
+        self.data = np.zeros((1024, *self.shape), dtype)
+        self.n = 0
+
+    def add(self, rows: np.ndarray) -> None:
+        if self.n + len(rows) > len(self.data):
+            grown = np.zeros((max(2 * len(self.data), self.n + len(rows)), *self.shape), self.data.dtype)
+            grown[: self.n] = self.data[: self.n]
+            self.data = grown
+        self.data[self.n:self.n + len(rows)] = rows
+        self.n += len(rows)
+
+    def view(self) -> np.ndarray:
+        return self.data[: self.n]
+
+
 def scan(path: Path, sample_rate: int, channels: int) -> Levels:
     """Read the whole recording once, at its own rate and on every channel."""
-    hop = max(sample_rate // FPS, 1)
-    chunk = hop * FPS * CHUNK_S                     # sample frames per read: whole 10 ms frames
+    scanner = Scanner(sample_rate, channels)
+    chunk = scanner.hop * FPS * CHUNK_S              # sample frames per read: whole 10 ms frames
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0",
            "-f", "f32le", "-acodec", "pcm_f32le", "-"]
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError as e:
         raise VinylripError("ffmpeg isn't installed (brew install ffmpeg).") from e
-    peaks: list[np.ndarray] = []
-    powers: list[np.ndarray] = []
-    up, down = _Ceiling(), _Ceiling()
-    bass = _Bass(sample_rate) if channels >= 2 else None
-    zeros = _Zeros(int(ZERO_MIN_S * sample_rate))
-    done = 0
     try:
         while True:
             events.checkpoint()
@@ -161,19 +229,7 @@ def scan(path: Path, sample_rate: int, channels: int) -> Levels:
             if not data:
                 break
             x = np.frombuffer(data, dtype=np.float32)
-            x = x[: len(x) // channels * channels].reshape(-1, channels)
-            a = np.abs(x).max(axis=1)
-            n = len(a) // hop
-            if n:
-                peaks.append(a[: n * hop].reshape(n, hop).max(axis=1))
-                sq = x[: n * hop].astype(np.float64) ** 2
-                powers.append(sq.reshape(n, hop, channels).mean(axis=1).astype(np.float32))
-            up.add(x, done)
-            down.add(-x, done)
-            if bass:
-                bass.add(x[:, :2])
-            zeros.add(np.all(x == 0, axis=1), done)
-            done += len(x)
+            scanner.add(x[: len(x) // channels * channels].reshape(-1, channels))
         err = proc.stderr.read().decode(errors="replace")
         if proc.wait() != 0:
             raise VinylripError(f"ffmpeg couldn't decode {path.name}: {err[-800:]}")
@@ -181,15 +237,7 @@ def scan(path: Path, sample_rate: int, channels: int) -> Levels:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-    places = {c: c.places(int(MERGE_S * sample_rate)) for c in (up, down)}
-    overs = np.array(sorted(a / sample_rate for p in places.values() for a in p), dtype=np.float64)
-    ceiling = max((to_db(c.top) for c, p in places.items() if p), default=None)
-    runs = zeros.done(done)
-    return Levels(frame_peak=np.concatenate(peaks) if peaks else np.zeros(0, np.float32), overs=overs,
-                  ceiling_db=ceiling, fps=sample_rate / hop,
-                  power=np.concatenate(powers) if powers else np.zeros((0, channels), np.float32),
-                  bass=bass.result() if bass else np.zeros((0, 3)),
-                  zeros=np.array([(a / sample_rate, n / sample_rate) for a, n in runs]).reshape(-1, 2))
+    return scanner.result()
 
 
 class _Bass:
@@ -260,6 +308,12 @@ class _Zeros:
             self._keep(self.open, total)
             self.open = None
         return self.runs
+
+    def so_far(self, total: int) -> list[tuple[int, int]]:
+        """The runs so far, with one still going counted up to `total`, without ending it."""
+        if self.open is not None and total - self.open >= self.shortest:
+            return [*self.runs, (self.open, total - self.open)]
+        return list(self.runs)
 
 
 def quiet_warning(levels: Levels, spans: list[tuple[float, float]], bits: int | None) -> str | None:

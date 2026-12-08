@@ -12,6 +12,9 @@ export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
 export type Mp3Quality = "320" | "v0";
 export type SampleRate = "source" | "44100" | "48000" | "max48";
 export type OutputLevel = "peak" | "as-recorded";
+export type RecordPhase = "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
+export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up";
+export type AdviceLevel = "restart" | "fix" | "info";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 export interface AppSettings {
@@ -21,6 +24,10 @@ export interface AppSettings {
   loud_max_gr_db: number;
   output: OutputSettings;
   making: string;
+  record_device: string | null;
+  record_hostapi: string | null;
+  record_first: number;
+  record_rate: number | null;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
   inbox: string;
@@ -94,6 +101,20 @@ export interface InboxFile {
   channels?: number | null;
   date?: string | null;
   used_by?: string | null;
+}
+
+export interface InputDevice {
+  name: string;
+  hostapi: string;
+  channels: number;
+  default_rate: number;
+  rates: number[];
+  default: boolean;
+}
+
+export interface InputDevices {
+  devices: InputDevice[];
+  problem: string | null;
 }
 
 export interface Plugin {
@@ -295,6 +316,105 @@ export interface ProgressEvent {
   at: number;
 }
 
+/** Advice while recording (see vinylrip.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */
+export interface RecordMessage {
+  id: string;
+  level: "restart" | "fix" | "info";
+  text: string;
+  at: number;
+}
+
+/** /api/record/events, as `messages`: the advice, and what's happening. */
+export interface RecordMessages {
+  messages: RecordMessage[];
+  state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
+}
+
+/** The meters since the last (/api/record/events, as `meter`): each channel's peak (dBFS) per 50 ms, and whether each reached the top in them. */
+export interface RecordMeter {
+  peaks: number[][];
+  clip: boolean[];
+}
+
+export interface RecordResult {
+  file: string | null;
+  job: string | null;
+  seconds: number;
+  reason: "end" | "disk" | "input_lost" | null;
+  problem: string | null;
+}
+
+/** The take as it is, first on the event stream (/api/record/events, as `snapshot`). */
+export interface RecordSnapshot {
+  phase: "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
+  mode: "check" | "record" | null;
+  device: string | null;
+  rate: number | null;
+  channels: number | null;
+  file: string | null;
+  seconds: number;
+  state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
+  messages: RecordMessage[];
+  dropouts: number;
+  disk_seconds: number | null;
+  free_bytes: number;
+  peak_hold: number | null;
+  gain_advice: string | null;
+  stop_at_end: boolean;
+  tracklist_text: string | null;
+  error: string | null;
+  result: RecordResult | null;
+  unfinished: Unfinished[];
+  wave: RecordWave;
+  seq: number;
+}
+
+export interface RecordStart {
+  mode?: "check" | "record";
+  device?: string | null;
+  hostapi?: string | null;
+  first?: number;
+  rate?: number | null;
+  stop_at_end?: boolean;
+  tracklist_text?: string | null;
+}
+
+export interface RecordStatus {
+  phase: "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
+  mode: "check" | "record" | null;
+  device: string | null;
+  rate: number | null;
+  channels: number | null;
+  file: string | null;
+  seconds: number;
+  state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
+  messages: RecordMessage[];
+  dropouts: number;
+  disk_seconds: number | null;
+  free_bytes: number;
+  peak_hold: number | null;
+  gain_advice: string | null;
+  stop_at_end: boolean;
+  tracklist_text: string | null;
+  error: string | null;
+  result: RecordResult | null;
+  unfinished: Unfinished[];
+}
+
+export interface RecordTracklist {
+  text?: string | null;
+}
+
+export interface RecordWave {
+  points: number[];
+  per: number;
+  frames: number;
+}
+
+export interface Recovered {
+  saved: string;
+}
+
 export interface Saved {
   saved: string[];
   already?: string[];
@@ -306,6 +426,10 @@ export interface SettingsEdit {
   loud_target?: number;
   loud_max_gr_db?: number;
   output?: OutputEdit;
+  record_device?: string | null;
+  record_hostapi?: string | null;
+  record_first?: number;
+  record_rate?: number | null;
   discogs_token?: string | null;
 }
 
@@ -353,4 +477,10 @@ export interface TracklistText {
 export interface TrimEdit {
   start?: number | null;
   end?: number | null;
+}
+
+/** A take that was being recorded when vinylrip or the Mac stopped. */
+export interface Unfinished {
+  name: string;
+  bytes: number;
 }

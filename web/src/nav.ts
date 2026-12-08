@@ -1,4 +1,4 @@
-// Hash routes: #/ (home) and #/rip/<id>.
+// Hash routes: #/ (home, #/?recording=<name> to choose a recording), #/rip/<id>, #/record and #/settings.
 
 import { useEffect, useState } from "react";
 
@@ -19,5 +19,6 @@ export function useRoute() {
   const m = hash.match(/^#\/rip\/([\w-]+)/);
   if (m) return { page: "rip" as const, id: m[1] };
   if (hash.startsWith("#/settings")) return { page: "settings" as const };
+  if (hash.startsWith("#/record")) return { page: "record" as const };
   return { page: "home" as const };
 }

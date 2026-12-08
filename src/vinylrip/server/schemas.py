@@ -22,6 +22,9 @@ Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
 Mp3Quality = Literal["320", "v0"]
 SampleRate = Literal["source", "44100", "48000", "max48"]
 OutputLevel = Literal["peak", "as-recorded"]
+RecordPhase = Literal["idle", "starting", "checking", "recording", "stopping", "saving"]
+LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see vinylrip.live
+AdviceLevel = Literal["restart", "fix", "info"]
 
 
 class Out(BaseModel):
@@ -122,12 +125,16 @@ class PlanEdit(BaseModel):
 
 
 class Defaults(BaseModel):
-    """The web app's own defaults for new rips (the CLI keeps its flags)."""
+    """The web app's own defaults for new rips (the CLI keeps its flags), and the input to record from."""
     clean: Preset = "none"
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
     output: OutputEdit = OutputEdit()
+    record_device: str | None = None             # the input's name (None: the Mac's default input)...
+    record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
+    record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
+    record_rate: int | None = None               # Hz; None: the rate the interface is set to
 
 
 class SettingsEdit(Defaults):
@@ -144,6 +151,16 @@ class NewJob(BaseModel):
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
     output: OutputEdit = OutputEdit()
+
+
+class RecordStart(BaseModel):
+    mode: Literal["check", "record"] = "record"
+    device: str | None = None
+    hostapi: str | None = None
+    first: int = Field(1, ge=1, le=64)
+    rate: int | None = Field(None, ge=8000, le=384000)
+    stop_at_end: bool = False                    # stop by itself when the needle's been up a long time after music
+    tracklist_text: str | None = Field(None, max_length=100_000)   # given: Find tracks starts at Stop
 
 
 # --- responses ------------------------------------------------------------------------------------
@@ -165,6 +182,98 @@ class NameExampleResult(Out):
     problem: str
 
 
+class RecordTracklist(BaseModel):
+    text: str | None = Field(None, max_length=100_000)   # empty: none, so nothing starts at Stop
+
+
+class InputDevice(Out):
+    name: str
+    hostapi: str
+    channels: int
+    default_rate: int                # the rate it's set to now
+    rates: list[int]                 # the rates it can record at
+    default: bool                    # the Mac's default input
+
+
+class InputDevices(Out):
+    devices: list[InputDevice]
+    problem: str | None              # why there are none, when it isn't that none is plugged in
+
+
+class RecordMessage(Out):
+    """Advice while recording (see vinylrip.live): restart (start the side again), fix (before the next record)
+    or info (nothing wrong)."""
+    id: str
+    level: AdviceLevel
+    text: str
+    at: float                        # (s, take time) when it first came
+
+
+class RecordResult(Out):
+    file: str | None                 # the recording's name in the to-process folder
+    job: str | None                  # the rip started of it, given a tracklist
+    seconds: float
+    reason: Literal["end", "disk", "input_lost"] | None   # why it stopped by itself (input_lost: unplugged); null: Stop
+    problem: str | None              # what went wrong, when something did: no rip is started
+
+
+class Unfinished(Out):
+    """A take that was being recorded when vinylrip or the Mac stopped."""
+    name: str
+    bytes: int                       # of audio
+
+
+class RecordStatus(Out):
+    phase: RecordPhase
+    mode: Literal["check", "record"] | None
+    device: str | None
+    rate: int | None
+    channels: int | None
+    file: str | None
+    seconds: float
+    state: LiveState | None
+    messages: list[RecordMessage]
+    dropouts: int
+    disk_seconds: float | None       # recording time left on the disk
+    free_bytes: int                  # free on the to-process folder's disk
+    peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
+    gain_advice: str | None
+    stop_at_end: bool
+    tracklist_text: str | None       # the tracklist or link Find tracks starts with at Stop
+    error: str | None
+    result: RecordResult | None      # how the last take ended
+    unfinished: list[Unfinished]
+
+
+class RecordWave(Out):
+    points: list[float]              # the louder channel's peak (dBFS) per point...
+    per: int                         # ...each this many 50 ms frames
+    frames: int
+
+
+class RecordSnapshot(RecordStatus):
+    """The take as it is, first on the event stream (/api/record/events, as `snapshot`)."""
+    wave: RecordWave
+    seq: int
+
+
+class RecordMeter(Out):
+    """The meters since the last (/api/record/events, as `meter`): each channel's peak (dBFS) per 50 ms, and
+    whether each reached the top in them."""
+    peaks: list[list[float]]
+    clip: list[bool]
+
+
+class RecordMessages(Out):
+    """/api/record/events, as `messages`: the advice, and what's happening."""
+    messages: list[RecordMessage]
+    state: LiveState | None
+
+
+class Recovered(Out):
+    saved: str
+
+
 class SystemInfo(Out):
     ffmpeg: bool
     pedalboard: bool
@@ -183,6 +292,10 @@ class AppSettings(Out):
     loud_max_gr_db: float
     output: OutputSettings
     making: str                                  # what new rips make, in words: "AIFF (24-bit, …) and MP3 (320 kbps)"
+    record_device: str | None
+    record_hostapi: str | None
+    record_first: int
+    record_rate: int | None
     discogs_token_set: bool
     discogs_from_env: bool
     inbox: str

@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, problem, type AppSettings, type Settings } from "./api";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
+import { InputPicker, useInputs } from "./Record";
 import { Button, Icon, Section, Segmented, Spinner } from "./ui";
 
 export function SettingsPage() {
@@ -21,8 +22,7 @@ export function SettingsPage() {
     setError(null);
     setSaved(false);
     try {
-      const { clean, loud, loud_target, loud_max_gr_db, output } = s;
-      setS(await api.saveSettings({ clean, loud, loud_target, loud_max_gr_db, output, ...change }));
+      setS(await api.saveSettings(change));     // the server keeps what isn't given
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -67,6 +67,8 @@ export function SettingsPage() {
             <OutputFields value={s.output} onChange={(output) => save({ output })} labels="sm:grid-cols-[9rem_1fr]" />
           </Section>
 
+          <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />
+
           <Section title="Discogs">
             <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
               {s.discogs_from_env ? (
@@ -97,6 +99,28 @@ export function SettingsPage() {
         </>
       )}
     </>
+  );
+}
+
+/** The input the Record page starts with (it remembers the last one recorded from). */
+function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: string | null; hostapi: string | null; first: number; rate: number | null }) => void }) {
+  const { devices, why, reload } = useInputs();
+  const value = { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
+  return (
+    <Section title="Recording">
+      <Row label="Input" hint="What Record records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV in the to-process folder.">
+        {devices === null ? <Spinner /> : devices.length === 0 ? (
+          <p className="pt-1.5 text-sm text-mute">{why ?? "No audio input found."} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+        ) : (
+          <>
+            <InputPicker devices={devices} value={value} onChange={onChange} />
+            {s.record_device && !devices.some((d) => d.name === s.record_device) && (
+              <p className="mt-1.5 text-xs text-accent-ink">“{s.record_device}” isn't plugged in now.</p>
+            )}
+          </>
+        )}
+      </Row>
+    </Section>
   );
 }
 

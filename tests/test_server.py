@@ -377,7 +377,7 @@ def test_settings(client, tmp_path, monkeypatch):
     assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
     assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()
     s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()     # an old page's model is ignored
-    assert not s["discogs_token_set"] and s["clean"] == "none"
+    assert not s["discogs_token_set"] and s["clean"] == "light"          # what isn't given is kept
     assert client.put("/api/settings", json={"clean": "x; rm -rf /"}).status_code in (400, 422)
     assert client.post("/api/open/elsewhere").status_code == 404
 
@@ -392,6 +392,9 @@ def test_output_settings_and_names(client):
     assert s["output"]["formats"] == ["aiff", "mp3"] and s["output"]["rate"] == "max48"
     assert s["making"] == "AIFF (24-bit, at most 48 kHz) and MP3 (320 kbps)"
     assert client.get("/api/settings").json()["output"] == s["output"]
+    # Saving one setting keeps the rest (the page sends only what changed).
+    kept = client.put("/api/settings", json={"clean": "light"}).json()
+    assert kept["clean"] == "light" and kept["output"] == s["output"]
     for bad in ({"formats": []}, {"formats": ["ogg"]}, {"bits": 32}, {"name": "{artsit}"}, {"name": "{artist}/{title}"}):
         assert client.put("/api/settings", json={"output": {**cdj, **bad}}).status_code in (400, 422), bad
     # A new rip starts with what the page sends (it sends these, as it does the cleanup and loudness).

@@ -265,7 +265,9 @@ export function Label({ children, className }: { children: ReactNode; className?
 }
 
 /** Something to know: amber (orange) to look at, red (orange, filled) gone wrong, zinc (grey) just so. */
-export function Callout({ tone = "amber", title, children }: { tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode }) {
+export function Callout({ tone = "amber", title, children, onDismiss }: {
+  tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode; onDismiss?: () => void;
+}) {
   const look = {
     amber: ["border-accent", "text-accent-ink", "border-accent"],
     red: ["border-accent", "bg-accent text-white", "border-accent"],
@@ -276,6 +278,12 @@ export function Callout({ tone = "amber", title, children }: { tone?: "amber" | 
       <div className={cx("flex items-start gap-2.5 px-3 py-2 text-sm", look[1], !!children && cx("border-b border-dashed", look[2]))}>
         {tone !== "zinc" && <Icon name="alert" className="mt-0.5 size-4 shrink-0" />}
         <div className="min-w-0 flex-1 font-medium">{title}</div>
+        {onDismiss && (
+          <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss"
+            className="-my-0.5 grid size-5 shrink-0 place-items-center opacity-70 hover:opacity-100">
+            <Icon name="close" className="size-3" />
+          </button>
+        )}
       </div>
       {children && <div className="px-3 py-3 text-sm">{children}</div>}
     </div>

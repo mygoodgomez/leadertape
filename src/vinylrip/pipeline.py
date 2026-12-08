@@ -18,7 +18,7 @@ import numpy as np
 from . import (VinylripError, archive, audio, clean, discogs, events, genres, inputs, levels, links, matching,
                metadata, output, paths, recorded, rig, tagging, tracklist)
 from .inputs import format_time
-from .plan import Item, Options, Plan, Report
+from .plan import NO_GENRE, Item, Options, Plan, Report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
 PEAKS_PER_SECOND = 100
@@ -681,7 +681,7 @@ def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, r
         report.notes.append(f"{name}: genre {genre}, from Apple Music's “{rel.genre}”; check it.")
     if not genre:
         said = rel.genre or ", ".join(tags)
-        report.warn(f"No genre for {name}" + (f" (it's tagged {said})" if said else "")
+        report.warn(f"{NO_GENRE}{name}" + (f" (it's tagged {said})" if said else "")
                     + ": set one under Edit release info, or add a Genre: line.", "release")
     rel.genre = genre
     rel.style_hints = tags

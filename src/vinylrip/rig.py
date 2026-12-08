@@ -53,23 +53,24 @@ DROPOUT_SIDE_S = 0.05        # (s) how far either side of it to look
 
 # --- hum ---------------------------------------------------------------------------------------------------
 
-def hum(x: np.ndarray, gaps: list[tuple[float, float]], loudest_db: float | None) -> tuple[float, list[float], float] | None:
+def hum(x: np.ndarray, gaps: list[tuple[float, float]], loudest_db: float | None,
+        sr: float = ANALYSIS_SR) -> tuple[float, list[float], float] | None:
     """(mains Hz, the harmonics found, its level in dB under the music's peaks) of a hum loud enough to mention,
-    else None. `x` is the analysis copy, `gaps` the stretches between the tracks' music in it (s), and
-    `loudest_db` how loud the music gets (dBFS)."""
+    else None. `x` is the analysis copy (or, as the recorder has it, mono at another rate `sr` near it), `gaps`
+    the stretches between the tracks' music in it (s), and `loudest_db` how loud the music gets (dBFS)."""
     parts = []
     for a, b in gaps:
         a, b = a + GAP_EDGE, b - GAP_EDGE
         if b - a >= GAP_MIN:
-            part = x[int(a * ANALYSIS_SR):int(b * ANALYSIS_SR)]
+            part = x[int(a * sr):int(b * sr)]
             if len(part) >= HUM_BINS:
                 parts.append(part)
-    if sum(len(p) for p in parts) < 2 * ANALYSIS_SR or loudest_db is None:
+    if sum(len(p) for p in parts) < 2 * sr or loudest_db is None:
         return None
     psd = None
     weight = 0
     for part in parts:
-        f, pxx = welch(part.astype(np.float64), ANALYSIS_SR, nperseg=HUM_BINS, scaling="density")
+        f, pxx = welch(part.astype(np.float64), sr, nperseg=HUM_BINS, scaling="density")
         psd = pxx * len(part) if psd is None else psd + pxx * len(part)
         weight += len(part)
     psd /= weight

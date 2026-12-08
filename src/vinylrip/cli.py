@@ -145,7 +145,9 @@ def serve(argv: list[str]) -> int:
     ap.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765)")
     ap.add_argument("--folder", type=Path, default=INBOX, help="the to-process folder (default: the repo's)")
     ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' folders go (default: the repo's output/)")
-    ap.add_argument("--no-open", action="store_true", help="don't open the browser")
+    ap.add_argument("--open", action="store_true", help="open the page in the browser (it's left to you otherwise, "
+                    "so a tab already open isn't joined by another each time vinylrip starts)")
+    ap.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)   # the old default's way out
     ap.add_argument("--no-notify", action="store_true", help="no macOS notifications")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on the home network, for a phone; prints a link and QR code to sign in with")
@@ -173,9 +175,22 @@ def serve(argv: list[str]) -> int:
         print(f"\nOn a phone on the same network, scan this or open {phone}\n"
               f"(anyone with this link can use vinylrip; the connection isn't encrypted, so use it at home "
               f"or over Tailscale)\n{launch.qr_text(phone)}", flush=True)
-    if not args.no_open:
+    if args.open:
         threading.Timer(1.0, webbrowser.open, [url]).start()
-    uvicorn.run(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port, log_level="warning")
+    # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
+    # (it waits for every request to finish); anything else still going is cut off after a few seconds.
+    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port,
+                                           log_level="warning", timeout_graceful_shutdown=5))
+    handle_exit = server.handle_exit
+
+    def on_exit(sig, frame) -> None:
+        app.state.stopping.set()
+        handle_exit(sig, frame)
+    server.handle_exit = on_exit
+    try:
+        server.run()
+    except KeyboardInterrupt:                  # uvicorn passes Ctrl-C on once it has stopped cleanly
+        return 130
     return 0
 
 

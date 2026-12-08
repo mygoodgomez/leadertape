@@ -67,10 +67,11 @@ const HANDLE_PX = 9;
 const DETAIL_H = 232;
 const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 23, end: 30 };
 const MIN_SPAN = 2;
-// The overview: the waveform, and a lane under it with a mark for each track's start and end, a stem with a
-// small flag on the track's side (so where one track ends and the next starts reads as ] [, however close).
-const OVER_WAVE_H = 60, LANE_H = 13, OVER_H = OVER_WAVE_H + LANE_H;
-const MARK_W = 5, MARK_TOP = OVER_WAVE_H + 2;
+// The overview: the waveform, and a lane under it with a mark for each track's start and end, a stem down from
+// the waveform with a small flag at its foot on the track's side, as the zoomed view's IN and OUT flags hang low
+// on theirs (so where one track ends and the next starts reads as ] [, however close).
+const OVER_WAVE_H = 60, LANE_H = 8, OVER_H = OVER_WAVE_H + LANE_H;
+const MARK_W = 5, MARK_TOP = OVER_WAVE_H, FLAG_TOP = OVER_H - 1 - MARK_W;
 
 /** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
 function palette() {
@@ -271,15 +272,15 @@ export function Waveform(props: Props) {
     }))).sort((a, b) => +a.on - +b.on);
     for (const { edge, x, set, on } of marks) {
       ctx.fillStyle = on ? c.dragging : c.edge;
-      ctx.fillRect(x, MARK_TOP, 1, OVER_H - 1 - MARK_TOP);
+      ctx.fillRect(x, MARK_TOP, 1, FLAG_TOP - MARK_TOP);
       const fx = edge === "start" ? x : x - MARK_W + 1;
-      if (set || on) ctx.fillRect(fx, MARK_TOP, MARK_W, MARK_W);
+      if (set || on) ctx.fillRect(fx, FLAG_TOP, MARK_W, MARK_W);
       else {
         ctx.fillStyle = c.veil;
-        ctx.fillRect(fx, MARK_TOP, MARK_W, MARK_W);
+        ctx.fillRect(fx, FLAG_TOP, MARK_W, MARK_W);
         ctx.strokeStyle = c.edge;
         ctx.lineWidth = 1;
-        ctx.strokeRect(fx + 0.5, MARK_TOP + 0.5, MARK_W - 1, MARK_W - 1);
+        ctx.strokeRect(fx + 0.5, FLAG_TOP + 0.5, MARK_W - 1, MARK_W - 1);
       }
     }
     ctx.strokeStyle = c.windowEdge;
