@@ -139,7 +139,7 @@ def test_rip_in_the_browser(server):
 
         # New rip: Record, or a file. The files waiting in the to-process folder are out of the way until wanted.
         expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
-        expect(page.get_by_text("with no cleanup and peaks at −1 dB")).to_be_visible()     # Settings' defaults
+        expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
         page.get_by_role("button", name="2 files waiting in to-process").click()
         page.get_by_role("button", name="Use TEST tracklist.txt").click()
         box = page.get_by_label("Tracklist or release link")
@@ -385,7 +385,7 @@ def test_settings_and_offline(server):
 
         # New rips start with the saved default.
         page.get_by_role("banner").get_by_role("link", name="New rip").click()
-        expect(page.get_by_text("with normal cleanup and peaks at −1 dB")).to_be_visible()
+        expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
 
         # With the server unreachable, a banner says so; it goes when the server answers again.
         page.route("**/api/**", lambda route: route.abort())

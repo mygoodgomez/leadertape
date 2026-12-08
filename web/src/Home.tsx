@@ -6,7 +6,7 @@ import { api, problem, type AppSettings, type InboxFile } from "./api";
 import { go } from "./nav";
 import { RecordPanel } from "./Record";
 import { TracklistField, useCheck } from "./Tracklist";
-import { Button, Icon, RemoveButton, Spinner, duration, size, when } from "./ui";
+import { Button, Icon, RemoveButton, Spinner, duration, num, size, when } from "./ui";
 
 const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
@@ -14,6 +14,9 @@ const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
 const AUDIO = /\.(aiff?|wav|flac|mp3)$/i;
 const ACCEPT = ".aif,.aiff,.wav,.flac,.mp3,.txt";
 const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
+
+/** −9 or −9.5: a minus sign, and a decimal only when there is one. */
+const plain = (n: number) => num(n, Number.isInteger(n) ? 0 : 1);
 
 type FromFile = { name: string; text: string };        // a .txt in the to-process folder, as it was read
 
@@ -158,10 +161,10 @@ export function NewRipPage() {
 
       {settings && (
         <p className="mt-3 text-xs text-mute">
-          Makes {settings.making} with {CLEAN_NAMES[settings.clean]} and {settings.loud
-            ? `loudness raised to ${settings.loud_target} LUFS (at most ${settings.loud_max_gr_db} dB of limiting)`
-            : settings.output.level === "as-recorded" ? "the level as recorded" : "peaks at −1 dB"},
-          as in <a href="#/settings" className={LINK}>Settings</a>. You can change all of it while reviewing.
+          By default, makes {settings.making} with {CLEAN_NAMES[settings.clean]} applied and {settings.loud
+            ? `loudness raised to ${plain(settings.loud_target)} LUFS (with at most ${plain(settings.loud_max_gr_db)} dB limiting)`
+            : settings.output.level === "as-recorded" ? "the level as recorded" : "peaks at −1 dB"}.
+          You can change all of this in <a href="#/settings" className={LINK}>Settings</a>.
         </p>
       )}
 
