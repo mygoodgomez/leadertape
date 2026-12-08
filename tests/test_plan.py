@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -205,6 +206,24 @@ def test_previews(job, tmp_path):
 def test_slow_child_gets_its_input():
     got = events.run(["sh", "-c", "sleep 0.6; cat"], input="hello", text=True)
     assert got.returncode == 0 and got.stdout == "hello"
+
+
+def test_slow_child_gets_all_of_a_big_input():
+    """More than a pipe holds, to a child that starts reading late (as ffmpeg can, on a busy machine): all of it
+    is written, and its stdin closed. It once stopped writing after the first 0.25 s, and the child waited for
+    the rest for ever (the Removed preview never played)."""
+    data = bytes(range(256)) * (4 * 1024 ** 2 // 256)
+    got = events.run(["sh", "-c", "sleep 0.6; exec wc -c"], input=data, timeout=10)
+    assert got.returncode == 0 and int(got.stdout) == len(data)
+
+
+def test_cancel_kills_a_child_that_isnt_reading_its_input():
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    t0 = time.monotonic()
+    with events.listening(lambda e: None, cancel), pytest.raises(events.Cancelled):
+        events.run(["sleep", "30"], input=bytes(4 * 1024 ** 2))
+    assert time.monotonic() - t0 < 5
 
 
 def test_checks_follow_their_tracks(job, tmp_path):
