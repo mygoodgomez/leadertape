@@ -12,6 +12,7 @@ import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, 
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
+const SAVING_AFTER_MS = 400;   // a save quicker than this isn't announced, so the title bar doesn't blink
 
 /** Saving edits to the plan, with ⌘Z to undo them. The rip page holds it, so the header's release fields
  * share the undo history with the rest. */
@@ -21,7 +22,7 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const history = useRef<PlanEdit[]>([]);
 
   const edit = useCallback(async (body: PlanEdit, undo?: PlanEdit) => {
-    setSaving(true);
+    const slow = setTimeout(() => setSaving(true), SAVING_AFTER_MS);
     setError(null);
     try {
       onPlan(await api.edit(jobId, body));
@@ -31,6 +32,7 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
       setError((e as Error).message);
       return false;
     } finally {
+      clearTimeout(slow);
       setSaving(false);
     }
   }, [jobId, onPlan]);

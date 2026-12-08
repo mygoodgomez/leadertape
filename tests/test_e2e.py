@@ -206,9 +206,14 @@ def test_rip_in_the_browser(server):
 
         # Loudness's two fields stay inside the Cleanup box, so clear of the EQ beside it, at every width.
         cleanup = page.locator("#cleanup")
+        # A quick save doesn't blink the waveform's title bar to "Saving" and back.
+        page.evaluate("""() => { window.barSaw = [];
+          const bar = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Recording').parentElement;
+          new MutationObserver(() => window.barSaw.push(bar.textContent)).observe(bar, { subtree: true, childList: true, characterData: true }); }""")
         cleanup.get_by_role("radio", name="Loudness").click()
         lufs = cleanup.get_by_label("LUFS")
         expect(lufs).to_be_visible(timeout=10_000)
+        assert not [t for t in page.evaluate("window.barSaw") if "Saving" in t]
         # The box is as tall either way (the EQ beside it sets that), so choosing doesn't move the page.
         widths, tall = (1024, 1200, 1280, 1440, 1920), {}
         for width in widths:
