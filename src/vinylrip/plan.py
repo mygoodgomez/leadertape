@@ -14,12 +14,20 @@ from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, events, matching, migrate
+from . import VinylripError, audio, events, matching, migrate, output
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
 from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
+from .output import OutputSpec
+
+# Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
+NO_GENRE = "No genre for "      # how the warning that a release has no genre starts, followed by "artist – album"
+FYI = frozenset({"preview", "limit_cap", "loudness"})
+# What setting a track's in or out point settles: where the track sits, so whether it's cut off or is the track
+# its preview wasn't found in. (The track change on that side is settled too: see `Plan.set_trim`.)
+PLACED_BY_EDGES = ("cut_off", "not_found")
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
@@ -28,12 +36,10 @@ LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the re
 @dataclass
 class Options:
     audio: Path
-    image: Path | None
+    tracklist_file: Path | None = None     # the tracklist (see vinylrip.tracklist), as a file
+    tracklist_text: str | None = None      # or as text (or a link)
     start: float = 0.0
     out_root: Path = Path("output")
-    tracklist_file: Path | None = None
-    model: str = "opus"
-    use_claude: bool = True
     dry_run: bool = False
     notify: bool = True
     refresh: bool = False
@@ -41,27 +47,27 @@ class Options:
     loud: LoudSpec | None = None       # loudness target, if asked for
     eq: EqSpec | None = None           # tone, if asked for (applied to every track, before loudness)
     keep_removed: bool = False               # save what the cleanup took out, per track
+    output: OutputSpec = field(default_factory=OutputSpec)    # the formats, level and names
 
 
 @dataclass
 class Item:
-    """One recorded track."""
-    title: str                      # as the screenshot shows it
+    """One recorded track. (The screen_ names date from when tracklists were screenshots; saved plans use them.)"""
+    title: str                      # as the tracklist gives it
     artist: str
     album: str
-    screen_time: float | None       # length shown in the screenshot (s), if it shows one
-    screen_app: str = ""            # what the screenshot is of: apple_music, discogs, bandcamp, other
-    catno: str = ""                 # catalogue number, if the screenshot shows one
+    screen_time: float | None       # length the tracklist gives (s), if it gives one
+    screen_app: str = ""            # where the tracklist came from: discogs (a pasted Discogs page), other
+    catno: str = ""                 # catalogue number, if the tracklist gives one
     release_id: str = ""
     track: Track | None = None
     clip: np.ndarray | None = None
-    clip_offset: float = 0.0        # where the clip starts within the track (s)
     match: Match | None = None
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
-    file: Path | None = None
+    files: dict[str, Path] = field(default_factory=dict)    # format → its file, in the order the formats were chosen
     gain: float = 0.0
-    out_peak: float | None = None   # the MP3's true peak (dBTP)
+    out_peak: float | None = None   # the file's true peak (dBTP): the MP3's, if there is one
     out_lufs: float | None = None
     cleaned: bool = False
     clean_stats: TrackCleanStats | None = None
@@ -71,6 +77,11 @@ class Item:
     cap_hit: bool = False
     trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
     trim_out: float | None = None   # where it ends, likewise
+
+    @property
+    def file(self) -> Path | None:
+        """The first format's file."""
+        return next(iter(self.files.values()), None)
 
     @property
     def reference(self) -> float | None:
@@ -98,7 +109,8 @@ class Check:
     (index in the plan's items; for a split, the track before it), if it's about one."""
     kind: str = "other"
     track: int | None = None
-    made: bool = False      # raised while making the MP3s (so it's only in the plan's result)
+    made: bool = False      # raised while making the files (so it's only in the plan's result)
+    at: float | None = None     # where in the recording to look (s, recording time), for a moment in a track
 
 
 @dataclass
@@ -112,11 +124,14 @@ class Report:
     cut_off: dict[int, str] = field(default_factory=dict)       # track index → its cut-off warning
     split_doubts: dict[int, str] = field(default_factory=dict)  # split index → its line in `uncertain`
     checks: dict[str, Check] = field(default_factory=dict)      # warning or uncertain line → what it's about
+    # (kind, track) of what's been dealt with, by dismissing it or setting the track's edges: a warning worked
+    # out again after an edit (whether a track is cut off) doesn't come back for it.
+    settled: set[tuple[str, int]] = field(default_factory=set)
 
-    def warn(self, text: str, kind: str = "other", track: int | None = None) -> None:
+    def warn(self, text: str, kind: str = "other", track: int | None = None, at: float | None = None) -> None:
         events.emit("warning", text)
         self.warnings.append(text)
-        self.checks[text] = Check(kind, track)
+        self.checks[text] = Check(kind, track, at=at)
 
     def doubt(self, index: int, text: str) -> None:
         """An uncertain split, after track `index`."""
@@ -135,6 +150,14 @@ class Report:
                     del d[k]
         self.checks.pop(text, None)
 
+    def actionable(self) -> list[str]:
+        """The warnings that ask for something: a listen, or an edge or a tag put right."""
+        return [t for t in self.warnings if self.check(t).kind not in FYI]
+
+    def fyi(self) -> list[str]:
+        """The warnings that are only worth knowing."""
+        return [t for t in self.warnings if self.check(t).kind in FYI]
+
     def check(self, text: str) -> Check:
         """What a line is about. Reports saved before checks were kept say nothing about kind or track."""
         return self.checks.get(text) or Check("split" if text in self.uncertain else "other")
@@ -145,6 +168,7 @@ class Report:
             if c.track is not None and c.kind != "split":
                 c.track = new_index[c.track]
         self.cut_off = {new_index[k]: v for k, v in self.cut_off.items()}
+        self.settled = {(k, t if k == "split" else new_index[t]) for k, t in self.settled}
 
 
 @dataclass
@@ -160,7 +184,6 @@ class Plan:
     unrecorded: list[str]
     stages: list[Stage]
     gap: tuple[float, float] | None
-    out_dir: Path
     cache: Path
     analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
@@ -174,18 +197,66 @@ class Plan:
         return self.options.start
 
     @property
-    def report_file(self) -> Path:
-        """The report, named after the release (the first, when there are several), so rips recorded on
-        the same day, which share a folder, each keep theirs."""
+    def base_name(self) -> str:
+        """The release's name (the first, when there are several), for the report and the archive, so rips
+        recorded on the same day, which share a folder, each keep theirs."""
         from .tagging import safe_filename
         rel = self.releases[self.items[0].release_id] if self.items else None
         name = f"{rel.artist} - {rel.album}" if rel else self.recording.stem
         if len(self.releases) > 1:
             name += f" + {len(self.releases) - 1} more"
-        return self.out_dir / f"{safe_filename(name)} - vinylrip report.md"
+        return safe_filename(name)
+
+    @property
+    def out_dir(self) -> Path:
+        """The rip's folder, where the report goes: the first track's, as the folder's name can come from
+        its tags."""
+        return self.folder_of(self.items[0]) if self.items else self.options.out_root
+
+    @property
+    def report_file(self) -> Path:
+        return self.out_dir / f"{self.base_name} - vinylrip report.md"
+
+    # --- what's made, and where --------------------------------------------------------------------
+
+    def values(self, it: Item) -> dict[str, str]:
+        """The template fields for a track (see output.FIELDS)."""
+        rel = self.releases[it.release_id]
+        label, catno = output.label_and_catno(rel.label, it.catno)
+        number = it.track.number if it.track else 0
+        return {"artist": it.out_artist, "title": it.out_title, "album": rel.album, "album_artist": rel.artist,
+                "label": label, "catno": catno, "year": rel.year, "genre": rel.genre,
+                "position": it.track.position if it.track else "", "number": f"{number:02d}" if number else "",
+                "total": str(rel.total) if rel.total else "", "date": self.date}
+
+    def folder_of(self, it: Item) -> Path:
+        """The folder a track's files go in (in a subfolder per format, with more than one)."""
+        return self.options.out_root.joinpath(*output.render(self.options.output.folder, self.values(it)))
+
+    def plan_files(self) -> list[dict[str, Path]]:
+        """Each track's file per format, as the templates name them. Names that collide in a folder get
+        ' (2)' and so on."""
+        spec = self.options.output
+        used: set[tuple[str, str]] = set()
+        out = []
+        for it in self.items:
+            folder = self.folder_of(it)
+            base = output.file_name(spec.name, self.values(it))
+            name, n = base, 2
+            while (str(folder).lower(), name.lower()) in used:
+                name, n = f"{base} ({n})", n + 1
+            used.add((str(folder).lower(), name.lower()))
+            out.append({f: spec.path(folder, name, f) for f in spec.formats})
+        return out
 
     def level_db(self) -> np.ndarray:
         return audio.level_db(np.load(self.analysis_file))
+
+    def sound_db(self) -> tuple[np.ndarray, np.ndarray]:
+        """The levels for finding where tracks start and end (see `audio.sound_db`): all of it, and above
+        the groove's rumble, for where fade-outs end."""
+        x = np.load(self.analysis_file)
+        return audio.sound_db(x), audio.sound_db(x, cutoff=audio.FADE_HZ)
 
     # --- edits -------------------------------------------------------------------------------------
 
@@ -238,6 +309,16 @@ class Plan:
             it.trim_in, it.trim_out = before
             self.resegment()
             raise VinylripError(f"“{it.out_title}” would be shorter than {MIN_TRACK:g} s.")
+        # An edge put by hand is where the person wants it: what it says about where the track sits, and the
+        # track change on that side, are dealt with.
+        placed = [edge for edge, t in edges.items() if t is not None]
+        if placed:
+            for kind in PLACED_BY_EDGES:
+                self.settle(kind, index)
+            if "start" in placed and index > 0:
+                self.settle("split", index - 1)
+            if "end" in placed and index < len(self.items) - 1:
+                self.settle("split", index)
 
     def _apply_trim(self, index: int) -> None:
         """Put track `index`'s file edges where they were set by hand, dropping any that no longer fit (after
@@ -257,7 +338,8 @@ class Plan:
         seg.music_end = min(max(seg.music_end, seg.music_start), seg.cut_end)
 
     def resegment(self) -> None:
-        segments = audio.find_segments(self.level_db(), [it.reference for it in self.items], overrides=self.overrides)
+        sound, upper = self.sound_db()
+        segments = audio.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides, upper=upper)
         for it, seg in zip(self.items, segments):
             it.segment = seg
         for i, it in enumerate(self.items):
@@ -266,8 +348,10 @@ class Plan:
             old = self.report.cut_off.get(i)
             if old:
                 self.report.drop(old)
-            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
-            warning = audio.cut_off_warning(seg) if it.trim_in is None and it.trim_out is None else None
+            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off; nor is one
+            # whose warning was dealt with.
+            trimmed = it.trim_in is not None or it.trim_out is not None
+            warning = None if trimmed or ("cut_off", i) in self.report.settled else audio.cut_off_warning(seg)
             if warning:
                 text = f"“{it.out_title}” {warning}."
                 self.report.cut_off[i] = text
@@ -275,17 +359,32 @@ class Plan:
                 self.report.checks[text] = Check("cut_off", i)
 
     def dismiss(self, text: str) -> None:
-        """Mark a warning or an uncertain split as checked: it's dropped from the list."""
-        if not any(text == t for t, _ in self.to_check()):
+        """Mark a warning or an uncertain split as checked: it's dropped from the list, and stays off it for
+        that track when it's worked out again."""
+        found = next((c for t, c in self.to_check() if t == text), None)
+        if found is None:
             raise VinylripError("That isn't on the list any more.")
+        if found.track is not None:
+            self.report.settled.add((found.kind, found.track))
         self.report.drop(text)
         if self.result:
             self.result.drop(text)
+
+    def settle(self, kind: str, track: int) -> None:
+        """Take what there is of a kind about a track (for a split, the change after it) off the list, for good."""
+        self.report.settled.add((kind, track))
+        for report in (self.report, self.result):
+            if report:
+                for text in [t for t, c in report.checks.items() if c.kind == kind and c.track == track]:
+                    report.drop(text)
 
     def length_note(self) -> str | None:
         """When every track comes out longer than the release says (or every one shorter), by more than
         LENGTH_NOTE_S: a sign the turntable's speed is off, or the release's times are. Lengths are the
         files', from each track's in point to its out point, so it follows them as they're set."""
+        from .rig import speed_mismatch
+        if speed_mismatch(self.items):
+            return None                     # the wrong speed altogether, which is a thing to check
         diffs = [it.segment.file_diff for it in self.items if it.segment.reference]
         if len(diffs) < 2 or not (all(d > LENGTH_NOTE_S for d in diffs) or all(d < -LENGTH_NOTE_S for d in diffs)):
             return None
@@ -297,18 +396,19 @@ class Plan:
                 f"{'slow' if longer else 'fast'}: check the pitch if it matters.")
 
     def notes(self, report: Report | None = None) -> list[str]:
-        """The notes to show: the report's, and the lengths compared as they stand."""
+        """The notes to show: the report's, the warnings only worth knowing, and the lengths compared as
+        they stand."""
         r = report or self.report
-        return r.cleanup_notes + r.notes + [n for n in [self.length_note()] if n]
+        return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
 
     def to_check(self) -> list[tuple[str, Check]]:
         """The uncertain splits and warnings as they stand, then those from making the MP3s."""
         r = self.report
-        lines = [(t, r.check(t)) for t in r.uncertain + r.warnings]
+        lines = [(t, r.check(t)) for t in r.uncertain + r.actionable()]
         if self.result:
             res = self.result
             seen = set(r.uncertain + r.warnings)
-            lines += [(t, res.check(t)) for t in res.warnings
+            lines += [(t, res.check(t)) for t in res.actionable()
                       if t not in seen and (res.check(t).made if res.checks else True)]
         return lines
 
@@ -322,6 +422,10 @@ class Plan:
             self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
             self.report.cleanup_notes)
 
+    def set_output(self, spec: OutputSpec) -> None:
+        """Change the formats, level or names. Nothing needs working out again: they're used when encoding."""
+        self.options.output = spec
+
     def set_eq(self, eq: EqSpec | None) -> None:
         """Change the EQ (None for none). It's applied when encoding, so nothing else needs redoing."""
         self.options.eq = eq
@@ -330,6 +434,7 @@ class Plan:
         """Correct a track's title or artist, or its release's album, album artist, year or genre."""
         it = self.items[index]
         rel = self.releases[it.release_id]
+        names = {f"{rel.artist} – {rel.album}"}
         for key, value in tags.items():
             value = value.strip()
             if key in ("title", "artist"):
@@ -343,6 +448,29 @@ class Plan:
                 rel.artist = value
             else:
                 raise VinylripError(f"Unknown tag {key!r}.")
+        if rel.genre:
+            self._genre_given(names | {f"{rel.artist} – {rel.album}"})
+
+    def set_cover(self, key: str, path: Path | None) -> None:
+        """Tag release `key`'s files with the image at `path`, as it is, or (None) with the release's own cover
+        again. Choosing one settles the warnings that it had none, or that its own couldn't be had."""
+        rel = self.releases[key]
+        rel.art_file = path
+        if path is None:
+            return
+        for report in (self.report, self.result):
+            for text in list(report.warnings if report else []):
+                if report.check(text).kind == "art" and (len(self.releases) == 1 or rel.album in text):
+                    report.drop(text)
+
+    def _genre_given(self, names: set[str]) -> None:
+        """A release's genre was set: the warning that it had none goes, found by the release's name before or
+        after this edit; and every such warning goes once every release has a genre."""
+        every = all(r.genre for r in self.releases.values())
+        for report in (self.report, self.result):
+            for text in list(report.warnings if report else []):
+                if text.startswith(NO_GENRE) and (every or any(text.startswith(NO_GENRE + n) for n in names)):
+                    report.drop(text)
 
     # --- saving ------------------------------------------------------------------------------------
 
@@ -378,6 +506,11 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
+
+
+def relative(path: Path, root: Path) -> str:
+    """`path` from `root`, if it's in it (as the page and splits.json show a made file), else whole."""
+    return str(path.relative_to(root)) if root in path.parents else str(path)
 
 
 # --- JSON for dataclasses ---------------------------------------------------------------------------

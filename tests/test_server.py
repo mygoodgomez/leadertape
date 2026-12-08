@@ -1,15 +1,19 @@
-"""The web app's API, end to end on a synthetic recording (no Claude, no lookups)."""
+"""The web app's API, end to end on a synthetic recording (no lookups)."""
 
 import json
 import shutil
+import subprocess
 import time
+from pathlib import Path
 
+import mutagen
 import pytest
 from fastapi.testclient import TestClient
 
+from vinylrip import art
 from vinylrip.server.app import create_app
 
-from conftest import offline
+from conftest import offline, stop_jobs
 
 TOKEN = "TEST-token"
 
@@ -33,7 +37,7 @@ def client(offline_rip, tmp_path, catalogs, monkeypatch):
                      services=lambda opts: offline(catalogs=catalogs))
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         yield c
-    app.state.jobs.stop()
+    stop_jobs(app.state.jobs)
 
 
 def wait(client, job_id, until, timeout=120):
@@ -51,7 +55,7 @@ TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\nA2  Second
 
 def start(client, **given):
     given = given or {"tracklist_text": TRACKLIST}
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False, **given})
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", **given})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -66,7 +70,7 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     files = {f["name"]: f for f in client.get("/api/inbox").json()}
     assert set(files) == {"TEST recording.aif"} and files["TEST recording.aif"]["used_by"] == job_id
-    # A new file with an old rip's screenshot's name isn't that rip's any more.
+    # A new file with an old rip's tracklist's name isn't that rip's any more.
     client.post("/api/inbox", files=[("files", ("tracklist.txt", b"Artist: A\nAlbum: B\nC", "text/plain"))])
     files = {f["name"]: f for f in client.get("/api/inbox").json()}
     assert files["tracklist.txt"]["used_by"] is None
@@ -75,17 +79,50 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     job2 = start(client)
     assert client.get(f"/api/jobs/{job2}").json()["tracklist"] == "tracklist.txt"
     assert wait(client, job2, ("review", "failed"))["status"] == "review"
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False})
-    assert r.status_code == 400 and "screenshot of the tracklist, or the tracklist as text" in r.json()["detail"]
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "claude": False, "tracklist_text": "1. A\n2. B"})
-    assert r.status_code == 400 and "Without Claude" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": "1. A\n2. B"})
+    assert r.status_code == 400 and "has no artist" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt",
+                                       "tracklist_text": TRACKLIST})
+    assert r.status_code == 400 and "Give one tracklist" in r.json()["detail"]
+    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
+    assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
+
+
+def test_a_file_with_no_tracklist_waits_for_one(client):
+    """A recording dropped on the page is a rip at once; Find tracks starts when it's told what it is."""
+    client.put("/api/settings", json={"clean": "light", "output": {"formats": ["aiff"]}})
+    job = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()
+    assert job["status"] == "recorded" and job["tracklist"] is None and not job["recorded_here"]
+    assert job["settings"]["clean"] == "light" and job["files_word"] == "AIFFs"    # as Settings say
+    assert job["settings"]["output"]["formats"] == ["aiff"]
+    assert job["length"] == pytest.approx(111, abs=0.1)
+    assert client.get(f"/api/jobs/{job['id']}/tracklist").json() == {"text": None}
+    client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})
+    client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": "  "})          # taken back
+    assert client.get(f"/api/jobs/{job['id']}").json()["tracklist"] is None
+    client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})
+    client.post(f"/api/jobs/{job['id']}/find")
+    assert wait(client, job["id"], ("review", "failed"))["status"] == "review"
+    # A tracklist that was wrong: Find tracks fails, the tracklist is changed, and it's found again.
+    bad = client.post("/api/jobs", json={"recording": "TEST recording.aif",
+                                         "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Only  9:00\n"})
+    done = wait(client, bad.json()["id"], ("review", "failed"))
+    if done["status"] == "failed":
+        client.put(f"/api/jobs/{done['id']}/tracklist", json={"text": TRACKLIST})
+        client.post(f"/api/jobs/{done['id']}/find")
+        assert wait(client, done["id"], ("review", "failed"))["status"] == "review"
+    assert client.delete(f"/api/jobs/{job['id']}").status_code == 200
 
 
 def test_tracklist_check(client):
     r = client.post("/api/tracklist/check", json={"text": TRACKLIST}).json()
-    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP"], "problem": ""}
+    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [], "problem": ""}
+    r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
+    assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
+    r = client.post("/api/tracklist/check", json={"text": "Artsit: TEST Artist\nAlbum: X\nA1 Y"}).json()
+    assert r["notes"] == ["Read “Artsit” as Artist."]
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
-    assert not r["readable"] and "Artist: and Album:" in r["problem"]
+    assert not r["readable"] and "no artist" in r["problem"]
 
 
 def test_inbox_lists_files(client):
@@ -98,42 +135,42 @@ def test_inbox_lists_files(client):
 def test_upload_of_a_file_already_there(client, tmp_path):
     """The same file added again isn't copied: the one there is chosen, whatever it's called now."""
     inbox = tmp_path / "inbox"
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png")),
-                                         ("files", ("renamed.png", b"pixels", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png", "TEST shot.png"], "already": ["TEST shot.png", "TEST shot.png"]}
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list.txt"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain")),
+                                         ("files", ("renamed.txt", b"Artist: A", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list.txt", "TEST list.txt"], "already": ["TEST list.txt", "TEST list.txt"]}
     rec = (inbox / "TEST recording.aif").read_bytes()
     r = client.post("/api/inbox", files=[("files", ("TEST recording.aif", rec, "audio/aiff"))])
     assert r.json() == {"saved": ["TEST recording.aif"], "already": ["TEST recording.aif"]}
-    assert sorted(p.name for p in inbox.iterdir()) == ["TEST recording.aif", "TEST shot.png", "tracklist.txt"]
+    assert sorted(p.name for p in inbox.iterdir()) == ["TEST list.txt", "TEST recording.aif", "tracklist.txt"]
 
 
 def test_remove_from_inbox(client, tmp_path, monkeypatch):
     trashed = []
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
-    client.post("/api/inbox", files=[("files", ("TEST shot.png", b"pixels", "image/png"))])
-    r = client.delete("/api/inbox/TEST%20shot.png")
-    assert r.json() == {"deleted": "TEST shot.png"} and trashed == ["TEST shot.png"]
-    assert client.delete("/api/inbox/TEST%20shot.png").status_code == 404
+    client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
+    r = client.delete("/api/inbox/TEST%20list.txt")
+    assert r.json() == {"deleted": "TEST list.txt"} and trashed == ["TEST list.txt"]
+    assert client.delete("/api/inbox/TEST%20list.txt").status_code == 404
     assert client.delete("/api/inbox/..%2Fhome").status_code in (400, 404)
-    assert client.delete("/api/inbox/.hidden.png").status_code == 400
+    assert client.delete("/api/inbox/.hidden.txt").status_code == 400
 
     # A rip that still needs the file keeps it.
     job_id = start(client)
     wait(client, job_id, ("review",))
     r = client.delete("/api/inbox/TEST%20recording.aif")
     assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
-    assert (tmp_path / "inbox" / "TEST recording.aif").exists() and trashed == ["TEST shot.png"]
+    assert (tmp_path / "inbox" / "TEST recording.aif").exists() and trashed == ["TEST list.txt"]
 
 
 def test_upload(client, tmp_path):
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"not really a png", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot.png"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"again", "image/png"))])
-    assert r.json() == {"saved": ["TEST shot (2).png"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("../evil.png", b"x", "image/png"))])
-    assert r.json() == {"saved": ["evil.png"], "already": []}                 # the path is dropped, only the name is kept
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list.txt"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: B", "text/plain"))])
+    assert r.json() == {"saved": ["TEST list (2).txt"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("../evil.txt", b"x", "text/plain"))])
+    assert r.json() == {"saved": ["evil.txt"], "already": []}                 # the path is dropped, only the name is kept
     r = client.post("/api/inbox", files=[("files", ("run.sh", b"x", "text/plain"))])
     assert r.status_code == 400
 
@@ -358,18 +395,337 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
 def test_settings(client, tmp_path, monkeypatch):
     from vinylrip import paths
     s = client.get("/api/settings").json()
-    assert s["model"] == "opus" and s["clean"] == "none" and not s["discogs_token_set"]
+    assert "model" not in s and s["clean"] == "none" and not s["discogs_token_set"]
     assert s["loud_max_gr_db"] == 4
-    s = client.put("/api/settings", json={"model": "sonnet", "clean": "light", "loud": True, "loud_target": -10,
+    s = client.put("/api/settings", json={"clean": "light", "loud": True, "loud_target": -10,
                                           "loud_max_gr_db": 5, "discogs_token": "TEST-token"}).json()
-    assert s["model"] == "sonnet" and s["clean"] == "light" and s["discogs_token_set"] and s["loud_max_gr_db"] == 5
+    assert s["clean"] == "light" and s["discogs_token_set"] and s["loud_max_gr_db"] == 5
     assert client.put("/api/settings", json={"loud_max_gr_db": 12.5}).status_code == 400
     # A rip started with it limits at most that much.
     from vinylrip.server.jobs import Settings
     assert Settings(loud=True, loud_max_gr_db=5).specs()[1].max_gr_db == 5
     assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
     assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()
-    s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()
-    assert not s["discogs_token_set"] and s["clean"] == "none"
-    assert client.put("/api/settings", json={"model": "x; rm -rf /"}).status_code == 400
+    s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()     # an old page's model is ignored
+    assert not s["discogs_token_set"] and s["clean"] == "light"          # what isn't given is kept
+    assert client.put("/api/settings", json={"clean": "x; rm -rf /"}).status_code in (400, 422)
     assert client.post("/api/open/elsewhere").status_code == 404
+
+
+def test_output_settings_and_names(client):
+    s = client.get("/api/settings").json()
+    assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
+                           "name": "{artist} - {title}", "folder": "Vinyl Rips {date}", "archive": False}
+    assert s["output_folder"].endswith("out")
+    cdj = {**s["output"], "formats": ["aiff", "aiff", "mp3"], "rate": "max48", "name": "{position} {artist} - {title}"}
+    s = client.put("/api/settings", json={"output": cdj}).json()
+    assert s["output"]["formats"] == ["aiff", "mp3"] and s["output"]["rate"] == "max48"
+    assert s["making"] == "AIFF (24-bit, at most 48 kHz) and MP3 (320 kbps)"
+    assert client.get("/api/settings").json()["output"] == s["output"]
+    # Saving one setting keeps the rest (the page sends only what changed).
+    kept = client.put("/api/settings", json={"clean": "light"}).json()
+    assert kept["clean"] == "light" and kept["output"] == s["output"]
+    for bad in ({"formats": []}, {"formats": ["ogg"]}, {"bits": 32}, {"name": "{artsit}"}, {"name": "{artist}/{title}"}):
+        assert client.put("/api/settings", json={"output": {**cdj, **bad}}).status_code in (400, 422), bad
+    # A new rip starts with what the page sends (it sends these, as it does the cleanup and loudness).
+    job_id = start(client, tracklist_text=TRACKLIST, output=s["output"])
+    job = wait(client, job_id, ("review", "failed"))
+    assert job["status"] == "review" and job["files_word"] == "files"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert plan["settings"]["output"]["formats"] == ["aiff", "mp3"] and plan["files_word"] == "files"
+
+    # The example is placed as the files will be: the first format's, in its own folder when there are several.
+    names = {**cdj, "name": "{catno} - {artist} - {title}", "folder": "{label}/{album}"}
+    ex = client.post("/api/names/example", json=names).json()
+    assert ex == {"path": "Label/Album EP/AIFF/CAT001 - Artist - Title (Original Mix).aiff", "problem": ""}
+    ex = client.post("/api/names/example", json={"formats": ["alac"]}).json()
+    assert ex["path"].startswith("Vinyl Rips ") and ex["path"].endswith("/Artist - Title (Original Mix).m4a")
+    ex = client.post("/api/names/example", json={**names, "name": "{artist} - {titel}"}).json()
+    assert "{titel}" in ex["problem"] and not ex["path"]
+
+
+def test_output_edits_and_files_left_behind(client):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    first = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert first["files_word"] == "MP3s"
+    assert (first["tracks"][0]["file"], first["tracks"][0]["format"]) == ("TEST Artist - First.mp3", "mp3")
+    # The review's Output box sums it up: what's made, and where the first track's file goes.
+    assert first["making"] == "MP3 (320 kbps)"
+    assert first["first_file"].startswith("Vinyl Rips ") and first["first_file"].endswith("/TEST Artist - First.mp3")
+    # What's made is an edit like any other: the files are out of date until made again.
+    flac = {**first["settings"]["output"], "formats": ["flac", "mp3"], "level": "as-recorded"}
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"output": flac}).json()
+    assert plan["settings"]["output"]["level"] == "as-recorded" and plan["files_word"] == "files"
+    assert plan["making"] == "FLAC (24-bit, the recording's rate) and MP3 (320 kbps)"
+    assert plan["first_file"].endswith("/FLAC/TEST Artist - First.flac")
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"output": {**flac, "rate": "22050"}}).status_code in (400, 422)
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    track = plan["tracks"][0]
+    assert (track["file"], track["format"]) == ("TEST Artist - First.mp3", "mp3")     # the one the page plays
+    files = client.app.state.jobs.plan(job_id).items[0].files
+    assert [(k, p.parent.name, p.name) for k, p in files.items()] == [
+        ("flac", "FLAC", "TEST Artist - First.flac"), ("mp3", "MP3", "TEST Artist - First.mp3")]
+    got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
+    assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
+    # The MP3s made first, outside the formats' folders, are left as they were.
+    out = Path(plan["out_dir"])
+    assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
+
+
+def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    saved = []
+    update = jobs.update
+    monkeypatch.setattr(jobs, "update", lambda i, **c: (saved.append(c), update(i, **c))[1])
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "done", job["error"]
+    assert job["track"] is None and job["overall"] is None
+    # The track being made, and how far the whole make is, saved as it goes (never going back).
+    assert [c["track"] for c in saved if "step" in c and c.get("track")] == [1, 2]
+    overall = [c["overall"] for c in saved if c.get("overall") is not None]
+    assert overall and overall == sorted(overall) and overall[-1] > 0.5
+    # Not in the log, which the page replays.
+    lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+    assert not any(e["kind"] == "progress" for e in lines)
+    assert [e["track"] for e in lines if e["kind"] == "step" and e["track"]] == [1, 2]
+
+
+def test_a_tracks_bar_isnt_emptied_when_making_follows_cleaning(client, monkeypatch):
+    """Cleaning and making a track share its bar: making it carries on from where cleaning got to. Only a new
+    track starts empty."""
+    client.put("/api/settings", json={"clean": "light"})
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    saved = []
+    update = jobs.update
+    monkeypatch.setattr(jobs, "update", lambda i, **c: (saved.append(c), update(i, **c))[1])
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    steps = [(c["step"], c["track"], "fraction" in c) for c in saved if "step" in c and c.get("track")]
+    assert steps == [("clean", 1, True), ("encode", 1, False), ("clean", 2, True), ("encode", 2, False)]
+
+    # A track can be played as soon as it's made, while the rest are made.
+    assert client.get(f"/api/jobs/{job_id}/made/0").status_code == 404         # (done: it's in the plan now)
+    jobs.update(job_id, status="rendering", stage="render", step="encode", track=2)
+    r = client.get(f"/api/jobs/{job_id}/made/0")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and len(r.content) > 100_000
+    assert client.get(f"/api/jobs/{job_id}/made/1").status_code == 404        # being made
+    jobs.update(job_id, step="archive", track=None)
+    assert client.get(f"/api/jobs/{job_id}/made/1").status_code == 200
+    assert client.get(f"/api/jobs/{job_id}/made/2").status_code == 404
+    jobs.update(job_id, status="done", step=None)
+
+
+def test_the_report_as_data_says_what_the_markdown_says(client):
+    """View report lays out the report the files were made with, from data gathered as the Markdown file's is; the
+    Markdown downloads under its own name. Changes after the make don't change either."""
+    from urllib.parse import unquote
+    from vinylrip import reporting
+    job_id = start(client, tracklist_text=TRACKLIST.replace("TEST Artist", "TEST Artïst"))
+    wait(client, job_id, ("review",))
+    assert client.get(f"/api/jobs/{job_id}/report/data").status_code == 404      # nothing made yet
+    assert client.get(f"/api/jobs/{job_id}/report").status_code == 404
+    client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"derumble": True}})     # so it has a cleanup section
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+
+    data = client.get(f"/api/jobs/{job_id}/report/data").json()
+    md = client.get(f"/api/jobs/{job_id}/report")
+    name = "TEST Artïst - TEST EP - vinylrip report.md"
+    assert data["name"] == name
+    kind, _, given = md.headers["content-disposition"].partition("; filename*=utf-8''")
+    assert kind == "attachment" and unquote(given) == name
+    # The same words: the Markdown is written from the same data, gathered from the plan the files were made with.
+    made = client.app.state.jobs.made_plan(job_id)
+    assert reporting.render_report(made, dry_run=False, report=made.result) == md.text
+    assert [t["files"] for t in data["tracks"]] == [["TEST Artïst - First.mp3"], ["TEST Artïst - Second.mp3"]]
+    for line in data["to_check"] + data["notes"] + data["cleanup"]["steps"] + data["closing"]:
+        assert line in md.text
+    assert data["releases"] == [{"artist": "TEST Artïst", "album": "TEST EP", "year": "", "genre": data["releases"][0]["genre"],
+                                 "total": 0, "art_url": None}]
+
+    # A tag changed and a check ticked off after the make: the files are out of date, the report isn't changed.
+    client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
+    if data["to_check"]:
+        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [data["to_check"][0]]})
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}/report/data").json() == data
+    assert client.get(f"/api/jobs/{job_id}/report").text == md.text
+
+
+# --- covers -------------------------------------------------------------------------------------------
+
+def make_image(path, w, h):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=red:s={w}x{h}", "-frames:v", "1",
+                    str(path)], check=True)
+    return path.read_bytes()
+
+
+def keep_cover(client, job_id, name, data):
+    return client.post(f"/api/jobs/{job_id}/covers", files={"file": (name, data, "application/octet-stream")})
+
+
+def apic(path):
+    tag = mutagen.File(path).tags.getall("APIC")
+    return (tag[0].data, tag[0].mime) if tag else None
+
+
+def test_choosing_a_cover(client, tmp_path):
+    """An image kept with the rip, chosen as its cover with a plan edit: the page shows it, the files are tagged
+    with it as it is, and Revert (the plan's, and the cover's own) work as for any other tag."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
+    assert (rel["art_url"], rel["art_full_url"], rel["cover"]) == (None, None, None)
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert any(c["kind"] == "art" and c["text"].startswith("No cover found") for c in plan["checks"])
+
+    png = make_image(tmp_path / "TEST sleeve.png", 600, 500)
+    r = keep_cover(client, job_id, "TEST sleeve.png", png)
+    assert r.status_code == 200, r.text
+    name = r.json()["name"]
+    assert name.startswith("cover-") and name.endswith(".png")
+    assert keep_cover(client, job_id, "again.png", png).json()["name"] == name     # the same image, kept once
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: name}}).json()
+    rel = plan["releases"][0]
+    assert rel["cover"] == name and rel["art_url"].startswith(f"/api/jobs/{job_id}/art/0?v=")
+    assert not any(c["kind"] == "art" for c in plan["checks"])        # it has one now
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["status"] == "review" and job["art_url"] == rel["art_url"]
+    full = client.get(rel["art_full_url"])
+    assert full.content == png and full.headers["content-type"] == "image/png"
+    small = client.get(rel["art_url"])
+    assert small.headers["content-type"] == "image/jpeg"
+    (tmp_path / "small.jpg").write_bytes(small.content)
+    assert art.image_size(tmp_path / "small.jpg") == (400, 333)            # its shape kept, not cropped
+
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    made = client.app.state.jobs.plan(job_id)
+    assert all(apic(it.file) == (png, "image/png") for it in made.items)
+
+    # Another, then Revert: the files' cover is back, and its file is still kept.
+    jpg = make_image(tmp_path / "TEST other.jpg", 300, 300)
+    other = keep_cover(client, job_id, "TEST other.jpg", jpg).json()["name"]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: other}}).json()
+    assert plan["releases"][0]["cover"] == other and plan["releases"][0]["art_url"] != rel["art_url"]
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    plan = client.post(f"/api/jobs/{job_id}/revert").json()
+    assert plan["releases"][0]["cover"] == name and client.get(plan["releases"][0]["art_full_url"]).content == png
+    # The release's own: it has none here.
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: None}}).json()
+    assert (plan["releases"][0]["cover"], plan["releases"][0]["art_url"]) == (None, None)
+
+
+def test_what_isnt_taken_as_a_cover(client, tmp_path):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
+    for name, data, problem in [
+        ("TEST cover.webp", b"RIFF\x10\x00\x00\x00WEBPVP8 " + bytes(64), "TEST cover.webp isn't an image vinylrip can read"),
+        ("TEST notes.jpg", b"Artist: TEST Artist\n", "TEST notes.jpg isn't an image vinylrip can read"),
+        ("TEST broken.jpg", b"\xff\xd8\xff\xe0" + bytes(64), "TEST broken.jpg can't be read"),
+        ("TEST huge.jpg", b"\xff\xd8\xff" + bytes(20 * 1024 ** 2), "TEST huge.jpg is over 20 MB"),
+    ]:
+        r = keep_cover(client, job_id, name, data)
+        assert r.status_code == 400 and problem in r.json()["detail"], (name, r.text)
+    folder = client.app.state.jobs.folder(job_id)
+    assert not [p for p in folder.iterdir() if "cover" in p.name]           # nothing left behind
+    for name in ("cover-0123456789abcdef.png", "../plan.json", "job.json"):
+        r = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: name}})
+        assert r.status_code == 400 and "isn't in this rip's folder" in r.json()["detail"]
+    png = make_image(tmp_path / "TEST sleeve.png", 64, 64)
+    name = keep_cover(client, job_id, "TEST sleeve.png", png).json()["name"]
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {"no-such-release": name}})
+    assert r.status_code == 400
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]["cover"] is None
+
+
+def test_an_upload_over_100_mb_isnt_kept(client, monkeypatch):
+    monkeypatch.setattr("vinylrip.server.app.MAX_COVER_UPLOAD", 1000)
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    r = keep_cover(client, job_id, "TEST scan.tiff", bytes(2000))
+    assert r.status_code == 400 and "TEST scan.tiff is over 100 MB" in r.json()["detail"]
+    assert not [p for p in client.app.state.jobs.folder(job_id).iterdir() if "cover" in p.name]
+
+
+@pytest.mark.parametrize("name, ext", [("TEST photo.heic", ".jpg"), ("TEST photo.webp", ".jpg"),
+                                       ("TEST art.gif", ".png")])
+def test_any_image_can_be_chosen_as_a_cover(client, tmp_path, name, ext):
+    """An image that isn't a JPEG or PNG is made into one as it's kept, and the files are tagged with that."""
+    from test_covers import other_image
+    data = other_image(tmp_path / name).read_bytes()
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    r = keep_cover(client, job_id, name, data)
+    assert r.status_code == 200, r.text
+    kept = r.json()["name"]
+    assert kept.startswith("cover-") and kept.endswith(ext)
+    folder = client.app.state.jobs.folder(job_id)
+    assert [p.name for p in folder.iterdir() if "cover" in p.name] == [kept]   # nothing else left behind
+    rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: kept}})
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    mime = {".jpg": "image/jpeg", ".png": "image/png"}[ext]
+    made = client.app.state.jobs.plan(job_id)
+    assert all(apic(it.file) == ((folder / kept).read_bytes(), mime) for it in made.items)
+
+
+def test_each_release_has_its_own_cover(client, tmp_path):
+    job_id = start(client, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\n\n"
+                                          "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:45\n")
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    first, second = client.get(f"/api/jobs/{job_id}/plan").json()["releases"]
+    png = make_image(tmp_path / "TEST sleeve.png", 64, 64)
+    name = keep_cover(client, job_id, "TEST sleeve.png", png).json()["name"]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {second["id"]: name}}).json()
+    assert [r["cover"] for r in plan["releases"]] == [None, name]
+    assert plan["releases"][1]["art_url"].startswith(f"/api/jobs/{job_id}/art/1?")
+    assert client.get(f"/api/jobs/{job_id}").json()["art_url"] is None      # the list shows the first's
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    items = client.app.state.jobs.plan(job_id).items
+    assert [apic(it.file) for it in items] == [None, (png, "image/png")]
+
+
+def test_a_recording_can_be_bigger_than_a_cover(client):
+    """The two uploads have limits of their own: a recording isn't held to a cover's 100 MB."""
+    from vinylrip.server import app
+    assert app.MAX_UPLOAD == 8 * 1024 ** 3 and app.MAX_COVER_UPLOAD == 100 * 1024 ** 2
+    r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(app.MAX_COVER_UPLOAD + 1), "audio/wav"))])
+    assert r.status_code == 200, r.text
+
+
+def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_path):
+    """Chosen again after the make, a release's cover is the new one on the page, but the report keeps the one
+    the files were tagged with."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
+    png = make_image(tmp_path / "TEST sleeve.png", 64, 64)
+    first = keep_cover(client, job_id, "TEST sleeve.png", png).json()["name"]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: first}})
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    jpg = make_image(tmp_path / "TEST other.jpg", 32, 32)
+    other = keep_cover(client, job_id, "TEST other.jpg", jpg).json()["name"]
+    now = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: other}}).json()["releases"][0]
+
+    reported = client.get(f"/api/jobs/{job_id}/report/data").json()["releases"][0]["art_url"]
+    assert "made=1" in reported and reported != now["art_url"]
+    assert client.get(reported + "&size=full").content == png
+    assert client.get(now["art_full_url"]).content == jpg

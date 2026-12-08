@@ -1,4 +1,4 @@
-"""The true-peak limiter (limiter.py): a candidate to replace a limiter plugin, not yet used by the pipeline."""
+"""The true-peak limiter (limiter.py), which --loud uses in place of a limiter plugin."""
 
 import subprocess
 

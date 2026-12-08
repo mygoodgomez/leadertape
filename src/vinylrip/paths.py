@@ -7,7 +7,7 @@ environment variable can move it (the tests move every one of them into a tempor
 | analysis and lookup cache | <checkout>/data/cache, or ~/Music/vinylrip/data/cache when installed | VINYLRIP_CACHE  |
 | Discogs token             | <checkout>/.env, or ~/Music/vinylrip/.env when installed             | VINYLRIP_ENV    |
 | recordings to process     | <checkout>/to-process, or ~/Music/vinylrip/to-process when installed | --folder        |
-| MP3s                      | <checkout>/output, or ~/Music/vinylrip/output when installed         | --out           |
+| the files made            | <checkout>/output, or ~/Music/vinylrip/output when installed         | --out           |
 
 data/, .env, to-process/ and output/ are git-ignored.
 """

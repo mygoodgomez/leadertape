@@ -1,7 +1,7 @@
 [project]
 name = "vinylrip"
 version = "0.1.0"
-description = "Split a vinyl recording (one long AIFF) into tagged 320 kbps MP3s, using an Apple Music screenshot of the tracklist. Claude handles the judgement calls."
+description = "Split a vinyl recording into tagged MP3, AIFF, WAV, FLAC or ALAC files, using its tracklist: a Discogs, Apple Music or Bandcamp link, a pasted Discogs page, or a list typed by hand."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -12,10 +12,11 @@ dependencies = [
     "uvicorn>=0.32",
     "python-multipart>=0.0.12",
     "segno>=1.6",
+    "sounddevice>=0.5",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27", "playwright>=1.48"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "httpx>=0.27", "playwright>=1.48"]
 clean = ["pedalboard>=0.9.26"]
 
 [project.scripts]
@@ -38,3 +39,5 @@ exclude = ["web/node_modules", "output", "to-process", "*.aif", "*.aiff", "*.mp3
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# In parallel, one worker a core (pytest-xdist); `-n 0` runs them one at a time, as a debugger needs.
+addopts = "-n auto --dist worksteal"

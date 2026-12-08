@@ -1,8 +1,9 @@
 """Optional cleanup of the recording before it's cut into tracks, and optional loudness per track.
 
-Nothing here runs unless asked for. The repair steps run over the whole recording once, in the order
-declick → decrackle → derumble → mono bass → dehiss, into a time-aligned 32-bit float WAV, so every
-split point found on the original still applies. Loudness is set per track when encoding.
+Nothing here runs unless asked for. The repair steps run in the order declick → decrackle → derumble →
+mono bass → dehiss, over a track at a time (`Cleaner`), so each track can be made as soon as it's cleaned.
+Each comes out as a 32-bit float WAV, in step with the recording, so every split point found on the original
+still applies. Loudness is set per track when encoding.
 
 Backends:
 - Declick is vinylrip's own targeted repair (clicks.py): it finds clicks by how they differ from drum
@@ -21,6 +22,7 @@ import functools
 import hashlib
 import importlib.util
 import json
+import math
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
@@ -111,10 +113,17 @@ HIGH_SHELF_HZ = (1000.0, 16000.0)
 EQ_DB = (-6.0, 4.0)
 
 
+def float_filters(*filters: str) -> str:
+    """Filters joined for ffmpeg's -af, run in floating point. ffmpeg filters work in the sample format they're
+    given, and a 24-bit recording's is integer, which clips at full scale: in float, an EQ boost or a filter's
+    overshoot goes over 0 dBFS instead, to be turned down later."""
+    return ",".join(["aformat=sample_fmts=flt", *filters])
+
+
 def apply_eq(src: Path, start: float, end: float, dest: Path, eq: EqSpec) -> None:
     """src from start to end with the EQ, as a float WAV."""
     audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src),
-                      "-af", eq.ffmpeg_filter(), "-c:a", "pcm_f32le", str(dest)])
+                      "-af", float_filters(eq.ffmpeg_filter()), "-c:a", "pcm_f32le", str(dest)], length=end - start)
 
 
 @dataclass
@@ -186,6 +195,8 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
         if s.engine == "plugin":
             plist = Path(s.params["vst3"]) / "Contents" / "Info.plist"
             d["plugin_version"] = plist.stat().st_mtime if plist.exists() else None
+        if s.step == "declick":
+            d["detector"] = clicks.VERSION
         data.append(d)
     data.append(gap)
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -233,7 +244,7 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     filters = [ffmpeg_filter(s) for s in chain]
     out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
     if nr_at is None:
-        args = ["-i", str(src), "-af", ",".join(filters) or "anull", *out]
+        args = ["-i", str(src), "-af", float_filters(*filters), *out]
     else:
         delay = afftdn_delay(sr)
         before, denoise, after = filters[:nr_at], filters[nr_at], filters[nr_at + 1:]
@@ -248,11 +259,11 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
             inputs = ["-ss", f"{g0:.6f}", "-t", f"{g1 - g0 + 0.5:.6f}", "-i", str(gap_src), "-i", str(src)]
         else:
             gap_samples, head, learn, inputs = 0, "[0:a]", [], ["-i", str(src)]
-        graph = head + ",".join([f"apad=pad_len={delay}", *before, *learn, denoise, *after,
-                                 f"atrim=start_sample={gap_samples + delay}", "asetpts=PTS-STARTPTS"]) + "[out]"
+        graph = head + float_filters(f"apad=pad_len={delay}", *before, *learn, denoise, *after,
+                                     f"atrim=start_sample={gap_samples + delay}", "asetpts=PTS-STARTPTS") + "[out]"
         args = [*inputs, "-filter_complex", graph, "-map", "[out]", *out]
     try:
-        audio.run_ffmpeg(["-v", "error", "-y", *args], cwd=dest.parent)
+        audio.run_ffmpeg(["-v", "error", "-y", *args], cwd=dest.parent, length=info["duration"])
     finally:
         dest.with_suffix(".cmds").unlink(missing_ok=True)
 
@@ -304,6 +315,7 @@ def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: 
             y = process(x, lead, keep)
             writer.stdin.write(np.ascontiguousarray(y.T, dtype=np.float32).tobytes())
             first += keep
+            events.progress(first / total)
     finally:
         writer.stdin.close()
         writer.wait()
@@ -404,52 +416,144 @@ def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, floa
     return round(g0 + offset, 3), round(g1 + offset, 3)
 
 
-def clean_recording(src: Path, workdir: Path, stages: list[Stage], gap: tuple[float, float] | None,
-                    notes: list[str], log, *, refresh: bool = False) -> Path:
-    """Run the chain over the whole recording; returns a time-aligned 32-bit float WAV in `workdir`."""
-    info = audio.probe(src)
-    dest = workdir / f"clean-{chain_key(stages, gap)}.wav"
-    if dest.exists() and not refresh:
-        log("  Using the cleaned audio left from an earlier run.")
-        return dest
+MARGIN = 2.0     # (s) cleaned either side of a stretch, then left out: more than any pass needs at an edge
+                 # (derumble's filter reaches 0.5 s each way, declick looks 50 ms around a click)
+
+
+def passes_of(stages: list[Stage]) -> list[list[Stage]]:
+    """The chain as passes: stages next to each other with the same engine run as one."""
     passes: list[list[Stage]] = []
     for st in stages:
         if passes and passes[-1][0].engine == st.engine:
             passes[-1].append(st)
         else:
             passes.append([st])
-    current = src
-    for i, group in enumerate(passes):
-        out = workdir / f"clean-part{i}.wav"
-        log("  " + " → ".join(s.describe() for s in group))
-        if group[0].engine == "fir":
-            run_fir_pass(current, out, group[0], info)
-        elif group[0].engine == "targeted":
-            found = run_targeted_pass(current, out, group[0], info)
-            notes.append(f"Declick repaired {found} click{'s' if found != 1 else ''} in the whole recording.")
-        elif group[0].engine == "plugin":
+    return passes
+
+
+def cut(src: Path, start: float, end: float, dest: Path) -> None:
+    """start..end (s) of src, as a 32-bit float WAV."""
+    audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src),
+                      "-map", "0:a:0", "-c:a", "pcm_f32le", "-rf64", "auto", str(dest)], length=end - start)
+
+
+class Cleaner:
+    """Runs the chain over a stretch of the recording at a time: a track, or a preview's window. Each stretch is
+    cleaned with MARGIN either side, so it comes out as it would from cleaning the whole recording.
+
+    The noise reduction (afftdn) learns the noise from the gap (`find_gap`) as the earlier passes leave it, as
+    it did when the whole recording was cleaned in one go: the gap goes through those passes first, once.
+    Cleaned stretches stay in `workdir` (named by the chain and where they are), so a make that was stopped
+    picks up where it left off: `forget` removes them."""
+
+    def __init__(self, src: Path, workdir: Path, stages: list[Stage], gap: tuple[float, float] | None,
+                 notes: list[str], *, plugin_timeout: int = 6 * 3600):
+        self.src, self.workdir, self.gap, self.notes, self.timeout = src, workdir, gap, notes, plugin_timeout
+        self.info = audio.probe(src)
+        self.key = chain_key(stages, gap)
+        self.passes = passes_of(stages)
+        self.clicks = 0                                  # repaired by declick, in the stretches cleaned
+        self._noise: list[Path] | None = None            # the gap's audio as each pass gets it
+        self._noise_at: tuple[float, float] | None = None
+
+    def describe(self) -> str:
+        return " → ".join(s.describe() for group in self.passes for s in group)
+
+    def span(self, start: float, end: float, *, refresh: bool = False) -> tuple[Path, float]:
+        """start..end (s, in the recording) cleaned: a 32-bit float WAV that starts `offset` s into the recording
+        (MARGIN before `start`, or at 0). Returns (file, offset). Says how far it's got (events.progress)."""
+        sr = self.info["sample_rate"]
+        a = max(0, math.floor((start - MARGIN) * sr))
+        b = min(round(self.info["duration"] * sr), math.ceil((end + MARGIN) * sr))
+        dest = self.workdir / f"clean-{self.key}-{a}-{b}.wav"
+        counted = dest.with_suffix(".json")
+        if dest.exists() and counted.exists() and not refresh:
+            self.clicks += json.loads(counted.read_text())["clicks"]
+            events.progress(1.0)
+            return dest, a / sr
+        before = self.clicks
+        self._chain(a / sr, b / sr, dest, self._gap_noise)
+        lag = alignment_lag(self.src, dest, self.info, a / sr, (b - a) / sr)
+        if lag:
+            dest.unlink()
+            raise VinylripError(f"the cleaned audio came out {lag} samples out of step with the original")
+        counted.write_text(json.dumps({"clicks": self.clicks - before}))
+        return dest, a / sr
+
+    def note_clicks(self) -> None:
+        if any(g[0].engine == "targeted" for g in self.passes):
+            self.notes.append(f"Declick repaired {self.clicks} click{'s' if self.clicks != 1 else ''} "
+                              "in the tracks it cleaned.")
+
+    def forget(self) -> None:
+        """Remove the cleaned audio (1–2 GB of float audio for a whole record) and the gap's."""
+        for f in [*self.workdir.glob("clean-*"), *self.workdir.glob("noise-*")]:
+            f.unlink(missing_ok=True)
+        self._noise = None
+
+    def _chain(self, a: float, b: float, dest: Path, noise, keep: bool = False) -> list[Path]:
+        """Clean a..b (s) of the recording into `dest`. `noise(i, inputs)` is the (file, (start, end)) to learn the
+        noise from in pass i, given the files each pass so far was given. Returns those files, which are kept
+        with `keep` (else removed as it goes)."""
+        parts = events.Parts(1 + len(self.passes))
+        current = dest.with_name(f"{dest.stem}-in.wav")
+        with parts.next():
+            cut(self.src, a, b, current)
+        info = audio.probe(current)
+        inputs: list[Path] = []
+        for i in range(len(self.passes)):
+            inputs.append(current)
+            out = dest.with_name(f"{dest.stem}-{i}.wav")
+            with parts.next():
+                self._pass(i, current, out, info, lambda: noise(i, inputs), count=not keep)
+            if not keep:
+                current.unlink()
+            current = out
+        current.replace(dest)
+        return inputs
+
+    def _gap_noise(self, i: int, inputs: list[Path]) -> tuple[Path, tuple[float, float]] | tuple[None, None]:
+        """The gap as pass i gets it, cleaned by the passes before (once, then kept), and where it is in that file."""
+        if not self.gap:
+            return None, None
+        if self._noise is None:
+            g0, g1 = self.gap
+            a = max(0.0, g0 - MARGIN)
+            b = min(self.info["duration"], g1 + 0.5 + MARGIN)   # run_ffmpeg_pass reads half a second past the gap
+            at = (g0 - a, g1 - a)
+            with events.reporting(None):                          # a few seconds, within the first track's cleaning
+                self._noise = self._chain(a, b, self.workdir / f"noise-{self.key}.wav",
+                                          lambda j, own: (own[j], at), keep=True)
+            self._noise_at = at
+        return self._noise[i], self._noise_at
+
+    def _pass(self, i: int, src: Path, dest: Path, info: dict, noise, count: bool) -> None:
+        """Pass i of the chain, src → dest. `noise()` gives what the noise reduction learns from."""
+        group = self.passes[i]
+        engine = group[0].engine
+        if engine == "fir":
+            run_fir_pass(src, dest, group[0], info)
+        elif engine == "targeted":
+            found = run_targeted_pass(src, dest, group[0], info)
+            if count:
+                self.clicks += found
+        elif engine == "plugin":
             try:
-                run_worker(current, out, plugin_specs(group))
+                run_worker(src, dest, plugin_specs(group), timeout=self.timeout)
             except VinylripError as e:
-                group = [ffmpeg_equivalent(s) for s in group]
-                notes.append(f"The plugins failed ({e}), so ffmpeg did "
-                             + " and ".join(s.step for s in group) + " instead.")
-                run_ffmpeg_pass(current, out, group, gap, info)
+                self.passes[i] = [ffmpeg_equivalent(s) for s in group]      # and for the tracks after this one
+                self.notes.append(f"The plugins failed ({e}), so ffmpeg did "
+                                  + " and ".join(s.step for s in self.passes[i]) + " instead.")
+                self._pass(i, src, dest, info, noise, count)
         else:
-            run_ffmpeg_pass(current, out, group, gap, info)
-        if current != src:
-            current.unlink()
-        current = out
-    current.replace(dest)
-    lag = alignment_lag(src, dest, info)
-    if lag:
-        dest.unlink()
-        raise VinylripError(f"the cleaned audio came out {lag} samples out of step with the original")
-    return dest
+            learns = any(s.step in ("decrackle", "dehiss") for s in group)
+            gap_src, gap = noise() if learns else (None, None)
+            run_ffmpeg_pass(src, dest, group, gap, info, gap_src=gap_src)
 
 
 def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
-    """Declick the whole file a chunk at a time (with 50 ms of overlap for context). Returns the count."""
+    """Declick the whole file a chunk at a time, with context either side: 50 ms for each click, and enough
+    to see a burst of them just beyond the chunk (clicks.NEAR_BURST). Returns the count."""
     sr = info["sample_rate"]
     found = 0
 
@@ -460,7 +564,7 @@ def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
         return clicks.repair(x, spots)[:, lead:lead + keep]
 
     try:
-        run_chunked(src, dest, info, int(0.05 * sr), process)
+        run_chunked(src, dest, info, int((clicks.NEAR_BURST + clicks.BURST_WINDOW + 0.05) * sr), process)
     except VinylripError:
         raise VinylripError("ffmpeg couldn't write the declicked audio") from None
     return found
@@ -481,7 +585,7 @@ def read_segment(path: Path, start: float | None, end: float | None, info: dict,
         args += ["-to", f"{end:.6f}"]
     args += ["-i", str(path)]
     if af:
-        args += ["-af", af]
+        args += ["-af", float_filters(af)]
     args += ["-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
     proc = subprocess.run(args, capture_output=True)
     if proc.returncode != 0:
@@ -498,15 +602,16 @@ def reference_filter(stages: list[Stage], info: dict) -> str | None:
     return ",".join(linear) or None
 
 
-def alignment_lag(original: Path, cleaned: Path, info: dict) -> int:
-    """How many samples the cleaned file is shifted from the original (0 when aligned).
+def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0, length: float | None = None) -> int:
+    """How many samples the cleaned file is shifted from the original (0 when aligned). The cleaned file can be
+    `length` s of it from `offset` s on.
 
     Phase-only correlation above 500 Hz: the mono-bass filter shifts the phase of bass notes, which
     would fool a plain correlation of bass-heavy music into seeing a delay."""
     lags = []
     for frac in (0.2, 0.5, 0.8):
-        t = info["duration"] * frac
-        a = read_segment(original, t, t + 4, info).mean(axis=0)
+        t = (info["duration"] if length is None else length) * frac
+        a = read_segment(original, offset + t, offset + t + 4, info).mean(axis=0)
         b = read_segment(cleaned, t, t + 4, info).mean(axis=0)
         n = min(len(a), len(b))
         if n < 1000 or np.abs(a[:n]).max() < 1e-3:
@@ -536,9 +641,10 @@ FRAME = 0.002               # 2 ms frames for finding repairs and drum hits
 
 
 def track_stats(original: Path, cleaned: Path, start: float, end: float, info: dict,
-                removed_file: Path | None = None, ref_filter: str | None = None) -> TrackCleanStats:
+                removed_file: Path | None = None, ref_filter: str | None = None, offset: float = 0.0) -> TrackCleanStats:
     """Compare the cleaned track with the original, a chunk at a time; optionally save the difference.
-    `ref_filter` (from reference_filter) is applied to the original first."""
+    `ref_filter` (from reference_filter) is applied to the original first. The cleaned file starts `offset` s
+    into the original."""
     from scipy.signal import butter, sosfilt, welch
 
     sr, ch = info["sample_rate"], info["channels"]
@@ -560,7 +666,7 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
         while t < end - 0.01:
             t1 = min(t + 20.0, end)
             a = read_segment(original, t, t1, info, ref_filter)
-            b = read_segment(cleaned, t, t1, info)
+            b = read_segment(cleaned, t - offset, t1 - offset, info)
             n = min(a.shape[1], b.shape[1])
             a, b = a[:, :n].astype(np.float64), b[:, :n].astype(np.float64)
             r = a - b
@@ -663,17 +769,16 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
         events.checkpoint()
         audio.run_ffmpeg(["-v", "error", "-y", "-f", "f32le", "-ar", str(info["sample_rate"]), "-ac", str(y.shape[0]),
                           "-i", "pipe:0", "-c:a", "pcm_f32le", "-rf64", "auto", str(dest)],
-                         input=np.ascontiguousarray(y.T).tobytes())
+                         input=np.ascontiguousarray(y.T).tobytes(), length=end - start)
     elif limiter == "alimiter":
-        # alimiter checks sample peaks only, so it runs at 192 kHz to catch the peaks between samples.
-        # ffmpeg's own resampler, not soxr: Homebrew's ffmpeg is built without soxr, and on a test
-        # loop the two gave the same true peak, loudness and length.
+        # alimiter checks sample peaks only, so it runs at 192 kHz to catch the peaks between samples
+        # (resampled with soxr when ffmpeg has it: see audio.resampler).
         sr = audio.probe(src)["sample_rate"]
         audio.run_ffmpeg([
             "-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-af",
-            f"volume={gain_db:.3f}dB,aresample=192000:resampler=swr:filter_size=64,"
+            f"volume={gain_db:.3f}dB,aresample=192000:{audio.resampler()},"
             f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
-            f"aresample={sr}:resampler=swr:filter_size=64", "-c:a", "pcm_f32le", str(dest)])
+            f"aresample={sr}:{audio.resampler()}", "-c:a", "pcm_f32le", str(dest)], length=end - start)
     else:
         raise AssertionError(limiter)
 

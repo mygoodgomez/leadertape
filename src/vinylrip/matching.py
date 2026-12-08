@@ -1,4 +1,4 @@
-"""Finding a reference clip (an Apple preview or a Bandcamp stream) inside the recording.
+"""Finding a reference clip (an Apple preview) inside the recording.
 
 Both are reduced to the frame-to-frame change of 32 log-spaced band levels, which ignores overall
 gain and EQ. A clip is then slid across the recording, scoring the Pearson correlation per band.

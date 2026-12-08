@@ -1,7 +1,11 @@
-// Settings: the web app's defaults for new rips, the Discogs token, and where files go.
+// Settings: the web app's defaults for new rips (cleanup, level, what's made), the input to record from, which
+// notifications are sent, the Discogs token, and where files go.
 
 import { useEffect, useState } from "react";
-import { api, problem, type AppSettings, type Settings } from "./api";
+import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
+import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
+import { InputPicker, useInputs } from "./Record";
+import { setTheme, useTheme } from "./theme";
 import { Button, Icon, Section, Segmented, Spinner, Switch } from "./ui";
 
 export function SettingsPage() {
@@ -19,8 +23,7 @@ export function SettingsPage() {
     setError(null);
     setSaved(false);
     try {
-      const { model, clean, loud, loud_target, loud_max_gr_db } = s;
-      setS(await api.saveSettings({ model, clean, loud, loud_target, loud_max_gr_db, ...change }));
+      setS(await api.saveSettings(change));     // the server keeps what isn't given
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -35,37 +38,44 @@ export function SettingsPage() {
         <span className="text-xs" aria-live="polite">{saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}</span>
       </div>
       {error && <p className="mt-4 text-sm text-accent-ink">{error}</p>}
+      <Appearance />
       {!s ? <div className="mt-16 flex justify-center text-mute"><Spinner /></div> : (
         <>
-          <Section title="New rips start with">
+          <Section title="New Rips Cleanup">
             <div className="space-y-6">
               <Row label="Cleanup">
                 <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
                   options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
                     { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
               </Row>
-              <Row label="Loudness">
-                <div className="flex items-center gap-3">
-                  <Switch label="Raise loudness by default" checked={s.loud} onChange={(v) => save({ loud: v })} />
+              <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
+                <div className="flex flex-col items-start gap-2">
+                  <Segmented label="Default level" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
+                    onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
+                      : { loud: false, output: { ...s.output, level: v } })} />
                   {s.loud && (
-                    <>
+                    <div className="flex flex-wrap gap-3">
                       <NumberField label="Target LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
                       <NumberField label="Max limiting dB" value={s.loud_max_gr_db} min={0} max={12}
                         onCommit={(v) => save({ loud_max_gr_db: v })} />
-                    </>
+                    </div>
                   )}
                 </div>
-              </Row>
-              <Row label="Claude model" hint="Reads the screenshot and reviews the result. Opus is the most careful.">
-                <Segmented label="Claude model" value={["opus", "sonnet", "haiku"].includes(s.model) ? s.model : "opus"}
-                  onChange={(v) => save({ model: v })}
-                  options={[{ value: "opus", label: "Opus" }, { value: "sonnet", label: "Sonnet" }, { value: "haiku", label: "Haiku" }]} />
               </Row>
             </div>
           </Section>
 
+          <Section title="Output Format">
+            <OutputFields value={s.output} onChange={(output) => save({ output })} labels="sm:grid-cols-[9rem_1fr]" />
+            <p className="mt-4 text-xs text-mute">Each rip can be changed in its review, under Output format. Changing these doesn&apos;t change rips already started.</p>
+          </Section>
+
+          <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />
+
+          <Notifications s={s} onChange={(notify) => save({ notify })} />
+
           <Section title="Discogs">
-            <Row label="Token" hint="Finds vinyl-only releases that aren't on Apple Music. Free, from discogs.com/settings/developers.">
+            <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
               {s.discogs_from_env ? (
                 <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
               ) : s.discogs_token_set ? (
@@ -87,13 +97,110 @@ export function SettingsPage() {
           <Section title="Folders">
             <div className="space-y-3">
               <Folder label="To process" path={s.inbox} onOpen={() => api.openFolder("inbox")} />
-              <Folder label="MP3s" path={s.output} onOpen={() => api.openFolder("output")} />
+              <Folder label="Output" path={s.output_folder} onOpen={() => api.openFolder("output")} />
             </div>
             <p className="mt-4 border-t border-dotted border-line-strong pt-3 text-xs text-mute">To use other folders, start vinylrip with <code className="font-mono">--folder</code> and <code className="font-mono">--out</code>.</p>
           </Section>
         </>
       )}
     </>
+  );
+}
+
+/** Light or dark, for this browser only: it doesn't wait for the server's settings, and needs none of them. */
+function Appearance() {
+  const { choice, system } = useTheme();
+  return (
+    <Section title="Appearance">
+      <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is.` : undefined}>
+        <Segmented label="Theme" value={choice} onChange={setTheme}
+          options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+      </Row>
+    </Section>
+  );
+}
+
+/** The input the Record page starts with (it remembers the last one recorded from). */
+function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: string | null; hostapi: string | null; first: number; rate: number | null }) => void }) {
+  const { devices, why, reload } = useInputs();
+  const value = { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
+  return (
+    <Section title="Recording">
+      <Row label="Input" hint="What Record records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV in the to-process folder.">
+        {devices === null ? <Spinner /> : devices.length === 0 ? (
+          <p className="pt-1.5 text-sm text-mute">{why ?? "No audio input found."} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+        ) : (
+          <>
+            <InputPicker devices={devices} value={value} onChange={onChange} />
+            {s.record_device && !devices.some((d) => d.name === s.record_device) && (
+              <p className="mt-1.5 text-xs text-accent-ink">“{s.record_device}” isn't plugged in now.</p>
+            )}
+          </>
+        )}
+      </Row>
+    </Section>
+  );
+}
+
+const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; example: string }[] = [
+  { kind: "review", label: "Ready to review", example: "When Find tracks finishes: “Ready to review: Artist – Album”" },
+  { kind: "made", label: "Files made", example: "When Make files finishes: “AIFFs made: Artist – Album”" },
+  { kind: "failed", label: "Something failed", example: "When Find tracks or Make files stops with an error: “Find tracks failed: Artist – Album”" },
+  { kind: "take_stopped", label: "A take stopped by itself", example: "When the input goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the input went away.”" },
+  { kind: "take_end", label: "A take reached the end of the record", example: "With Stop by itself when the record ends: “Needle's up: Artist – Album, 21:40 recorded”" },
+];
+
+/** Which macOS notifications the server sends: none, or (with Show system notifications on) those switched on.
+ * They come from the Mac running vinylrip, whichever browser this is. */
+function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: NotifySettings) => void }) {
+  const flag = s.notify_off_by_flag;       // started with --no-notify: nothing here can be changed
+  const on = s.notify.on;
+  const [test, setTest] = useState<{ sending: boolean; said: string | null }>({ sending: false, said: null });
+
+  async function sendTest() {
+    setTest({ sending: true, said: null });
+    try {
+      await api.testNotification();
+      setTest({ sending: false, said: "Sent. If nothing appeared, look in System Settings › Notifications: vinylrip's are listed under Script Editor." });
+    } catch (e) {
+      setTest({ sending: false, said: problem(e) });
+    }
+  }
+
+  return (
+    <Section title="Notifications">
+      <div className="space-y-6">
+        <Row label="Show" hint={flag ? undefined : on ? undefined : "Off: vinylrip shows no system notifications. Switch them on to choose which."}>
+          <label className={flag ? "flex min-h-8 items-center gap-2 text-sm text-mute" : "flex min-h-8 items-center gap-2 text-sm"}>
+            <Switch label="Show system notifications" checked={on && !flag} disabled={flag} onChange={(v) => onChange({ ...s.notify, on: v })} />
+            Show system notifications
+          </label>
+          {flag && <p className="mt-1.5 text-xs text-ink-2">Off: vinylrip was started with <code className="font-mono">--no-notify</code>.</p>}
+        </Row>
+        {on && !flag && (
+          <>
+            <Row label="Notify">
+              <ul className="space-y-3">
+                {NOTICES.map(({ kind, label, example }) => (
+                  <li key={kind}>
+                    <label className="flex items-center gap-2 text-sm">
+                      <Switch label={label} checked={s.notify[kind]} onChange={(v) => onChange({ ...s.notify, [kind]: v })} />
+                      {label}
+                    </label>
+                    <p className="mt-1 ml-11 text-xs text-mute">{example}</p>
+                  </li>
+                ))}
+              </ul>
+            </Row>
+            <Row label="Test" hint={test.said ?? "Sends one now, whichever are switched on, to check that macOS shows them."}>
+              <Button variant="secondary" className="h-8 text-xs" busy={test.sending} disabled={test.sending} onClick={sendTest}>
+                Send a test notification
+              </Button>
+            </Row>
+          </>
+        )}
+      </div>
+    </Section>
   );
 }
 

@@ -1,7 +1,8 @@
 // Small building blocks shared by the screens.
 
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import type { Status } from "./api";
+import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { Job, Status } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -109,24 +110,55 @@ export function Cover({ url, className = "size-12", bare = false }: { url: strin
     className={cx("shrink-0 bg-panel object-cover", !bare && "border border-ink", className)} />;
 }
 
+const WAITING = "border-dashed border-line-strong text-mute";
+const WORKING = "border-accent text-accent-ink";
+const YOUR_TURN = "border-ink bg-ink text-paper";
 const statusLook: Record<Status, [string, string]> = {
-  queued: ["Waiting", "border-dashed border-line-strong text-mute"],
-  analysing: ["Finding tracks", "border-accent text-accent-ink"],
-  review: ["Ready to review", "border-ink bg-ink text-paper"],
-  rendering: ["Making MP3s", "border-accent text-accent-ink"],
+  new: ["Ready to record", WAITING],
+  recording: ["Recording", "border-accent bg-accent text-white"],
+  recorded: ["Recorded", YOUR_TURN],
+  queued: ["Waiting", WAITING],
+  analysing: ["Finding tracks", WORKING],
+  review: ["Ready to review", YOUR_TURN],
+  rendering: ["Making", WORKING],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
-  cancelled: ["Stopped", "border-dashed border-line-strong text-mute"],
+  cancelled: ["Stopped", WAITING],
   interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
 };
 
-export function StatusChip({ status }: { status: Status }) {
-  const [label, look] = statusLook[status];
+/** A rip's status, as the list and its page show it: what it's doing, or what it's waiting for. */
+export function StatusChip({ job }: { job: Pick<Job, "status" | "files_word" | "tracklist" | "take_problem"> }) {
+  const [shown, look] = statusLook[job.status];
+  const label = job.status === "rendering" ? `${shown} ${job.files_word}`
+    : job.status !== "recorded" ? shown
+    : job.take_problem ? "Check the take" : !job.tracklist ? "Needs a tracklist" : shown;
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
-      {(status === "analysing" || status === "rendering") && <Spinner />}
+      {(job.status === "analysing" || job.status === "rendering") && <Spinner />}
       <span>{label}</span>
     </span>
+  );
+}
+
+/** A small × that removes something (a file, a rip). */
+export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={title}
+      className="grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
+      <Icon name="close" className="size-3.5" />
+    </button>
+  );
+}
+
+/** A setting's name and its control, as a row of a two-column grid (the page around it sizes the columns);
+ * stacked on a phone. */
+export function Row({ label, tip, children, className }: { label: string; tip?: string; children: ReactNode; className?: string }) {
+  return (
+    <div className="grid gap-1.5 sm:contents">
+      <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
+      <div className={cx("min-w-0", className)}>{children}</div>
+    </div>
   );
 }
 
@@ -177,11 +209,14 @@ export function Segmented<T extends string>({
 }
 
 /** On or off: a square that slides along a hairline box, the box filled in ink when on. */
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Switch({ checked, onChange, label, disabled }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+}) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={cx("relative h-[1.125rem] w-9 shrink-0 border border-ink transition-colors",
-        checked ? "bg-ink" : "bg-panel hover:bg-ink/[0.07]")}>
+      disabled={disabled}
+      className={cx("relative h-[1.125rem] w-9 shrink-0 border border-ink transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        checked ? "bg-ink" : "bg-panel enabled:hover:bg-ink/[0.07]")}>
       <span className={cx("absolute top-[2px] left-[2px] size-3 transition-transform",
         checked ? "translate-x-[1.125rem] bg-paper" : "border border-ink bg-panel")} />
     </button>
@@ -252,7 +287,9 @@ export function Label({ children, className }: { children: ReactNode; className?
 }
 
 /** Something to know: amber (orange) to look at, red (orange, filled) gone wrong, zinc (grey) just so. */
-export function Callout({ tone = "amber", title, children }: { tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode }) {
+export function Callout({ tone = "amber", title, children, onDismiss }: {
+  tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode; onDismiss?: () => void;
+}) {
   const look = {
     amber: ["border-accent", "text-accent-ink", "border-accent"],
     red: ["border-accent", "bg-accent text-white", "border-accent"],
@@ -263,10 +300,96 @@ export function Callout({ tone = "amber", title, children }: { tone?: "amber" | 
       <div className={cx("flex items-start gap-2.5 px-3 py-2 text-sm", look[1], !!children && cx("border-b border-dashed", look[2]))}>
         {tone !== "zinc" && <Icon name="alert" className="mt-0.5 size-4 shrink-0" />}
         <div className="min-w-0 flex-1 font-medium">{title}</div>
+        {onDismiss && (
+          <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss"
+            className="-my-0.5 grid size-5 shrink-0 place-items-center opacity-70 hover:opacity-100">
+            <Icon name="close" className="size-3" />
+          </button>
+        )}
       </div>
       {children && <div className="px-3 py-3 text-sm">{children}</div>}
     </div>
   );
+}
+
+/** A window over the page, which dims behind it, for something to read or decide before going back to the
+ * page: the × or Esc closes it, and so does a click on the page around it. It's the browser's own <dialog>,
+ * opened as a modal, so it sits above everything (the menu bar, the bar at the foot, the waveforms), keeps
+ * focus inside it and leaves the page behind inert. Narrow for an explainer, wide for a report; on a phone it
+ * fills the screen.
+ *
+ * It's only there while it's open, at the end of the body, so it can be opened from anywhere (even inside a
+ * paragraph), and its clicks and keys stop at it rather than reaching whatever it was opened from. Window-wide
+ * shortcuts should leave alone keys from inside a dialog. */
+export function Modal({ open, ...props }: ModalProps & { open: boolean }) {
+  return open ? createPortal(<OpenModal {...props} />, document.body) : null;
+}
+
+type ModalProps = { onClose: () => void; title: string; width?: "narrow" | "wide"; footer?: ReactNode; children: ReactNode };
+
+function OpenModal({ onClose, title, width = "narrow", footer, children }: ModalProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const pressed = useRef<EventTarget | null>(null);
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);   // before it takes focus
+  // Repeatable, as StrictMode runs it twice: taken away, the dialog closes with it.
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    if (!dialog.open) dialog.showModal();
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = "hidden";       // the page behind doesn't scroll under a trackpad either
+    return () => {
+      root.style.overflow = overflow;
+      // Back to what opened it, once the dialog is gone: until then, the page behind is inert. (Not every
+      // browser does this for a dialog taken away while open.)
+      queueMicrotask(() => { if (opener?.isConnected) opener.focus(); });
+    };
+  }, [opener]);
+  return (
+    <dialog ref={ref} aria-label={title}
+      onClose={onClose}       // Esc: the browser closes it, and the page takes it away
+      // A click on the dimmed page around it lands on the dialog itself, as its box has no padding. Only if the
+      // press started there too: selecting text inside and letting go outside isn't a click outside.
+      onMouseDown={(e) => { pressed.current = e.target; }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget && pressed.current === e.currentTarget) onClose();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className={cx("m-auto max-h-[calc(100dvh-3rem)] max-w-none border border-ink bg-panel p-0 text-ink open:flex open:flex-col",
+        width === "wide" ? "w-[min(68rem,calc(100vw-3rem))]" : "w-[min(38rem,calc(100vw-3rem))]",
+        "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0")}>
+      <TitleBar title={title} className="shrink-0" aside={
+        <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)"
+          className="-mr-1 grid size-7 place-items-center text-mute transition-colors hover:text-accent-ink">
+          <Icon name="close" className="size-3.5" />
+        </button>
+      } />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
+      {footer && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-ink px-4 py-3 sm:px-5">
+          {footer}
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+/** A part of a modal, under a small spaced-out heading. */
+export function Part({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+  return (
+    <section className={className}>
+      <Label className="mb-2.5"><h3>{title}</h3></Label>
+      {children}
+    </section>
+  );
+}
+
+/** A track's length against the release's: in orange when it's far enough off to be worth a look. */
+export function VsRelease({ diff }: { diff: number | null }) {
+  if (diff === null) return <span className="text-faint">unknown</span>;
+  const off = Math.abs(diff) > 6;
+  return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
 /** Scroll to an element and outline it in orange for a moment, to show where a button has taken you. */

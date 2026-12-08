@@ -1,7 +1,8 @@
-"""analyse → Plan → (save, load, edit) → render, on a synthetic TEST recording, offline (no Claude, no lookups)."""
+"""analyse → Plan → (save, load, edit) → render, on a synthetic TEST recording, offline (no lookups)."""
 
 import json
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -10,13 +11,6 @@ from vinylrip import VinylripError, audio, events, pipeline
 from vinylrip.plan import Plan
 
 from conftest import offline
-
-
-@pytest.fixture
-def job(offline_rip, tmp_path):
-    rec, tl = offline_rip
-    return pipeline.Options(audio=rec, image=None, tracklist_file=tl, use_claude=False, notify=False,
-                            out_root=tmp_path / "out")
 
 
 def quiet(fn, *a):
@@ -31,6 +25,10 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     assert plan.items[0].segment.music_start == pytest.approx(1.0, abs=0.05)
     assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
     assert {e.step for e in got if e.kind == "step"} >= {"checksum", "analyse"}
+    previews = [t for t in plan.report.warnings if plan.report.check(t).kind == "preview"]
+    assert previews == ["No preview audio for TEST EP, so its tracks were placed by their lengths and the gaps "
+                        "between them, not confirmed by their sound."]
+    assert plan.report.check(previews[0]).track is None
     peaks = np.load(plan.peaks_file)
     assert peaks.shape == (pytest.approx(11100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
 
@@ -43,6 +41,20 @@ def test_plan_survives_saving(job, tmp_path):
     assert again.to_dict() == plan.to_dict()
     rel = again.releases[again.items[0].release_id]
     assert again.items[0].track is None or again.items[0].track in rel.tracks
+
+
+def test_giving_a_genre_takes_its_warning_off(job):
+    """The release had no genre, so it was on the list to check; setting one under Edit release info takes it off,
+    even with the album renamed in an earlier edit."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    rel = plan.releases[plan.items[0].release_id]
+    rel.genre = ""
+    text = f"No genre for {rel.artist} – {rel.album} (it's tagged Electronic): set one under Edit release info."
+    plan.report.warn(text, "release")
+    plan.set_tags(0, album="TEST EP (Remastered)")
+    assert text in [t for t, _ in plan.to_check()]
+    plan.set_tags(0, genre="Techno")
+    assert text not in plan.report.warnings and text not in [t for t, _ in plan.to_check()]
 
 
 def test_edit_then_render(job, tmp_path):
@@ -196,6 +208,24 @@ def test_slow_child_gets_its_input():
     assert got.returncode == 0 and got.stdout == "hello"
 
 
+def test_slow_child_gets_all_of_a_big_input():
+    """More than a pipe holds, to a child that starts reading late (as ffmpeg can, on a busy machine): all of it
+    is written, and its stdin closed. It once stopped writing after the first 0.25 s, and the child waited for
+    the rest for ever (the Removed preview never played)."""
+    data = bytes(range(256)) * (4 * 1024 ** 2 // 256)
+    got = events.run(["sh", "-c", "sleep 0.6; exec wc -c"], input=data, timeout=10)
+    assert got.returncode == 0 and int(got.stdout) == len(data)
+
+
+def test_cancel_kills_a_child_that_isnt_reading_its_input():
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    t0 = time.monotonic()
+    with events.listening(lambda e: None, cancel), pytest.raises(events.Cancelled):
+        events.run(["sleep", "30"], input=bytes(4 * 1024 ** 2))
+    assert time.monotonic() - t0 < 5
+
+
 def test_checks_follow_their_tracks(job, tmp_path):
     from vinylrip.plan import Report
     r = Report()
@@ -207,45 +237,70 @@ def test_checks_follow_their_tracks(job, tmp_path):
     assert r.checks["about nothing"].track is None
 
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.warn("before", "preview", 1)
+    plan.report.warn("before", "not_found", 1)
     out, _ = quiet(pipeline.render, plan)
-    plan.result.warn("while making", "limit_cap", 0)        # as encode_track would
+    plan.result.warn("while making", "cleanup", 0)          # as render would
     plan.result.checks["while making"].made = True
     path = tmp_path / "plan.json"
     plan.save(path)
     plan = Plan.load(path)
     lines = dict(plan.to_check())
-    assert lines["before"].track == 1 and lines["while making"].kind == "limit_cap"
+    assert lines["before"].track == 1 and lines["while making"].kind == "cleanup"
     assert list(lines).count("before") == 1                 # in the report and the result, listed once
     plan.dismiss("while making")
     assert "while making" not in dict(plan.to_check()) and "while making" not in plan.result.warnings
 
 
-def test_a_tracklist_not_in_the_format_is_read_by_claude(job, tmp_path):
-    """Text copied from a page goes to Claude; without Claude it's an error that says what the format is."""
+DISCOGS_PAGE = """TEST Artist* – TEST EP
+Label:
+TEST Label – TEST001
+Released:
+2026
+Style:
+Deep House
+Tracklist
+A1\t\tFirst\t1:00
+Written-By – TEST Person
+A2\t\tLonger One\t2:40
+B1\t\tSecond\t0:45
+Credits
+Mastered By – TEST Person
+"""
+
+
+def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
+    """A tracklist copied from a Discogs page is the whole release: the recording's lengths show which of its
+    tracks are on it. The rest are listed as not recorded; the genre comes from the page's style."""
     pasted = tmp_path / "pasted.txt"
-    pasted.write_text("Tracklist\nA1 First 1:00\nA2 Second 0:45\n")
-    asked = []
-
-    class Judge:
-        def read_tracklist_text(self, text):
-            asked.append(text)
-            return {"source_app": "discogs", "catalog_number": "TEST001", "problem": "",
-                    "tracks": [{"position": p, "title": t, "artist": "TEST Artist", "album": "TEST EP", "time": d,
-                                "truncated": False} for p, t, d in (("A1", "First", "1:00"), ("A2", "Second", "0:45"))]}
-
-        def resolve_release(self, artist, album, rows):
-            return {"found": False, "notes": ""}
-
-        def review(self, findings):
-            return {"releases": [], "splits": [], "notes": []}
-
+    pasted.write_text(DISCOGS_PAGE)
     job.tracklist_file = pasted
-    plan, got = quiet(pipeline.analyse, job, offline(judge=Judge()))
-    assert asked == [pasted.read_text()] and [it.title for it in plan.items] == ["First", "Second"]
-    assert plan.items[0].catno == "TEST001"
-    assert any("Claude is reading it instead" in e.text for e in got)
-    with pytest.raises(VinylripError, match="Without Claude, the tracklist has to be in vinylrip's format"):
+    plan, got = quiet(pipeline.analyse, job, offline())
+    assert [it.title for it in plan.items] == ["First", "Second"]
+    assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
+    assert plan.items[0].catno == "TEST001" and plan.items[0].artist == "TEST Artist"
+    rel = plan.releases[plan.items[0].release_id]
+    assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
+    assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
+    assert any("2 of its 3 tracks are on the recording" in n for n in plan.report.notes)
+    assert "tracks" in {e.step for e in got if e.kind == "step"}
+
+
+def test_a_typed_list_is_what_was_recorded(job, tmp_path):
+    """A list typed out isn't narrowed down: it says what was recorded."""
+    typed = tmp_path / "typed.txt"
+    typed.write_text("TEST Artist - TEST EP [TEST001]\nside a\n1. First (1:00)\n2. Second 0'45\"\n")
+    job.tracklist_file = typed
+    plan, got = quiet(pipeline.analyse, job, offline())
+    assert [it.title for it in plan.items] == ["First", "Second"] and plan.items[0].catno == "TEST001"
+    assert "tracks" not in {e.step for e in got if e.kind == "step"}
+    assert any("No genre for" in w for w in plan.report.warnings)
+
+
+def test_a_tracklist_that_cant_be_read_says_what_to_add(job, tmp_path):
+    bad = tmp_path / "bad.txt"
+    bad.write_text("Modem\n1. Modem 5:41\n")
+    job.tracklist_file = bad
+    with pytest.raises(VinylripError, match="the artist or the album"):
         quiet(pipeline.analyse, job, offline())
 
 
@@ -268,6 +323,24 @@ def test_other_recording_formats(job, tmp_path, ext, codec):
         for f in ("music_start", "music_end", "cut_start", "cut_end"):
             assert getattr(b.segment, f) == pytest.approx(getattr(a.segment, f), abs=0.02)
     out, _ = quiet(pipeline.render, plan)
+    assert len(list(out.glob("*.mp3"))) == 2
+
+
+@pytest.mark.parametrize("rate, mp3", [(96000, 48000), (88200, 44100), (22050, 44100)])
+def test_recordings_at_rates_an_mp3_cant_have(job, tmp_path, rate, mp3):
+    """An MP3 goes up to 48 kHz (and only takes 320 kbps from 32 kHz), so a 96 or 88.2 kHz recording, or a 22.05 kHz
+    one, is made into MP3s at a rate it can have, at 320 kbps."""
+    import subprocess
+    other = tmp_path / f"TEST recording {rate}.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(job.audio), "-ar", str(rate), "-c:a", "pcm_s24le", str(other)],
+                   check=True)
+    job.audio = other
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    out, _ = quiet(pipeline.render, plan)
+    for f in sorted(out.glob("*.mp3")):
+        got = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate,bit_rate", "-of", "csv=p=0",
+                              str(f)], capture_output=True, text=True, check=True).stdout.strip()
+        assert got == f"{mp3},320000"
     assert len(list(out.glob("*.mp3"))) == 2
 
 
@@ -322,3 +395,87 @@ def test_the_length_note_follows_the_in_and_out_points(job):
     first = plan.items[0].segment
     plan.set_trim(0, end=plan.offset + first.cut_start + 56.0)    # the first track ends 1 s past 0:55
     assert plan.length_note() is None and not any("Every track" in n for n in plan.notes())
+
+
+def test_what_asks_for_nothing_is_a_note(job):
+    """No preview, the limiting cap and peaks are worth knowing but ask for nothing: they're notes."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.report.warn("TEST capped", "limit_cap", 0)
+    plan.report.warn("TEST not found", "not_found", 1)
+    texts = [t for t, _ in plan.to_check()]
+    assert "TEST not found" in texts and "TEST capped" not in texts
+    assert not any(c.kind == "preview" for _, c in plan.to_check())
+    assert "TEST capped" in plan.notes() and any("No preview audio" in n for n in plan.notes())
+    report = pipeline.render_report(plan, dry_run=True)
+    check_these = report.split("## Check these")[1].split("## ")[0]
+    assert "TEST not found" in check_these and "TEST capped" not in check_these
+
+
+def test_setting_an_edge_settles_where_the_track_sits(job):
+    """An in or out point set by hand deals with the track change on that side and with whether the track
+    is cut off or out of place; the other side's change stays to check."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.report.doubt(0, "TEST change")
+    plan.report.warn("TEST cut off", "cut_off", 1)
+    plan.report.cut_off[1] = "TEST cut off"
+    plan.report.warn("TEST no match", "not_found", 1)
+    plan.report.warn("TEST about the first", "not_found", 0)
+    plan.set_trim(1, end=plan.items[1].segment.cut_end - 1)        # the last track's end: no change after it
+    texts = [t for t, _ in plan.to_check()]
+    assert "TEST change" in texts and "TEST about the first" in texts
+    assert "TEST cut off" not in texts and "TEST no match" not in texts
+    plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.5)  # its in point: the change before it
+    assert "TEST change" not in [t for t, _ in plan.to_check()]
+    plan.report.doubt(0, "TEST change again")
+    plan.set_trim(0, end=plan.items[0].segment.cut_end - 0.5)      # the first track's out point: the same change
+    assert "TEST change again" not in [t for t, _ in plan.to_check()] and "TEST about the first" not in plan.report.warnings
+
+
+def test_a_dismissed_warning_stays_dismissed_after_edits(job):
+    """Whether a track is cut off is worked out again after every edit; once dismissed for a track, it isn't
+    raised for it again."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    plan.items[0].track.duration = 75.0                            # so the first track comes out 14 s short
+    plan.resegment()
+    line = plan.report.cut_off[0]
+    assert line in [t for t, _ in plan.to_check()]
+    plan.dismiss(line)
+    plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.5)  # an edit elsewhere works it out again
+    assert 0 not in plan.report.cut_off and not any(c.kind == "cut_off" for _, c in plan.to_check())
+    plan.save(plan.cache / "TEST plan.json")
+    again = Plan.load(plan.cache / "TEST plan.json")
+    again.resegment()
+    assert 0 not in again.report.cut_off
+
+
+def test_a_preview_is_its_own_tracks_whatever_was_ripped_before(offline_rip, tmp_path):
+    """Previews are kept with the recording's cache. Ripped again with another tracklist, a track gets its
+    own preview, not the one at its place in the earlier list."""
+    import subprocess
+    from vinylrip import metadata
+    from vinylrip.services import Services
+    rec, _ = offline_rip
+
+    def excerpt(start):        # 20 s of the recording, as a preview would be of the track there
+        return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", "20", "-i", str(rec),
+                               "-f", "wav", "pipe:1"], capture_output=True, check=True).stdout
+    clips = {"https://apple.test/first.wav": excerpt(10), "https://apple.test/second.wav": excerpt(75)}
+    tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=f"A{i + 1}",
+                             clip_url=f"https://apple.test/{t.lower()}.wav")
+              for i, (t, d) in enumerate((("First", 60.0), ("Second", 45.0)))]
+    rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="House", total=2, tracks=tracks,
+                           art_url=None, source="apple", source_url="https://apple.test/r")
+
+    class Apple:
+        name, label, searchable, own_album = "apple", "TEST Apple", True, False
+        def find(self, artist, album, titles, catno): return rel
+        def read(self, url): return None
+
+    svc = Services(catalogs=[Apple()], fetch=lambda url: clips[url])
+    head = "Artist: TEST Artist\nAlbum: TEST EP\n"
+    for typed in ("A1 First\nA2 Second", "A2 Second"):          # the second rip has Second where First was
+        opts = pipeline.Options(audio=rec, tracklist_text=head + typed, notify=False, out_root=tmp_path / "out")
+        plan, _ = quiet(pipeline.analyse, opts, svc)
+        where = {it.title: it.match.time for it in plan.items}
+        assert where.get("Second") == pytest.approx(75.0, abs=0.2)
+    assert where == {"Second": pytest.approx(75.0, abs=0.2)}

@@ -27,9 +27,11 @@ def test_every_plan_version_loads():
 
 def test_every_job_version_loads():
     d = fixture("job-v1.json")
-    assert "version" not in d               # saved before versions existed
+    assert "version" not in d and "claude" in d["settings"]     # saved before versions existed, with Claude
     job = Job.from_dict(d)
-    assert job.status == "review" and job.version == migrate.JOB_VERSION and not job.settings.claude
+    assert job.status == "review" and job.version == migrate.JOB_VERSION and not hasattr(job.settings, "claude")
+    job = Job.from_dict(fixture("job-v2.json"))
+    assert job.version == migrate.JOB_VERSION and job.settings.clean
 
 
 def test_upgrades_run_in_order(monkeypatch):
@@ -58,3 +60,29 @@ def test_the_current_version_has_a_fixture():
 def test_places_are_moved_for_tests(tmp_path):
     for place in (paths.home(), paths.cache(), paths.env_file()):
         assert paths.CHECKOUT not in place.parents and "Library" not in place.parts, place
+
+
+def test_a_plan_from_before_formats_makes_mp3s():
+    d = fixture("plan-v1.json")
+    assert "output" not in d["options"]
+    d["items"][0]["file"] = "/somewhere/TEST Artist - First.mp3"
+    plan = Plan.from_dict(d)
+    assert plan.options.output.formats == ["mp3"] and plan.options.output.level == "peak"
+    assert plan.items[0].files == {"mp3": Path("/somewhere/TEST Artist - First.mp3")}
+    assert plan.items[0].file == Path("/somewhere/TEST Artist - First.mp3") and plan.items[1].files == {}
+    v2 = Plan.from_dict(fixture("plan-v2.json"))
+    assert v2.options.output.formats == ["aiff", "mp3"] and v2.options.output.archive
+
+
+def test_a_job_from_before_formats_makes_mp3s():
+    job = Job.from_dict(fixture("job-v2.json"))
+    assert job.settings.output.formats == ["mp3"] and job.files_word == "MP3s"
+    job = Job.from_dict(fixture("job-v3.json"))
+    assert job.settings.output.formats == ["flac"] and job.settings.output.level == "as-recorded"
+
+
+def test_a_rip_from_before_takes_were_its_own_was_not_recorded_here():
+    job = Job.from_dict(fixture("job-v3.json"))
+    assert not job.recorded_here and job.length is None and job.take_problem is None
+    job = Job.from_dict(fixture("job-v4.json"))
+    assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5

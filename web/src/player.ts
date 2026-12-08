@@ -1,6 +1,6 @@
 // One audio player for the whole page: it plays a stretch of the recording (a WAV slice from the server)
 // and knows where in the recording it is. The sound goes through the EQ (a low shelf, a bell and a high
-// shelf, the same filters ffmpeg applies when the MP3s are made) and an analyser, so the page can change
+// shelf, the same filters ffmpeg applies when the files are made) and an analyser, so the page can change
 // the EQ live and draw the spectrum.
 
 import { useSyncExternalStore } from "react";

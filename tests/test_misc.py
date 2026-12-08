@@ -66,3 +66,38 @@ def test_locate_finds_a_clip():
 ])
 def test_split_bandcamp_title(raw, artist, expect):
     assert metadata.split_bandcamp_title(raw, artist) == expect
+
+
+def test_webbuild_reinstalls_when_the_lockfile_changes(tmp_path):
+    import os
+
+    from vinylrip.server import webbuild
+
+    assert webbuild.needs_install(tmp_path)                      # no node_modules yet
+    (tmp_path / "node_modules").mkdir()
+    installed = tmp_path / "node_modules" / ".package-lock.json"
+    installed.write_text("{}")
+    lock = tmp_path / "package-lock.json"
+    lock.write_text("{}")
+    os.utime(lock, (1000, 1000))
+    os.utime(installed, (2000, 2000))
+    assert not webbuild.needs_install(tmp_path)                  # installed after the lockfile
+    os.utime(lock, (3000, 3000))
+    assert webbuild.needs_install(tmp_path)                      # a dependency changed since
+
+
+@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token")])
+def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
+    import urllib.error
+    import urllib.request
+
+    def refuse(req, **kw):
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    if token:
+        monkeypatch.setenv("DISCOGS_TOKEN", token)
+    else:
+        monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
+    with pytest.raises(VinylripError, match=says):
+        discogs.get_release(249504)

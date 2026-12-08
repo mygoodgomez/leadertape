@@ -4,17 +4,22 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit, SettingsEdit,
-  Status, SystemInfo, TracklistCheck, Variant,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
+  NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Report, RipTracklist, SettingsEdit, Status,
+  SystemInfo,
+  TracklistCheck, Variant,
 } from "./api.gen";
 export type {
-  AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, Job, LoudSettings, Plan, PlanEdit, PlanRelease,
-  CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, Split, Status, TracklistCheck, Variant,
+  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
+  LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
+  PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
+  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, Split, Status, TracklistCheck, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
 
-export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];
+export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];       // the worker's
+export const STOPPED: Status[] = ["failed", "cancelled", "interrupted"];    // didn't finish: can be tried again
 
 export interface Peaks {
   data: Int8Array;      // min, max, min, max…, each a level in dB: 0 is −rangeDb or less, ±127 full scale
@@ -61,14 +66,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return handle<T>(res);
 }
 
+/** JSON, or a form (files) as it is: the browser sets its content type, with the boundary. */
 function send(method: string, path: string, body?: unknown) {
+  const json = body !== undefined && !(body instanceof FormData);
   return fetch(path, {
     method,
-    headers: {
-      "x-vinylrip-token": token,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { "x-vinylrip-token": token, ...(json ? { "content-type": "application/json" } : {}) },
+    body: json ? JSON.stringify(body) : (body as FormData | undefined),
   });
 }
 
@@ -87,6 +91,8 @@ async function handle<T>(res: Response): Promise<T> {
 
 export const api = {
   system: () => call<System>("GET", "/api/system"),
+  /** What's happening anywhere, and the open rip (`rip`), for the menu bar. */
+  activity: (rip: string | null) => call<Activity>("GET", `/api/activity${rip ? `?rip=${encodeURIComponent(rip)}` : ""}`),
   inbox: () => call<InboxFile[]>("GET", "/api/inbox"),
   jobs: () => call<Job[]>("GET", "/api/jobs"),
   job: (id: string) => call<Job>("GET", `/api/jobs/${id}`),
@@ -96,6 +102,13 @@ export const api = {
   render: (id: string) => call<Job>("POST", `/api/jobs/${id}/render`),
   cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
   retry: (id: string) => call<Job>("POST", `/api/jobs/${id}/retry`),
+  /** The tracklist (or link) a rip was given, as text; and, before Find tracks, changing it. */
+  tracklist: (id: string) => call<RipTracklist>("GET", `/api/jobs/${id}/tracklist`),
+  setTracklist: (id: string, text: string | null) => call<Job>("PUT", `/api/jobs/${id}/tracklist`, { text }),
+  /** Find tracks, on a rip whose take is in. */
+  find: (id: string) => call<Job>("POST", `/api/jobs/${id}/find`),
+  /** The take goes to the Trash; the rip waits for another. */
+  startAgain: (id: string) => call<Job>("POST", `/api/jobs/${id}/again`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
   reveal: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`),
   revert: (id: string) => call<Plan>("POST", `/api/jobs/${id}/revert`),
@@ -103,7 +116,18 @@ export const api = {
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
+  /** Send a notification now, to see that macOS shows them. */
+  testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  /** Keep an image in the rip's folder, to choose as a release's cover with `edit`'s `covers`. */
+  keepCover(id: string, file: File) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return call<CoverKept>("POST", `/api/jobs/${id}/covers`, form);
+  },
+  /** Move the files an earlier make left behind to the Trash. */
+  /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
+  nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
   async peaks(id: string): Promise<Peaks> {
     const res = await fetch(`/api/jobs/${id}/peaks`);
     if (!res.ok) throw new ApiError("No waveform for this rip.");
@@ -121,15 +145,28 @@ export const api = {
   clicks: (id: string, start: number, end: number) =>
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
+  /** Track `index`'s file, once it's made, while the rest are being made. */
+  madeUrl: (id: string, index: number) => `/api/jobs/${id}/made/${index}`,
+  /** The report from the last time the files were made, as a Markdown file to download. */
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
-  inboxImageUrl: (name: string) => `/api/inbox/${encodeURIComponent(name)}`,
+  /** The same report, as data for the page. */
+  report: (id: string) => call<Report>("GET", `/api/jobs/${id}/report/data`),
   async inboxText(name: string): Promise<string> {
     const res = await fetch(`/api/inbox/${encodeURIComponent(name)}`);
     if (!res.ok) throw new ApiError(`Couldn't read ${name}.`);
     return res.text();
   },
-  /** Whether vinylrip reads a text tracklist itself (else Claude reads it). */
+  /** What vinylrip makes of a tracklist (text or a release link), or what it needs added. */
   checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
+  /** Recording from the audio interface: the inputs there are now, and the take. */
+  inputs: () => call<InputDevices>("GET", "/api/record/inputs"),
+  recordStatus: () => call<RecordStatus>("GET", "/api/record"),
+  record: (body: RecordStart) => call<RecordStatus>("POST", "/api/record", body),
+  stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
+  discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
+  dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
+  resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
+  clearRecordResult: () => call<RecordStatus>("POST", "/api/record/clear"),
   /** Move a file from the to-process folder to the Trash. */
   removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),
 

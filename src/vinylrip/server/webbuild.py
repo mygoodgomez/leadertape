@@ -18,6 +18,16 @@ def up_to_date(web: Path = WEB, static: Path = STATIC) -> bool:
     return all(p.stat().st_mtime <= built.stat().st_mtime for p in sources)
 
 
+def needs_install(web: Path = WEB) -> bool:
+    """Whether node_modules is missing, or older than package-lock.json (a dependency was added or changed
+    since the last install). npm writes node_modules/.package-lock.json on every install."""
+    installed = web / "node_modules" / ".package-lock.json"
+    lock = web / "package-lock.json"
+    if not installed.exists():
+        return True
+    return lock.exists() and lock.stat().st_mtime > installed.stat().st_mtime
+
+
 def build(web: Path = WEB, static: Path = STATIC, *, log=print) -> str | None:
     """Build the page if its source is here and newer than the built copy. Returns why it couldn't, or None."""
     if not (web / "package.json").exists() or up_to_date(web, static):
@@ -26,7 +36,7 @@ def build(web: Path = WEB, static: Path = STATIC, *, log=print) -> str | None:
     if not npm:
         return "Node.js isn't installed, so the web page can't be built (brew install node)."
     log("Building the web page…")
-    if not (web / "node_modules").exists():
+    if needs_install(web):
         r = subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=web, capture_output=True, text=True)
         if r.returncode:
             return f"npm ci failed:\n{r.stdout[-2000:]}{r.stderr[-2000:]}"

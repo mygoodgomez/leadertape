@@ -1,4 +1,7 @@
-"""A tracklist written as text, instead of a screenshot.
+"""The tracklist, as text: vinylrip's own format, a release link, a tracklist copied from a page (Discogs
+above all), or something typed by hand.
+
+vinylrip's format:
 
     Artist: DJ Chupacabra
     Album: Modem
@@ -8,89 +11,592 @@
     A2  Second Track        6:02
     B1  Another One         4:30
 
-`Artist:` and `Album:` apply to the tracks below them; a new one partway down starts another release.
+`Artist:` and `Album:` apply to the tracks below them; a new `Album:` partway down starts another release.
 Without `Artist:` (a compilation), each track is written `Artist – Title`. One track per line, in the
-order they were recorded. The vinyl position (A1, B2, 1.) and the length (m:ss) are optional. `Cat:` is
-the catalogue number, also optional. Lines starting with # are ignored. The older form, one
-`Title | Artist | Album | m:ss` line per track, is read too.
+order they were recorded. The vinyl position (A1, B2, 1.) and the length (m:ss) are optional. Lines
+starting with # are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, is read too.
 
-Text in neither form, such as a tracklist copied from a web page, isn't read here: Claude reads it.
+More header lines, all optional: `Cat:` (catalogue number), `Link:` (a Bandcamp, Apple Music or Discogs
+page for the release), `Year:`, `Genre:`, `Label:`, `Style:` (style tags, which choose the genre),
+`Art:` (a cover image URL) and `Tracks:` (which of the release's tracks were recorded, by position:
+`Tracks: A1, B2`). Header names may be misspelt a little ("Albm:").
+
+Leniency, for text that isn't in that form:
+- A link on its own is a release: its whole tracklist, and the recording decides which tracks are on it.
+- A tracklist copied from a Discogs release page: the title line ("Artist – Album"), the Label, Released
+  and Style lines, and the tracks, without the credits, headings and the sections after the tracklist.
+  It's the whole release, as with a link.
+- Typed by hand: a first line "Artist – Album" (a catalogue number or year in brackets after it is read
+  too), a line "Side A" before numbered tracks, lengths in brackets or in their own line, any kind of dash.
+
+`parse` returns a `Tracklist` of `Block`s, one per release, and `notes` saying what it assumed or left
+out, for the page to show. It raises `Unreadable` with what to add when it can't make out the tracks.
 """
 
+import difflib
 import re
+from dataclasses import dataclass, field
 
 from . import VinylripError
 
 
 class Unreadable(VinylripError):
-    """The text isn't in the format above (Claude can still read it)."""
+    """The text has no tracks or link that vinylrip can use."""
 
 
-HEADER = re.compile(r"^(artist|album|cat(?:alog(?:ue)?)?(?:\s*(?:no\.?|number|#))?)\s*:\s*(.*)$", re.I)
-# A1, B2, A1a; or a lone side letter or number marked off by a dot, a bracket, a dash, a tab or two spaces.
-POSITION = re.compile(r"^(?:([A-Z]\d{1,2}[a-z]?)(?=[\s.)–—-])|([A-Z]|\d{1,3})(?=[.)]|\s*[–—-]\s|\t|\s\s))[.)]?\s*(?:[–—-]\s+)?")
-NUMBERED = re.compile(r"^(\d{1,3})\s+(?=\S)")      # "01 Title", when every track is numbered so
-TIME = re.compile(r"\s*[(\[]?(\d{1,2}:\d{2}(?::\d{2})?)[)\]]?$")
-DASH = re.compile(r"\s+[–—-]\s+")
+@dataclass
+class Row:
+    position: str
+    title: str
+    artist: str                  # the track's artist ("" when the release's applies)
+    time: str                    # m:ss, or ""
+    line: int = 0                # where it is in the text
 
 
-def parse(text: str) -> dict:
-    """The tracks, in the shape Claude gives for a screenshot: {source_app, catalog_number, tracks, problem}.
-    Raises Unreadable if the text isn't in this format."""
-    lines = [(n, line.strip()) for n, line in enumerate(text.splitlines(), 1)]
-    lines = [(n, line) for n, line in lines if line and not line.startswith("#")]
+@dataclass
+class Block:
+    """One release: what the text says about it, and its tracks."""
+    artist: str = ""
+    album: str = ""
+    catno: str = ""
+    link: str = ""
+    year: str = ""
+    genre: str = ""
+    label: str = ""
+    styles: list[str] = field(default_factory=list)
+    art: str = ""
+    only: list[str] = field(default_factory=list)     # `Tracks:`: the positions (or titles) recorded
+    rows: list[Row] = field(default_factory=list)
+    whole: bool = False           # the rows (or the link's) are the release's whole tracklist, not what was recorded
+
+    def has_release_info(self) -> bool:
+        return bool(self.rows or self.link)
+
+
+@dataclass
+class Tracklist:
+    blocks: list[Block]
+    source: str = "other"         # where the text came from: vinylrip (its format), discogs, bandcamp, other
+    notes: list[str] = field(default_factory=list)
+
+    def tracks(self) -> int:
+        return sum(len(b.rows) for b in self.blocks)
+
+
+# --- reading pieces of a line ---------------------------------------------------------------------
+
+DASHES = "–—−‒‐"
+DASH = re.compile(r"\s+[-–—−‒‐]\s+")            # a dash between words, with spaces round it
+URL = re.compile(r"^<?((?:https?://)?(?:[\w-]+\.)*(?:discogs\.com|apple\.com|bandcamp\.com)/\S*|https?://\S+)>?$", re.I)
+# A1, B2, A1a, AA1; or a lone side letter (A to H) or number marked off by a dot, a bracket, a dash, a tab or two spaces.
+POSITION = re.compile(
+    r"^(?:((?:[A-P]|AA|BB)\d{1,2}[a-z]?|[a-h]\d{1,2})(?=[\s.):–—-])|([A-H]|AA|BB|\d{1,3})(?=[.):]|\s*[–—-]\s|\t|\s\s))"
+    r"[.):]?\s*(?:[–—-]\s+)?")
+NUMBERED = re.compile(r"^(\d{1,3})[.)]?\s+(?=\S)")      # "01 Title", when every track is numbered so
+LONE_POSITION = re.compile(r"^(?:(?:[A-P]|AA|BB)\d{1,2}[a-z]?|[A-H]|AA|BB|\d{1,3})[.):]?$")
+TIME_TEXT = r"(\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}['′]\d{2}(?:[\"″]|'')?)"
+TIME = re.compile(r"\s*(?:\(" + TIME_TEXT + r"\)|\[" + TIME_TEXT + r"\]|" + TIME_TEXT + r")(?:\s*min\.?)?$", re.I)
+LONE_TIME = re.compile(r"^\(?\[?" + TIME_TEXT + r"\]?\)?(?:\s*min\.?)?$", re.I)
+SIDE = re.compile(r"^(?:side\s*([A-H1-8])|([A-H])\s*[-–]?\s*side)\s*:?$", re.I)
+CATNO = re.compile(r"^[A-Z0-9][A-Z0-9 .\-/]{1,16}$")
+YEAR = re.compile(r"\b(19[4-9]\d|20[0-4]\d)\b")
+PRICE = re.compile(r"^(?:[£$€¥]\s?\d|\d+[.,]\d{2}\s?(?:€|£|\$|eur|usd|gbp)\b)", re.I)
+COUNT_LINE = re.compile(r"^(?:have|want|avg rating|ratings?|last sold|lowest|median|highest|for sale)\b.*$", re.I)
+VARIOUS = {"various", "various artists", "va", "v a", "v.a."}
+
+HEADER_KEYS = {
+    "artist": "artist", "artists": "artist", "album artist": "artist", "release artist": "artist", "by": "artist",
+    "album": "album", "release": "album", "release title": "album", "title": "album", "record": "album",
+    "ep": "album", "lp": "album",
+    "cat": "catno", "catno": "catno", "cat no": "catno", "cat number": "catno", "catalog": "catno",
+    "catalogue": "catno", "catalog no": "catno", "catalogue no": "catno", "catalog number": "catno",
+    "catalogue number": "catno", "catalog#": "catno", "cat#": "catno",
+    "label": "label", "labels": "label", "record label": "label",
+    "year": "year", "released": "year", "release date": "year", "date": "year",
+    "genre": "genre", "genres": "genre",
+    "style": "style", "styles": "style", "tags": "style",
+    "link": "link", "url": "link", "source": "link", "discogs": "link", "bandcamp": "link", "apple music": "link",
+    "art": "art", "artwork": "art", "cover": "art",
+    "tracks": "only", "recorded": "only", "recorded tracks": "only",
+    # On Discogs pages, and nothing to vinylrip
+    "format": "ignore", "country": "ignore", "series": "ignore", "notes": "ignore", "speed": "ignore",
+    "rpm": "ignore", "barcode": "ignore", "comment": "ignore", "comments": "ignore",
+}
+DISCOGS_KEYS = {"label", "format", "country", "released", "genre", "style"}   # as a Discogs page has them
+HEADER = re.compile(r"^([A-Za-z][A-Za-z .#]{0,22}?)\s*(?::|\t)\s*(.*)$")
+
+# Lines on a page that aren't tracks. Compared without case or punctuation at the ends.
+NOISE = {
+    "tracklist", "tracklisting", "track list", "track listing", "tracks", "hide credits", "show credits",
+    "buy", "buy now", "buy track", "buy digital album", "buy digital track", "buy vinyl", "buy record", "lyrics", "info",
+    "play", "share", "embed", "wishlist", "add to cart", "add to basket", "add to wantlist", "add to collection",
+    "in stock", "out of stock", "sold out", "pre-order", "preorder", "listen", "preview", "digital album",
+    "digital track", "streaming + download", "send as gift", "supported by", "edit release", "data quality",
+    "copy", "more images", "image", "images", "explore", "vinyl", "cd", "cassette", "download", "release",
+    "marketplace", "sell this", "add to list", "follow", "go", "name your price", "free download",
+    "includes unlimited streaming via the free bandcamp app, plus high-quality download in mp3, flac and more.",
+    "position", "title", "duration", "artist",
+}
+# Discogs sections that come after the tracklist: nothing after them is a track.
+AFTER_TRACKS = {"credits", "notes", "barcode and other identifiers", "companies, etc.", "companies etc",
+                "other versions", "versions", "reviews", "videos", "lists", "contributors", "recommendations",
+                "statistics", "release notes", "more from this artist", "more from this label"}
+ROLES = {   # Discogs credit roles that stand on their own ("Producer – X"); any role ending "By" counts too
+    "producer", "co-producer", "executive-producer", "executive producer", "remix", "engineer", "featuring",
+    "vocals", "lead vocals", "keyboards", "synthesizer", "artwork", "design", "performer", "other", "bass",
+    "guitar", "drums", "percussion", "drum programming", "mastering", "mixing", "lyrics", "music", "written",
+    "arranger", "composer", "lacquer cut", "photography", "liner notes", "programming", "edit", "dj mix",
+}
+HEADING_CELLS = {"position", "pos", "#", "no", "title", "track", "artist", "duration", "time", "length"}
+
+
+def clean_line(line: str) -> str:
+    line = line.replace(" ", " ").replace("​", "").replace("﻿", "").rstrip()
+    return line.strip(" ")
+
+
+def simple(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip().strip(".:;,").strip()).lower()
+
+
+def is_time(text: str) -> bool:
+    return bool(LONE_TIME.match(text.strip()))
+
+
+def norm_time(text: str) -> str:
+    """'05:41', "5'41\"" or '(5:41)' → '5:41'."""
+    m = re.search(r"(\d{1,2})[:'′](\d{2})(?::(\d{2}))?", text)
+    if not m:
+        return ""
+    a, b, c = m.groups()
+    return f"{int(a)}:{b}:{c}" if c else f"{int(a)}:{b}"
+
+
+def header_key(name: str) -> tuple[str | None, str]:
+    """('artist', '') for 'Artist', or for a near miss such as 'Artsit' ('artist', 'Artsit')."""
+    key = re.sub(r"\s+", " ", name.strip().lower().rstrip(".")).replace(" #", "#").replace(".", "")
+    if key in HEADER_KEYS:
+        return HEADER_KEYS[key], ""
+    if len(key) >= 4:
+        close = difflib.get_close_matches(key, [k for k in HEADER_KEYS if len(k) >= 4], n=1, cutoff=0.8)
+        if close:
+            return HEADER_KEYS[close[0]], name.strip()
+    return None, ""
+
+
+def year_of(text: str) -> str:
+    m = YEAR.search(text)
+    return m.group(1) if m else ""
+
+
+def is_various(artist: str) -> bool:
+    return simple(artist) in VARIOUS
+
+
+def same_artist(a: str, b: str) -> bool:
+    def n(s):
+        return re.sub(r"[^a-z0-9]+", "", re.sub(r"\s*\(\d+\)$", "", s.replace("*", "")).lower())
+    return n(a) == n(b) and bool(n(a))
+
+
+def split_header(text: str) -> tuple[str, str, str, str]:
+    """'Artist – Album (CAT001)' → (artist, album, catno, year). A year or catalogue number in brackets at
+    the end is taken off the album."""
+    catno = year = ""
+    while m := re.search(r"\s*[(\[]([^()\[\]]+)[)\]]\s*$", text):
+        inside = m.group(1).strip()
+        if re.fullmatch(r"(19|20)\d{2}", inside):
+            year = inside
+        elif CATNO.match(inside) and re.search(r"\d", inside) and re.search(r"[A-Z]", inside) and inside == inside.upper():
+            catno = inside
+        else:
+            break
+        text = text[:m.start()]
+    parts = DASH.split(text.strip(), maxsplit=1)
+    if len(parts) == 2 and simple(parts[1]) not in ("ep", "single", "lp", "album"):
+        return parts[0].strip(), parts[1].strip(), catno, year
+    return "", text.strip(), catno, year
+
+
+NOTHING = ("No tracks or release link found. Paste a Bandcamp, Apple Music or Discogs link, or the tracklist: "
+           "an “Artist – Album” line, then one track per line.")
+
+
+# --- the parser -----------------------------------------------------------------------------------
+
+@dataclass
+class _Line:
+    n: int
+    text: str
+    cells: list[str]            # tab-separated cells, when there are tabs
+    position: str = ""          # from a lone position line before it
+    time: str = ""              # from a lone time (or a credit line ending in one) after it
+    side: str = ""              # from a "Side A" line before it
+
+
+def parse(text: str) -> Tracklist:
+    """The tracklist in `text`. Raises Unreadable, saying what to add, if there are no tracks or links."""
+    raw = [(n, clean_line(line)) for n, line in enumerate(text.splitlines(), 1)]
+    lines = [(n, line) for n, line in raw if line.strip() and not line.lstrip().startswith("#")]
     if not lines:
         raise Unreadable("The tracklist is empty.")
     if all(line.count("|") == 3 for _, line in lines):
-        return answer(piped(lines), "")
-    if not any(HEADER.match(line) and HEADER.match(line)[1].lower() in ("artist", "album") for _, line in lines):
-        raise Unreadable("The tracklist doesn't start with Artist: and Album: lines.")
+        return piped(lines)
+    return _Parser().run(lines)
 
-    tracks_only = [line for _, line in lines if not HEADER.match(line)]
-    numbered = bool(tracks_only) and all(NUMBERED.match(line) for line in tracks_only)
-    artist = album = catno = ""
-    rows = []
-    for n, line in lines:
-        if m := HEADER.match(line):
-            key, value = m[1].lower(), m[2].strip()
-            if key == "artist":
-                artist = value
-            elif key == "album":
-                album = value
+
+class _Parser:
+    def __init__(self):
+        self.blocks: list[Block] = [Block()]
+        self.entries: list[list[_Line | tuple]] = [[]]   # per block, in order: _Line or ("key", ...)
+        self.notes: list[str] = []
+        self.discogs_keys: set[str] = set()
+        self.page = False                    # credits, headings or shop buttons: copied from a page
+        self.bandcamp = False
+        self.typed_header = False            # an Artist: or Album: line
+        self.stopped = False                 # past the tracklist on a Discogs page
+
+    @property
+    def block(self) -> Block:
+        return self.blocks[-1]
+
+    def new_block(self) -> None:
+        """A new release starts; the artist carries on, as it does in vinylrip's format."""
+        self.blocks.append(Block(artist=self.block.artist))
+        self.entries.append([])
+
+    def started(self) -> bool:
+        b = self.block
+        return bool(b.rows or any(isinstance(e, _Line) for e in self.entries[-1]) or b.link)
+
+    def run(self, lines: list[tuple[int, str]]) -> Tracklist:
+        pending_key = None
+        pending_pos = ""
+        side = ""
+        for n, line in lines:
+            stripped = line.strip()
+            low = simple(stripped)
+            # A link, on its own or after Link:
+            if URL.match(stripped) and " " not in stripped:
+                self.set_link(stripped.strip("<>"))
+                pending_key = None
+                continue
+            # The heading row of a table: Position, Title, Duration
+            if all(simple(c) in HEADING_CELLS for c in re.split(r"\t+|\s{2,}", stripped)):
+                continue
+            # A header: Key: value, or Key: then the value on the next line (as Discogs pages copy)
+            if m := HEADER.match(stripped):
+                key, fuzzy = header_key(m.group(1))
+                value = m.group(2).strip()
+                if key:
+                    if fuzzy:
+                        self.notes.append(f"Read “{fuzzy}” as {key_name(key)}.")
+                    if simple(m.group(1)) in DISCOGS_KEYS:
+                        self.discogs_keys.add(simple(m.group(1)))
+                    if value:
+                        self.header(key, value, n)
+                        pending_key = None
+                    else:
+                        pending_key = key
+                    continue
+            if pending_key:
+                key, pending_key = pending_key, None
+                if not (POSITION.match(stripped) or LONE_TIME.match(stripped)):
+                    self.header(key, stripped, n)
+                    continue
+            if low in AFTER_TRACKS and self.started():
+                self.stopped, self.page = True, True
+                continue
+            if self.stopped:
+                continue
+            if low in NOISE or PRICE.match(stripped) or COUNT_LINE.match(stripped):
+                if low in ("tracklist", "hide credits", "show credits", "buy track", "buy digital album", "lyrics"):
+                    self.page = True
+                    self.bandcamp |= low in ("buy track", "buy digital album", "lyrics")
+                continue
+            if m := SIDE.match(stripped):
+                side = (m.group(1) or m.group(2)).upper()
+                if side.isdigit():
+                    side = "ABCDEFGH"[int(side) - 1]
+                continue
+            if LONE_TIME.match(stripped):
+                self.attach_time(stripped)
+                continue
+            if self.is_credit(stripped):
+                self.page = True
+                if m := TIME.search(stripped):
+                    self.attach_time(m.group(0))
+                continue
+            if LONE_POSITION.match(stripped):
+                pending_pos = stripped.rstrip(".):")
+                continue
+            cells = [c.strip() for c in line.split("\t")]
+            cells = [c for c in cells if c and c not in ("–", "-", "—")]
+            self.entries[-1].append(_Line(n, stripped, cells if len(cells) > 1 else [], pending_pos, "", side))
+            pending_pos = ""
+        return self.finish()
+
+    def set_link(self, url: str) -> None:
+        """A link belongs to the release it's in; a second link starts another release."""
+        if not url.lower().startswith("http"):
+            url = "https://" + url
+        if self.block.link:
+            self.new_block()
+        self.block.link = url
+
+    def header(self, key: str, value: str, n: int) -> None:
+        b = self.block
+        if key in ("artist", "album"):
+            self.typed_header = True
+            if key == "album" and (b.album or b.rows or any(isinstance(e, _Line) for e in self.entries[-1])):
+                self.new_block()
+            elif key == "artist" and (b.rows or any(isinstance(e, _Line) for e in self.entries[-1])):
+                self.new_block()
+            setattr(self.block, key, value)
+        elif key == "catno":
+            self.block.catno = value
+        elif key == "label":
+            # Discogs: "Haws – HAWS009, Other Label – X"
+            first = value.split(",")[0].strip()
+            parts = DASH.split(first, maxsplit=1)
+            self.block.label = parts[0].strip()
+            if len(parts) == 2 and not self.block.catno and simple(parts[1]) not in ("none", "no cat"):
+                self.block.catno = parts[1].strip()
+        elif key == "year":
+            self.block.year = year_of(value) or self.block.year
+        elif key == "genre":
+            self.block.genre = value
+        elif key == "style":
+            self.block.styles += [s.strip() for s in re.split(r"[,;/]", value) if s.strip()]
+        elif key == "link":
+            if URL.match(value):
+                self.set_link(value.strip("<>"))
             else:
-                catno = value
-            continue
-        position = ""
-        if m := (NUMBERED if numbered else POSITION).match(line):
-            position, line = next(g for g in m.groups() if g), line[m.end():]
-        time = ""
-        if m := TIME.search(line):
-            time, line = m[1], line[:m.start()]
-        title, by = line.strip(), artist
+                self.notes.append(f"Left out “{value}”: it isn't a link.")
+        elif key == "art":
+            self.block.art = value.strip("<>")
+        elif key == "only":
+            self.block.only += [t.strip().rstrip(".") for t in re.split(r",|\s+(?=[A-Z]{0,2}\d)", value) if t.strip()]
+
+    def attach_time(self, text: str) -> None:
+        """A length on its own line, or at the end of a credit: the track before it."""
+        for e in reversed(self.entries[-1]):
+            if isinstance(e, _Line):
+                if not e.time and not TIME.search(e.text) and not (e.cells and is_time(e.cells[-1])):
+                    e.time = norm_time(text)
+                return
+
+    @staticmethod
+    def is_credit(line: str) -> bool:
+        """'Written-By – Someone', 'Producer [Additional] – X', 'Mixed By, Mastered By – Y' (Discogs credits)."""
+        if POSITION.match(line):
+            return False
+        parts = DASH.split(line, maxsplit=1)
+        if len(parts) != 2:
+            return False
+        roles = [simple(r) for r in re.sub(r"\[[^\]]*\]", "", parts[0]).split(",")]
+        return all(r in ROLES or re.search(r"[- ]by$", r) for r in roles) and bool(roles)
+
+    # --- after reading every line --------------------------------------------------------------------
+
+    def finish(self) -> Tracklist:
+        discogs = len(self.discogs_keys) >= 2
+        page = self.page or discogs
+        for block, entries in zip(self.blocks, self.entries):
+            self.make_rows(block, [e for e in entries if isinstance(e, _Line)], page)
+        blocks = [b for b in self.blocks if b.has_release_info()]
+        for b in self.blocks:
+            if not b.has_release_info() and (b.artist or b.album) and b is not self.blocks[-1]:
+                self.notes.append(f"Left out {b.artist or b.album}: no tracks under it.")
+        if not blocks:
+            last = self.blocks[-1]
+            if last.artist or last.album:
+                raise Unreadable("The tracklist has no tracks under its Artist: and Album: lines.")
+            raise Unreadable(NOTHING)
+        from . import links
+        for b in blocks:
+            if b.link and links.kind(b.link) is None:
+                if not b.rows:
+                    raise Unreadable(f"{b.link}: {links.UNKNOWN}")
+                self.notes.append(f"Left out the link {b.link}: {links.UNKNOWN}")
+                b.link = ""
+            if b.link and not b.rows:
+                b.whole = not b.only
+            elif page and not b.only:
+                b.whole = True
+            if not (b.artist or b.album or b.link) and not any(r.artist or r.position or r.time for r in b.rows):
+                raise Unreadable(NOTHING)
+            for r in b.rows:
+                if not (r.artist or b.artist or b.link):
+                    raise Unreadable(f"Line {r.line} has no artist: add an Artist: line, or write the first line "
+                                     "as “Artist – Album”, or the track as “Artist – Title”.")
+        source = ("discogs" if discogs else "bandcamp" if self.bandcamp else
+                  "vinylrip" if self.typed_header and not page else "other")
+        return Tracklist(blocks=blocks, source=source, notes=list(dict.fromkeys(self.notes)))
+
+    def make_rows(self, block: Block, lines: list[_Line], page: bool) -> None:
+        if not lines:
+            return
+        marked = [ln for ln in lines if self.has_position(ln) or self.has_time(ln)]
+        # Lines before the first track with a position or length, when there are such tracks: the release's
+        # title line (and things copied with it), unless Artist: and Album: were given.
+        lead: list[_Line] = []
+        if marked and not (block.artist and block.album):
+            first = lines.index(marked[0])
+            lead, lines = lines[:first], lines[first:]
+        elif not marked and not (block.artist or block.album) and len(lines) > 1:
+            # Typed by hand with no positions or lengths: a first line "Artist – Album" is the title.
+            if DASH.search(lines[0].text) and not all(DASH.search(ln.text) for ln in lines[1:]):
+                lead, lines = lines[:1], lines[1:]
+        if lead:
+            self.title_from(block, lead, lines)
+        numbered = bool(lines) and all(NUMBERED.match(ln.text) or ln.position for ln in lines)
+        rows = [self.row(ln, numbered, block) for ln in lines]
+        rows = [r for r in rows if r is not None]
+        if page and rows:
+            with_pos = [r for r in rows if r.position]
+            if len(with_pos) >= 0.7 * len(rows) and len(with_pos) < len(rows):
+                left = [r for r in rows if not r.position]
+                self.notes.append("Left out " + ", ".join(f"“{r.title}”" for r in left)
+                                  + ": no position, so taken for a heading.")
+                rows = with_pos
+        block.rows += rows
+
+    def has_position(self, ln: _Line) -> bool:
+        if ln.position:
+            return True
+        if ln.cells:
+            return bool(LONE_POSITION.match(ln.cells[0]))
+        return bool(POSITION.match(ln.text))
+
+    def has_time(self, ln: _Line) -> bool:
+        return bool(ln.time or (ln.cells and is_time(ln.cells[-1])) or TIME.search(ln.text))
+
+    def title_from(self, block: Block, lead: list[_Line], rows: list[_Line]) -> None:
+        """The release's artist and album from the lines before its tracks."""
+        used: list[_Line] = []
+        for ln in lead:
+            if m := re.fullmatch(r"by\s+(.+)", ln.text, re.I):          # Bandcamp: "by Artist"
+                block.artist = block.artist or m.group(1).strip()
+                used.append(ln)
+            elif re.search(r"\s[-–]\s(EP|Single)$", ln.text) and not block.album:    # Apple Music: "Modem - EP"
+                block.album = ln.text
+                used.append(ln)
+            elif m := re.fullmatch(r"(?:(.+?)\s*[·•|]\s*)?((?:19|20)\d{2})", ln.text):   # "Electronic · 2019"
+                block.year = block.year or m.group(2)
+                if m.group(1):
+                    block.styles.append(m.group(1).strip())
+                used.append(ln)
+        lead = [ln for ln in lead if ln not in used]
+        dashed = [ln for ln in lead if DASH.search(ln.text) and split_header(ln.text)[0]]
+        if dashed:
+            ln = dashed[-1]
+            artist, album, catno, year = split_header(ln.text)
+            block.artist = block.artist or artist
+            block.album = block.album or album
+            block.catno = block.catno or catno
+            block.year = block.year or year
+            used.append(ln)
+        elif lead and block.artist and not block.album:
+            block.album = split_header(lead[0].text)[1]
+            used.append(lead[0])
+        elif len(lead) >= 2 and not (block.artist or block.album):
+            a, b = lead[-2].text, lead[-1].text
+            raise Unreadable(f"Which is the artist and which the album: “{a}” or “{b}”? Write them as one line, "
+                             "“Artist – Album”, or add Artist: and Album: lines.")
+        elif len(lead) == 1:
+            text = lead[0].text
+            if block.album and not block.artist:
+                block.artist = text
+            elif not block.album and rows and all(DASH.search(ln.text) for ln in rows):
+                block.album = split_header(text)[1]          # a compilation: its tracks name their artists
+            elif not block.album:
+                raise Unreadable(f"Is “{text}” the artist or the album? Write it as “Artist – Album”, "
+                                 "or add Artist: and Album: lines.")
+            used.append(lead[0])
+        lead = [ln for ln in lead if ln not in used]
+        left = [ln.text for ln in lead]
+        if left:
+            self.notes.append("Left out " + ", ".join(f"“{t}”" for t in left[:4])
+                              + (f" and {len(left) - 4} more lines" if len(left) > 4 else "")
+                              + ": not tracks.")
+
+    def row(self, ln: _Line, numbered: bool, block: Block) -> Row | None:
+        position, time, artist = ln.position, ln.time, ""
+        if ln.cells:
+            cells = list(ln.cells)
+            if not position and LONE_POSITION.match(cells[0]) and len(cells) > 1:
+                position = cells.pop(0).rstrip(".):")
+            if is_time(cells[-1]) and len(cells) > 1:
+                time = time or norm_time(cells.pop())
+            if len(cells) >= 2:
+                artist, title = cells[0].rstrip(" " + DASHES + "-"), " ".join(cells[1:])
+            else:
+                title = cells[0]
+        else:
+            title = ln.text
+            if not position:
+                if m := (NUMBERED if numbered else POSITION).match(title):
+                    position, title = next(g for g in m.groups() if g), title[m.end():]
+            if m := TIME.search(title):
+                time = time or norm_time(m.group(0))
+                title = title[:m.start()]
+        title = title.strip().strip(DASHES + "-").strip()
+        if position.isdigit() and ln.side:
+            position = f"{ln.side}{int(position)}"
         if not artist:
             parts = DASH.split(title, maxsplit=1)
-            if len(parts) != 2:
-                raise Unreadable(f"Line {n} has no artist: add an Artist: line, or write it as “Artist – Title”.")
-            by, title = parts[0].strip(), parts[1].strip()
+            if len(parts) == 2:
+                head, rest = parts[0].strip(), parts[1].strip()
+                if block.artist and same_artist(head, block.artist):
+                    title = rest
+                elif not block.artist or is_various(block.artist):
+                    artist, title = head, rest
+        if artist and block.artist and same_artist(artist, block.artist):
+            artist = ""
         if not title:
-            raise Unreadable(f"Line {n} has no title.")
-        rows.append(row(position, title, by, album, time))
-    if not rows:
-        raise Unreadable("The tracklist has no tracks under its Artist: and Album: lines.")
-    return answer(rows, catno)
+            if position or time:
+                self.notes.append(f"Left out line {ln.n} (“{ln.text}”): no title.")
+            return None
+        return Row(position=position, title=title, artist=artist, time=time, line=ln.n)
 
 
-def piped(lines: list[tuple[int, str]]) -> list[dict]:
-    rows = []
-    for _, line in lines:
+def key_name(key: str) -> str:
+    return {"catno": "Cat", "only": "Tracks", "style": "Style", "art": "Art"}.get(key, key.capitalize())
+
+
+def piped(lines: list[tuple[int, str]]) -> Tracklist:
+    """The older form: Title | Artist | Album | m:ss, one per line."""
+    blocks: dict[tuple[str, str], Block] = {}
+    for n, line in lines:
         title, artist, album, time = (p.strip() for p in line.split("|"))
-        rows.append(row("", title, artist, album, time))
-    return rows
+        b = blocks.setdefault((artist, album), Block(artist=artist, album=album))
+        b.rows.append(Row(position="", title=title, artist="", time=norm_time(time), line=n))
+    return Tracklist(blocks=list(blocks.values()), source="vinylrip")
 
 
-def row(position: str, title: str, artist: str, album: str, time: str) -> dict:
-    return {"position": position, "title": title, "artist": artist, "album": album, "time": time, "truncated": False}
+# --- describing what was read, for the page ------------------------------------------------------
 
+def describe(t: Tracklist) -> list[str]:
+    """One line per release: what vinylrip will do with it."""
+    from . import links
 
-def answer(rows: list[dict], catno: str) -> dict:
-    return {"source_app": "other", "catalog_number": catno, "tracks": rows, "problem": ""}
+    out = []
+    for b in t.blocks:
+        name = " – ".join(x for x in (b.artist, b.album) if x) or "A release"
+        if b.link:
+            where = links.describe(b.link)
+            if b.rows:
+                out.append(f"{name}: {len(b.rows)} track{'s' if len(b.rows) != 1 else ''}, looked up on {where}"
+                           + (" (the whole release; the recording shows which are on it)" if b.whole else ""))
+            elif b.only:
+                out.append(f"{where}: tracks {', '.join(b.only)}")
+            else:
+                out.append(f"{where}: the whole release; the recording shows which tracks are on it")
+        else:
+            n = len(b.rows)
+            what = f"{n} track{'s' if n != 1 else ''}"
+            if b.whole:
+                what += " (the whole release; the recording shows which are on it)"
+            out.append(f"{name}: {what}")
+    return out

@@ -1,0 +1,209 @@
+"""The recorder's advice while it records (vinylrip.live): a synthetic take for each message, and for each case
+where it must stay quiet."""
+
+import numpy as np
+import pytest
+
+from vinylrip import levels, live, wavfile
+
+import takes as T
+
+
+def record(x: np.ndarray, chunk: int = 1024, **kw) -> tuple[live.Take, list[str], dict[str, str]]:
+    """Feed a take in as the recorder does (as 24-bit samples, a block at a time): the take, the states it went
+    through, and every message it said (by id, as first said)."""
+    q = (wavfile.quantise(x) / wavfile.FULL).astype(np.float32)
+    take = live.Take(T.SR, x.shape[1], **kw)
+    states, said = [], {}
+    for i in range(0, len(q), chunk):
+        take.add(q[i:i + chunk])
+        if not states or states[-1] != take.state:
+            states.append(take.state)
+        for m in take.messages.values():
+            said.setdefault(m.id, m.text)
+    return take, states, said
+
+
+def test_a_side_is_told_apart():
+    """The needle up, the lead-in, the tracks and the gap between them, the run-out, the needle up again."""
+    take, states, said = record(T.take(T.up(5), *T.side(music_secs=40), T.groove(25), T.up(10)))
+    assert states == ["waiting", "lead_in", "playing", "between", "playing", "between", "run_out", "needle_up"]
+    assert [a for span in take.spans for a in span] == pytest.approx([9.4, 49.4, 53.4, 93.4], abs=0.3)
+    assert set(said) == {"run_out"}
+    assert "run_out" not in take.messages            # only while it's so
+
+
+def test_steady_music_isnt_taken_for_the_groove():
+    """The needle dropped straight into the music, so no groove noise was heard before it: a steady stretch of
+    music later (a held chord, compressed dance music) mustn't be taken for the groove's noise, which made the
+    rest of the track read as Between tracks and then Run-out."""
+    take, states, said = record(T.take(T.up(3), T.thump(), T.music(30), T.steady(40), T.music(20, seed=8)))
+    assert states == ["waiting", "lead_in", "playing"]
+    assert not said
+    assert take.music_seconds() == pytest.approx(90, abs=1)
+
+
+def test_a_fade_doesnt_flicker_between_playing_and_between_tracks():
+    """A track fading out, then the next one fading in: its first notes a moment before the rest, with a dip
+    between them. Playing holds through the dip rather than going back to Between tracks."""
+    _, states, _ = record(T.take(T.up(3), *T.side(music_secs=30, tracks=1), T.fade(T.music(10, seed=11)),
+                                 T.groove(4), T.music(0.8, seed=12), T.groove(0.8, seed=13), T.music(20, seed=14)))
+    assert states == ["waiting", "lead_in", "playing", "between", "playing"]
+
+
+def test_clipping_is_said_but_not_a_needle_drop_that_clips():
+    _, _, said = record(T.take(T.up(3), T.thump(level=1.5).clip(-1, 1), T.groove(4), T.music(30), T.groove(3)))
+    assert not said
+    _, _, said = record(T.take(T.up(3), T.thump(), T.groove(4), T.clipped_music(20), T.groove(3)))
+    assert set(said) == {"clipping"} and "Turn the gain down by about 9 dB" in said["clipping"]
+
+
+def test_close_to_clipping_is_fine():
+    """Music peaking at −1.5 dBFS is a good recording: only clipping is worth saying."""
+    _, _, said = record(T.take(T.up(3), *T.side(music_secs=15, tracks=1, peak=0.85)))
+    assert not said
+
+
+def test_too_quiet_after_the_first_track_change():
+    take, _, said = record(T.take(T.up(3), *T.side(music_secs=50, peak=0.01)))
+    assert set(said) == {"quiet"} and "peaks at −38 dBFS" in said["quiet"] and "up by about 29 dB" in said["quiet"]
+    assert "phono preamp" not in said["quiet"]
+    assert take.messages["quiet"].at > 60            # not before the track change, 50 s of music in
+
+
+def test_too_quiet_without_a_phono_preamp():
+    _, _, said = record(T.take(T.up(3), *T.side(music_secs=50, peak=0.005, bass_only_low=True)))
+    assert "phono preamp" in said["quiet"]
+
+
+@pytest.mark.parametrize("name, parts", [
+    ("30 s of the interface's noise, then music", lambda: [T.up(30), *T.side(music_secs=130, tracks=1)]),
+    ("a quiet 90 s intro", lambda: [T.up(3), T.thump(), T.groove(4), T.music(90, peak=0.008, seed=1),
+                                    T.music(40, peak=0.3)]),
+    ("a long pause while flipping the record", lambda: [T.up(3), *T.side(music_secs=40), T.groove(5), T.up(90),
+                                                        *T.side(music_secs=40)]),
+    ("crackle in the run-out", lambda: [T.up(3), *T.side(music_secs=30, tracks=1), T.groove(15, crackle=8)]),
+])
+def test_quiet_where_nothing_is_wrong(name, parts):
+    take, states, said = record(T.take(*parts()))
+    assert not said, said
+    assert take.music_seconds() > 25
+
+
+def test_a_quiet_intro_that_goes_away_with_louder_music():
+    """Too quiet comes and goes with the music: it's about the recording overall."""
+    x = T.take(T.up(3), *T.side(music_secs=40, peak=0.01), T.groove(4), T.music(20, peak=0.3, seed=9))
+    take, _, said = record(x)
+    assert "quiet" in said and "quiet" not in take.messages
+
+
+def test_the_run_out_and_the_needle_up_a_long_time():
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(10)))
+    assert states[-1] == "run_out" and len(take.spans) == 1      # a locked groove: before 20 s of groove noise
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.up(125)), stop_at_end=True)
+    assert "needle_up" in said and take.should_stop
+    take, _, _ = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.up(125)))
+    assert not take.should_stop                       # it only stops by itself when asked to
+
+
+def test_no_signal():
+    take, _, said = record(np.zeros((T.SR * 12, 2), np.float32))
+    assert set(said) == {"no_signal"} and "Privacy & Security → Microphone" in said["no_signal"]
+    take, _, said = record(np.zeros((T.SR * 8, 2), np.float32))
+    assert not said                                   # not before 10 s
+
+
+def test_hum_with_the_needle_up_is_said_before_the_first_note():
+    take, _, said = record(T.take(T.up(8, hum=2e-3), *T.side(music_secs=10, tracks=1)))
+    assert "with the needle up, so it's the setup" in said["hum"]
+    assert take.messages["hum"].at < 8
+
+
+def test_hum_as_loud_as_the_groove_still_lets_the_music_be_found():
+    x = T.take(T.up(6, hum=3e-3), T.thump(), T.groove(4, hum=3e-3), T.clipped_music(20, over=1.3), T.groove(3))
+    _, states, said = record(x)
+    assert "playing" in states and {"hum", "clipping"} <= set(said)
+
+
+@pytest.mark.parametrize("kw, expect", [
+    ({"right": 0.003}, "dead"),
+    ({"invert": True}, "polarity"),
+])
+def test_channel_faults(kw, expect):
+    _, _, said = record(T.take(T.up(3), *T.side(music_secs=35, tracks=1, **kw)))
+    assert set(said) == {expect}
+
+
+def test_unbalanced_channels_take_a_few_minutes():
+    take, _, said = record(T.take(T.up(3), *T.side(music_secs=95, right=0.78)))
+    assert set(said) == {"balance"} and "2.2 dB quieter" in said["balance"]
+    assert take.messages["balance"].at >= live.BALANCE_AFTER_S
+
+
+def test_dropouts_and_dismissing():
+    take = live.Take(T.SR, 2)
+    take.add(T.take(T.up(1)))
+    take.overflow()
+    take.add(T.take(T.up(1)))
+    take.overflow()
+    assert "missed audio 2 times" in take.messages["dropouts"].text
+    take.dismiss("dropouts")
+    take.overflow()
+    assert "dropouts" not in take.messages            # dismissed stays dismissed
+    take.disk(20 * 60)
+    assert "20 minutes" in take.messages["disk"].text
+
+
+def test_check_level_says_how_to_set_the_gain():
+    take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.05)), check=True)
+    assert take.gain_advice() == "Turn the input gain up by about 17 dB."     # −26 dBFS to −9
+    assert not take.messages
+    take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.25)), check=True)
+    assert take.gain_advice().startswith("The level's right")
+    take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.75)), check=True)   # loud, but not clipped: fine
+    assert take.gain_advice() == "The level's right: the loudest part peaks at −2.5 dBFS, and nothing clipped."
+    take, _, _ = record(T.take(T.up(1), T.clipped_music(5)), check=True)
+    assert "clipped" in take.gain_advice()
+
+
+def test_the_scan_while_recording_is_the_files(tmp_path):
+    """However the take comes in, its scan is the one `levels.scan` makes of the file it's written to."""
+    x = T.take(T.up(2), T.thump(level=1.5).clip(-1, 1), T.groove(2), T.clipped_music(8), np.zeros((4800, 2)), T.music(5))
+    q = wavfile.quantise(x)
+    w = wavfile.Writer(tmp_path / "take.wav", 2, T.SR)
+    scanner = levels.Scanner(T.SR, 2)
+    sizes = np.random.default_rng(1).integers(1, 5000, 400)
+    at = 0
+    for n in sizes:
+        w.write(q[at:at + n])
+        scanner.add((q[at:at + n] / wavfile.FULL).astype(np.float32))
+        at += n
+    w.write(q[at:])
+    scanner.add((q[at:] / wavfile.FULL).astype(np.float32))
+    w.close()
+    ours, file = scanner.result(), levels.scan(tmp_path / "take.wav", T.SR, 2)
+    assert len(file.overs) and len(file.zeros)
+    for name in ("frame_peak", "overs", "power", "zeros"):
+        assert np.array_equal(getattr(ours, name), getattr(file, name)), name
+    assert ours.ceiling_db == file.ceiling_db and ours.fps == file.fps
+    assert np.allclose(ours.bass, file.bass, rtol=1e-9, atol=1e-12)
+
+
+def test_the_input_going_silent_mid_take():
+    """Every sample exactly 0 after there's been signal: the interface unplugged, switched off or muted."""
+    take, _, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), np.zeros((3 * T.SR, 2)),
+                                  T.music(5, seed=9)))
+    assert set(said) == {"silent"} and said["silent"].startswith("The input went silent at 0:27")
+
+
+@pytest.mark.parametrize("name, parts", [
+    ("a digital source: digital silence, then the music", lambda: [np.zeros((6 * T.SR, 2)), T.music(60)]),
+    ("an analog take that starts in the music", lambda: [T.music(60)]),
+])
+def test_music_first_isnt_taken_for_the_needle_up(name, parts):
+    """No noise before the music to learn the needle up from: the music is still music, and its bass isn't hum
+    (the music at 55 Hz, taken for the interface's own noise, read as hum "with the needle up")."""
+    take, states, said = record(T.take(*parts()))
+    assert states[-1] == "playing" and "needle_up" not in states
+    assert not said, said
+    assert take.music_seconds() > 55

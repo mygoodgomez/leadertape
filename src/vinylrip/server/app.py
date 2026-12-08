@@ -16,24 +16,30 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, pipeline, tracklist
+from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
 from ..inputs import format_time
-from ..plan import Plan
+from ..plan import Plan, relative
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, JobManager, Settings
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
+from .notices import Notifier
+from .recorder import Recorder
 from .webbuild import STATIC
 
-TEXT_EXTS = {".txt"}
+TEXT_EXTS = inputs.TEXT_EXTS
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
+MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
 
 
 class PreviewCache:
@@ -50,7 +56,7 @@ class PreviewCache:
         start, end = round(start, 3), round(end, 3)
         i = preview.track_at(plan, start)
         seg = plan.items[i].segment
-        gkey = (job_id, i, round(seg.cut_start, 3), round(seg.cut_end, 3), repr(plan.options.loud))
+        gkey = (job_id, i, round(seg.cut_start, 3), round(seg.cut_end, 3), repr(plan.options.loud), plan.options.output.level)
         with self.lock:
             gain = self.gains.get(gkey)
         if gain is None:
@@ -58,7 +64,7 @@ class PreviewCache:
             with self.lock:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, gain]))
+                                             plan.gap, gain, clean.clicks.VERSION]))
         folder = self.jobs.folder(job_id) / "previews"
         folder.mkdir(exist_ok=True)
         dest = folder / f"{key}.wav"
@@ -84,16 +90,43 @@ class PreviewCache:
         return dest
 
 
-def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: bool = True,
+def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
-               services: Callable[[pipeline.Options], Services] | None = None) -> FastAPI:
+               services: Callable[[pipeline.Options], Services] | None = None,
+               fake_input: dict | None = None) -> FastAPI:
+    """`notify`: false under --no-notify, when no notification is sent, whatever Settings says.
+    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
     home = home or paths.home()
     inbox.mkdir(parents=True, exist_ok=True)
-    jobs = JobManager(home / "jobs", inbox, output, notify=notify, services=services)
+    defaults_file = home / "settings.json"
+
+    def defaults() -> schemas.Defaults:
+        try:
+            return schemas.Defaults(**json.loads(defaults_file.read_text()))
+        except (OSError, ValueError, TypeError):
+            return schemas.Defaults()
+
+    def wants(kind: str) -> bool:
+        n = defaults().notify
+        return n.on and getattr(n, kind)
+
+    notifier = Notifier(notify, wants)
+    jobs = JobManager(home / "jobs", inbox, out_root, notify=notifier, services=services)
     previews = PreviewCache(jobs)
     token = token or secrets.token_urlsafe(24)
-    app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.jobs, app.state.token = jobs, token
+
+    def rip_settings() -> Settings:
+        d = defaults()
+        return Settings(clean=d.clean, loud=d.loud, loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db,
+                        output=d.output.spec())
+
+    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)
+    app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
+                  on_shutdown=[recorder.close])
+    app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
+    # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
+    # request to finish before it stops, and a page left open would otherwise keep it running.
+    stopping = app.state.stopping = threading.Event()
     hosts = {"localhost", "127.0.0.1", "testserver"}
 
     @app.middleware("http")
@@ -141,48 +174,81 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             return round(shutil.disk_usage(p).free / 1024 ** 3, 1)
         return {
             "ffmpeg": shutil.which("ffmpeg") is not None,
-            "claude": shutil.which("claude") is not None,
             "pedalboard": clean.pedalboard_available(),
             "plugins": {name: path.exists() for name, path in clean.PLUGINS.items()},
             "discogs_token": bool(discogs.token()),
-            "free_gb": free_gb(output),
-            "inbox": str(inbox), "output": str(output),
+            "free_gb": free_gb(out_root),
+            "inbox": str(inbox), "output": str(out_root),
             "running": jobs.running,
         }
 
-    defaults_file = home / "settings.json"
-
-    def defaults() -> schemas.Defaults:
-        try:
-            return schemas.Defaults(**json.loads(defaults_file.read_text()))
-        except (OSError, ValueError, TypeError):
-            return schemas.Defaults()
+    @app.get("/api/activity")
+    def activity(rip: str | None = None) -> schemas.Activity:
+        """What's happening anywhere, for the menu bar: the take recording, the rip running, and (given its
+        id) the rip open in the page's tab, which may have changed or gone."""
+        def job(job_id: str | None) -> dict | None:
+            try:
+                return dataclasses.asdict(jobs.get(job_id)) if job_id else None
+            except KeyError:
+                return None
+        with recorder.lock:
+            take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
+                    if recorder.mode == "record" and recorder.busy else None)
+        return {"take": take, "running": job(jobs.running), "open": job(rip)}
 
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
-        return {**defaults().model_dump(), "discogs_token_set": bool(discogs.token()),
-                "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")), "inbox": str(inbox), "output": str(output)}
+        d = defaults()
+        return {**d.model_dump(), "making": d.output.spec().describe(), "notify_off_by_flag": not notify,
+                "discogs_token_set": bool(discogs.token()), "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")),
+                "inbox": str(inbox), "output_folder": str(out_root)}
 
     @app.put("/api/settings")
     def put_settings(body: schemas.SettingsEdit) -> schemas.AppSettings:
-        d = schemas.Defaults(**body.model_dump(exclude={"discogs_token"}))
+        """Change the defaults for new rips and the input to record from: what's given; the rest is kept."""
+        given = body.model_dump(include=body.model_fields_set - {"discogs_token"})
+        now = defaults().model_dump()
+        if "notify" in given:                    # a switch not given stays as it is
+            given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
+        d = schemas.Defaults(**{**now, **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise VinylripError("Unknown cleanup preset.")
         if not -20 <= d.loud_target <= -5:
             raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
         if not 0 <= d.loud_max_gr_db <= 12:
             raise VinylripError("The most limiting must be between 0 and 12 dB.")
-        if not d.model.strip() or not all(c.isalnum() or c in "-._[]" for c in d.model):
-            raise VinylripError("That isn't a model name.")
+        d.output = schemas.OutputEdit(**dataclasses.asdict(d.output.spec()))
         home.mkdir(parents=True, exist_ok=True)
         defaults_file.write_text(json.dumps(d.model_dump(), indent=1))
         if "discogs_token" in body.model_fields_set:
             discogs.save_token(body.discogs_token)
         return get_settings()
 
+    @app.post("/api/notify/test")
+    def test_notification() -> schemas.NotifySent:
+        """Send a notification, whichever kinds are switched on (with Show system notifications on), to show that
+        macOS lets them through."""
+        if not notify:
+            raise HTTPException(409, "Notifications are off: vinylrip was started with --no-notify.")
+        if not defaults().notify.on:
+            raise HTTPException(409, "Notifications are switched off: switch on Show system notifications first.")
+        return {"sent": notifier.test()}
+
+    @app.post("/api/names/example")
+    def name_example(body: schemas.OutputEdit) -> schemas.NameExampleResult:
+        """Where a made-up track's first file would go with these settings, for the page to show as the names
+        are typed: as `Plan.plan_files` places it."""
+        try:
+            spec = body.spec()
+        except VinylripError as e:
+            return {"path": "", "problem": str(e)}
+        values = output.EXAMPLE
+        path = spec.path(Path(*output.render(spec.folder, values)), output.file_name(spec.name, values), spec.formats[0])
+        return {"path": path.as_posix(), "problem": ""}
+
     @app.post("/api/open/{which}")
     def open_folder(which: str) -> schemas.Opened:
-        folder = {"inbox": inbox, "output": output}.get(which)
+        folder = {"inbox": inbox, "output": out_root}.get(which)
         if folder is None:
             raise HTTPException(404, "No such folder.")
         folder.mkdir(parents=True, exist_ok=True)
@@ -196,8 +262,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             ext = p.suffix.lower()
             if not p.is_file() or p.name.startswith("."):
                 continue
-            kind = ("recording" if ext in inputs.AUDIO_EXTS else "screenshot" if ext in inputs.IMAGE_EXTS
-                    else "tracklist" if ext in TEXT_EXTS else None)
+            kind = "recording" if ext in inputs.AUDIO_EXTS else "tracklist" if ext in TEXT_EXTS else None
             if kind is None:
                 continue
             entry = {"name": p.name, "kind": kind, "size": p.stat().st_size, "modified": p.stat().st_mtime,
@@ -219,7 +284,10 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         saved, already = [], []
         for f in files:
             name = Path(f.filename or "").name
-            inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
+            if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
+                raise VinylripError(f"{name}: screenshots aren't read any more. Paste the tracklist, or a link to the "
+                                    "release on Bandcamp, Apple Music or Discogs.")
+            inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
             try:
@@ -247,32 +315,32 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
     @app.delete("/api/inbox/{name}")
     def remove_from_inbox(name: str) -> schemas.Deleted:
         """Move a file from the to-process folder to the Trash, unless a rip still needs it."""
-        p = inbox_file(name, inputs.AUDIO_EXTS | inputs.IMAGE_EXTS | TEXT_EXTS)
+        p = inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
         if not p.is_file():
             raise HTTPException(404, "Not in the to-process folder.")
         for j in jobs.list():
-            if jobs.uses(j, name) and j.status in (*ACTIVE, "review"):
+            if jobs.uses(j, name) and j.status in NEEDS_RECORDING:
                 raise VinylripError(f"“{j.title or j.recording}” is using {name}. Finish or delete that rip first.")
         inputs.trash(p)
         return {"deleted": name}
 
     @app.get("/api/inbox/{name}")
     def inbox_preview(name: str):
-        """A screenshot, or a text tracklist, in the to-process folder."""
-        p = inbox_file(name, inputs.IMAGE_EXTS | TEXT_EXTS)
+        """A text tracklist in the to-process folder."""
+        p = inbox_file(name, TEXT_EXTS)
         if not p.exists():
             raise HTTPException(404, "Not in the to-process folder.")
-        return FileResponse(p, media_type="text/plain; charset=utf-8" if p.suffix.lower() in TEXT_EXTS else None)
+        return FileResponse(p, media_type="text/plain; charset=utf-8")
 
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
-        """Whether a text tracklist is in vinylrip's format (see vinylrip.tracklist), and what it reads."""
+        """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added."""
         try:
-            rows = tracklist.parse(body.text)["tracks"]
+            t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
-            return {"readable": False, "tracks": 0, "releases": [], "problem": str(e)}
-        releases = list(dict.fromkeys(f"{r['artist']} – {r['album']}" if r["album"] else r["artist"] for r in rows))
-        return {"readable": True, "tracks": len(rows), "releases": releases, "problem": ""}
+            return {"readable": False, "tracks": 0, "releases": [], "notes": [], "problem": str(e)}
+        return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "notes": t.notes,
+                "problem": ""}
 
     # --- jobs -------------------------------------------------------------------------------------
 
@@ -282,15 +350,15 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.post("/api/jobs")
     def new_job(body: schemas.NewJob) -> schemas.Job:
+        """A rip of a file in the to-process folder. The cleanup, level and output not given are Settings'."""
         inbox_file(body.recording, inputs.AUDIO_EXTS)
-        if body.screenshot:
-            inbox_file(body.screenshot, inputs.IMAGE_EXTS)
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
-        settings = Settings(start=body.start or "0", clean=body.clean, loud=body.loud,
-                            loud_target=body.loud_target, loud_max_gr_db=body.loud_max_gr_db, claude=body.claude, model=defaults().model)
-        return dataclasses.asdict(jobs.create(body.recording, body.screenshot, body.tracklist, settings,
-                                              text=body.tracklist_text))
+        given = body.model_dump(include=body.model_fields_set & {"clean", "loud", "loud_target", "loud_max_gr_db"})
+        if "output" in body.model_fields_set:
+            given["output"] = body.output.spec()
+        settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
+        return dataclasses.asdict(jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text))
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> schemas.Job:
@@ -317,6 +385,30 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         job_or_404(job_id)
         return dataclasses.asdict(jobs.retry(job_id))
 
+    @app.get("/api/jobs/{job_id}/tracklist")
+    def get_tracklist(job_id: str) -> schemas.RipTracklist:
+        job = job_or_404(job_id)
+        path = jobs.source(job, job.tracklist) if job.tracklist else None
+        return {"text": path.read_text() if path and path.is_file() else None}
+
+    @app.put("/api/jobs/{job_id}/tracklist")
+    def set_tracklist(job_id: str, body: schemas.TracklistEdit) -> schemas.Job:
+        """Before Find tracks (while recording, too): the tracklist or link it starts with."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.set_tracklist(job_id, body.text))
+
+    @app.post("/api/jobs/{job_id}/find")
+    def find_tracks(job_id: str) -> schemas.Job:
+        """Start Find tracks on a rip that was waiting for its tracklist, or that didn't finish finding them."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.find(job_id))
+
+    @app.post("/api/jobs/{job_id}/again")
+    def start_again(job_id: str) -> schemas.Job:
+        """The take goes to the Trash; the rip (its tracklist, its settings) waits for another."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.start_again(job_id))
+
     @app.get("/api/jobs/{job_id}/plan")
     def plan_summary(job_id: str) -> schemas.Plan:
         job_or_404(job_id)
@@ -327,45 +419,66 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.post("/api/jobs/{job_id}/revert")
     def revert_plan(job_id: str) -> schemas.Plan:
-        """Put the plan back as it was when the MP3s were made, which makes them up to date again."""
+        """Put the plan back as it was when the files were made, which makes them up to date again."""
         job_or_404(job_id)
         return summarise(jobs.revert(job_id), job_id, True)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
-    def art(job_id: str, n: int):
-        """A release's cover, fetched once by the server and kept with the rip's cached files, so the page
-        never loads images from other sites."""
+    def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small", made: bool = False):
+        """Release `n`'s cover: as it's tagged (`full`), or a copy fitted within 400 px. A catalog's is fetched
+        by the server and kept with the rip's cached files, so the page never loads images from other sites.
+        The link (`cover_url`) names which image it is, so it can be kept for a day. `made`: the cover the
+        files were made with, for the report."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) if made else jobs.plan(job_id)
         rels = list(plan.releases.values()) if plan else []
-        if not 0 <= n < len(rels) or not rels[n].art_url:
+        if not 0 <= n < len(rels):
             raise HTTPException(404, "No cover art.")
-        url = rels[n].art_url
-        dest = plan.cache / f"art-web-{inputs.sha256_text(url)}.jpg"
-        if not dest.exists():
-            raw = dest.with_suffix(".download")
-            try:
-                raw.write_bytes(metadata.fetch(url, attempts=1))
-                audio.run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
-                                  "scale=400:400:force_original_aspect_ratio=increase,crop=400:400",
-                                  "-q:v", "3", "-frames:v", "1", str(dest)])
-            except VinylripError:
-                raise HTTPException(404, "The cover art couldn't be downloaded.") from None
-            finally:
-                raw.unlink(missing_ok=True)
-        return FileResponse(dest, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+        try:
+            plan.cache.mkdir(parents=True, exist_ok=True)
+            path = art.cover(rels[n], plan.cache, fetch=lambda url: metadata.fetch(url, attempts=1))
+            if path is None:
+                raise HTTPException(404, "No cover art.")
+            if size == "small":
+                small = plan.cache / f"art-web-{inputs.sha256_text(f'{path}:{path.stat().st_mtime_ns}')}.jpg"
+                path = small if small.exists() else art.thumbnail(path, small)
+        except VinylripError:
+            raise HTTPException(404, "The cover art couldn't be had.") from None
+        return FileResponse(path, media_type=art.image_type(path) or "image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+
+    @app.post("/api/jobs/{job_id}/covers")
+    async def upload_cover(job_id: str, file: UploadFile = File(...)) -> schemas.CoverKept:
+        """Keep an image in the rip's folder, to choose as a release's cover with the plan edit's `covers`. A JPEG
+        or PNG is tagged as it is; another image (HEIC, WebP, AVIF, GIF, TIFF, BMP) is made into one."""
+        job_or_404(job_id)
+        part = jobs.folder(job_id) / f".cover.{secrets.token_hex(4)}.part"
+        shown = Path(file.filename or "That image").name
+        size = 0
+        try:
+            with part.open("wb") as out:
+                while chunk := await file.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_COVER_UPLOAD:
+                        raise VinylripError(f"{shown} is over 100 MB. Choose a smaller one.")
+                    out.write(chunk)
+            # Reading and converting the image runs ffmpeg: not on the event loop, which streams progress.
+            return {"name": await run_in_threadpool(jobs.keep_cover, job_id, part, shown)}
+        finally:
+            part.unlink(missing_ok=True)
 
     @app.get("/api/jobs/{job_id}/events")
     async def stream_events(job_id: str, request: Request):
         """Server-sent events: every progress event so far, then new ones as they happen, plus the job
-        whenever its status changes. The stream ends once the job stops running."""
+        whenever its status changes. The stream ends once the job stops running (or recording: Find tracks may
+        start by itself at Stop)."""
         job_or_404(job_id)
         path = jobs.events_file(job_id)
 
         async def gen():
             pos, last = 0, None
             while True:
-                if await request.is_disconnected():
+                if stopping.is_set() or await request.is_disconnected():
                     return
                 if path.exists():
                     with path.open("rb") as f:
@@ -383,7 +496,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
                 if snapshot != last:
                     last = snapshot
                     yield f"event: job\ndata: {snapshot}\n\n"
-                if job.status not in ACTIVE:
+                if job.status not in (*ACTIVE, "recording"):
                     yield "event: end\ndata: {}\n\n"
                     return
                 await asyncio.sleep(0.3)
@@ -397,24 +510,54 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "Nothing made yet.")
-        allowed = {it.file.name: it.file for it in plan.items if it.file}
+        allowed = {f.name: f for it in plan.items for f in it.files.values()}
         p = allowed.get(name)
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
-        return FileResponse(p, media_type="audio/mpeg" if p.suffix == ".mp3" else "text/markdown; charset=utf-8")
+        return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"))
+
+    @app.get("/api/jobs/{job_id}/made/{index}")
+    def made_now(job_id: str, index: int):
+        """Track `index`'s file (the one a browser is likeliest to play), as soon as it's made, while the rest are
+        being made: plan.json only gets the files once they all are."""
+        job = job_or_404(job_id)
+        made = job.status == "rendering" and (job.step == "archive" or (job.track or 0) > index + 1)
+        plan = jobs.plan(job_id) if made else None
+        if plan is None or not 0 <= index < len(plan.items):
+            raise HTTPException(404, "That track isn't made yet.")
+        files = plan.plan_files()[index]
+        p = next((files[key] for key in PLAY_ORDER if key in files and files[key].exists()), None)
+        if p is None:
+            raise HTTPException(404, "No such file.")
+        return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/jobs/{job_id}/report")
     def job_report(job_id: str):
-        """The report from the last time the MP3s were made: the rip's own copy, as the one in the output
-        folder may since have been replaced."""
+        """The report from the last time the files were made, as a Markdown file to download: the rip's own
+        copy, as the one in the output folder may since have been replaced."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) or jobs.plan(job_id)
         p = jobs.folder(job_id) / "report.md"
         if not p.exists() and plan is not None:
             p = plan.report_file
         if not p.exists():
             raise HTTPException(404, "There's no report yet.")
-        return FileResponse(p, media_type="text/markdown; charset=utf-8")
+        name = plan.report_file.name if plan is not None else "vinylrip report.md"
+        return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=name)
+
+    @app.get("/api/jobs/{job_id}/report/data")
+    def job_report_data(job_id: str) -> schemas.Report:
+        """The same report as data, for the page: gathered from the plan as it was when the files were made,
+        so it says what the Markdown says, whatever has changed since."""
+        job_or_404(job_id)
+        made = jobs.made_plan(job_id)
+        if made is None or made.result is None:
+            raise HTTPException(404, "There's no report yet.")
+        data = dataclasses.asdict(reporting.gather(made, dry_run=False, report=made.result))
+        for n, (rel, was) in enumerate(zip(data["releases"], made.releases.values())):
+            rel["art_url"] = cover_url(job_id, n, was, made=True)
+        return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")
     def reveal(job_id: str) -> schemas.Opened:
@@ -446,6 +589,12 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
                                  loud if "loud" in body.model_fields_set else plan.options.loud)
             if "eq" in body.model_fields_set:
                 plan.set_eq(body.eq.spec() if body.eq else None)
+            if body.output is not None:
+                plan.set_output(body.output.spec())
+            for key, name in body.covers.items():
+                if key not in plan.releases:
+                    raise VinylripError("That release isn't in this rip.")
+                plan.set_cover(key, jobs.cover_file(job_id, name) if name else None)
         stale = bool(body.model_fields_set - {"dismiss"})
         return summarise(jobs.edit(job_id, change, stale=stale), job_id, jobs.revertible(job_id))
 
@@ -459,8 +608,9 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             return {"times": []}
         if not 0 < end - start <= 120:
             raise VinylripError("Look for clicks in at most 2 minutes at a time.")
-        lo = max(0.0, start - 0.05)
-        x = clean.read_segment(plan.recording, lo, end + 0.05, plan.info)
+        margin = clean.clicks.NEAR_BURST + clean.clicks.BURST_WINDOW + 0.05      # to see a burst just out of view
+        lo = max(0.0, start - margin)
+        x = clean.read_segment(plan.recording, lo, end + margin, plan.info)
         sr = plan.info["sample_rate"]
         times = [lo + c.start / sr for c in clean.clicks.detect(x, sr, stage.params["threshold_db"])]
         return {"times": [round(t, 4) for t in times if start <= t <= end]}
@@ -494,7 +644,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
 
     @app.get("/api/jobs/{job_id}/audio")
     def listen(job_id: str, start: float, end: float, variant: schemas.Variant = "original"):
-        """A stretch of the recording as a WAV, at the gain its track's MP3 will get."""
+        """A stretch of the recording as a WAV, at the gain its track's files will get."""
         job_or_404(job_id)
         plan = jobs.plan(job_id)
         if plan is None:
@@ -505,6 +655,100 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
     @app.get("/api/steps")
     def steps() -> dict[str, str]:
         return STEPS
+
+    # --- recording ----------------------------------------------------------------------------------
+
+    @app.get("/api/record/inputs")
+    def record_inputs() -> schemas.InputDevices:
+        """The audio inputs there are now, asked of a recorder process of its own (see record_worker)."""
+        if fake_input is not None:
+            info = audio.probe(Path(fake_input["file"]))
+            return {"devices": [{"name": "Test input", "hostapi": "Test", "channels": info["channels"],
+                                 "default_rate": info["sample_rate"], "rates": [info["sample_rate"]], "default": True}],
+                    "problem": None}
+        try:
+            r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
+                               text=True, timeout=20)
+            found = json.loads(r.stdout)
+        except subprocess.TimeoutExpired:
+            return {"devices": [], "problem": "The audio inputs didn't answer."}
+        except ValueError:                     # it crashed before saying anything: its traceback says why
+            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio inputs couldn't be listed."}
+        if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
+            return {"devices": [], "problem": found["error"]}
+        return {"devices": found, "problem": None}
+
+    @app.get("/api/record")
+    def record_status() -> schemas.RecordStatus:
+        return recorder.status()
+
+    @app.post("/api/record")
+    def record(body: schemas.RecordStart) -> schemas.RecordStatus:
+        """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
+        `job`'s, waiting for its take. The input and rate are remembered in Settings."""
+        if body.job:
+            job_or_404(body.job)
+        d = defaults().model_dump()
+        d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
+                 record_rate=body.rate)
+        home.mkdir(parents=True, exist_ok=True)
+        defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
+        return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
+                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text, job=body.job)
+
+    @app.post("/api/record/stop")
+    def record_stop() -> schemas.RecordStatus:
+        """Stop: the take goes into the to-process folder (and, if its rip has a tracklist, Find tracks starts)."""
+        return recorder.stop()
+
+    @app.post("/api/record/discard")
+    def record_discard() -> schemas.RecordStatus:
+        """Start again: the take goes to the Trash, and its rip waits for another."""
+        return recorder.discard()
+
+    @app.post("/api/record/clear")
+    def record_clear() -> schemas.RecordStatus:
+        """Dismiss what went wrong with the last take."""
+        return recorder.clear()
+
+    @app.post("/api/record/dismiss/{mid}")
+    def record_dismiss(mid: str) -> schemas.RecordStatus:
+        recorder.dismiss(mid)
+        return recorder.status()
+
+    @app.post("/api/record/hold")
+    def record_hold() -> schemas.RecordStatus:
+        """Check level: let go of the peak held, to measure afresh."""
+        recorder.reset_hold()
+        return recorder.status()
+
+    @app.get("/api/record/events")
+    async def record_events(request: Request):
+        """Server-sent events: the take as it is (`snapshot`), then what's new as it happens: `meter` (the 50 ms
+        peaks), `status`, `messages`. A page that falls far behind is sent the snapshot again."""
+        def sse(name: str, data: dict) -> str:
+            return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        async def gen():
+            snap = recorder.snapshot()
+            seq = snap["seq"]
+            yield sse("snapshot", snap)
+            while True:
+                if stopping.is_set() or await request.is_disconnected():
+                    return
+                new = recorder.since(seq)
+                if new is None:
+                    snap = recorder.snapshot()
+                    seq = snap["seq"]
+                    yield sse("snapshot", snap)
+                else:
+                    for n, name, data in new:
+                        seq = n
+                        yield sse(name, {k: v for k, v in data.items() if k != "t"})
+                await asyncio.sleep(0.1)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     # --- the page ---------------------------------------------------------------------------------
 
@@ -523,6 +767,9 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
     return app
 
 
+MEDIA_TYPES = {f.ext: f.mime for f in output.FORMATS.values()}
+PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF
+
 LAN_COOKIE = "vinylrip_lan"
 LAN_REFUSED = ("<p style='font:16px system-ui;margin:3rem'>Open vinylrip with the link or QR code it printed "
                "when it started.</p>")
@@ -532,19 +779,31 @@ def is_loopback(request: Request) -> bool:
     return request.client is not None and request.client.host in ("127.0.0.1", "::1", "testclient")
 
 
+def first_file(plan: Plan) -> str | None:
+    """Where the first track's file goes (its first format's), from the output folder: the names, for the page."""
+    files = plan.plan_files()
+    return relative(files[0][plan.options.output.formats[0]], plan.options.out_root) if files else None
+
+
 def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
     for n, (key, rel) in enumerate(plan.releases.items()):
         releases.append({
             "id": key, "artist": rel.artist, "album": rel.album, "year": rel.year, "genre": rel.genre,
-            "label": rel.label, "art_url": f"/api/jobs/{job_id}/art/{n}" if rel.art_url else None, "source": rel.source, "source_url": rel.source_url,
+            "label": rel.label, "art_url": cover_url(job_id, n, rel),
+            "art_full_url": cover_url(job_id, n, rel, full=True),
+            "cover": rel.art_file.name if rel.art_file else None, "source": rel.source, "source_url": rel.source_url,
             "total": rel.total,
         })
     checks = plan.to_check()
     tracks = []
+    made = False
     for i, it in enumerate(plan.items):
         seg = it.segment
+        there = [key for key, f in it.files.items() if f.exists()]
+        play = next((key for key in PLAY_ORDER if key in there), None)
+        made = made or bool(there)
         tracks.append({
             "index": i, "release": it.release_id,
             "position": it.track.position if it.track else "",
@@ -556,7 +815,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "vs_release": seg.file_diff if seg.reference else None,
             "found_by_preview": it.found_at is not None,
             "has_preview": bool(it.track and it.track.clip_url),
-            "file": it.file.name if it.file and it.file.exists() else None,
+            "file": it.files[play].name if play else None, "format": play,
             "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
             "cleaned": it.cleaned,
             "clean_stats": dataclasses.asdict(it.clean_stats) if it.clean_stats else None,
@@ -573,8 +832,11 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     return {
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
-        "checks": [{"text": text, "kind": c.kind, "track": c.track} for text, c in checks],
-        "made": plan.result is not None and any(it.file and it.file.exists() for it in plan.items),
+        "checks": [{"text": text, "kind": c.kind, "track": c.track, "at": c.at} for text, c in checks],
+        "made": plan.result is not None and made,
+        "files_word": plan.options.output.words,
+        "making": plan.options.output.describe(),
+        "first_file": first_file(plan),
         "revertible": revertible,
         "report": plan.report_file.name,
         "notes": plan.notes(r), "unrecorded": plan.unrecorded,
@@ -583,6 +845,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "clean": dataclasses.asdict(plan.options.clean) if plan.options.clean else None,
             "loud": dataclasses.asdict(plan.options.loud) if plan.options.loud else None,
             "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
+            "output": dataclasses.asdict(plan.options.output),
         },
         "plugin": {"decrackle": clean.plugin_available("decrackle")},
     }

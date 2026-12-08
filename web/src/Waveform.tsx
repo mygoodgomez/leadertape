@@ -1,9 +1,12 @@
-// The recording as a waveform: an overview of the whole thing, and a zoomed view where splits can be
-// dragged. Drawn on canvases from the peaks the server computed when it analysed the recording.
+// The recording as a waveform: an overview of the whole thing, and a zoomed view where each track's in and
+// out points can be dragged. Drawn on canvases from the peaks the server computed when it analysed the
+// recording. (Where one track's file ends and the next's may start is the server's business: dragging an
+// edge past it moves it along.)
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanTrack } from "./api";
 import { player } from "./player";
+import { useTheme } from "./theme";
 import { CANVAS_FONT, Spinner, colours } from "./ui";
 
 export interface View {
@@ -16,23 +19,29 @@ interface Props {
   duration: number;
   tracks: PlanTrack[];
   view: View;
-  selected: number | null;                       // the selected split
-  dragTimes: Record<number, number>;             // splits being moved, not saved yet
+  selected: EdgeRef | null;                      // the in or out point the arrow keys nudge
+  draft?: EdgeAt | null;                         // one being nudged, not saved yet
+  toCheck: number[];                             // track changes to check: after track i, for each i
   marks?: number[];                              // clicks that declick will repair
   busy?: string | null;                          // shown over the zoomed view, such as while the audio loads
   onView: (v: View) => void;
-  onSelect: (split: number) => void;
-  onMove: (split: number, time: number) => void;
-  onDrag: (split: number, time: number | null) => void;
+  onSelect: (edge: EdgeRef) => void;
   onSeek: (time: number) => void;
   onTrim?: (track: number, edge: Edge, time: number) => void;   // a track's start or end dragged to a new place
 }
 
 export type Edge = "start" | "end";
+export interface EdgeRef { track: number; edge: Edge }
+export interface EdgeAt extends EdgeRef { t: number }
+
+/** Where one track ends and the next starts: halfway between the two, which is where the eye looks. */
+export function changeAt(tracks: PlanTrack[], i: number) {
+  return (tracks[i].ends_at + tracks[i + 1].starts_at) / 2;
+}
 
 /** Where a track's start or end can be dragged to: 1 s from its other edge, and up to the split beside it or
  * past it, pushing the split and the next track's start (or the one before's end) along, as far as they can go. */
-function edgeRange(tracks: PlanTrack[], i: number, edge: Edge): [number, number] {
+export function edgeRange(tracks: PlanTrack[], i: number, edge: Edge): [number, number] {
   const t = tracks[i];
   if (edge === "start") {
     const prev = tracks[i - 1];
@@ -59,12 +68,17 @@ const HANDLE_PX = 9;
 const DETAIL_H = 232;
 const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 23, end: 30 };
 const MIN_SPAN = 2;
+// The overview: the waveform, and a lane under it with a mark for each track's start and end, a stem down from
+// the waveform with a small flag at its foot on the track's side, as the zoomed view's IN and OUT flags hang low
+// on theirs (so where one track ends and the next starts reads as ] [, however close).
+const OVER_WAVE_H = 60, LANE_H = 8, OVER_H = OVER_WAVE_H + LANE_H;
+const MARK_W = 5, MARK_TOP = OVER_WAVE_H, FLAG_TOP = OVER_H - 1 - MARK_W;
 
 /** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
 function palette() {
   const c = colours();
-  return { edge: c.ink, dragging: c.accent, excluded: c.line, wave: c.ink, pad: c.mute, outside: c.lineStrong, split: c.ink, flagged: c.accent, selected: c.accent,
-    candidate: c.accent, play: c.accent, mark: c.accent, veil: c.panel, windowEdge: c.ink, text: c.mute, grid: c.lineStrong,
+  return { edge: c.ink, dragging: c.accent, excluded: c.line, wave: c.ink, pad: c.mute, outside: c.lineStrong, flagged: c.accent,
+    play: c.accent, mark: c.accent, veil: c.panel, windowEdge: c.ink, text: c.mute, grid: c.lineStrong,
     axis: c.ink };
 }
 
@@ -105,6 +119,11 @@ function setup(canvas: HTMLCanvasElement, width: number, height: number) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
   return ctx;
+}
+
+/** Where an in or out point's mark goes on the overview: its stem, kept on the canvas at either end. */
+function markX(t: number, duration: number, width: number) {
+  return Math.min(Math.max(0, Math.round((t / duration) * width)), width - 1);
 }
 
 /** Where each moment belongs: a track's music, the padding kept around it, or nothing kept. */
@@ -188,15 +207,15 @@ export function clock(t: number, digits = 0) {
 }
 
 export function Waveform(props: Props) {
-  const { peaks, duration, tracks, view, selected, dragTimes } = props;
+  const { peaks, duration, tracks, view, selected } = props;
+  const { scheme } = useTheme();   // light or dark: the canvases draw in the page's colours, so they redraw when it changes
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const over = useRef<HTMLCanvasElement>(null);
   const overPlay = useRef<HTMLCanvasElement>(null);
   const detail = useRef<HTMLCanvasElement>(null);
   const detailPlay = useRef<HTMLCanvasElement>(null);
-  const [hoverSplit, setHoverSplit] = useState(false);
-  const drag = useRef<{ split: number; moved: boolean } | null>(null);
+  const [hoverEdge, setHoverEdge] = useState(false);
   const [trimDrag, setTrimDrag] = useState<{ track: number; edge: Edge; t: number; moved: boolean; saving?: boolean } | null>(null);
   // A dropped start or end stays where it was dropped until the saved plan comes back (or, failing that, a moment).
   useEffect(() => setTrimDrag((d) => (d?.saving ? null : d)), [tracks]);
@@ -206,31 +225,36 @@ export function Waveform(props: Props) {
     return () => clearTimeout(t);
   }, [trimDrag?.saving]);
   const panning = useRef(false);
-  const OVER_H = 60, AXIS_H = 18;
+  const AXIS_H = 18;
 
-  const splits = tracks.flatMap((t) => (t.split_after ? [t.split_after] : []));
-  // The tracks as drawn: with a start or end being dragged where it's been dragged to.
-  // Pushed past the split beside it, the split and the other track's edge go along.
-  const push = trimDrag ? pushed(tracks, trimDrag.track, trimDrag.edge, trimDrag.t) : null;
+  // The tracks as drawn: with a start or end being dragged (or nudged) where it's been taken to. Past where
+  // this track's file can end (or start), the other track's edge goes along if it's in the way.
+  const live: EdgeAt | null = trimDrag ?? props.draft ?? null;
+  const push = live ? pushed(tracks, live.track, live.edge, live.t) : null;
   const moveEdge = (t: PlanTrack, edge: Edge, at: number): PlanTrack => edge === "start"
     ? { ...t, starts_at: at, music_start: Math.max(t.music_start, at) }
     : { ...t, ends_at: at, music_end: Math.min(t.music_end, at) };
-  const shown = trimDrag
-    ? tracks.map((t) => t.index === trimDrag.track ? moveEdge(t, trimDrag.edge, trimDrag.t)
-      : push?.moves && t.index === push.neighbour ? moveEdge(t, push.edge, trimDrag.t) : t)
+  const shown = live
+    ? tracks.map((t) => t.index === live.track ? moveEdge(t, live.edge, live.t)
+      : push?.moves && t.index === push.neighbour ? moveEdge(t, push.edge, live.t) : t)
     : tracks;
-  const splitTime = (i: number) => dragTimes[i] ?? (push?.split === i ? trimDrag!.t : splits.find((s) => s.index === i)!.time);
+  /** Whether a track's start or end is being dragged or nudged (or pushed along by one that is), or is selected. */
+  const isLive = (track: number, edge: Edge) => live?.track === track && live.edge === edge
+    || (!!push?.moves && push.neighbour === track && push.edge === edge)
+    || (selected?.track === track && selected.edge === edge);
 
-  // The overview: the whole recording, with the zoomed window marked.
+  // The overview: the whole recording, with each track's in and out points and the zoomed window marked.
   useEffect(() => {
     if (!over.current || !width) return;
     const c = palette();
     const ctx = setup(over.current, width, OVER_H);
-    drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_H - 4);
-    for (const s of splits) {
-      const x = Math.round((splitTime(s.index) / duration) * width);
-      ctx.fillStyle = s.flagged ? c.flagged : s.index === selected ? c.selected : c.split;
-      ctx.fillRect(x, 0, 1, OVER_H);
+    drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_WAVE_H - 4);
+    // The track changes to check, in orange, so they can be found from afar.
+    ctx.fillStyle = c.flagged;
+    for (const i of props.toCheck) {
+      if (!shown[i + 1]) continue;
+      const x = Math.round((changeAt(shown, i) / duration) * width);
+      ctx.fillRect(x, 0, 1, OVER_WAVE_H);
       ctx.fillRect(x - 2, 0, 5, 3);
     }
     // The zoomed window: the rest veiled, the window outlined.
@@ -240,12 +264,33 @@ export function Waveform(props: Props) {
     ctx.fillRect(0, 0, x0, OVER_H);
     ctx.fillRect(x1, 0, width - x1, OVER_H);
     ctx.globalAlpha = 1;
+    // Each track's start and end, in the lane under the waveform: filled where set by hand, hollow where
+    // automatic, as on the zoomed view's IN and OUT flags; orange while dragged and while selected. Over the
+    // veil, since the ones outside the zoomed window are the ones to find; the live ones last, so they're on
+    // top where marks touch.
+    const marks = shown.flatMap((tr) => (["start", "end"] as const).map((edge) => ({
+      edge, x: markX(edge === "start" ? tr.starts_at : tr.ends_at, duration, width),
+      set: edge === "start" ? tr.start_set : tr.end_set, on: isLive(tr.index, edge),
+    }))).sort((a, b) => +a.on - +b.on);
+    for (const { edge, x, set, on } of marks) {
+      ctx.fillStyle = on ? c.dragging : c.edge;
+      ctx.fillRect(x, MARK_TOP, 1, FLAG_TOP - MARK_TOP);
+      const fx = edge === "start" ? x : x - MARK_W + 1;
+      if (set || on) ctx.fillRect(fx, FLAG_TOP, MARK_W, MARK_W);
+      else {
+        ctx.fillStyle = c.veil;
+        ctx.fillRect(fx, FLAG_TOP, MARK_W, MARK_W);
+        ctx.strokeStyle = c.edge;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(fx + 0.5, FLAG_TOP + 0.5, MARK_W - 1, MARK_W - 1);
+      }
+    }
     ctx.strokeStyle = c.windowEdge;
     ctx.lineWidth = 1;
     ctx.strokeRect(x0 + 0.5, 0.5, x1 - x0 - 1, OVER_H - 1);
   });
 
-  // The zoomed view: waveform, time axis, splits with handles, and other places a split could go.
+  // The zoomed view: waveform, time axis, and each track's in and out points.
   useEffect(() => {
     if (!detail.current || !width) return;
     const c = palette();
@@ -299,7 +344,8 @@ export function Waveform(props: Props) {
     ctx.restore();
     drawWave(ctx, peaks, shown, t0, t1, width, 6, DETAIL_H - 12);
     // Each track's start and end: a line the height of the view, solid where set by hand and dashed where
-    // automatic, with an IN or OUT flag on the track's side (filled where set by hand); orange while dragged.
+    // automatic, with an IN or OUT flag on the track's side (filled where set by hand); orange while dragged
+    // and while selected (for the arrow keys).
     ctx.lineWidth = 1;
     ctx.save();
     ctx.letterSpacing = "1px";
@@ -310,8 +356,7 @@ export function Waveform(props: Props) {
         const w = FLAG_W[edge];
         if (at < t0 - w * (t1 - t0) / width || at > t1 + w * (t1 - t0) / width) continue;
         const x = Math.round(tx(at));
-        const dragging = trimDrag?.track === tr.index && trimDrag.edge === edge
-          || (push?.moves && push.neighbour === tr.index && push.edge === edge);
+        const dragging = isLive(tr.index, edge);
         const colour = dragging ? c.dragging : c.edge;
         ctx.fillStyle = colour;
         if (set || dragging) ctx.fillRect(x, 0, 1, DETAIL_H);
@@ -337,36 +382,6 @@ export function Waveform(props: Props) {
       if (m < t0 || m > t1) continue;
       ctx.fillRect(Math.round(tx(m)), DETAIL_H - 9, 1, 9);
     }
-    for (const s of splits) {
-      const t = splitTime(s.index);
-      if (t < t0 || t > t1) continue;
-      const x = Math.round(tx(t));
-      const colour = s.index === selected ? c.selected : s.flagged ? c.flagged : c.split;
-      ctx.fillStyle = colour;
-      if (s.flagged && s.index !== selected) {
-        for (let y = 0; y < DETAIL_H; y += 4) ctx.fillRect(x, y, 1, 2);
-        ctx.strokeStyle = colour;
-        ctx.lineWidth = 1;
-        ctx.fillStyle = c.veil;
-        ctx.fillRect(x - 4, 0, 9, 15);
-        ctx.strokeRect(x - 3.5, 0.5, 8, 14);
-      } else {
-        ctx.fillRect(x, 0, 1, DETAIL_H);
-        ctx.fillRect(x - 4, 0, 9, 15);
-      }
-      if (s.index === selected && s.flagged) {
-        for (const ct of s.candidates) {
-          if (ct < t0 || ct > t1) continue;
-          const cx = tx(ct);
-          ctx.fillStyle = c.candidate;
-          ctx.beginPath();
-          ctx.moveTo(cx, DETAIL_H - 9);
-          ctx.lineTo(cx - 5, DETAIL_H);
-          ctx.lineTo(cx + 5, DETAIL_H);
-          ctx.fill();
-        }
-      }
-    }
   });
 
   // The playhead, on its own canvases, redrawn every frame while playing.
@@ -390,29 +405,14 @@ export function Waveform(props: Props) {
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [width, view.t0, view.t1, duration]);
+  }, [width, view.t0, view.t1, duration, scheme]);
 
   const timeAt = (e: ReactPointerEvent<HTMLElement>, a: number, b: number) => {
     const r = e.currentTarget.getBoundingClientRect();
     return a + ((e.clientX - r.left) / r.width) * (b - a);
   };
 
-  const nearSplit = (e: ReactPointerEvent<HTMLElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    let best: number | null = null, dist = HANDLE_PX * (e.pointerType === "touch" ? 2.5 : 1);
-    for (const s of splits) {
-      const sx = ((splitTime(s.index) - view.t0) / (view.t1 - view.t0)) * r.width;
-      if (Math.abs(sx - x) <= dist) {
-        best = s.index;
-        dist = Math.abs(sx - x);
-      }
-    }
-    return best;
-  };
-
-  /** The track start or end under the pointer, if any. Where a split is just as close, the lower half of
-   * the view goes to the start or end (its IN or OUT flag is down there) and the upper half to the split. */
+  /** The track start or end under the pointer, if any: on its IN or OUT flag, else the nearest line. */
   const nearEdge = (e: ReactPointerEvent<HTMLElement>): { track: number; edge: Edge } | null => {
     if (!props.onTrim) return null;
     const r = e.currentTarget.getBoundingClientRect();
@@ -431,17 +431,8 @@ export function Waveform(props: Props) {
       if (flag) return { track: flag.track, edge: flag.edge };
     }
     const best = edges.filter((c) => c.d <= HANDLE_PX * (e.pointerType === "touch" ? 2.5 : 1)).sort((a, b) => a.d - b.d)[0];
-    if (!best || (nearSplit(e) !== null && y < DETAIL_H / 2)) return null;
+    if (!best) return null;
     return { track: best.track, edge: best.edge };
-  };
-
-  const nearCandidate = (e: ReactPointerEvent<HTMLElement>) => {
-    const s = splits.find((s) => s.index === selected);
-    if (!s || !s.flagged) return null;
-    const r = e.currentTarget.getBoundingClientRect();
-    if (e.clientY - r.top < DETAIL_H - 22) return null;
-    const x = e.clientX - r.left;
-    return s.candidates.find((ct) => Math.abs(((ct - view.t0) / (view.t1 - view.t0)) * r.width - x) < 8) ?? null;
   };
 
   const clampView = (t0: number, span: number): View => {
@@ -451,23 +442,12 @@ export function Waveform(props: Props) {
   };
 
   const onDetailDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const cand = nearCandidate(e);
-    if (cand !== null && selected !== null) {
-      props.onMove(selected, cand);
-      return;
-    }
     const edge = nearEdge(e);
     if (edge) {
       e.currentTarget.setPointerCapture(e.pointerId);
       const tr = tracks[edge.track];
+      props.onSelect(edge);
       setTrimDrag({ ...edge, t: edge.edge === "start" ? tr.starts_at : tr.ends_at, moved: false });
-      return;
-    }
-    const s = nearSplit(e);
-    if (s !== null) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { split: s, moved: false };
-      props.onSelect(s);
       return;
     }
     props.onSeek(timeAt(e, view.t0, view.t1));
@@ -479,13 +459,7 @@ export function Waveform(props: Props) {
       setTrimDrag({ ...trimDrag, t: Math.min(Math.max(timeAt(e, view.t0, view.t1), lo), hi), moved: true });
       return;
     }
-    if (drag.current) {
-      drag.current.moved = true;
-      const t = Math.min(Math.max(timeAt(e, view.t0, view.t1), view.t0), view.t1);
-      props.onDrag(drag.current.split, t);
-      return;
-    }
-    setHoverSplit(nearEdge(e) !== null || nearSplit(e) !== null || nearCandidate(e) !== null);
+    setHoverEdge(nearEdge(e) !== null);
   };
 
   const onDetailUp = () => {
@@ -494,12 +468,7 @@ export function Waveform(props: Props) {
         props.onTrim?.(trimDrag.track, trimDrag.edge, trimDrag.t);
         setTrimDrag({ ...trimDrag, saving: true });
       } else setTrimDrag(null);
-      return;
     }
-    const d = drag.current;
-    drag.current = null;
-    if (d?.moved && dragTimes[d.split] !== undefined) props.onMove(d.split, dragTimes[d.split]);
-    else if (d) props.onDrag(d.split, null);
   };
 
   // The wheel on the zoomed view: what it uses (zooming, panning) doesn't also scroll or zoom the page;
@@ -536,17 +505,51 @@ export function Waveform(props: Props) {
     props.onView(clampView(timeAt(e, 0, duration) - span / 2, span));
   };
 
+  /** The in or out point whose mark is under the pointer, in the overview's lane: on its flag or stem, else
+   * the nearest within a few pixels. */
+  const markAt = (e: ReactPointerEvent<HTMLDivElement>): EdgeAt | null => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (e.clientY - r.top < OVER_WAVE_H) return null;
+    const x = e.clientX - r.left;
+    const reach = e.pointerType === "touch" ? 8 : 3;
+    let best: EdgeAt | null = null, bestD = Infinity;
+    for (const tr of shown) {
+      for (const [edge, t] of [["start", tr.starts_at], ["end", tr.ends_at]] as const) {
+        const at = markX(t, duration, r.width);
+        const [a, b] = edge === "start" ? [at, at + MARK_W] : [at - MARK_W + 1, at + 1];
+        const d = x < a ? a - x : x > b ? x - b : 0;
+        if (d <= reach && d < bestD) [best, bestD] = [{ track: tr.index, edge, t }, d];
+      }
+    }
+    return best;
+  };
+
+  const onOverviewDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // On an in or out point's mark: select it (for the arrow keys) and bring it into the middle of the zoomed view.
+    const mark = markAt(e);
+    if (mark) {
+      props.onSelect({ track: mark.track, edge: mark.edge });
+      const span = view.t1 - view.t0;
+      props.onView(clampView(mark.t - span / 2, span));
+      return;
+    }
+    panning.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    centreOn(e);
+  };
+
   return (
     <div ref={box} className="select-none">
-      <div className="relative cursor-pointer" style={{ height: OVER_H }} aria-label="Whole recording"
-        onPointerDown={(e) => { panning.current = true; e.currentTarget.setPointerCapture(e.pointerId); centreOn(e); }}
+      <div className="relative cursor-pointer" style={{ height: OVER_H }}
+        aria-label="Whole recording: click to bring a place into the zoomed view, or a track's in or out point (the marks under the waveform) to select it"
+        onPointerDown={onOverviewDown}
         onPointerMove={(e) => panning.current && centreOn(e)}
         onPointerUp={() => { panning.current = false; }}>
         <canvas ref={over} className="absolute inset-0" />
         <canvas ref={overPlay} className="pointer-events-none absolute inset-0" />
       </div>
-      <div ref={wheelBox} className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: drag.current || (trimDrag && !trimDrag.saving) || hoverSplit ? "ew-resize" : "text" }}
-        aria-label="Zoomed view: drag an in or out point to adjust it, click to listen from there"
+      <div ref={wheelBox} className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: (trimDrag && !trimDrag.saving) || hoverEdge ? "ew-resize" : "text" }}
+        aria-label="Zoomed view: drag an in or out point to adjust it (the arrow keys nudge the one selected), click to listen from there"
         onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />

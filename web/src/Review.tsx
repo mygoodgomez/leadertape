@@ -1,16 +1,19 @@
-// Review: the recording as a waveform with the splits on it, the things to check, the cleanup and EQ, and
-// the tracks, all editable before (and after) the MP3s are made. Every change is saved straight away and
+// Review: the recording as a waveform with each track's in and out points on it, the things to check, the
+// cleanup and EQ, what's made, and the tracks, all editable before (and after) the files are made. Every change is saved straight away and
 // can be undone with ⌘Z.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
+import { OutputBox, formatName } from "./Output";
+import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { player, usePlayer } from "./player";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
-import { Waveform, clock, pushed, type Edge, type View } from "./Waveform";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, VsRelease, showAndFlash, cx, num, signed } from "./ui";
+import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
-const SPAN = 20;   // seconds shown around a split
+const SPAN = 20;   // seconds shown around a track change
+const SAVING_AFTER_MS = 400;   // a save quicker than this isn't announced, so the title bar doesn't blink
 
 /** Saving edits to the plan, with ⌘Z to undo them. The rip page holds it, so the header's release fields
  * share the undo history with the rest. */
@@ -20,7 +23,7 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const history = useRef<PlanEdit[]>([]);
 
   const edit = useCallback(async (body: PlanEdit, undo?: PlanEdit) => {
-    setSaving(true);
+    const slow = setTimeout(() => setSaving(true), SAVING_AFTER_MS);
     setError(null);
     try {
       onPlan(await api.edit(jobId, body));
@@ -30,6 +33,7 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
       setError((e as Error).message);
       return false;
     } finally {
+      clearTimeout(slow);
       setSaving(false);
     }
   }, [jobId, onPlan]);
@@ -43,22 +47,30 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const saveTags = useCallback((i: number, tags: Record<string, string>, before: Record<string, string>) =>
     edit({ tags: { [i]: tags } }, { tags: { [i]: before } }), [edit]);
 
-  /** After the plan is replaced wholesale (going back to what the MP3s were made with): nothing to undo. */
+  /** Choose a release's cover: one kept with `api.keepCover` (its name), or null for the release's own. */
+  const saveCover = useCallback((release: string, cover: string | null, before: string | null) =>
+    edit({ covers: { [release]: cover } }, { covers: { [release]: before } }), [edit]);
+
+  /** After the plan is replaced wholesale (going back to what the files were made with): nothing to undo. */
   const forget = useCallback(() => { history.current = []; }, []);
 
-  return { edit, undo, saveTags, forget, saving, error, setError, canUndo: history.current.length > 0 };
+  return { edit, undo, saveTags, saveCover, forget, saving, error, setError, canUndo: history.current.length > 0 };
 }
 export type PlanEditor = ReturnType<typeof usePlanEdits>;
 
-export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: PlanEditor }) {
+/** `editingRelease` is whose details are open under its heading in the tracks; the rip page holds it, so its
+ * header's cover can open them too (`onShowRelease`, by the release's index). */
+export function Review({ job, plan, editor, editingRelease, onEditRelease, onShowRelease }: {
+  job: Job; plan: Plan; editor: PlanEditor;
+  editingRelease: string | null; onEditRelease: (id: string | null) => void; onShowRelease: (n: number) => void;
+}) {
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
   const [view, setView] = useState<View | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [dragTimes, setDragTimes] = useState<Record<number, number>>({});
+  const [selected, setSelected] = useState<EdgeRef | null>(null);   // the in or out point the arrow keys nudge
+  const [draft, setDraft] = useState<EdgeAt | null>(null);           // where it's been nudged to, not saved yet
   const [editing, setEditing] = useState<number | null>(null);
-  const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open
-  const nudge = useRef<{ split: number; from: number; timer: number } | null>(null);
+  const nudge = useRef<number | null>(null);
   const playerState = usePlayer();
   const [help, setHelp] = useState(false);
   const [variant, setVariant] = useState<Variant>("original");
@@ -67,15 +79,15 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const version = cleanupKey(plan);
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
-  const split = (i: number | null) => splits.find((s) => s.index === i) ?? null;
-  const timeOf = (s: Split) => dragTimes[s.index] ?? s.time;
+  // Where one track ends and the next starts, after track i; those vinylrip is unsure of are to check.
+  const toCheck = useMemo(() => splits.filter((s) => s.flagged).map((s) => s.index), [splits]);
 
   useEffect(() => {
     api.peaks(job.id).then(setPeaks).catch((e) => setError(problem(e)));
     return () => player.stop();
   }, [job.id, setError]);
 
-  // One thing plays at a time: the recording (with the cleanup and EQ as set) or an MP3 as made.
+  // One thing plays at a time: the recording (with the cleanup and EQ as set) or a file as made.
   useEffect(() => {
     if (playerState.playing) mp3.stop();
   }, [playerState.playing]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -103,7 +115,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
       api.clicks(job.id, view.t0, view.t1).then((r) => setMarks(r.times)).catch(() => setMarks(null));
     }, 300);
     return () => clearTimeout(t);
-  }, [job.id, view?.t0, view?.t1, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [job.id, view?.t0, view?.t1, JSON.stringify(plan.settings.clean)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Changing what to hear, or the settings, carries on from the same moment, also while the stretch
   // is still loading (else the one asked for before would start once ready, under the wrong button).
@@ -118,42 +130,27 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     }
   }, [variant, version, job.id]);
 
-  // Start on the first split that needs checking (or the first split).
+  // Start on the out point before the first track change to check, if any (it's what gets set, not the split,
+  // which in a long gap such as a side change can be far from it); otherwise on the first track's in point,
+  // where the record starts playing. Either way selected, and in the middle of the view.
   useEffect(() => {
-    if (view) return;
-    const first = splits.find((s) => s.flagged) ?? splits[0];
-    if (first) {
-      setSelected(first.index);
-      setView(around(first.time, SPAN, plan.duration));
-    } else if (plan.tracks[0]) {
-      setView({ t0: Math.max(0, plan.tracks[0].starts_at - 2), t1: Math.min(plan.duration, plan.tracks[0].starts_at + 60) });
-    }
-  }, [splits, plan, view]);
-
-  const moveSplit = useCallback(async (i: number, t: number, from?: number) => {
-    const s = split(i);
-    if (!s) return;
-    setDragTimes((d) => ({ ...d, [i]: t }));
-    await edit({ splits: { [i]: round3(t) } }, { splits: { [i]: round3(from ?? s.time) } });
-    setDragTimes((d) => {
-      const n = { ...d };
-      delete n[i];
-      return n;
-    });
-  }, [edit, splits]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (view || !plan.tracks.length) return;
+    const flagged = toCheck[0];
+    const at: EdgeRef = flagged !== undefined ? { track: flagged, edge: "end" } : { track: 0, edge: "start" };
+    const tr = plan.tracks[at.track];
+    setSelected(at);
+    setView(around(at.edge === "end" ? tr.ends_at : tr.starts_at, SPAN, plan.duration));
+  }, [toCheck, plan, view]);
 
   /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
-  const setTrim = (i: number, edge: Edge, t: number | null) => {
+  const setTrim = (i: number, edge: Edge, t: number | null): Promise<boolean> => {
     const was = (tr: PlanTrack, e: Edge) => e === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
     const trims: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: t === null ? null : round3(t) } };
     const before: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: was(plan.tracks[i], edge) } };
     // Past the split beside it: the split moves there too, and the other track's edge if it's in the way.
     // The split goes first (the server moves splits before trims), so the new edges fit between it.
     const p = t === null ? null : pushed(plan.tracks, i, edge, t);
-    if (!p || t === null) {
-      edit({ trims }, { trims: before });
-      return;
-    }
+    if (!p || t === null) return edit({ trims }, { trims: before });
     // Splits sit on 10 ms frames (counted from the start point), so all three go on the same one.
     const at = round3(plan.start + Math.round((t - plan.start) * 100) / 100);
     trims[i] = { [edge]: at };
@@ -161,7 +158,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
       trims[p.neighbour] = { [p.edge]: at };
       before[p.neighbour] = { [p.edge]: was(plan.tracks[p.neighbour], p.edge) };
     }
-    edit({ splits: { [p.split]: at }, trims }, { splits: { [p.split]: round3(split(p.split)!.time) }, trims: before });
+    const splitWas = splits.find((s) => s.index === p.split)!.time;
+    return edit({ splits: { [p.split]: at }, trims }, { splits: { [p.split]: round3(splitWas) }, trims: before });
   };
   /** Start or end the track the playhead is in, at the playhead. */
   const trimAtPlayhead = (edge: Edge, i?: number) => {
@@ -177,27 +175,28 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   const waveformBox = useRef<HTMLElement>(null);
   const showWaveform = () => waveformBox.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-  const select = (i: number) => {
-    setSelected(i);
-    const s = split(i);
-    if (s && view) {
-      const t = timeOf(s);
-      if (t < view.t0 + 1 || t > view.t1 - 1) setView(around(t, view.t1 - view.t0, plan.duration));
-    }
+  /** Select the out point before track change i, and bring the change into view. */
+  const selectChange = (i: number, span = view ? view.t1 - view.t0 : SPAN) => {
+    setSelected({ track: i, edge: "end" });
+    setView(around(changeAt(plan.tracks, i), span, plan.duration));
   };
 
-  const nudgeSplit = (delta: number) => {
-    const s = split(selected);
-    if (!s) return;
-    const t = timeOf(s) + delta;
-    const n = nudge.current;
-    if (n) clearTimeout(n.timer);
-    const from = n && n.split === s.index ? n.from : s.time;
-    setDragTimes((d) => ({ ...d, [s.index]: t }));
-    nudge.current = {
-      split: s.index, from,
-      timer: window.setTimeout(() => { nudge.current = null; moveSplit(s.index, t, from); }, 500),
-    };
+  /** Move the selected in or out point by delta seconds, saved once the keys rest for a moment (so a run of
+   * nudges is one change to undo). */
+  const nudgeEdge = (delta: number) => {
+    if (!selected) return;
+    const tr = plan.tracks[selected.track];
+    const from = draft && draft.track === selected.track && draft.edge === selected.edge ? draft.t
+      : selected.edge === "start" ? tr.starts_at : tr.ends_at;
+    const [lo, hi] = edgeRange(plan.tracks, selected.track, selected.edge);
+    const next = { ...selected, t: Math.min(Math.max(from + delta, lo), hi) };
+    setDraft(next);
+    if (view && (next.t < view.t0 || next.t > view.t1)) setView(around(next.t, view.t1 - view.t0, plan.duration));
+    if (nudge.current) clearTimeout(nudge.current);
+    nudge.current = window.setTimeout(() => {
+      nudge.current = null;
+      setTrim(next.track, next.edge, next.t).finally(() => setDraft(null));
+    }, 500);
   };
 
   const playRange = (a: number, b: number, from = a) => {
@@ -215,14 +214,19 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   // Where the things to check take you, outlined for a moment when you get there.
   const flashWaveform = () => showAndFlash(waveformBox.current, "nearest");
   const showSplit = (sp: Split) => {
-    select(sp.index);
-    setView(around(sp.time, SPAN, plan.duration));
+    selectChange(sp.index, SPAN);
     flashWaveform();
   };
   const showEnding = (t: PlanTrack) => {
-    // The last 15 s of the track and the start of the next, with the split after it selected to move.
-    if (t.split_after) setSelected(t.split_after.index);
+    // The last 15 s of the track and the start of the next, with its out point selected to nudge.
+    setSelected({ track: t.index, edge: "end" });
     setView({ t0: Math.max(0, t.ends_at - 15), t1: Math.min(plan.duration, t.ends_at + 5) });
+    flashWaveform();
+  };
+  const showMoment = (t: number) => {
+    // Four seconds either side: Play plays from the start of the view, just before it.
+    setSelected(null);
+    setView(around(t, 8, plan.duration));
     flashWaveform();
   };
   const openTrack = (i: number) => {
@@ -231,11 +235,13 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   };
   const showCleanup = () => showAndFlash(document.getElementById("cleanup"));
 
-  // Keyboard: space plays, J/K go between splits, arrows nudge the selected split, ⌘Z undoes.
+  // Keyboard: space plays, J/K go to the previous or next in or out point (track 1's in, its out, track 2's in…),
+  // arrows nudge the selected one, ⌘Z undoes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest("input, textarea, select, [contenteditable]")) return;
+      // Typing, or in a modal (a report over the page): its keys are its own.
+      if (el.closest("input, textarea, select, [contenteditable], dialog")) return;
       if (e.key === "?") {
         setHelp((h) => !h);
       } else if (e.key === "Escape") {
@@ -246,17 +252,20 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
       } else if (e.key === " ") {
         e.preventDefault();
         playOrPause();
-      } else if (e.key === "j" || e.key === "k") {
-        if (!splits.length) return;
-        const at = splits.findIndex((s) => s.index === selected);
-        const next = splits[Math.min(splits.length - 1, Math.max(0, at + (e.key === "k" ? 1 : -1)))];
-        select(next.index);
-        setView(around(next.time, view ? view.t1 - view.t0 : SPAN, plan.duration));
+      } else if ((e.key === "j" || e.key === "k") && !e.metaKey && !e.ctrlKey) {
+        if (!plan.tracks.length) return;
+        // In and out points in order, two a track; with none selected, K goes to the first and J stays there.
+        const at = selected ? selected.track * 2 + (selected.edge === "end" ? 1 : 0) : -1;
+        const to = Math.min(plan.tracks.length * 2 - 1, Math.max(0, at + (e.key === "k" ? 1 : -1)));
+        const track = Math.floor(to / 2), edge = to % 2 ? "end" : "start";
+        const t = plan.tracks[track];
+        setSelected({ track, edge });
+        setView(around(edge === "end" ? t.ends_at : t.starts_at, view ? view.t1 - view.t0 : SPAN, plan.duration));
       } else if ((e.key === "i" || e.key === "o") && !e.metaKey && !e.ctrlKey) {
         trimAtPlayhead(e.key === "i" ? "start" : "end");
       } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && selected !== null) {
         e.preventDefault();
-        nudgeSplit((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
+        nudgeEdge((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -265,19 +274,17 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 
   /** A check about a release: the release it names (by its album; else the first), its details open on its
    * heading in the tracks, outlined for a moment. */
-  const showRelease = (c: PlanCheck) => {
-    const n = Math.max(0, plan.releases.findIndex((r) => r.album && c.text.includes(r.album)));
-    setEditingRelease(plan.releases[n].id);
-    setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
-  };
+  const showRelease = (c: PlanCheck) =>
+    onShowRelease(Math.max(0, plan.releases.findIndex((r) => r.album && c.text.includes(r.album))));
 
-  const s = split(selected);
+  // The track change the selected in or out point is beside, when it's one to check.
+  const near = selected && splits.find((sp) => sp.flagged && sp.index === (selected.edge === "end" ? selected.track : selected.track - 1));
   const cleaning = !!plan.settings.clean;
   const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
   const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
   return (
     <>
-      <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onTrack={openTrack}
+      <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onShowAt={showMoment} onTrack={openTrack}
         onCleanup={showCleanup} onRelease={showRelease} onDismiss={(texts) => edit({ dismiss: texts })} />
 
       <section ref={waveformBox} className="mt-6 scroll-mt-14 scroll-mb-20 border border-ink bg-panel">
@@ -293,20 +300,15 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
         {help && <Shortcuts onClose={() => setHelp(false)} />}
         {peaks && view ? (
           <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
-            dragTimes={dragTimes} onView={setView} onSelect={select}
-            onDrag={(i, t) => setDragTimes((d) => {
-              const n = { ...d };
-              if (t === null) delete n[i]; else n[i] = t;
-              return n;
-            })}
-            onMove={(i, t) => moveSplit(i, t)} onSeek={playFrom} marks={marks ?? undefined}
+            draft={draft} toCheck={toCheck} onView={setView} onSelect={setSelected}
+            onSeek={playFrom} marks={marks ?? undefined}
             onTrim={(i, edge, t) => setTrim(i, edge, t)}
             busy={playerState.loading ? loadingText(variant) : null} />
         ) : (
-          <div className="flex h-[322px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
+          <div className="flex h-[335px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
         )}
 
-        {/* Transport: play and zoom, what to hear, and the selected split. */}
+        {/* Transport: play and zoom, what to hear, and the track change to check beside the selection. */}
         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button variant={playerState.playing ? "primary" : "secondary"} className="w-24" aria-label={playerState.playing ? "Pause" : "Play"} onClick={playOrPause}>
             <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
@@ -337,13 +339,14 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           )}
         </div>
         {error && peaks && <p className="mt-3 text-sm text-accent-ink">{error}</p>}
-        {s?.flagged && <FlaggedSplit split={s} onMove={(t) => moveSplit(s.index, t)}
-          onDismiss={() => s.doubt && edit({ dismiss: [s.doubt] })} />}
+        {near && <ChangeToCheck split={near} tracks={plan.tracks}
+          onDismiss={() => near.doubt && edit({ dismiss: [near.doubt] })} />}
 
         <div className="mt-8 grid gap-x-5 gap-y-8 lg:grid-cols-2">
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
           <EqPanel eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
+          <OutputBox plan={plan} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />
         </div>
         </div>
       </section>
@@ -352,12 +355,10 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
         <span className="hidden text-xs md:inline">Click a track to correct its metadata</span>
       }>
         <TrackList plan={plan} editing={editing} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
-          editingRelease={editingRelease} onEditRelease={setEditingRelease}
+          editingRelease={editingRelease} onEditRelease={onEditRelease} jobId={job.id} onCover={editor.saveCover}
           onPlay={(a, b) => {
             // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.
             setView({ t0: Math.max(0, a - 2), t1: Math.min(plan.duration, b + 2) });
-            const near = splits.find((sp) => timeOf(sp) >= a - 2 && timeOf(sp) <= b + 2);   // the cut in view
-            if (near) setSelected(near.index);
             showWaveform();
             playRange(a, b);
           }}
@@ -375,7 +376,7 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
 }
 
 /** Where the playhead is: in the whole recording, and in the track there, from its in point (as in its
- * MP3). Before a track's in point it counts down to it; past its out point it runs on, greyed. */
+ * file). Before a track's in point it counts down to it; past its out point it runs on, greyed. */
 function Timecode({ tracks }: { tracks: PlanTrack[] }) {
   const [at, setAt] = useState<number | null>(null);
   useEffect(() => {
@@ -402,7 +403,7 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
       <Tag>Pos</Tag>
       <span title="Where the playhead is in the whole recording" className="grid w-[5.5rem] place-items-center">{clock(t, 2)}</span>
       {track && at !== null && (
-        <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its in point, as in its MP3`
+        <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its in point, as in its file`
           + (outside ? ". It's outside the track now: before its in point or after its out point." : "")}
           className={cx("flex items-stretch border-l border-ink", outside && "text-faint")}>
           <Tag>{trackNumber(track)}</Tag>
@@ -420,9 +421,9 @@ function loadingText(variant: Variant) {
 
 function variantHint(variant: Variant, cleaning: boolean) {
   if (variant === "removed") return "Only what the cleanup takes out: you should hear clicks and hiss, not drums.";
-  if (variant === "cleaned") return "As the MP3 will sound, with the cleanup and the EQ.";
-  return cleaning ? "The recording as it is, without the cleanup or the EQ, at the MP3's level."
-    : "The recording, without the EQ, at the MP3's level.";
+  if (variant === "cleaned") return "As the files will sound, with the cleanup and the EQ.";
+  return cleaning ? "The recording as it is, without the cleanup or the EQ, at the files' level."
+    : "The recording, without the EQ, at the files' level.";
 }
 
 function round3(t: number) {
@@ -435,9 +436,9 @@ function around(t: number, span: number, duration: number): View {
   return { t0, t1: t0 + span };
 }
 
-// --- MP3s as made -----------------------------------------------------------------------------------
+// --- files as made ----------------------------------------------------------------------------------
 
-/** Playing the MP3s as made, from the track list. */
+/** Playing the files as made (an MP3 or FLAC, where there is one: see the plan's `file`), from the track list. */
 function useMp3(jobId: string) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -470,19 +471,36 @@ type Mp3 = ReturnType<typeof useMp3>;
 /** How each kind of check is shown: its heading (one, several) and what it means. */
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
-  split: ["Split", "There was no clear silence between these tracks, so the split may be in the wrong place. Show it, listen across it, and move it if it's wrong."],
-  cut_off: ["Cut off?", "The track runs right up to the split without fading out: it may be cut off, or run into the next one. Show its ending to check."],
-  not_found: ["No match", "The release's 30-second preview wasn't found in this part of the recording: it may be the wrong track, or somewhere else."],
-  preview: ["No preview", "The release has no preview audio for these, so it isn't confirmed they're the right tracks in the right order."],
-  tracklist: ["Not listed", "Not in the tracklist found for the release, so it gets no track number. Check the release, or the title."],
-  screenshot: ["Screenshot", "The screenshot cuts off some text, so a title or album may be incomplete. Check the tags."],
-  limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave; raise the cap under Loudness to make them louder."],
-  loudness: ["Peaks", "The MP3 still peaks higher than it should after limiting."],
+  speed: ["Speed", "The record looks like it was played at the wrong speed, so the track changes are likely wrong too. Record it again at the right speed."],
+  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts. Listen across it and move the out or in point if it's wrong."],
+  cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its in or out point if needed."],
+  not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its in or out point if needed."],
+  clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. Listen to the recording, and if it crackles or distorts, record the side again aiming between −12 and −6 dBFS."],
+  dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
+  quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −12 and −6 dBFS."],
+  hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
+  channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
+  preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. If the lengths match the release's, they're almost certainly right."],
+  tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
+  screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
+  limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave, or raise the cap under Loudness to make them louder."],
+  loudness: ["Level", "The MP3 still peaks higher than it should after limiting, or a track was turned down as the EQ or cleanup took it over 0 dB."],
   cleanup: ["Cleanup", "The cleanup did something unusual here: listen to it."],
   release: ["Release"],
   art: ["Cover art"],
   other: ["Other"],
 };
+
+/** The sentences every one of several checks ends with, such as the same advice for each clipped track, to say
+ * once under them rather than on every row. Each check keeps at least its first sentence. */
+function sharedAdvice(texts: string[]): string {
+  if (texts.length < 2) return "";
+  const split = texts.map((t) => t.split(/(?<=[.!?])\s+(?=[A-Z“"])/));
+  const shortest = Math.min(...split.map((x) => x.length));
+  let n = 0;
+  while (n < shortest - 1 && split.every((x) => x[x.length - 1 - n] === split[0][split[0].length - 1 - n])) n++;
+  return n ? split[0].slice(-n).join(" ") : "";
+}
 
 /** Where a thing to check takes you, to look at it or put it right. */
 interface Destination {
@@ -490,11 +508,11 @@ interface Destination {
   go: () => void;
 }
 
-function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onRelease, onDismiss }: {
-  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void;
+function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup, onRelease, onDismiss }: {
+  plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void; onShowAt: (t: number) => void;
   onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
 }) {
-  const [open, setOpen] = useState<CheckKind | null>(null);
+  const [closed, setClosed] = useState<CheckKind[]>([]);     // kinds whose explanations are folded away
   const groups = (Object.keys(KINDS) as CheckKind[])
     .map((kind) => ({ kind, checks: plan.checks.filter((c) => c.kind === kind) }))
     .filter((g) => g.checks.length);
@@ -502,7 +520,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     return (
       <p className="mt-3 flex items-center gap-2 border border-dashed border-line-strong bg-panel px-3 py-2 text-sm text-ink-2">
         <span className="grid size-5 shrink-0 place-items-center bg-ink text-paper"><Icon name="check" className="size-3.5" /></span>
-        Every track was found, every split had a clear gap, and nothing looks cut off.
+        Every track change had a clear gap, and nothing looks cut off or out of place.
       </p>
     );
   }
@@ -516,6 +534,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     const t = trackOf(c), sp = splitOf(c);
     if (sp) return { label: "Show on waveform", go: () => onShow(sp) };
     if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
+    if (c.at !== null) return { label: "Show on waveform", go: () => onShowAt(c.at!) };
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Loudness", go: onCleanup };
     if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
@@ -525,9 +544,10 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
 
   /** A check's text without the track's title it starts with, where its tag already shows the title:
    * "“Gaze”: 57% of …" reads "57% of …", "“Gaze” reached the cap …" reads "Reached the cap …". */
-  const said = (c: PlanCheck) => {
+  const said = (c: PlanCheck, shared = "") => {
     const t = trackOf(c);
-    const text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
+    let text = c.text.replace("(listen to the removed file)", "(listen with Audio: Removed)");   // the CLI's words
+    if (shared && text.endsWith(shared)) text = text.slice(0, -shared.length).trimEnd();
     const quoted = t && `“${t.title}”`;
     if (!t || splitOf(c) || !quoted || !text.startsWith(quoted)) return text;
     const rest = text.slice(quoted.length).replace(/^:?\s+/, "");
@@ -540,7 +560,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
     if (!t) return null;
     const next = splitOf(c) && plan.tracks[t.index + 1];
     return (
-      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
+      <span className="tabular inline-flex max-w-56 shrink-0 items-center gap-1.5 justify-self-start border border-accent px-1.5 text-xs leading-5 text-accent-ink" title={c.text}>
         {next ? `${trackNumber(t)} → ${trackNumber(next)}` : <><span className="font-medium">{trackNumber(t)}</span><span className="truncate">{t.title}</span></>}
       </span>
     );
@@ -553,35 +573,43 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
           {groups.map(({ kind, checks }) => {
             const [name, tip] = KINDS[kind];
             const tracked = checks.filter((c) => c.track !== null).length;
-            // With several tracks, the explanations take room: each says the same thing, so they're on request.
-            const details = open === kind || tracked <= 1;
+            // With several tracks the explanations take room (each says much the same), so they can be folded.
+            const details = !closed.includes(kind) || tracked <= 1;
+            const shared = sharedAdvice(checks.map((c) => c.text));
             return (
               <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
                 <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
                   <Tip tip={tip} className="font-medium">{name}{checks.length > 1 && <span className="tabular font-normal text-mute"> ({checks.length})</span>}</Tip>
                   {tracked > 1 && (
                     <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink sm:mt-1 sm:block"
-                      onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? "Less" : "Details"}</button>
+                      onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
-                <ul className="min-w-0 space-y-1.5">
-                  {checks.map((c) => {
-                    const d = destination(c);
-                    const t = tag(c);
-                    return (
-                      <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1">
-                        {t}
-                        {details || !t ? <p className="min-w-0 flex-1 basis-60 text-ink-2">{said(c)}</p> : <span className="flex-1" />}
-                        {d && (
-                          <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5")}
-                            title={c.text}>
-                            <Brackets>{d.label}</Brackets>
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div className="min-w-0">
+                  {/* One grid for the group, so the texts start at one place however wide the tracks' tags are,
+                      and the buttons line up after them. */}
+                  <ul className="space-y-1.5 sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3 sm:gap-y-1.5 sm:space-y-0">
+                    {checks.map((c) => {
+                      const d = destination(c);
+                      const t = tag(c);
+                      return (
+                        <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1 sm:col-span-3 sm:grid sm:grid-cols-subgrid">
+                          {t}
+                          {details || !t
+                            ? <p className={cx("min-w-0 flex-1 basis-60 text-ink-2", !t && "sm:col-span-2")}>{said(c, shared)}</p>
+                            : <span className="flex-1" />}
+                          {d && (
+                            <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5 sm:col-start-3")}
+                              title={c.text}>
+                              <Brackets>{d.label}</Brackets>
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {details && shared && <p className="mt-2 text-ink-2">{shared}</p>}
+                </div>
                 <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm sm:justify-self-end")}
                   onClick={() => onDismiss(checks.map((c) => c.text))}
                   title={checks.length > 1 ? "Take all of these off the list" : "Take this off the list"}>
@@ -598,20 +626,19 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onTrack, onCleanup, onReleas
 
 // --- the selected split -----------------------------------------------------------------------------
 
-function FlaggedSplit({ split, onMove, onDismiss }: { split: Split; onMove: (t: number) => void; onDismiss: () => void }) {
+/** Why the track change beside the selected in or out point is one to check. Setting the out point before it
+ * or the in point after it takes it off the list, as does Looks right. */
+function ChangeToCheck({ split, tracks, onDismiss }: { split: Split; tracks: PlanTrack[]; onDismiss: () => void }) {
+  const [a, b] = [tracks[split.index], tracks[split.index + 1]];
   return (
     <div className="mt-3 border border-dashed border-accent bg-accent-soft px-3 py-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <Icon name="alert" className="size-4 shrink-0 text-accent-ink" />
-        <p className="mr-auto text-accent-ink">{split.reasons.length ? split.reasons.join("; ") : split.doubt}.</p>
-        {split.candidates.length > 0 && <span className="text-xs text-mute">Other quiet points:</span>}
-        {split.candidates.map((c) => (
-          <button key={c} type="button" onClick={() => onMove(c)}
-            className="tabular border border-accent bg-panel px-2 py-0.5 text-xs hover:bg-accent hover:text-white">
-            {clock(c, 2)}
-          </button>
-        ))}
-        <Button variant="ghost" className="h-7 text-xs" onClick={onDismiss}>Looks right</Button>
+      <div className="flex items-start gap-2">
+        <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />
+        <p className="min-w-0 flex-1 text-accent-ink">
+          <span className="font-medium">{trackNumber(a)} → {trackNumber(b)}:</span>{" "}
+          {split.reasons.length ? split.reasons.join("; ") : split.doubt}. Listen across it, and move the out or in point if it's wrong.
+        </p>
+        <Button variant="ghost" className="-my-1 h-7 shrink-0 text-xs" onClick={onDismiss}>Looks right</Button>
       </div>
     </div>
   );
@@ -622,12 +649,6 @@ function FlaggedSplit({ split, onMove, onDismiss }: { split: Split; onMove: (t: 
 /** As the release numbers it (A1, B2…), else its place in the recording. */
 function trackNumber(t: PlanTrack) {
   return t.position || t.number || t.index + 1;
-}
-
-function VsRelease({ diff }: { diff: number | null }) {
-  if (diff === null) return <span className="text-faint">unknown</span>;
-  const off = Math.abs(diff) > 6;
-  return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
 /** Whether the release's preview was found where the track is. In the Preview column the word "preview" goes
@@ -641,15 +662,15 @@ function preview(t: PlanTrack, column = true) {
 
 type Column = [name: string, width: string, help: string, align?: "right" | "center"];
 
-function columns(mp3s: boolean, cleaning: boolean): Column[] {
+function columns(made: string | null, cleaning: boolean): Column[] {
   return [
     ["#", "2.25rem", "The track's position on the release, such as A1 or B2"],
     ["Track", "minmax(0,1fr)", ""],
     ["Starts", "4rem", "Where the track starts in the recording", "right"],
     ["Length", "4rem", "The track's length as it will be cut", "right"],
-    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: a split may be in the wrong place.", "right"],
+    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: an in or out point may be in the wrong place.", "right"],
     ["Preview", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it."],
-    ...(mp3s ? [["MP3", "7rem", "Play the MP3 as it was made, and its loudness (LUFS)."] as Column] : []),
+    ...(made ? [[made, "7rem", `Play the ${made === "File" ? "file" : made} as it was made, and its loudness (LUFS).`] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
     ["", "1rem", ""],
   ];
@@ -666,16 +687,17 @@ function creditedIn(artist: string, albumArtist: string) {
   return norm(artist) === norm(albumArtist) || names.includes(norm(artist));
 }
 
-function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSave, onPlay, onClean, loading, onTrim, mp3 }: {
+function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, jobId, onCover, onSave, onPlay, onClean, loading, onTrim, mp3 }: {
   plan: Plan; editing: number | null; onEdit: (i: number | null) => void;
-  editingRelease: string | null; onEditRelease: (id: string | null) => void;
+  editingRelease: string | null; onEditRelease: (id: string | null) => void; jobId: string; onCover: OnCover;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; onClean: (i: number) => void; loading: string | null;
   onTrim: (i: number, edge: Edge, t: TrimTo) => void; mp3: Mp3;
 }) {
   const mp3s = plan.tracks.some((t) => t.file);
+  const kinds = [...new Set(plan.tracks.flatMap((t) => (t.format ? [formatName(t.format)] : [])))];
   const cleaning = !!plan.settings.clean;
-  const cols = columns(mp3s, cleaning);
+  const cols = columns(mp3s ? (kinds.length === 1 ? kinds[0] : "File") : null, cleaning);
   const grid = {
     className: "grid grid-cols-[2.25rem_minmax(0,1fr)_1rem] items-center gap-x-3 sm:grid-cols-(--cols)",
     style: { "--cols": cols.map((c) => c[1]).join(" ") } as React.CSSProperties,
@@ -704,7 +726,8 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
             <Fragment key={t.index}>
             {heading && (
               <ReleaseHeading plan={plan} release={rel} first={i === 0} open={editingRelease === rel.id}
-                onToggle={() => onEditRelease(editingRelease === rel.id ? null : rel.id)} onSave={onSave} />
+                onToggle={() => onEditRelease(editingRelease === rel.id ? null : rel.id)} onSave={onSave}
+                jobId={jobId} onCover={onCover} />
             )}
             {/* Open, the row and its panel are one grey block, the full width of the table. */}
             <li id={`track-${t.index}`} className={cx("-mx-3 scroll-mt-14 scroll-mb-20", !heading && i > 0 && "border-t border-dotted border-line-strong", open && "bg-ink/[0.04]")}>
@@ -736,7 +759,7 @@ function TrackList({ plan, editing, onEdit, editingRelease, onEditRelease, onSav
                   <span className="hidden min-w-0 items-center gap-2 sm:flex">
                     {t.file && (
                       <>
-                        <button type="button" aria-label={mp3.playing === t.file ? "Pause MP3" : "Play MP3"}
+                        <button type="button" aria-label={`${mp3.playing === t.file ? "Pause" : "Play"} ${formatName(t.format!)}`}
                           onClick={(e) => { e.stopPropagation(); mp3.toggle(t.file!); }}
                           className={cx("grid size-6 shrink-0 place-items-center border border-ink",
                             mp3.playing === t.file ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
@@ -830,14 +853,14 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
           onPlayhead={() => onTrim(track.index, "end", "playhead")} onAuto={() => onTrim(track.index, "end", null)} />
         <p className="text-xs text-mute">
           Or drag the IN and OUT flags on the waveform, or press I or O to set the in or out point at the playhead.
-          Anything outside them is left out of the MP3.
+          Anything outside them is left out of the file.
         </p>
       </div>
       {(track.file || s) && (
         <dl className="mt-4 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 border-t border-dotted border-line-strong pt-4 text-xs">
           {track.file && track.lufs !== null && (
             <>
-              <dt className="tracking-[0.12em] text-mute uppercase">MP3</dt>
+              <dt className="tracking-[0.12em] text-mute uppercase">{formatName(track.format!)}</dt>
               <dd className="tabular">
                 {num(track.lufs)} LUFS · {num(track.true_peak ?? 0)} dBTP true peak{track.gain !== null && ` · gain ${signed(track.gain)} dB`}
                 {track.cap_hit && <span className="text-accent-ink"> · reached the limiting cap</span>}
@@ -874,10 +897,11 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
 }
 
 /** A release's heading over its tracks: its cover, what it is, and how many of its tracks were recorded.
- * "Edit release info" opens its album, album artist, year and genre (the only place they're edited). */
-function ReleaseHeading({ plan, release, first, open, onToggle, onSave }: {
+ * "Edit release info" opens its cover, album, album artist, year and genre (the only place they're edited). */
+function ReleaseHeading({ plan, release, first, open, onToggle, onSave, jobId, onCover }: {
   plan: Plan; release: PlanRelease; first: boolean; open: boolean; onToggle: () => void;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  jobId: string; onCover: OnCover;
 }) {
   const n = plan.releases.indexOf(release);
   const recorded = plan.tracks.filter((t) => t.release === release.id).length;
@@ -893,7 +917,7 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onSave }: {
         <SourceLink release={release} className="hidden sm:inline-flex" />
         <Button variant="ghost" className="h-7 text-xs" aria-expanded={open} onClick={onToggle}>{open ? "Done" : "Edit release info"}</Button>
       </div>
-      {open && <div className="border-t border-dotted border-line-strong px-3 pt-4 pb-4"><ReleaseFields plan={plan} release={release} onSave={onSave} bare /></div>}
+      {open && <div className="border-t border-dotted border-line-strong px-3 pt-4 pb-4"><ReleaseFields plan={plan} release={release} onSave={onSave} jobId={jobId} onCover={onCover} bare /></div>}
     </li>
   );
 }
@@ -904,20 +928,24 @@ function labelName(label: string | null) {
   return name && !/^\d{4}$/.test(name) ? name : null;   // only a year: nothing to show
 }
 
-/** A release's album, album artist, year and genre, saved through its first track. */
-export function ReleaseFields({ plan, release, onSave, bare = false }: {
+/** A release's cover, album, album artist, year and genre: the tags saved through its first track. */
+export function ReleaseFields({ plan, release, onSave, jobId, onCover, bare = false }: {
   plan: Plan; release: PlanRelease; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  jobId: string; onCover: OnCover;
   bare?: boolean;   // without its own box: in the tracks table
 }) {
   const first = plan.tracks.find((t) => t.release === release.id);
   if (!first) return null;
   const save = (key: string, before: string) => (v: string) => onSave(first.index, { [key]: v }, { [key]: before });
   return (
-    <div className={cx("grid gap-3 sm:grid-cols-4", !bare && "border border-dashed border-line-strong bg-panel p-4")}>
-      <Field label="Album" value={release.album} onCommit={save("album", release.album)} />
-      <Field label="Album artist" value={release.artist} onCommit={save("album_artist", release.artist)} />
-      <Field label="Year" value={release.year} onCommit={save("year", release.year)} />
-      <Field label="Genre" value={release.genre} onCommit={save("genre", release.genre)} />
+    <div className={cx("flex flex-col gap-4 sm:flex-row", !bare && "border border-dashed border-line-strong bg-panel p-4")}>
+      <ReleaseCover jobId={jobId} release={release} onCover={onCover} />
+      <div className="grid flex-1 content-start gap-3 sm:grid-cols-4">
+        <Field label="Album" value={release.album} onCommit={save("album", release.album)} />
+        <Field label="Album artist" value={release.artist} onCommit={save("album_artist", release.artist)} />
+        <Field label="Year" value={release.year} onCommit={save("year", release.year)} />
+        <Field label="Genre" value={release.genre} onCommit={save("genre", release.genre)} />
+      </div>
     </div>
   );
 }
@@ -969,8 +997,8 @@ export function Notes({ plan }: { plan: Plan }) {
 
 const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
-  ["J / K", "Previous or next split"],
-  ["← / →", "Nudge the selected split 10 ms (⇧ 100 ms)"],
+  ["J / K", "Previous or next in or out point"],
+  ["← / →", "Nudge the selected in or out point 10 ms (⇧ 100 ms)"],
   ["I / O", "Set the track's in or out point at the playhead"],
   ["⌘Z", "Undo the last change"],
   ["⌘ scroll", "Zoom the waveform"],

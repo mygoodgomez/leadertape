@@ -1,14 +1,22 @@
+import base64
+import shutil
 import subprocess
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import urllib.request
 
-from vinylrip import claude_cli
+from vinylrip import pipeline
 from vinylrip.services import Services
 
 SR = 48000
+
+# Two 1×1 WebPs, as browsers use to see whether they can show them: this ffmpeg reads WebP but can't write it.
+WEBP_LOSSY = base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
+WEBP_LOSSLESS = base64.b64decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
 
 
 def make_recording(path, parts=((1, 0.0005, 0), (60, 0.3, 220), (3, 0.0005, 0), (45, 0.3, 330), (2, 0.0005, 0))):
@@ -38,9 +46,8 @@ def private_places(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_outside_calls(monkeypatch):
-    """A backstop: tests pass their own services (`offline`), so reaching Claude or the network means a
-    test forgot to, and it fails rather than making a real call."""
-    monkeypatch.setattr(claude_cli, "ask", lambda *a, **k: pytest.fail("a test tried to call Claude"))
+    """A backstop: tests pass their own services (`offline`), so reaching the network means a test forgot
+    to, and it fails rather than making a real call."""
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("a test tried to go online"))
 
 
@@ -48,15 +55,48 @@ def refuse_fetch(url: str) -> bytes:
     pytest.fail(f"a test tried to download {url}")
 
 
-def offline(judge=None, catalogs=()) -> Services:
-    """Services for a test: no Claude unless a judge is given, only the catalogs given, no downloads."""
-    return Services(judge=judge, catalogs=list(catalogs), fetch=refuse_fetch)
+def offline(catalogs=()) -> Services:
+    """Services for a test: only the catalogs given, no downloads."""
+    return Services(catalogs=list(catalogs), fetch=refuse_fetch)
+
+
+@pytest.fixture(scope="session")
+def recording_made_once(tmp_path_factory):
+    """The synthetic recording, made once for the whole run: every test that wants it gets its own copy."""
+    return make_recording(tmp_path_factory.mktemp("recording") / "TEST recording.aif")
 
 
 @pytest.fixture
-def offline_rip(tmp_path):
+def offline_rip(tmp_path, recording_made_once):
     """A synthetic two-track recording and its tracklist file."""
-    rec = make_recording(tmp_path / "TEST recording.aif")
+    rec = Path(shutil.copy(recording_made_once, tmp_path / "TEST recording.aif"))
     tl = tmp_path / "tracklist.txt"
     tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
     return rec, tl
+
+
+@pytest.fixture
+def job(offline_rip, tmp_path):
+    """Options for ripping the synthetic recording, made in a folder of the test's own."""
+    rec, tl = offline_rip
+    return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
+
+
+def recorded(recorder, seconds: float, timeout: float = 20.0) -> None:
+    """Wait until the take being recorded is at least `seconds` long."""
+    deadline = time.monotonic() + timeout
+    while recorder.status()["seconds"] < seconds:
+        assert time.monotonic() < deadline, f"only {recorder.status()['seconds']} s recorded"
+        time.sleep(0.02)
+
+
+def stop_jobs(jobs) -> None:
+    """End a test server's job worker: cancel the rips queued or running, and wait for it to stop. Otherwise
+    one carries on after its test, into the next one in that process, which may have swapped out what it calls
+    (pipeline.analyse, pipeline.notify): it fails there, or notifies there."""
+    for job in jobs.list():
+        if job.status in ("queued", "analysing", "rendering"):
+            jobs.cancel(job.id)
+    jobs.stop()
+    jobs.thread.join(30)
+    assert not jobs.thread.is_alive(), "a rip didn't stop when cancelled"
