@@ -113,20 +113,33 @@ const statusLook: Record<Status, [string, string]> = {
   queued: ["Waiting", "border-dashed border-line-strong text-mute"],
   analysing: ["Finding tracks", "border-accent text-accent-ink"],
   review: ["Ready to review", "border-ink bg-ink text-paper"],
-  rendering: ["Making MP3s", "border-accent text-accent-ink"],
+  rendering: ["Making", "border-accent text-accent-ink"],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
   cancelled: ["Stopped", "border-dashed border-line-strong text-mute"],
   interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
 };
 
-export function StatusChip({ status }: { status: Status }) {
-  const [label, look] = statusLook[status];
+/** A rip's status. `files`: what it makes ("MP3s", "AIFFs", "files"), for "Making MP3s". */
+export function StatusChip({ status, files }: { status: Status; files: string }) {
+  const [shown, look] = statusLook[status];
+  const label = status === "rendering" ? `${shown} ${files}` : shown;
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
       {(status === "analysing" || status === "rendering") && <Spinner />}
       <span>{label}</span>
     </span>
+  );
+}
+
+/** A setting's name and its control, as a row of a two-column grid (the page around it sizes the columns);
+ * stacked on a phone. */
+export function Row({ label, tip, children, className }: { label: string; tip?: string; children: ReactNode; className?: string }) {
+  return (
+    <div className="grid gap-1.5 sm:contents">
+      <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
+      <div className={cx("min-w-0", className)}>{children}</div>
+    </div>
   );
 }
 

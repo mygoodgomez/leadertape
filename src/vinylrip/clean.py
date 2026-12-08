@@ -112,10 +112,17 @@ HIGH_SHELF_HZ = (1000.0, 16000.0)
 EQ_DB = (-6.0, 4.0)
 
 
+def float_filters(*filters: str) -> str:
+    """Filters joined for ffmpeg's -af, run in floating point. ffmpeg filters work in the sample format they're
+    given, and a 24-bit recording's is integer, which clips at full scale: in float, an EQ boost or a filter's
+    overshoot goes over 0 dBFS instead, to be turned down later."""
+    return ",".join(["aformat=sample_fmts=flt", *filters])
+
+
 def apply_eq(src: Path, start: float, end: float, dest: Path, eq: EqSpec) -> None:
     """src from start to end with the EQ, as a float WAV."""
     audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src),
-                      "-af", eq.ffmpeg_filter(), "-c:a", "pcm_f32le", str(dest)])
+                      "-af", float_filters(eq.ffmpeg_filter()), "-c:a", "pcm_f32le", str(dest)])
 
 
 @dataclass
@@ -235,7 +242,7 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     filters = [ffmpeg_filter(s) for s in chain]
     out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
     if nr_at is None:
-        args = ["-i", str(src), "-af", ",".join(filters) or "anull", *out]
+        args = ["-i", str(src), "-af", float_filters(*filters), *out]
     else:
         delay = afftdn_delay(sr)
         before, denoise, after = filters[:nr_at], filters[nr_at], filters[nr_at + 1:]
@@ -250,8 +257,8 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
             inputs = ["-ss", f"{g0:.6f}", "-t", f"{g1 - g0 + 0.5:.6f}", "-i", str(gap_src), "-i", str(src)]
         else:
             gap_samples, head, learn, inputs = 0, "[0:a]", [], ["-i", str(src)]
-        graph = head + ",".join([f"apad=pad_len={delay}", *before, *learn, denoise, *after,
-                                 f"atrim=start_sample={gap_samples + delay}", "asetpts=PTS-STARTPTS"]) + "[out]"
+        graph = head + float_filters(f"apad=pad_len={delay}", *before, *learn, denoise, *after,
+                                     f"atrim=start_sample={gap_samples + delay}", "asetpts=PTS-STARTPTS") + "[out]"
         args = [*inputs, "-filter_complex", graph, "-map", "[out]", *out]
     try:
         audio.run_ffmpeg(["-v", "error", "-y", *args], cwd=dest.parent)
@@ -483,7 +490,7 @@ def read_segment(path: Path, start: float | None, end: float | None, info: dict,
         args += ["-to", f"{end:.6f}"]
     args += ["-i", str(path)]
     if af:
-        args += ["-af", af]
+        args += ["-af", float_filters(af)]
     args += ["-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
     proc = subprocess.run(args, capture_output=True)
     if proc.returncode != 0:
@@ -680,9 +687,9 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
         sr = audio.probe(src)["sample_rate"]
         audio.run_ffmpeg([
             "-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-af",
-            f"volume={gain_db:.3f}dB,aresample=192000:resampler=soxr,"
+            f"volume={gain_db:.3f}dB,aresample=192000:{audio.resampler()},"
             f"alimiter=limit={10 ** (ceiling / 20):.6f}:attack=5:release=100:level=false:latency=true,"
-            f"aresample={sr}:resampler=soxr", "-c:a", "pcm_f32le", str(dest)])
+            f"aresample={sr}:{audio.resampler()}", "-c:a", "pcm_f32le", str(dest)])
 
 
 def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,

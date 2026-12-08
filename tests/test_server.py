@@ -3,6 +3,7 @@
 import json
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -376,6 +377,72 @@ def test_settings(client, tmp_path, monkeypatch):
     assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
     assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()
     s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()     # an old page's model is ignored
-    assert not s["discogs_token_set"] and s["clean"] == "none"
+    assert not s["discogs_token_set"] and s["clean"] == "light"          # what isn't given is kept
     assert client.put("/api/settings", json={"clean": "x; rm -rf /"}).status_code in (400, 422)
     assert client.post("/api/open/elsewhere").status_code == 404
+
+
+def test_output_settings_and_names(client):
+    s = client.get("/api/settings").json()
+    assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
+                           "name": "{artist} - {title}", "folder": "Vinyl Rips {date}", "archive": False}
+    assert s["output_folder"].endswith("out")
+    cdj = {**s["output"], "formats": ["aiff", "aiff", "mp3"], "rate": "max48", "name": "{position} {artist} - {title}"}
+    s = client.put("/api/settings", json={"output": cdj}).json()
+    assert s["output"]["formats"] == ["aiff", "mp3"] and s["output"]["rate"] == "max48"
+    assert s["making"] == "AIFF (24-bit, at most 48 kHz) and MP3 (320 kbps)"
+    assert client.get("/api/settings").json()["output"] == s["output"]
+    # Saving one setting keeps the rest (the page sends only what changed).
+    kept = client.put("/api/settings", json={"clean": "light"}).json()
+    assert kept["clean"] == "light" and kept["output"] == s["output"]
+    for bad in ({"formats": []}, {"formats": ["ogg"]}, {"bits": 32}, {"name": "{artsit}"}, {"name": "{artist}/{title}"}):
+        assert client.put("/api/settings", json={"output": {**cdj, **bad}}).status_code in (400, 422), bad
+    # A new rip starts with what the page sends (it sends these, as it does the cleanup and loudness).
+    job_id = start(client, tracklist_text=TRACKLIST, output=s["output"])
+    job = wait(client, job_id, ("review", "failed"))
+    assert job["status"] == "review" and job["files_word"] == "files"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert plan["settings"]["output"]["formats"] == ["aiff", "mp3"] and plan["files_word"] == "files"
+
+    # The example is placed as the files will be: the first format's, in its own folder when there are several.
+    names = {**cdj, "name": "{catno} - {artist} - {title}", "folder": "{label}/{album}"}
+    ex = client.post("/api/names/example", json=names).json()
+    assert ex == {"path": "Label/Album EP/AIFF/CAT001 - Artist - Title (Original Mix).aiff", "problem": ""}
+    ex = client.post("/api/names/example", json={"formats": ["alac"]}).json()
+    assert ex["path"].startswith("Vinyl Rips ") and ex["path"].endswith("/Artist - Title (Original Mix).m4a")
+    ex = client.post("/api/names/example", json={**names, "name": "{artist} - {titel}"}).json()
+    assert "{titel}" in ex["problem"] and not ex["path"]
+
+
+def test_output_edits_and_files_left_behind(client):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    first = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert first["files_word"] == "MP3s"
+    assert (first["tracks"][0]["file"], first["tracks"][0]["format"]) == ("TEST Artist - First.mp3", "mp3")
+    # The review's Output box sums it up: what's made, and where the first track's file goes.
+    assert first["making"] == "MP3 (320 kbps)"
+    assert first["first_file"].startswith("Vinyl Rips ") and first["first_file"].endswith("/TEST Artist - First.mp3")
+    # What's made is an edit like any other: the files are out of date until made again.
+    flac = {**first["settings"]["output"], "formats": ["flac", "mp3"], "level": "as-recorded"}
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"output": flac}).json()
+    assert plan["settings"]["output"]["level"] == "as-recorded" and plan["files_word"] == "files"
+    assert plan["making"] == "FLAC (24-bit, the recording's rate) and MP3 (320 kbps)"
+    assert plan["first_file"].endswith("/FLAC/TEST Artist - First.flac")
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"output": {**flac, "rate": "22050"}}).status_code in (400, 422)
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    track = plan["tracks"][0]
+    assert (track["file"], track["format"]) == ("TEST Artist - First.mp3", "mp3")     # the one the page plays
+    files = client.app.state.jobs.plan(job_id).items[0].files
+    assert [(k, p.parent.name, p.name) for k, p in files.items()] == [
+        ("flac", "FLAC", "TEST Artist - First.flac"), ("mp3", "MP3", "TEST Artist - First.mp3")]
+    got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
+    assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
+    # The MP3s made first, outside the formats' folders, are left as they were.
+    out = Path(plan["out_dir"])
+    assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))

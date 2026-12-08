@@ -43,6 +43,7 @@ def server(tmp_path, monkeypatch):
 def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, tmp_path):
     take = T.take(T.up(3), *T.side(music_secs=40), T.groove(4))
     server.fake.update(file=str(write(tmp_path / "take.wav", take)), overflows=[20.0])
+    server.put("/api/settings", json={"output": {"formats": ["aiff"]}})   # what Settings says is made
     assert server.get("/api/record/inputs").json()["devices"][0]["name"] == "Test input"
     r = server.post("/api/record", json={"device": "Test input", "hostapi": "Test", "rate": 48000,
                                          "tracklist_text": TRACKLIST})
@@ -64,6 +65,7 @@ def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, t
     # Find tracks started on it, with the tracklist given before recording.
     job = server.get(f"/api/jobs/{result['job']}").json()
     assert job["recording"] == result["file"]
+    assert job["settings"]["output"]["formats"] == ["aiff"]
     # The input and rate are remembered.
     s = server.get("/api/settings").json()
     assert (s["record_device"], s["record_hostapi"], s["record_first"], s["record_rate"]) == ("Test input", "Test", 1, 48000)

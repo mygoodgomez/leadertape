@@ -1,7 +1,7 @@
 """From one long recording and its tracklist (text: vinylrip's format, a release link, or a page's
-tracklist pasted) to tagged MP3s and a report.
+tracklist pasted) to tagged files (MP3s, or lossless ones: see `output`) and a report.
 
-`analyse` finds the tracks and makes a `Plan`; `render` makes the MP3s from it. The CLI runs both;
+`analyse` finds the tracks and makes a `Plan`; `render` makes the files from it. The CLI runs both;
 the web app shows the plan for review in between.
 """
 
@@ -15,14 +15,14 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (VinylripError, audio, clean, discogs, events, genres, inputs, levels, links, matching, metadata,
-               paths, recorded, rig, tagging, tracklist)
+from . import (VinylripError, archive, audio, clean, discogs, events, genres, inputs, levels, links, matching,
+               metadata, output, paths, recorded, rig, tagging, tracklist)
 from .inputs import format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
 PEAKS_PER_SECOND = 100
-RESULT_FIELDS = ("file", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
+RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
                  "limiting_db", "cap_hit")      # an Item's fields that render fills in
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
 
@@ -161,10 +161,10 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     stages, gap, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db, report.cleanup_notes)
 
-    return Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
+    plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
                 releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
-                out_dir=opts.out_root / f"Vinyl Rips {date}", cache=cache, analysis_file=env_path,
-                peaks_file=peaks_file, overrides={})
+                cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={})
+    return plan
 
 
 def recording_checks(src: Path, info: dict, cache: Path, analysis: Path, items: list[Item], opts: Options,
@@ -313,16 +313,19 @@ def waveform_for_page(peaks: np.ndarray, gaps: list[tuple[float, float]]) -> tup
 
 
 def render(plan: Plan) -> Path:
-    """Clean (if asked), encode, tag and report. Returns the output folder."""
+    """Clean (if asked), encode, tag and report. Returns the rip's folder (the first track's)."""
     opts, items, releases = plan.options, plan.items, plan.releases
-    src, info, cache, out_dir, stages = plan.recording, plan.info, plan.cache, plan.out_dir, plan.stages
+    src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
+    spec = opts.output
     report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
     for it in items:
         for name in RESULT_FIELDS:
-            setattr(it, name, Item.__dataclass_fields__[name].default)
+            f = Item.__dataclass_fields__[name]
+            setattr(it, name, f.default_factory() if callable(f.default_factory) else f.default)
+    out_dir = plan.out_dir
 
     # 8. Encode and tag
-    log(f"Encoding to {out_dir}…", step="encode")
+    log(f"Making {spec.describe()} in {out_dir}…", step="encode")
     out_dir.mkdir(parents=True, exist_ok=True)
     art_files: dict[str, Path | None] = {}
     for key, rel in releases.items():
@@ -341,41 +344,36 @@ def render(plan: Plan) -> Path:
             cleaned = clean.clean_recording(src, cache, stages, plan.gap, report.notes, log, refresh=opts.refresh)
         except VinylripError as e:
             report.warn(f"The cleanup failed ({e}), so the tracks are uncleaned.", "cleanup")
-    used_names: set[str] = set()
-    for pos, it in enumerate(items, 1):
+    for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
         events.checkpoint()
         rel = releases[it.release_id]
-        artist, title = it.out_artist, it.out_title
-        name = tagging.safe_filename(f"{artist} - {title}")
-        n = 2
-        base = name
-        while name.lower() in used_names:
-            name, n = f"{base} ({n})", n + 1
-        used_names.add(name.lower())
-        it.file = out_dir / f"{name}.mp3"
+        title = it.out_title
+        it.files = files
         seg = it.segment
         start, end = opts.start + seg.cut_start, opts.start + seg.cut_end
         source = src
         if cleaned and (not opts.clean.tracks or pos in opts.clean.tracks):
             source, it.cleaned = cleaned, True
-            removed = out_dir / "removed" / f"{name} (removed).wav" if opts.keep_removed else None
+            removed = plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav" if opts.keep_removed else None
             it.clean_stats = clean.track_stats(src, cleaned, start, end, info, removed,
                                                clean.reference_filter(stages, info))
             for w in clean.stat_warnings(it.clean_stats):
                 report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
-        encode_track(it, source, start, end, info, opts, cache / f"loud-{pos:02d}.wav", report, pos - 1)
-        tagging.write_tags(
-            it.file, title=title, artist=artist, album_artist=rel.artist, album=rel.album,
-            number=it.track.number if it.track else 0, total=rel.total, year=rel.year, genre=rel.genre,
-            art=art_files[it.release_id],
-        )
+        tags = tagging.Tags(title=title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,
+                            number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
+                            genre=rel.genre, art=art_files[it.release_id])
+        encode_track(it, source, start, end, info, opts, cache / f"render-{pos:02d}.wav", report, pos - 1, tags)
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
-        log(f"  {it.file.name}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
+        kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
+        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
     if cleaned:
         cleaned.unlink(missing_ok=True)   # 1–2 GB of float audio, only needed for this run
+    if spec.archive:
+        log("Keeping the recording as FLAC, with a cue sheet…", step="archive")
+        archive.write(plan, report)
 
     if inputs.sha256(src) != plan.checksum:
-        report.warn("Something else changed the recording while the MP3s were made: make them again.")
+        report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.")
 
     for text, c in report.checks.items():
         c.made = c.made or text not in plan.report.checks
@@ -390,10 +388,15 @@ def render(plan: Plan) -> Path:
     return out_dir
 
 
-def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options,
-                 scratch: Path, report: Report, index: int | None = None) -> None:
-    """Encode one track: EQ (if set), gain (and a limiter, for --loud), then check the MP3's true peak,
-    retrying quieter."""
+
+def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
+                 report: Report, index: int | None, tags: tagging.Tags) -> None:
+    """Make one track's files (`it.files`, a path per format), tagged. Its gain is worked out once, after the
+    EQ (if set), to the level asked for: a peak at −1 dBFS; as recorded; or towards a loudness target, through
+    a limiter if needed, which renders the limited track to `scratch`. Each format is encoded from the track,
+    or that render, with the gain and the fades. An MP3's true peak is checked, as encoding it makes new
+    peaks, and it's encoded again quieter if needed: a lossless file's peaks are what was rendered."""
+    spec = opts.output
     eq_file = None
     if opts.eq:
         # The EQ comes first, so the loudness and the limiter see the track as it will sound.
@@ -408,6 +411,15 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         headroom = opts.loud.ceiling_dbtp - tp
         if limited:
             it.limiter = clean.limiter_choice(opts.loud)
+    elif spec.level == "as-recorded":
+        # No gain, unless the EQ, the cleanup or a recording in floating point has it over full scale: then
+        # only as much as brings it back.
+        why = " and ".join(name for name, on in (("EQ", opts.eq), ("cleanup", it.cleaned)) if on)
+        peak = audio.peak_db(source, start, end) if why or not audio.fixed_point(info) else 0.0
+        it.gain = audio.AS_RECORDED_MAX_DB - peak if peak > 0.0 else 0.0
+        if it.gain:
+            report.warn(f"“{it.title}” went over 0 dBFS{f' with the {why}' if why else ''} ({peak:+.2f} dBFS), "
+                        f"so it was turned down {-it.gain:.2f} dB.", "loudness", index)
     else:
         it.gain = audio.PEAK_TARGET_DB - audio.peak_db(source, start, end)
     ceiling = opts.loud.ceiling_dbtp if opts.loud else 0.0
@@ -418,8 +430,10 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         fades["fade_in"] = max(fades["fade_in"], audio.PAD)
     if it.trim_out is not None:
         fades["fade_out"] = max(fades["fade_out"], audio.PAD)
+    rate = output.lossless_rate(spec.rate, info["sample_rate"])
+    metadata = tagging.ffmpeg_metadata(tags)
 
-    def render() -> None:
+    def render_limited() -> None:
         try:
             clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
         except VinylripError as e:
@@ -430,13 +444,21 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             it.limiter = "alimiter"
             clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
 
+    def make(key: str, trim: float = 0.0) -> None:
+        """Encode one format: from the limited render (its gain is in it), or from the track with its gain."""
+        fmt = output.FORMATS[key]
+        where = dict(src=scratch) if limited else dict(src=source, start=start, end=end)
+        audio.encode(dest=it.files[key], fmt=fmt, sample_rate=rate if fmt.lossless else audio.mp3_rate(rate),
+                     bits=spec.bits, mp3=spec.mp3, gain_db=trim if limited else it.gain + trim,
+                     metadata=metadata, **where, **fades)
+
     try:
         if limited:
             # Limiting lowers the loudness, so measure the result and make up the shortfall,
             # never past the limiting cap.
             most = headroom + opts.loud.max_gr_db
             for _ in range(3):
-                render()
+                render_limited()
                 got, _ = audio.loudness(scratch)
                 short = opts.loud.target_lufs - got
                 if short < 0.2 or it.gain >= most - 0.05:
@@ -444,27 +466,33 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
                 it.gain = min(it.gain + short, most)
             it.cap_hit = short >= 0.2 and it.gain >= most - 0.05
             it.limiting_db = it.gain - headroom
-        for attempt in range(3):
-            if limited:
-                if attempt:
-                    render()
-                audio.encode_mp3(scratch, it.file, None, None, 0.0, info["sample_rate"], **fades)
+        lossless = [f for f in spec.formats if output.FORMATS[f].lossless]
+        for f in lossless:
+            make(f)
+        if "mp3" in it.files:
+            trim = 0.0
+            for attempt in range(3):
+                if limited and attempt:
+                    render_limited()
+                make("mp3", trim)
+                it.out_lufs, it.out_peak = audio.loudness(it.files["mp3"])
+                if it.out_peak < -0.1:
+                    break
+                over = it.out_peak + 0.1 + 0.2
+                if limited:
+                    ceiling -= over
+                else:
+                    trim -= over
             else:
-                audio.encode_mp3(source, it.file, start, end, it.gain, info["sample_rate"], **fades)
-            it.out_lufs, it.out_peak = audio.loudness(it.file)
-            if it.out_peak < -0.1:
-                break
-            over = it.out_peak + 0.1 + 0.2
-            if limited:
-                ceiling -= over
-            else:
-                it.gain -= over
+                report.warn(f"{it.files['mp3'].name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", index)
         else:
-            report.warn(f"{it.file.name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", index)
+            it.out_lufs, it.out_peak = audio.loudness(it.files[lossless[0]])
     finally:
         scratch.unlink(missing_ok=True)
         if eq_file:
             eq_file.unlink(missing_ok=True)
+    for path in it.files.values():
+        tagging.write(path, tags)
     if it.cap_hit:
         report.warn(f"“{it.title}” reached the {opts.loud.max_gr_db:g} dB limiting cap, so it's quieter than the target "
                     f"({it.out_lufs:.1f} LUFS).", "limit_cap", index)
@@ -675,21 +703,27 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
     items, releases, opts, out_dir = plan.items, plan.releases, plan.options, plan.out_dir
     report = report or plan.report
     unrecorded = plan.unrecorded
+    spec = opts.output
     lines = [f"# vinylrip: {opts.audio.name}", ""]
     if dry_run:
         lines += ["Dry run: nothing was encoded. These are the planned files.", ""]
     else:
         lines += [f"Files are in `{out_dir}`.", ""]
+    if spec.formats != ["mp3"] or spec.mp3 != "320":
+        lines += [f"Made as {spec.describe()}" + (", each format in its own folder." if spec.subfolders else "."), ""]
+    if spec.level == "as-recorded" and not opts.loud:
+        lines += ["Level: as recorded, with no gain.", ""]
+    planned = plan.plan_files() if dry_run else [it.files for it in items]
     lines += ["| File | Release | # | Year | Genre | Starts at | Length | vs release |", "|---|---|---|---|---|---|---|---|"]
-    for it in items:
+    for it, files in zip(items, planned):
         rel = releases[it.release_id]
         seg = it.segment
-        artist, title = it.out_artist, it.out_title
         num = f"{it.track.number}/{rel.total}" if it.track and it.track.number else "?"
         if it.track and it.track.position:
             num += f" ({it.track.position})"
+        shown = file_column(files, plan.folder_of(it), out_dir) if files else f"{it.out_artist} - {it.out_title}"
         lines.append(
-            f"| {artist} - {title}.mp3 | {rel.album} | {num} | {rel.year} | {rel.genre} | "
+            f"| {shown} | {rel.album} | {num} | {rel.year} | {rel.genre} | "
             f"{format_time(opts.start + seg.cut_start)} | {format_time(seg.file_length)[:-4]} | "
             + (f"{seg.file_diff:+.1f}s |" if seg.reference else "unknown |"))
     lines.append("")
@@ -697,8 +731,9 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
         lines += cleanup_section(items, report, opts)
     if opts.eq:
         lines += ["## EQ", "", f"- {opts.eq.describe()}, on every track", ""]
+    notes = plan.notes(report)
     sections = [("Check these", report.actionable()), ("Track changes to check", report.uncertain),
-                ("Notes", plan.notes(report)),
+                ("Notes", notes),
                 ("Tracks on these releases that weren't recorded", unrecorded)]
     for heading, entries in sections:
         if entries:
@@ -711,6 +746,14 @@ def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) ->
     return "\n".join(lines) + "\n"
 
 
+def file_column(files: dict[str, Path], folder: Path, out_dir: Path) -> str:
+    """A track's files in the report: 'Artist - Title.mp3', or 'Artist - Title (AIFF, MP3)' for several formats,
+    after its folder if that isn't the rip's."""
+    first = next(iter(files.values()))
+    shown = first.name if len(files) == 1 else f"{first.stem} ({', '.join(output.FORMATS[f].name for f in files)})"
+    return shown if folder == out_dir else f"{folder.name}/{shown}"
+
+
 def cleanup_section(items, report, opts) -> list[str]:
     lines = ["## Cleanup and loudness", ""] + [f"- {c}" for c in report.chain] + [""]
     if not any(it.out_peak is not None for it in items):
@@ -720,7 +763,8 @@ def cleanup_section(items, report, opts) -> list[str]:
         cols += ["Removed", "Repairs/min", "On drum hits", "8–16 kHz", "40–60 Hz"]
     if opts.loud:
         cols += ["LUFS before → after", "Gain", "Limiting"]
-    cols += ["MP3 true peak"]
+    shown = "mp3" if "mp3" in opts.output.formats else opts.output.formats[0]
+    cols += [f"{output.FORMATS[shown].name} true peak"]
     lines += ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for it in items:
         row = [it.file.name if it.file else it.title]

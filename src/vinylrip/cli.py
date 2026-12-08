@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import VinylripError, clean, inputs, links, paths
+from . import VinylripError, clean, inputs, links, output, paths
 from .pipeline import Options, notify, run
 
 # The repo's to-process/ and output/ folders (both git-ignored); if installed, ~/Music/vinylrip/…
@@ -13,7 +13,8 @@ OUTPUT = paths.output()
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="vinylrip",
-        description="Split a vinyl recording into tagged 320 kbps MP3s, using its tracklist: a text file, or a "
+        description="Split a vinyl recording into tagged files (320 kbps MP3s unless asked for others), using its "
+                    "tracklist: a text file, or a "
                     "Discogs, Apple Music or Bandcamp link for the release. With no files given, it uses the newest "
                     "recording and the newest .txt tracklist in the repo's to-process/ folder.",
     )
@@ -21,13 +22,36 @@ def build_parser() -> argparse.ArgumentParser:
                                              "or a release link, in any order")
     ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
     ap.add_argument("--folder", type=Path, default=INBOX, help="where to look for the newest files (default: the repo's to-process/ folder)")
-    ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' is created (default: the repo's output/ folder)")
+    ap.add_argument("--out", type=Path, default=OUTPUT, help="where the rip's folder ('Vinyl Rips <date>', or --folder-name) "
+                                                            "is created (default: the repo's output/ folder)")
     ap.add_argument("--tracklist", metavar="FILE", help="the tracklist as a text file, or - to read it from standard input "
                          "(pbpaste | vinylrip --tracklist -): 'Artist:' and 'Album:' lines and one track per line, a release "
                          "link, or a tracklist copied from a Discogs page (see the README)")
     ap.add_argument("--dry-run", action="store_true", help="find the tracks and print the plan, without encoding")
     ap.add_argument("--refresh", action="store_true", help="ignore cached results (the analysis and previews)")
     ap.add_argument("--no-notify", action="store_true", help="no macOS notification when done")
+    out = ap.add_argument_group("what's made (320 kbps MP3s at -1 dBFS unless asked for others)")
+    out.add_argument("--format", metavar="LIST", default="mp3",
+                     help="one or more of " + ", ".join(output.FORMATS) + ", comma-separated (aiff,mp3); with more "
+                          "than one, each goes in its own folder")
+    out.add_argument("--mp3", choices=list(output.MP3_QUALITIES), default="320", help="the MP3s' quality: 320 kbps "
+                                                                                   "(the default), 256, 192, or V0")
+    out.add_argument("--bits", type=int, choices=output.BITS, default=24,
+                     help="the lossless files' bit depth: 24 (the default) or 16, dithered")
+    out.add_argument("--rate", choices=list(output.RATES), default="source",
+                     help="the lossless files' sample rate: the recording's (source, the default), 44100, 48000, or "
+                          "max48: 88.2 and 176.4 kHz go to 44.1 kHz, 96 and 192 kHz to 48 kHz, for players like CDJs")
+    out.add_argument("--cdj", action="store_true", help="for DJ players: the same as --format aiff --bits 24 --rate max48")
+    out.add_argument("--level", choices=list(output.LEVELS), default="peak",
+                     help="peak: every track peaks at -1 dBFS (the default); as-recorded: no gain (see also --loud)")
+    out.add_argument("--name", metavar="TEMPLATE", default=output.DEFAULT_NAME,
+                     help=f"the files' names (default {output.DEFAULT_NAME!r}), from the fields "
+                          + " ".join(f"{{{f}}}" for f in output.FIELDS) + "; an empty field drops out with the separator next to it")
+    out.add_argument("--folder-name", metavar="TEMPLATE", default=output.DEFAULT_FOLDER,
+                     help=f"the folder they go in, under --out (default {output.DEFAULT_FOLDER!r}); / makes subfolders, "
+                          "as in '{album_artist}/{album} [{catno}]'")
+    out.add_argument("--archive", action="store_true",
+                     help="also keep the whole recording as FLAC, with a cue sheet and the exact splits")
     cl = ap.add_argument_group("cleanup (off unless asked for)")
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
                     help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
@@ -58,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         clean_spec, loud_spec = cleanup_options(args)
+        out_spec = output_options(args, loud_spec)
         audio_file, text_file, text = None, None, None
         for f in args.files:
             if f.startswith(("http://", "https://")) or links.kind(f):
@@ -101,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             tracklist_text=text, start=inputs.parse_time(args.start), out_root=args.out.expanduser(),
             dry_run=args.dry_run, notify=not args.no_notify,
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
+            output=out_spec,
         )
         run(opts)
     except VinylripError as e:
@@ -229,6 +255,19 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
             raise VinylripError("--max-limiting takes 0 to 12 dB.")
         loud = clean.LoudSpec(target_lufs=target, max_gr_db=args.max_limiting, backend=args.backend)
     return (spec if spec.any else None), loud
+
+
+def output_options(args, loud: clean.LoudSpec | None) -> output.OutputSpec:
+    formats = [f.strip().lower() for f in args.format.split(",") if f.strip()]
+    spec = output.OutputSpec(formats=formats, mp3=args.mp3, bits=args.bits, rate=args.rate, level=args.level,
+                             name=args.name, folder=args.folder_name, archive=args.archive)
+    if args.cdj:
+        if args.format != "mp3" or args.bits != 24 or args.rate != "source":
+            raise VinylripError("--cdj sets the format, bits and rate: leave out --format, --bits and --rate.")
+        spec.formats, spec.bits, spec.rate = ["aiff"], 24, "max48"
+    if loud and args.level != "peak":
+        raise VinylripError("--loud sets the level: leave out --level.")
+    return spec.check()
 
 
 def parse_positions(text: str) -> set[int]:

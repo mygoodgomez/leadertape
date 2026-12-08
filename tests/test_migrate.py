@@ -60,3 +60,22 @@ def test_the_current_version_has_a_fixture():
 def test_places_are_moved_for_tests(tmp_path):
     for place in (paths.home(), paths.cache(), paths.env_file()):
         assert paths.CHECKOUT not in place.parents and "Library" not in place.parts, place
+
+
+def test_a_plan_from_before_formats_makes_mp3s():
+    d = fixture("plan-v1.json")
+    assert "output" not in d["options"]
+    d["items"][0]["file"] = "/somewhere/TEST Artist - First.mp3"
+    plan = Plan.from_dict(d)
+    assert plan.options.output.formats == ["mp3"] and plan.options.output.level == "peak"
+    assert plan.items[0].files == {"mp3": Path("/somewhere/TEST Artist - First.mp3")}
+    assert plan.items[0].file == Path("/somewhere/TEST Artist - First.mp3") and plan.items[1].files == {}
+    v2 = Plan.from_dict(fixture("plan-v2.json"))
+    assert v2.options.output.formats == ["aiff", "mp3"] and v2.options.output.archive
+
+
+def test_a_job_from_before_formats_makes_mp3s():
+    job = Job.from_dict(fixture("job-v2.json"))
+    assert job.settings.output.formats == ["mp3"] and job.files_word == "MP3s"
+    job = Job.from_dict(fixture("job-v3.json"))
+    assert job.settings.output.formats == ["flac"] and job.settings.output.level == "as-recorded"

@@ -1,4 +1,4 @@
-"""Split a vinyl recording into tagged MP3s."""
+"""Split a vinyl recording into tagged files: MP3s, or lossless AIFF, WAV, FLAC or ALAC."""
 
 
 class VinylripError(Exception):

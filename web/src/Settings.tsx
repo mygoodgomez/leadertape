@@ -1,10 +1,12 @@
-// Settings: the web app's defaults for new rips, the Discogs token, and where files go.
+// Settings: the web app's defaults for new rips (cleanup, level, what's made), the Discogs token, and where
+// files go.
 
 import { useEffect, useState } from "react";
 import { api, problem, type AppSettings, type Settings } from "./api";
+import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { InputPicker, useInputs } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Icon, Section, Segmented, Spinner, Switch } from "./ui";
+import { Button, Icon, Section, Segmented, Spinner } from "./ui";
 
 export function SettingsPage() {
   const [s, setS] = useState<AppSettings | null>(null);
@@ -21,9 +23,7 @@ export function SettingsPage() {
     setError(null);
     setSaved(false);
     try {
-      const { clean, loud, loud_target, loud_max_gr_db, record_device, record_hostapi, record_first, record_rate } = s;
-      setS(await api.saveSettings({ clean, loud, loud_target, loud_max_gr_db, record_device, record_hostapi, record_first,
-        record_rate, ...change }));
+      setS(await api.saveSettings(change));     // the server keeps what isn't given
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
@@ -41,26 +41,33 @@ export function SettingsPage() {
       <Appearance />
       {!s ? <div className="mt-16 flex justify-center text-mute"><Spinner /></div> : (
         <>
-          <Section title="New rips start with">
+          <Section title="New Rips Cleanup">
             <div className="space-y-6">
               <Row label="Cleanup">
                 <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
                   options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
                     { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
               </Row>
-              <Row label="Loudness">
-                <div className="flex items-center gap-3">
-                  <Switch label="Raise loudness by default" checked={s.loud} onChange={(v) => save({ loud: v })} />
+              <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
+                <div className="flex flex-col items-start gap-2">
+                  <Segmented label="Default level" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
+                    onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
+                      : { loud: false, output: { ...s.output, level: v } })} />
                   {s.loud && (
-                    <>
+                    <div className="flex flex-wrap gap-3">
                       <NumberField label="Target LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
                       <NumberField label="Max limiting dB" value={s.loud_max_gr_db} min={0} max={12}
                         onCommit={(v) => save({ loud_max_gr_db: v })} />
-                    </>
+                    </div>
                   )}
                 </div>
               </Row>
             </div>
+          </Section>
+
+          <Section title="Output Format">
+            <OutputFields value={s.output} onChange={(output) => save({ output })} labels="sm:grid-cols-[9rem_1fr]" />
+            <p className="mt-4 text-xs text-mute">Each rip can be changed in its review, under Output format. Changing these doesn&apos;t change rips already started.</p>
           </Section>
 
           <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />
@@ -88,7 +95,7 @@ export function SettingsPage() {
           <Section title="Folders">
             <div className="space-y-3">
               <Folder label="To process" path={s.inbox} onOpen={() => api.openFolder("inbox")} />
-              <Folder label="MP3s" path={s.output} onOpen={() => api.openFolder("output")} />
+              <Folder label="Output" path={s.output_folder} onOpen={() => api.openFolder("output")} />
             </div>
             <p className="mt-4 border-t border-dotted border-line-strong pt-3 text-xs text-mute">To use other folders, start vinylrip with <code className="font-mono">--folder</code> and <code className="font-mono">--out</code>.</p>
           </Section>
