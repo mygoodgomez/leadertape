@@ -32,7 +32,7 @@ function OfflineBanner() {
 function Mark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
-      <path className="fill-ink" d="M5 1h3v1H5zM3 2h2v1H3zM2 3h1v2H2zM1 5h1v6H1zM2 11h1v2H2zM3 13h2v1H3zM5 14h3v1H5zM9 1h1v14H9zM11 2h1v12h-1zM13 3h1v10h-1z" />
+      <path className="fill-ink" d="M6 1h2v1H6zM4 2h2v1H4zM3 3h1v1H3zM2 4h1v2H2zM1 6h1v4H1zM2 10h1v2H2zM3 12h1v1H3zM4 13h2v1H4zM6 14h2v1H6zM9 1h1v14H9zM11 2h1v12h-1zM13 4h1v8h-1z" />
       <rect x="6" y="6" width="2" height="4" className="fill-accent" />
     </svg>
   );
