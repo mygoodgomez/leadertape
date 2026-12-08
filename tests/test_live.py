@@ -58,9 +58,10 @@ def test_clipping_is_said_but_not_a_needle_drop_that_clips():
     assert set(said) == {"clipping"} and "Turn the gain down by about 9 dB" in said["clipping"]
 
 
-def test_close_to_clipping():
+def test_close_to_clipping_is_fine():
+    """Music peaking at −1.5 dBFS is a good recording: only clipping is worth saying."""
     _, _, said = record(T.take(T.up(3), *T.side(music_secs=15, tracks=1, peak=0.85)))
-    assert set(said) == {"close"} and "−1.5 dBFS" in said["close"]
+    assert not said
 
 
 def test_too_quiet_after_the_first_track_change():
@@ -159,6 +160,8 @@ def test_check_level_says_how_to_set_the_gain():
     assert not take.messages
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.25)), check=True)
     assert take.gain_advice().startswith("The level's right")
+    take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.75)), check=True)   # loud, but not clipped: fine
+    assert take.gain_advice() == "The level's right: the loudest part peaks at −2.5 dBFS, and nothing clipped."
     take, _, _ = record(T.take(T.up(1), T.clipped_music(5)), check=True)
     assert "clipped" in take.gain_advice()
 

@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import VinylripError, clean
+from .. import VinylripError, clean, output
 
 Status = Literal["queued", "analysing", "review", "rendering", "done", "failed", "cancelled", "interrupted"]
 Stage = Literal["analyse", "render"]
@@ -18,6 +18,10 @@ Level = Literal["gentle", "normal", "strong"]
 Backend = Literal["auto", "plugin", "ffmpeg"]
 Variant = Literal["original", "cleaned", "removed"]
 EventKind = Literal["stage", "step", "log", "warning", "error"]
+Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
+Mp3Quality = Literal["320", "256", "192", "v0"]
+SampleRate = Literal["source", "44100", "48000", "max48"]
+OutputLevel = Literal["peak", "as-recorded"]
 RecordPhase = Literal["idle", "starting", "checking", "recording", "stopping", "saving"]
 LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see vinylrip.live
 AdviceLevel = Literal["restart", "fix", "info"]
@@ -87,6 +91,21 @@ class EqEdit(BaseModel):
         return clean.EqSpec(**self.model_dump())
 
 
+class OutputEdit(BaseModel):
+    """What a rip makes (see vinylrip.output): left out, it's 320 kbps MP3s at −1 dBFS, as always."""
+    formats: list[Format] = ["mp3"]
+    mp3: Mp3Quality = "320"
+    bits: Literal[16, 24] = 24                  # the lossless files'
+    rate: SampleRate = "source"                 # the lossless files'
+    level: OutputLevel = "peak"                 # a loudness target (`loud`), when set, overrides it
+    name: str = Field(output.DEFAULT_NAME, max_length=300)
+    folder: str = Field(output.DEFAULT_FOLDER, max_length=300)
+    archive: bool = False
+
+    def spec(self) -> output.OutputSpec:
+        return output.OutputSpec(**self.model_dump()).check()
+
+
 class TrimEdit(BaseModel):
     """Where a track's file starts or ends, in the recording (s); null goes back to the automatic point.
     Only the edges given change."""
@@ -102,6 +121,7 @@ class PlanEdit(BaseModel):
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
     eq: EqEdit | None = None                    # given (even as null): the new EQ
+    output: OutputEdit | None = None            # given: the new formats, level and names
 
 
 class Defaults(BaseModel):
@@ -110,13 +130,11 @@ class Defaults(BaseModel):
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
+    output: OutputEdit = OutputEdit()
     record_device: str | None = None             # the input's name (None: the Mac's default input)...
     record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
     record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
     record_rate: int | None = None               # Hz; None: the rate the interface is set to
-
-
-RECORD_FIELDS = ("record_device", "record_hostapi", "record_first", "record_rate")
 
 
 class SettingsEdit(Defaults):
@@ -132,6 +150,7 @@ class NewJob(BaseModel):
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
+    output: OutputEdit = OutputEdit()
 
 
 class RecordStart(BaseModel):
@@ -145,6 +164,23 @@ class RecordStart(BaseModel):
 
 
 # --- responses ------------------------------------------------------------------------------------
+
+class OutputSettings(Out):
+    formats: list[Format]
+    mp3: Mp3Quality
+    bits: Literal[16, 24]
+    rate: SampleRate
+    level: OutputLevel
+    name: str
+    folder: str
+    archive: bool
+
+
+class NameExampleResult(Out):
+    """Where a made-up track's first file would go (from the output folder), or what's wrong with the settings."""
+    path: str
+    problem: str
+
 
 class RecordTracklist(BaseModel):
     text: str | None = Field(None, max_length=100_000)   # empty: none, so nothing starts at Stop
@@ -254,6 +290,8 @@ class AppSettings(Out):
     loud: bool
     loud_target: float
     loud_max_gr_db: float
+    output: OutputSettings
+    making: str                                  # what new rips make, in words: "AIFF (24-bit, …) and MP3 (320 kbps)"
     record_device: str | None
     record_hostapi: str | None
     record_first: int
@@ -261,7 +299,7 @@ class AppSettings(Out):
     discogs_token_set: bool
     discogs_from_env: bool
     inbox: str
-    output: str
+    output_folder: str                           # where the rips' folders go
 
 
 class InboxFile(Out):
@@ -309,6 +347,7 @@ class JobSettings(Out):
     loud: bool
     loud_target: float
     loud_max_gr_db: float
+    output: OutputSettings
 
 
 class Job(Out):
@@ -327,6 +366,7 @@ class Job(Out):
     tracks: int
     to_check: int
     out_dir: str | None
+    files_word: str                  # what it makes: "MP3s", "AIFFs", or "files" for several formats
     updated: str
     version: int
 
@@ -368,12 +408,13 @@ class PlanTrack(Out):
     starts_at: float
     ends_at: float
     starts_at_text: str
-    length: float                    # the MP3's, from starts_at to ends_at
+    length: float                    # the file's, from starts_at to ends_at
     length_text: str
     vs_release: float | None         # length less the release's
     found_by_preview: bool
     has_preview: bool
-    file: str | None
+    file: str | None                 # one of its files, the one a browser is likeliest to play (MP3, FLAC, WAV…)
+    format: Format | None            # that file's
     lufs: float | None
     true_peak: float | None
     gain: float | None
@@ -448,6 +489,7 @@ class PlanSettings(Out):
     clean: CleanSettings | None
     loud: LoudSettings | None
     eq: EqSettings | None
+    output: OutputSettings
 
 
 class Plugin(Out):
@@ -464,7 +506,10 @@ class Plan(Out):
     releases: list[PlanRelease]
     tracks: list[PlanTrack]
     checks: list[PlanCheck]          # the uncertain splits, then warnings
-    made: bool                       # MP3s have been made (they may since be out of date)
+    made: bool                       # the files have been made (they may since be out of date)
+    files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
+    making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
+    first_file: str | None           # where the first track's file goes, from the output folder
     revertible: bool                 # what they were made with is kept, so the plan can go back to it
     report: str                      # the report's name, in the output folder
     notes: list[str]

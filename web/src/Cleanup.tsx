@@ -3,7 +3,8 @@
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
-import { Group, Segmented, Switch, Tip, cx } from "./ui";
+import { LEVEL_OPTIONS, levelOf } from "./Output";
+import { Group, Row, Segmented, Switch, Tip } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
@@ -13,7 +14,7 @@ const LEVELS: { value: Level; label: string }[] = [
 const HISS = ["off", "4", "6", "8", "10"] as const;
 
 export function cleanupKey(plan: Plan) {
-  return JSON.stringify([plan.settings.clean, plan.settings.loud]);
+  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level]);
 }
 
 /** The cleanup as an edit would send it, with every step spelled out. */
@@ -46,6 +47,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
+  const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
   const [start, setStart] = useState<{ target_lufs: number; max_gr_db: number }>({ target_lufs: -9.5, max_gr_db: 4 });
   useEffect(() => {
@@ -55,7 +57,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
   return (
     <Group legend="Cleanup" id="cleanup" className="flex flex-col">
       {/* The rows spread over the box's height, which the EQ beside it sets; on a phone, each label is above its row. */}
-      <div className="mt-1 grid flex-1 content-between gap-y-4 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
+      <div className="mt-1 grid flex-1 content-between gap-y-2 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
         <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you zoom in to 2 minutes or less.">
           <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
@@ -85,34 +87,25 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             </label>
           </div>
         </Row>
-        <Row label="Loudness" tip={loud ? "Each track is raised towards the target loudness, with a limiter on the peaks, limiting at most this much. Most club tracks are around −9 LUFS."
-          : "Each track's loudest peak is set to −1 dB. Switch on to raise the loudness towards a target, with a limiter."}>
-          {/* One line, as tall on as off, so switching it doesn't move the page (on a phone it may need two). */}
-          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 whitespace-nowrap xl:h-8 xl:flex-nowrap">
-            <Switch label="Raise loudness" checked={!!loud} onChange={(v) => onEdit({ loud: v ? start : null })} />
-            {loud ? (
-              <>
-                <NumberField label="Target LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
+        <Row label="Level" tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>
+          {/* Loudness's target and limit go together on a line under the choice. The EQ beside the box sets its
+              height, so that line doesn't move the page. */}
+          <div className="flex flex-col items-start gap-2 whitespace-nowrap">
+            <Segmented label="Level" value={level} options={LEVEL_OPTIONS}
+              onChange={(v) => onEdit(v === "loudness" ? { loud: start }
+                : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
+            {loud && (
+              <div className="flex flex-wrap gap-3">
+                <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
                   onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
-                <NumberField label="Max limiting dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
+                <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
                   onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
-              </>
-            ) : <span className="text-sm text-mute">Peaks at −1 dB</span>}
+              </div>
+            )}
           </div>
         </Row>
       </div>
     </Group>
-  );
-}
-
-function Row({ label, tip, children, className }: { label: string; tip?: string; children: React.ReactNode; className?: string }) {
-  return (
-    <>
-      <div className="grid gap-1.5 sm:contents">
-        <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
-        <div className={cx("min-w-0", className)}>{children}</div>
-      </div>
-    </>
   );
 }
 

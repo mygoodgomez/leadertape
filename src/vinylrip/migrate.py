@@ -9,13 +9,29 @@ from . import VinylripError
 
 Migrations = dict[int, Callable[[dict], dict]]
 
-PLAN_VERSION = 1
-PLAN: Migrations = {}       # version n → a function from version n to n + 1
+# What every rip made before the output could be chosen: 320 kbps MP3s at −1 dBFS, 'Artist - Title.mp3', in
+# 'Vinyl Rips <date>/'. (Written out, not taken from output.OutputSpec, so a later change of defaults doesn't
+# change what an old rip makes.)
+MP3_OUTPUT = {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
+              "name": "{artist} - {title}", "folder": "Vinyl Rips {date}", "archive": False}
 
-JOB_VERSION = 2
+
+def _plan_2(d: dict) -> dict:
+    """2: the output is chosen (formats, level, names), and each track can have a file per format. (The rip's
+    folder, out_dir, is worked out from the folder name now: for these, it's the same.)"""
+    items = [{**it, "files": {"mp3": it["file"]} if it.get("file") else {}} for it in d.get("items", [])]
+    return {**d, "options": {**d.get("options", {}), "output": dict(MP3_OUTPUT)}, "items": items}
+
+
+PLAN_VERSION = 2
+PLAN: Migrations = {1: _plan_2}       # version n → a function from version n to n + 1
+
+JOB_VERSION = 3
 JOB: Migrations = {
     # 2: no more Claude, so no settings for it
     1: lambda d: {**d, "settings": {k: v for k, v in d.get("settings", {}).items() if k not in ("claude", "model")}},
+    # 3: the output is chosen
+    2: lambda d: {**d, "settings": {**d.get("settings", {}), "output": dict(MP3_OUTPUT)}},
 }
 
 

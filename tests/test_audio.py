@@ -127,13 +127,14 @@ def test_quiet_intro_is_kept():
 def test_encode_fades_lead_and_tail(tmp_path):
     import subprocess
     from vinylrip import audio
+    from vinylrip.output import FORMATS
     sr = 48000
     noise = np.random.default_rng(0).normal(0, 0.05, sr).astype(np.float32)       # 1 s of steady noise
     src = tmp_path / "TEST noise.aif"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
                     "-c:a", "pcm_s24be", str(src)], input=noise.tobytes(), check=True)
     out = tmp_path / "out.mp3"
-    audio.encode_mp3(src, out, 0.0, 1.0, 0.0, sr, fade_in=0.2, fade_out=0.2, duration=1.0)
+    audio.encode(src, out, FORMATS["mp3"], sample_rate=sr, start=0.0, end=1.0, fade_in=0.2, fade_out=0.2, duration=1.0)
     y = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "f32le", "-ac", "1", "-"],
                                      capture_output=True).stdout, np.float32)
     rms = lambda v: np.sqrt(np.mean(v ** 2))

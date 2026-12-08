@@ -4,14 +4,15 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NewJob, Opened, Plan, PlanEdit,
-  RecordStart, RecordStatus, Recovered, SettingsEdit, Status, SystemInfo, TracklistCheck, Variant,
+  AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
+  OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Recovered, SettingsEdit, Status, SystemInfo,
+  TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
-  LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, PlanCheck, PlanTrack, Preset, ProgressEvent, RecordMessage,
-  RecordMessages, RecordMeter, RecordSnapshot, RecordStart, RecordStatus, RecordWave, Split, Status, TracklistCheck,
-  Unfinished, Variant,
+  LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
+  PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
+  RecordStatus, RecordWave, Split, Status, TracklistCheck, Unfinished, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -106,6 +107,9 @@ export const api = {
     call<AppSettings>("PUT", "/api/settings", body),
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  /** Move the files an earlier make left behind to the Trash. */
+  /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
+  nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
   async peaks(id: string): Promise<Peaks> {
     const res = await fetch(`/api/jobs/${id}/peaks`);
     if (!res.ok) throw new ApiError("No waveform for this rip.");
