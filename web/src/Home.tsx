@@ -397,8 +397,8 @@ function Recent({ jobs, onDelete }: { jobs: Job[] | null; onDelete: (j: Job) => 
     <Section title="Recent rips" bodyClassName="p-0">
       <ul className="divide-y divide-dotted divide-line-strong">
         {shown.map((j, i) => (
-          <li key={j.id} className="flex items-center gap-1 pr-2">
-            <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pr-2 pl-4 hover:bg-ink/[0.04]">
+          <li key={j.id} className="flex items-center gap-1 pr-2 hover:bg-ink/[0.04]">
+            <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pr-2 pl-4">
               <span className="tabular hidden w-5 shrink-0 text-xs text-faint sm:inline">{String(i + 1).padStart(2, "0")}</span>
               <Cover url={j.art_url} className="size-10" />
               <div className="min-w-0 flex-1">
