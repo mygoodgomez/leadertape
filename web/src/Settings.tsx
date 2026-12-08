@@ -110,8 +110,7 @@ function Appearance() {
   const { choice, system } = useTheme();
   return (
     <Section title="Appearance">
-      <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is. Kept in this browser only.`
-        : "Kept in this browser only."}>
+      <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is.` : undefined}>
         <Segmented label="Theme" value={choice} onChange={setTheme}
           options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
       </Row>

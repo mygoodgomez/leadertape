@@ -383,11 +383,11 @@ def test_theme_in_the_browser(server):
         # System, to start with: it follows the OS, as it changes, with the page open.
         expect(group.get_by_role("radio", name="System")).to_have_attribute("aria-checked", "true")
         assert theme() == "light" and paper() == "rgb(242, 242, 240)"
-        expect(page.get_by_text("Light now, as the system is.")).to_be_visible()
+        expect(page.get_by_text("Light now, as the system is.", exact=True)).to_be_visible()
         page.emulate_media(color_scheme="dark")
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         assert paper() == "rgb(11, 11, 11)"
-        expect(page.get_by_text("Dark now, as the system is.")).to_be_visible()
+        expect(page.get_by_text("Dark now, as the system is.", exact=True)).to_be_visible()
         shoot(page, "7-settings-theme")
 
         # Light or Dark wins over the OS.
