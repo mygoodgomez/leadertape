@@ -1,5 +1,5 @@
 // What a rip makes: the formats, their bit depth and sample rate, what the files and folders are called, and
-// whether the whole recording is kept too: for new rips in Settings, and for each rip in its review's Output box.
+// whether the whole recording is kept too: for new rips in Settings, and for each rip in its review's Output format box.
 // The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState } from "react";
@@ -24,13 +24,13 @@ export function formatName(format: Format) {
   return FORMATS.find((f) => f.value === format)!.label;
 }
 
-/** A rip's output, at the foot of its review: closed, a line saying what's made and the first track's file as
- * it'll be named; open, the fields to change them, for this rip only. */
+/** A rip's output, at the foot of its review: closed, a line saying what's made and the first track's folder and
+ * file name; open, the fields to change them, for this rip. */
 export function OutputBox({ plan, onChange }: { plan: Plan; onChange: (next: OutputSettings) => void }) {
   const [open, setOpen] = useState(false);
   const out = plan.settings.output;
   return (
-    <Group legend="Output" id="output" className="lg:col-span-2">
+    <Group legend="Output format" id="output" className="lg:col-span-2">
       <button type="button" aria-expanded={open} aria-controls="output-fields" onClick={() => setOpen(!open)}
         className="group/b mt-1 flex w-full min-w-0 items-start gap-3 text-left">
         <span aria-hidden className="w-2 shrink-0 pt-px text-xs text-mute">{open ? "▾" : "▸"}</span>
@@ -41,7 +41,7 @@ export function OutputBox({ plan, onChange }: { plan: Plan; onChange: (next: Out
           {plan.first_file && (
             // Short of room, the folder gives way first, so the file's name stays readable.
             <span className="mt-1 flex min-w-0 text-xs whitespace-nowrap text-mute" title={plan.first_file}>
-              <span className="shrink-0 whitespace-pre">First file: </span>
+              <span className="shrink-0 whitespace-pre">Folder &amp; file name: </span>
               <span className="min-w-[2ch] truncate">{plan.first_file.slice(0, plan.first_file.lastIndexOf("/") + 1)}</span>
               <span className="min-w-0 shrink-[0.001] truncate">{plan.first_file.slice(plan.first_file.lastIndexOf("/") + 1)}</span>
             </span>
@@ -54,10 +54,6 @@ export function OutputBox({ plan, onChange }: { plan: Plan; onChange: (next: Out
       {open && (
         <div id="output-fields" className="mt-4 border-t border-dashed border-line-strong pt-4">
           <OutputFields value={out} onChange={onChange} />
-          <p className="mt-4 text-xs text-mute">
-            For this rip only. New rips start with what&apos;s in{" "}
-            <a href="#/settings" className="underline decoration-dotted underline-offset-4 hover:text-ink">Settings</a>.
-          </p>
         </div>
       )}
     </Group>
@@ -90,9 +86,10 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
         )}
       </Row>
       {value.formats.includes("mp3") && (
-        <Row label="MP3" tip="320 kbps is the most an MP3 can have, at a constant rate. V0 is the best variable rate: as good to most ears, and smaller.">
+        <Row label="MP3" tip="320 kbps is the most an MP3 can have, at a constant rate; 256 and 192 kbps are constant too, and smaller (192 is about 60% of 320's size). V0 is the best variable rate: as good to most ears, and smaller than 320.">
           <Segmented label="MP3 quality" value={value.mp3} onChange={(v) => set({ mp3: v })}
-            options={[{ value: "320", label: "320 kbps" }, { value: "v0", label: "V0" }]} />
+            options={[{ value: "320", label: "320 kbps" }, { value: "256", label: "256 kbps" }, { value: "192", label: "192 kbps" },
+              { value: "v0", label: "V0" }]} />
         </Row>
       )}
       {lossless && (

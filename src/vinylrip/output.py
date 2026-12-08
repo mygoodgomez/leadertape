@@ -33,7 +33,7 @@ FORMATS = {f.key: f for f in (
     Format("flac", "FLAC", "FLACs", ".flac", "flac", "audio/flac"),
     Format("alac", "ALAC", "ALAC files", ".m4a", "alac", "audio/mp4"),
 )}
-MP3_QUALITIES = {"320": "320 kbps", "v0": "V0"}
+MP3_QUALITIES = {"320": "320 kbps", "256": "256 kbps", "192": "192 kbps", "v0": "V0"}   # constant bit rates, or V0 (variable)
 BITS = (16, 24)
 # The lossless files' sample rate: the recording's; 44.1 or 48 kHz; or at most 48 kHz, which takes 88.2 and
 # 176.4 kHz to 44.1 and 96 and 192 kHz to 48, by a whole factor, for players that play nothing higher (CDJs).
@@ -70,7 +70,7 @@ class OutputSpec:
             raise VinylripError("Choose at least one format.")
         self.formats = list(dict.fromkeys(self.formats))
         if self.mp3 not in MP3_QUALITIES:
-            raise VinylripError(f"The MP3 quality is {' or '.join(MP3_QUALITIES)}, not {self.mp3!r}.")
+            raise VinylripError(f"The MP3 quality is {', '.join(MP3_QUALITIES)}, not {self.mp3!r}.")
         if self.bits not in BITS:
             raise VinylripError(f"The bit depth is 16 or 24, not {self.bits!r}.")
         if self.rate not in RATES:

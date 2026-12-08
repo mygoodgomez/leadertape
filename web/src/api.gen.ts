@@ -9,7 +9,7 @@ export type Backend = "auto" | "plugin" | "ffmpeg";
 export type Variant = "original" | "cleaned" | "removed";
 export type EventKind = "stage" | "step" | "log" | "warning" | "error";
 export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
-export type Mp3Quality = "320" | "v0";
+export type Mp3Quality = "320" | "256" | "192" | "v0";
 export type SampleRate = "source" | "44100" | "48000" | "max48";
 export type OutputLevel = "peak" | "as-recorded";
 export type RecordPhase = "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
@@ -190,7 +190,7 @@ export interface Opened {
 /** What a rip makes (see vinylrip.output): left out, it's 320 kbps MP3s at −1 dBFS, as always. */
 export interface OutputEdit {
   formats?: ("mp3" | "aiff" | "wav" | "flac" | "alac")[];
-  mp3?: "320" | "v0";
+  mp3?: "320" | "256" | "192" | "v0";
   bits?: 16 | 24;
   rate?: "source" | "44100" | "48000" | "max48";
   level?: "peak" | "as-recorded";
@@ -201,7 +201,7 @@ export interface OutputEdit {
 
 export interface OutputSettings {
   formats: ("mp3" | "aiff" | "wav" | "flac" | "alac")[];
-  mp3: "320" | "v0";
+  mp3: "320" | "256" | "192" | "v0";
   bits: 16 | 24;
   rate: "source" | "44100" | "48000" | "max48";
   level: "peak" | "as-recorded";

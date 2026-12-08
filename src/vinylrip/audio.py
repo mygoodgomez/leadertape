@@ -719,7 +719,7 @@ def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: flo
     file doesn't start or stop on a jump in the noise; `duration` is the encoded stretch's length. A gain of 0
     leaves every sample between the fades as it was.
     A lossless file is `bits` deep: 16-bit is dithered (TPDF), as everything before it is floating point; 24-bit
-    needs none, as the record's own noise is far above its last bit. An MP3 is 320 kbps or V0. `metadata`
+    needs none, as the record's own noise is far above its last bit. An MP3 is 320, 256 or 192 kbps, or V0. `metadata`
     (ffmpeg's names) is written as the format's own tags, for a WAV its RIFF INFO; `tagging` writes the rest."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     span = [*(["-ss", f"{start:.6f}"] if start is not None else []), *(["-to", f"{end:.6f}"] if end is not None else [])]
@@ -735,7 +735,7 @@ def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: flo
         codec = ["-c:a", fmt.codec.format(bits=bits), "-bits_per_raw_sample", str(bits)]
     else:
         filters.append(f"aresample={rate}")
-        codec = ["-c:a", fmt.codec, *(["-b:a", "320k"] if mp3 == "320" else ["-q:a", "0"]), "-id3v2_version", "3"]
+        codec = ["-c:a", fmt.codec, *(["-q:a", "0"] if mp3 == "v0" else ["-b:a", f"{mp3}k"]), "-id3v2_version", "3"]
     tags = [arg for k, v in (metadata or {}).items() if v for arg in ("-metadata", f"{k}={v}")]
     run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map_metadata", "-1", "-map", "0:a:0",
                 "-af", ",".join(filters), *codec, "-fflags", "+bitexact", *tags, str(dest)])

@@ -35,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="one or more of " + ", ".join(output.FORMATS) + ", comma-separated (aiff,mp3); with more "
                           "than one, each goes in its own folder")
     out.add_argument("--mp3", choices=list(output.MP3_QUALITIES), default="320", help="the MP3s' quality: 320 kbps "
-                                                                                   "(the default) or V0")
+                                                                                   "(the default), 256, 192, or V0")
     out.add_argument("--bits", type=int, choices=output.BITS, default=24,
                      help="the lossless files' bit depth: 24 (the default) or 16, dithered")
     out.add_argument("--rate", choices=list(output.RATES), default="source",

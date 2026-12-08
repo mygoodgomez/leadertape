@@ -112,6 +112,25 @@ def test_16_bit_is_dithered(tmp_path):
         assert np.std(cycles) == pytest.approx(np.std(want), rel=0.15)
 
 
+@pytest.mark.parametrize("quality, kbps", [("320", 320), ("256", 256), ("192", 192), ("v0", None)])
+def test_mp3_qualities(tmp_path, quality, kbps):
+    """320, 256 and 192 kbps are constant bit rates; V0 is variable."""
+    sr = 44100
+    t = np.arange(sr * 2) / sr
+    noise = np.random.default_rng(1).normal(0, 0.1, t.size)          # something to spend the bits on
+    x = np.stack([0.3 * np.sin(2 * np.pi * 440 * t) + noise] * 2, axis=1).astype("float32")
+    src, dest = tmp_path / "src.wav", tmp_path / "out.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(src)], input=x.tobytes(), check=True)
+    audio.encode(src, dest, output.FORMATS["mp3"], sample_rate=sr, mp3=quality)
+    info = mutagen.File(dest).info
+    if kbps:
+        assert info.bitrate == pytest.approx(kbps * 1000, abs=50) and info.bitrate_mode != mutagen.mp3.BitrateMode.VBR
+    else:
+        assert info.bitrate_mode == mutagen.mp3.BitrateMode.VBR
+    assert output.OutputSpec(formats=["mp3"], mp3=quality).check().describe() == f"MP3 ({output.MP3_QUALITIES[quality]})"
+
+
 # --- through a rip -------------------------------------------------------------------------------------------
 
 def test_with_nothing_set_a_rip_makes_the_mp3s_it_always_has(job):
