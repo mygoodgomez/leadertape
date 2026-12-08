@@ -561,6 +561,11 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         """Start again: the take is thrown away."""
         return recorder.discard()
 
+    @app.post("/api/record/tracklist")
+    def record_tracklist(body: schemas.RecordTracklist) -> schemas.RecordStatus:
+        """While recording: the tracklist or release link, for Find tracks to start with at Stop."""
+        return recorder.set_tracklist(body.text)
+
     @app.post("/api/record/dismiss/{mid}")
     def record_dismiss(mid: str) -> schemas.RecordStatus:
         recorder.dismiss(mid)

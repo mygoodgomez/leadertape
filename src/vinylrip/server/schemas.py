@@ -146,6 +146,10 @@ class RecordStart(BaseModel):
 
 # --- responses ------------------------------------------------------------------------------------
 
+class RecordTracklist(BaseModel):
+    text: str | None = Field(None, max_length=100_000)   # empty: none, so nothing starts at Stop
+
+
 class InputDevice(Out):
     name: str
     hostapi: str
@@ -201,6 +205,7 @@ class RecordStatus(Out):
     gain_advice: str | None
     stop_at_end: bool
     tracklist: bool
+    tracklist_text: str | None       # the tracklist or link Find tracks starts with at Stop
     error: str | None
     result: RecordResult | None      # how the last take ended
     unfinished: list[Unfinished]

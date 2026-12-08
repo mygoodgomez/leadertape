@@ -5,7 +5,8 @@ What the worker says is kept here (the meters as a waveform, the messages, what'
 opens later, or a phone with --lan, sees the take as it is; and each thing it says is logged with a number, so
 the event stream (`/api/record/events`) sends every page what's new since it last looked.
 
-When a take stops, its file is in the to-process folder; given a tracklist before recording, a rip of it starts.
+When a take stops, its file is in the to-process folder; given a tracklist (before or while recording), a rip of
+it starts. A take thrown away (Start again) goes to the Trash, so Finder's Put Back brings it back.
 A take that was being recorded when vinylrip or the Mac stopped is left in the to-process folder, hidden, and
 offered back (`unfinished`, `recover`).
 """
@@ -92,6 +93,7 @@ class Recorder:
                     "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
                     "free_bytes": free_bytes(self.inbox), "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
                     "stop_at_end": self.stop_at_end, "tracklist": self.tracklist is not None,
+                    "tracklist_text": self.tracklist,
                     "error": self.error, "result": self.result, "unfinished": self.unfinished()}
 
     def snapshot(self) -> dict:
@@ -183,6 +185,18 @@ class Recorder:
                 self._event("status", self.status())
             return self.status()
 
+    def set_tracklist(self, text: str | None) -> dict:
+        """Give (or change, or take back) the tracklist or link while recording: Find tracks starts with it at Stop."""
+        text = text if text and text.strip() else None
+        if text:
+            tracklist.parse(text)
+        with self.lock:
+            if self.mode != "record" or self.phase not in ("starting", "recording", "stopping", "saving"):
+                raise VinylripError("Nothing is recording now.")
+            self.tracklist = text
+            self._event("status", self.status())
+            return self.status()
+
     def dismiss(self, mid: str) -> None:
         with self.lock:
             self.messages = [m for m in self.messages if m["id"] != mid]
@@ -252,6 +266,8 @@ class Recorder:
 
     def _heard(self, msg: dict) -> None:
         t = msg.get("t")
+        if t == "discarded" and msg.get("partial"):
+            self._trash_take(Path(msg["partial"]), msg["name"])
         with self.lock:
             if t == "ready":
                 self.phase = "checking" if self.mode == "check" else "recording"
@@ -283,6 +299,18 @@ class Recorder:
                 self.phase = "idle"
                 self.ready.set()
                 self._event("status", self.status())
+
+    def _trash_take(self, partial: Path, name: str) -> None:
+        """A take thrown away: to the Trash under its own name, so Put Back gives a recording in to-process."""
+        from ..record_worker import free_name
+        if not partial.exists():
+            return
+        dest = free_name(self.inbox, name)
+        partial.replace(dest)
+        try:
+            inputs.trash(dest)
+        except VinylripError:
+            self.error = f"Couldn't move the take to the Trash, so it's kept in the to-process folder as {dest.name}."
 
     def _done(self, msg: dict) -> None:
         job_id, problem = None, None

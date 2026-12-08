@@ -290,9 +290,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
     if take.take_changes():
         send(t="messages", messages=take.message_list(), state=take.state)
     send(t="status", **take.summary(), disk_seconds=take.disk_left)
-    if ending == "discard":
-        writer.path.unlink(missing_ok=True)
-        send(t="discarded")
+    if ending == "discard":                                  # the server puts it in the Trash, under its name
+        send(t="discarded", partial=str(writer.path), name=job["name"])
         return
     dest = free_name(folder, job["name"])
     writer.path.replace(dest)

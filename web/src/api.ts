@@ -137,6 +137,7 @@ export const api = {
   record: (body: RecordStart) => call<RecordStatus>("POST", "/api/record", body),
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
+  setRecordTracklist: (text: string | null) => call<RecordStatus>("POST", "/api/record/tracklist", { text }),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
   recover: (name: string) => call<Recovered>("POST", `/api/record/unfinished/${encodeURIComponent(name)}`),

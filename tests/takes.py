@@ -73,6 +73,24 @@ def music(secs, peak=0.35, seed=5, invert=False, right=1.0, bass_only_low=False)
     return np.stack([left, rt], axis=1)
 
 
+def steady(secs, peak=0.35, seed=6):
+    """Music whose level hardly moves, as a held chord or compressed dance music: no swell, so a second of it
+    is as steady as groove noise."""
+    n = int(secs * SR)
+    t = np.arange(n) / SR
+    x = 0.6 * np.sin(2 * np.pi * 55 * t) + 0.3 * np.sin(2 * np.pi * 440 * t) + 0.1 * np.sin(2 * np.pi * 2500 * t)
+    x = peak * x / np.abs(x).max()
+    r = rng(seed)
+    return np.stack([x + r.normal(0, GROOVE, n), x + r.normal(0, GROOVE, n)], axis=1)
+
+
+def fade(x, out=True, db=50.0):
+    """Music faded out (or in) over its length, by `db`."""
+    g = 10 ** (-np.linspace(0, db, len(x)) / 20)
+    g = (g if out else g[::-1])[:, None]
+    return x * g + rng(7).normal(0, GROOVE, x.shape) * (1 - g)
+
+
 def clipped_music(secs, over=2.0, **kw):
     """Music driven past full scale, cut flat at it as a converter would."""
     return np.clip(music(secs, peak=over, **kw), -1, 1)

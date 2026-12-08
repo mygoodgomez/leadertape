@@ -270,7 +270,7 @@ def test_record_in_the_browser(record_server):
         expect(page.get_by_label("L clip light: clipped")).to_be_visible()
         shoot(page, "7b-record-check")
         page.get_by_role("button", name="Record").click()
-        expect(page.get_by_text("● REC")).to_be_visible()
+        expect(page.get_by_text("REC", exact=True)).to_be_visible()
         expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
         expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
         expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
@@ -278,7 +278,7 @@ def test_record_in_the_browser(record_server):
         shoot(page, "8-recording")
         page.get_by_role("button", name="Dismiss").first.click()
         expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
-        page.get_by_role("button", name="Stop").click()
+        page.get_by_role("button", name="Stop", exact=True).click()
         expect(page.get_by_text("New rip")).to_be_visible(timeout=20_000)
         expect(page.get_by_text("vinylrip [").first).to_be_visible()             # chosen as the recording
         shoot(page, "9-home-after-recording")

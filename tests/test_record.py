@@ -78,14 +78,32 @@ def test_a_tracklist_that_cant_be_read_is_said_before_recording(server, tmp_path
     assert r.status_code == 400 and server.recorder.phase == "idle"
 
 
-def test_start_again_throws_the_take_away(server, tmp_path):
+def test_start_again_throws_the_take_away(server, tmp_path, monkeypatch):
+    """To the Trash, under its own name, so Put Back gives a recording in the to-process folder."""
+    trashed = []
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append((p.name, p.stat().st_size)), p.unlink()))
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
-    server.post("/api/record", json={})
+    status = server.post("/api/record", json={}).json()
     time.sleep(1.5)
     status = server.post("/api/record/discard").json()
     assert status["phase"] == "stopping"
     status = server.recorder.wait(30)
-    assert status["result"] is None and not list(server.inbox.iterdir())
+    assert status["result"] is None and status["error"] is None and not list(server.inbox.iterdir())
+    assert [name for name, _ in trashed] == [status["file"]] and trashed[0][1] > 48000
+
+
+def test_a_tracklist_given_while_recording_starts_find_tracks(server, tmp_path):
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
+    server.post("/api/record", json={})
+    r = server.post("/api/record/tracklist", json={"text": "!!"})
+    assert r.status_code == 400 and server.get("/api/record").json()["tracklist_text"] is None
+    status = server.post("/api/record/tracklist", json={"text": TRACKLIST}).json()
+    assert status["tracklist"] and status["tracklist_text"] == TRACKLIST
+    server.post("/api/record/stop")
+    status = server.recorder.wait(60)
+    assert status["result"]["job"] and status["result"]["problem"] is None
+    r = server.post("/api/record/tracklist", json={"text": TRACKLIST})
+    assert r.status_code == 400 and "Nothing is recording" in r.json()["detail"]
 
 
 def test_stop_keeps_what_was_recorded(server, tmp_path):

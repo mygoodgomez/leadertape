@@ -319,6 +319,7 @@ export interface RecordSnapshot {
   gain_advice: string | null;
   stop_at_end: boolean;
   tracklist: boolean;
+  tracklist_text: string | null;
   error: string | null;
   result: RecordResult | null;
   unfinished: Unfinished[];
@@ -353,9 +354,14 @@ export interface RecordStatus {
   gain_advice: string | null;
   stop_at_end: boolean;
   tracklist: boolean;
+  tracklist_text: string | null;
   error: string | null;
   result: RecordResult | null;
   unfinished: Unfinished[];
+}
+
+export interface RecordTracklist {
+  text?: string | null;
 }
 
 export interface RecordWave {

@@ -9,10 +9,13 @@ check** afterwards (`levels`, `rig`): the two can't disagree.
 turntable's rumble, on a mono copy at about 8 kHz, so a click doesn't count. The take starts with the needle up,
 so its first second is the audio interface's own noise (`floor`: the quietest second so far). The needle is
 down while the level is well above that; the quietest steady second with it down is the groove's noise
-(`groove`: hiss is steady, music isn't), and music is well above that. Hum as loud as the groove's noise makes
+(`groove`: hiss is steady, music mostly isn't), and music is well above that. Some music is steady too (a held
+chord, compressed dance music), so once there's been music, a steady second is only the groove's noise if it's
+far under the loudest second so far (`GROOVE_UNDER_DB`). Hum as loud as the groove's noise makes
 the needle up and the groove sound alike: then gaps read as the needle up, but music is still told apart. A sound counts as music once it's lasted `CONFIRM_S`: a needle drop's thump, the arm
 settling or the needle lift (`audio.TURNTABLE_MAX`) is shorter. The silence before the needle drops, the lead-in
 groove and the gap while the record is flipped are never music, so they never make the recording "too quiet".
+**Playing** holds a moment after the music dips (`BETWEEN_HOLD_S`), so a fade doesn't flicker to Between tracks.
 
 Advice only comes once the take so far shows the problem clearly (see `Take.check`), and is one line that's
 updated in place. It stays until it's dismissed, except what's about the recording overall (too quiet, no
@@ -34,12 +37,15 @@ BLOCK_S = 0.1               # (s) what's happening is decided this often
 ANALYSIS_SR = audio.ANALYSIS_SR
 UP_GAP_DB = 10.0            # the needle is down when the level is this far above the interface's own noise
 MUSIC_DB = 12.0             # music is this far above the groove's quietest second
-STEADY_DB = 3.0             # a second whose 100 ms levels stay within this is steady: groove noise can be, music isn't
+STEADY_DB = 3.0             # a second whose 100 ms levels stay within this is steady: groove noise can be, music mostly isn't
+GROOVE_UNDER_DB = 2 * MUSIC_DB    # once there's been music, the groove's noise is at least this under its loudest second
+LEAD_IN_MAX_S = 60.0        # (s) a "lead-in" longer than this, never far under anything, was steady music taken for it
 CONFIRM_S = audio.TURNTABLE_MAX   # (s) a sound that lasts this long is music, not the turntable
 DIP_S = audio.DIP_LOUD      # (s) the music dipping under its threshold for less than this carries on
 DOWN_S = 0.3                # (s) above the interface's noise this long: the needle's down
 UP_S = 1.0                  # (s) back down to it this long: the needle's up
 PLAYING_S = 0.5             # (s) music this long shows as Playing (it only counts as music once confirmed)
+BETWEEN_HOLD_S = 2.0        # (s) Playing still shows this long after the music dips (a fade in or out wavers)
 CHECK_S = 2.0               # (s) the advice is looked at again this often
 HOLD_S = 0.5                # (s) and Check level's peak hold
 HUM_EVERY_S = 6.0           # (s) and hum this often
@@ -116,8 +122,11 @@ class Take:
         # (the 10 ms peaks above 1 kHz, for a locked groove's clicks)
         self.floor: float | None = None
         self.groove: float | None = None
+        self.loudest: float | None = None     # the loudest second with the needle down
+        self.groove_doubted = False           # a groove level was steady music: from then on, it must be far under
         self.needle_up = True
         self.dropped = False                  # the needle's been down
+        self.down_since = 0.0
         self.run = 0                          # blocks the raw label has differed from needle_up's
         self.music_open: int | None = None    # the block the music now playing started at
         self.music_last = -1                  # the last block that was music
@@ -246,11 +255,19 @@ class Take:
                 med = float(np.median(window))
                 if self.floor is None or med < self.floor:
                     self.floor = med
-                if np.all(window >= self._up_threshold()) and np.ptp(window) <= STEADY_DB and \
-                        (self.groove is None or med < self.groove):
+                down = bool(np.all(window >= self._up_threshold()))
+                if down and (self.loudest is None or med > self.loudest):
+                    self.loudest = med
+                # Before any music it's the lead-in's; after, a steady second near the music's level is the music.
+                far_under = self.loudest is not None and self.loudest - med >= GROOVE_UNDER_DB
+                if down and np.ptp(window) <= STEADY_DB and (self.groove is None or med < self.groove) and \
+                        (far_under or not (self.spans or self.groove_doubted)):
                     self.groove = med
                     if not self.open_confirmed:          # what was taken for music by the old level is judged again
                         self.music_open = None
+        if self.groove is not None and not self.spans and not self.needle_up and \
+                t - self.down_since > LEAD_IN_MAX_S and self.loudest - self.groove < GROOVE_UNDER_DB:
+            self.groove, self.groove_doubted, self.music_open = None, True, None
         label = self._label(level)
 
         # The needle: up or down, with a little patience either way.
@@ -261,6 +278,7 @@ class Take:
             if self.needle_up and self.run * self.dt >= DOWN_S:
                 self.needle_up, self.run = False, 0
                 self.dropped, self.side_music, self.music_ended = True, False, None
+                self.down_since = t - DOWN_S
             elif not self.needle_up and self.run * self.dt >= UP_S:
                 self.needle_up, self.run = True, 0
                 self.up_since = t - UP_S
@@ -331,6 +349,8 @@ class Take:
         # Playing soon after it starts, once the groove's level is known; before that, once it's surely music.
         shown = PLAYING_S if self.groove is not None else CONFIRM_S
         if self.music_open is not None and (self.music_last + 1 - self.music_open) * self.dt >= shown:
+            return "playing"
+        if self.state == "playing" and t + self.dt - (self.music_last + 1) * self.dt < BETWEEN_HOLD_S:
             return "playing"
         if not self.side_music or self.music_ended is None:
             return "lead_in"

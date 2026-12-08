@@ -226,7 +226,12 @@ export function Meters({ channels, meters, onResetClips }: { channels: number; m
   );
 }
 
-/** What's been recorded so far, the whole take across the width (at least two minutes of it). */
+const MARK_STEPS = [1, 2, 5, 10, 15, 30, 60];   // (min) between the waveform's time marks: the first that isn't crowded
+const MARK_GAP_PX = 56;
+const AXIS_H = 14;
+
+/** What's been recorded so far, the whole take across the width (at least two minutes of it), with a mark
+ * every minute (or 5, 10… as the take grows) and the minutes under it. The time recorded is the big one above. */
 function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -236,16 +241,32 @@ function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) 
     const width = el.clientWidth;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    canvas.height = Math.round((height + AXIS_H) * dpr);
     canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    canvas.style.height = `${height + AXIS_H}px`;
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const c = colours();
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, width, height + AXIS_H);
+    ctx.fillStyle = c.paper;
+    ctx.fillRect(0, 0, width, height);
     const mid = height / 2;
     const span = Math.max(wave.frames, 120 / FRAME_S) / wave.per;        // points across the width
     const step = width / span;
+    const pxPerMin = (60 / FRAME_S / wave.per) * step;
+    const every = MARK_STEPS.find((m) => m * pxPerMin >= MARK_GAP_PX) ?? 60;
+    ctx.font = CANVAS_FONT;
+    ctx.textBaseline = "top";
+    for (let m = every; m * pxPerMin < width; m += every) {   // under the waveform, so they're never hidden by it
+      const x = Math.round(m * pxPerMin) + 0.5;
+      ctx.fillStyle = c.line;
+      ctx.fillRect(x - 0.5, 0, 1, height);
+      ctx.fillStyle = c.lineStrong;
+      ctx.fillRect(x - 0.5, height, 1, 4);
+      ctx.fillStyle = c.mute;
+      const label = m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60}` : `${m / 60} h`;
+      ctx.fillText(label, Math.min(x + 3, width - ctx.measureText(label).width), height + 3);
+    }
     ctx.strokeStyle = c.line;
     ctx.setLineDash([2, 3]);
     for (const db of TARGET) {                            // the band the loudest parts should peak in
@@ -258,11 +279,11 @@ function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) 
       const h = Math.max(0.5, pos(p) * (mid - 2));
       ctx.fillRect(i * step, mid - h, Math.max(step, 1), 2 * h);
     });
-    ctx.fillStyle = c.mute;
-    ctx.font = CANVAS_FONT;
-    ctx.fillText(duration(wave.frames * FRAME_S), Math.min(wave.points.length * step + 4, width - 40), 12);
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
   });
-  return <div ref={box} className="border border-ink bg-paper"><canvas ref={ref} className="block" aria-label="The take's waveform" /></div>;
+  return <div ref={box}><canvas ref={ref} className="block" aria-label="The take's waveform" /></div>;
 }
 
 // --- advice ------------------------------------------------------------------------------------------
@@ -364,6 +385,39 @@ export function RecordPage() {
     rate: choice?.rate ?? null, stop_at_end: stopAtEnd, tracklist_text: mode === "record" && text.trim() ? text : null,
   }));
 
+  // While recording, the tracklist or link can be given (or changed) too: it's sent once it reads (or is
+  // cleared), for Find tracks to start with at Stop. `sent` is what the server has for this take.
+  const takeOn = !!status && status.mode === "record" && status.phase !== "idle";
+  const sent = useRef<string | null>(null);
+  const serverText = status?.tracklist_text ?? "";
+  useEffect(() => {
+    if (!takeOn) { sent.current = null; return; }
+    if (sent.current === null) {                    // this take, first seen: what it was started with (or given elsewhere)
+      sent.current = serverText;
+      if (serverText && !text.trim()) { setText(serverText); setShowText(true); }
+    } else if (serverText !== sent.current && serverText !== text) {   // changed on another page (a phone)
+      sent.current = serverText;
+      setText(serverText);
+    }
+  }, [takeOn, serverText]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unsent = takeOn && sent.current !== null && text.trim() !== sent.current.trim()
+    && (!text.trim() || !!check?.readable) ? text : null;
+  async function sendTracklist() {
+    if (unsent === null) return;
+    sent.current = unsent;
+    try {
+      setStatus(await api.setRecordTracklist(unsent.trim() ? unsent : null));
+    } catch (e) {
+      setError(problem(e));
+    }
+  }
+  useEffect(() => {
+    if (unsent === null) return;
+    const t = setTimeout(sendTracklist, 600);
+    return () => clearTimeout(t);
+  }, [unsent]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stop = () => act("stop", async () => { await sendTracklist(); return api.stopRecording(); });
+
   if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
 
   const phase = status.phase;
@@ -391,7 +445,11 @@ export function RecordPage() {
       {phase === "idle" && <UnfinishedTakes takes={status.unfinished} onChanged={() => api.recordStatus().then(setStatus).catch(() => {})} />}
 
       {recording ? (
-        <Section title="Recording" aside={<span className="tabular">{phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : "● REC"}</span>}>
+        <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : (
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="rec-light size-2 rounded-full bg-accent" />REC
+          </span>
+        )}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
             <div className="tabular text-3xl font-bold tracking-tight">{duration(status.seconds)}</div>
             <div className="text-sm" aria-live="polite">
@@ -402,14 +460,17 @@ export function RecordPage() {
           <div className="mt-4"><Meters channels={status.channels ?? 2} meters={meters} onResetClips={resetClips} /></div>
           <div className="mt-4"><TakeWave wave={wave} /></div>
           {status.messages.length > 0 && <div className="mt-4"><Advice messages={status.messages}
-            onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={() => act("stop", api.stopRecording)} /></div>}
+            onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
+          <div className="mt-4">
+            <TracklistBox text={text} onText={setText} check={check} open={showText} onOpen={setShowText}
+              hint={status.tracklist ? "Find tracks starts with it at Stop" : "a link or the tracklist, given while it records: Find tracks starts at Stop"} />
+          </div>
           <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
-            <Button variant="primary" onClick={() => act("stop", api.stopRecording)} busy={busy === "stop"} disabled={phase !== "recording"}>
+            <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={phase !== "recording"}>
               <span aria-hidden className="size-2.5 bg-current" /> Stop
             </Button>
-            <Button variant="danger" disabled={phase !== "recording"} onClick={() => {
-              if (confirm("Throw this take away and start again?")) act("discard", api.discardTake);
-            }}>Start again</Button>
+            <Button variant="danger" disabled={phase !== "recording"} title="The take goes to the Trash (Put Back in Finder brings it back)"
+              onClick={() => act("discard", api.discardTake)}>Start again</Button>
             <p className="ml-auto text-xs text-mute">
               {status.tracklist ? "At Stop, the recording goes into the to-process folder and Find tracks starts." : "At Stop, the recording goes into the to-process folder."}
               {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
@@ -448,23 +509,8 @@ export function RecordPage() {
               </Group>
             ) : null}
 
-            <div>
-              <button type="button" onClick={() => setShowText(!showText)} aria-expanded={showText} className="text-xs text-mute hover:text-ink">
-                <span aria-hidden className="mr-1.5 inline-block w-2">{showText ? "▾" : "▸"}</span>
-                Tracklist <span className="text-faint">(optional: given now, Find tracks starts at Stop)</span>
-              </button>
-              {showText && (
-                <div className="mt-2">
-                  <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} spellCheck={false}
-                    aria-label="Tracklist or release link" placeholder="A link to the release, or the tracklist"
-                    className="block w-full resize-y border border-line-strong bg-paper px-3 py-2 font-mono text-[13px] placeholder:text-faint focus:border-ink focus:outline-none" />
-                  <div className="mt-1.5 text-xs">
-                    {check ? (check.readable ? check.releases.map((r) => <p key={r} className="text-ink">{r}</p>)
-                      : <p className="text-accent-ink">{check.problem}</p>) : null}
-                  </div>
-                </div>
-              )}
-            </div>
+            <TracklistBox text={text} onText={setText} check={check} open={showText} onOpen={setShowText}
+              hint="optional: given now, Find tracks starts at Stop" />
 
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="check" checked={stopAtEnd} onChange={(e) => setStopAtEnd(e.target.checked)} />
@@ -489,6 +535,31 @@ export function RecordPage() {
         </Section>
       )}
     </>
+  );
+}
+
+/** The tracklist or release link, folded away until wanted, with what's read from it (or what's wrong) under it. */
+function TracklistBox({ text, onText, check, open, onOpen, hint }: {
+  text: string; onText: (t: string) => void; check: TracklistCheck | null; open: boolean; onOpen: (o: boolean) => void; hint: string;
+}) {
+  return (
+    <div>
+      <button type="button" onClick={() => onOpen(!open)} aria-expanded={open} className="text-xs text-mute hover:text-ink">
+        <span aria-hidden className="mr-1.5 inline-block w-2">{open ? "▾" : "▸"}</span>
+        Tracklist <span className="text-faint">({hint})</span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          <textarea value={text} onChange={(e) => onText(e.target.value)} rows={6} spellCheck={false}
+            aria-label="Tracklist or release link" placeholder="A link to the release, or the tracklist"
+            className="block w-full resize-y border border-line-strong bg-paper px-3 py-2 font-mono text-[13px] placeholder:text-faint focus:border-ink focus:outline-none" />
+          <div className="mt-1.5 text-xs">
+            {text.trim() && check ? (check.readable ? check.releases.map((r) => <p key={r} className="text-ink">{r}</p>)
+              : <p className="text-accent-ink">{check.problem}</p>) : null}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -528,7 +599,7 @@ export function UnfinishedTakes({ takes, onChanged, className = "mt-6" }: { take
                 const r = await api.recover(t.name);
                 go(`/?recording=${encodeURIComponent(r.saved)}`);
               })}>Recover it</Button>
-              <Button variant="danger" className="h-7 text-xs" onClick={() => confirm(`Throw ${t.name} away? It goes to the Trash.`) && run(() => api.throwAway(t.name))}>Throw away</Button>
+              <Button variant="danger" className="h-7 text-xs" title="It goes to the Trash" onClick={() => run(() => api.throwAway(t.name))}>Throw away</Button>
             </li>
           ))}
         </ul>

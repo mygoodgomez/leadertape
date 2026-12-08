@@ -55,6 +55,11 @@
   --color-clip: var(--clip);
 }
 
+/* A recording light: on, off, on, as on a recorder. Steady for those who'd rather nothing flashed. */
+@keyframes rec-blink { 50% { opacity: 0.15; } }
+.rec-light { animation: rec-blink 1.2s steps(1, end) infinite; }
+@media (prefers-reduced-motion: reduce) { .rec-light { animation: none; } }
+
 /* No rounded corners anywhere. */
 @theme {
   --radius-xs: 0;

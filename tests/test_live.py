@@ -33,6 +33,24 @@ def test_a_side_is_told_apart():
     assert "run_out" not in take.messages            # only while it's so
 
 
+def test_steady_music_isnt_taken_for_the_groove():
+    """The needle dropped straight into the music, so no groove noise was heard before it: a steady stretch of
+    music later (a held chord, compressed dance music) mustn't be taken for the groove's noise, which made the
+    rest of the track read as Between tracks and then Run-out."""
+    take, states, said = record(T.take(T.up(3), T.thump(), T.music(30), T.steady(40), T.music(20, seed=8)))
+    assert states == ["waiting", "lead_in", "playing"]
+    assert not said
+    assert take.music_seconds() == pytest.approx(90, abs=1)
+
+
+def test_a_fade_doesnt_flicker_between_playing_and_between_tracks():
+    """A track fading out, then the next one fading in: its first notes a moment before the rest, with a dip
+    between them. Playing holds through the dip rather than going back to Between tracks."""
+    _, states, _ = record(T.take(T.up(3), *T.side(music_secs=30, tracks=1), T.fade(T.music(10, seed=11)),
+                                 T.groove(4), T.music(0.8, seed=12), T.groove(0.8, seed=13), T.music(20, seed=14)))
+    assert states == ["waiting", "lead_in", "playing", "between", "playing"]
+
+
 def test_clipping_is_said_but_not_a_needle_drop_that_clips():
     _, _, said = record(T.take(T.up(3), T.thump(level=1.5).clip(-1, 1), T.groove(4), T.music(30), T.groove(3)))
     assert not said
