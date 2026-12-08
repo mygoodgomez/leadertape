@@ -184,7 +184,7 @@ def test_rip_in_the_browser(server):
         expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
         plan_url = f"{server.rstrip('/')}/api/jobs/{page.url.split('/rip/')[1]}/plan"
         first = lambda: page.request.get(plan_url).json()["tracks"][0]
-        before = first()["ends_at"]
+        before = first()["starts_at"]
         shoot(page, "2-review")
 
         # The canvases draw in the page's colours, so they redraw when the system goes dark with the page open.
@@ -199,20 +199,21 @@ def test_rip_in_the_browser(server):
         assert redrawn()
         page.emulate_media(color_scheme="light")
 
-        # Play around the first track change, nudge the out point before it (selected to start with) with the
-        # keyboard, then undo the nudge.
+        # With no track change to check, it opens on the first track's in point, 20 seconds around it and
+        # selected: play there, nudge it with the keyboard, then undo the nudge.
+        expect(page.get_by_title("Seconds in view")).to_have_text("20s")
         page.get_by_role("button", name="Play", exact=True).click()
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
         page.keyboard.press("Space")
         page.keyboard.press("Shift+ArrowLeft")
         expect(page.get_by_text("Saved · ⌘Z undoes")).to_be_visible(timeout=10_000)
-        assert first()["ends_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["end_set"]
+        assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["start_set"]
         page.keyboard.press("Meta+z")
         for _ in range(50):
-            if not first()["end_set"]:
+            if not first()["start_set"]:
                 break
             page.wait_for_timeout(200)
-        assert first()["ends_at"] == pytest.approx(before, abs=0.002) and not first()["end_set"]
+        assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
 
         # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
         # removes, then add hiss reduction.
