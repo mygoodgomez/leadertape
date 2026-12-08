@@ -9,7 +9,7 @@ import mutagen
 import pytest
 from mutagen.mp4 import MP4Cover
 
-from vinylrip import VinylripError, audio, metadata, output, pipeline, tagging
+from vinylrip import VinylripError, art, audio, metadata, output, pipeline, tagging
 from vinylrip.output import OutputSpec
 
 from conftest import WEBP_LOSSLESS, WEBP_LOSSY, offline
@@ -60,10 +60,10 @@ def pix_fmt(path: Path) -> str:
 def test_other_images_are_made_into_a_jpeg_or_png(tmp_path, name, made, size):
     """A photo (HEIC, AVIF, a lossy WebP) becomes a JPEG; the rest a PNG; each at its own size."""
     src = other_image(tmp_path / name)
-    assert metadata.image_type(src) is None
-    cover = metadata.as_cover(src, tmp_path / "TEST cover")
-    assert cover.stem == "TEST cover" and metadata.image_type(cover) == made
-    assert metadata.image_size(cover) == size and metadata.decodes(cover)
+    assert art.image_type(src) is None
+    cover = art.as_cover(src, tmp_path / "TEST cover")
+    assert cover.stem == "TEST cover" and art.image_type(cover) == made
+    assert art.image_size(cover) == size and art.probe(cover) is not None
     assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []     # nothing half-made left
 
 
@@ -71,21 +71,21 @@ def test_a_made_cover_keeps_its_transparency(tmp_path):
     src = tmp_path / "TEST logo.tiff"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red@0.5:s=40x40,format=rgba",
                     "-frames:v", "1", str(src)], check=True)
-    cover = metadata.as_cover(src, tmp_path / "TEST cover")
-    assert metadata.image_type(cover) == "image/png" and "a" in pix_fmt(cover)
+    cover = art.as_cover(src, tmp_path / "TEST cover")
+    assert art.image_type(cover) == "image/png" and "a" in pix_fmt(cover)
 
 
 def test_a_made_cover_too_big_as_a_png_is_a_jpeg(tmp_path, monkeypatch):
-    monkeypatch.setattr(metadata, "MAX_COVER", 200)                   # a 96×64 PNG is more than 200 bytes
-    cover = metadata.as_cover(other_image(tmp_path / "TEST scan.bmp"), tmp_path / "TEST cover")
-    assert metadata.image_type(cover) == "image/jpeg" and not (tmp_path / "TEST cover.png").exists()
+    monkeypatch.setattr(art, "MAX_COVER", 200)                   # a 96×64 PNG is more than 200 bytes
+    cover = art.as_cover(other_image(tmp_path / "TEST scan.bmp"), tmp_path / "TEST cover")
+    assert art.image_type(cover) == "image/jpeg" and not (tmp_path / "TEST cover.png").exists()
 
 
 def test_what_isnt_an_image_isnt_made_a_cover(tmp_path):
     notes = tmp_path / "TEST notes.gif"
     notes.write_text("Artist: TEST Artist")
     with pytest.raises(VinylripError):
-        metadata.as_cover(notes, tmp_path / "TEST cover")
+        art.as_cover(notes, tmp_path / "TEST cover")
     assert [p.name for p in tmp_path.iterdir()] == ["TEST notes.gif"]
 
 
@@ -127,19 +127,19 @@ def test_a_catalogs_cover_is_squared_and_never_scaled_up(tmp_path):
         return lambda url: src.read_bytes()
 
     small = image(tmp_path / "small.png", 300, 200)
-    out = metadata.download_art("https://art.test/1", tmp_path / "a.jpg", fetch=from_file(small))
-    assert metadata.image_size(out) == (200, 200) and metadata.image_type(out) == "image/jpeg"
+    out = art.download_art("https://art.test/1", tmp_path / "a.jpg", fetch=from_file(small))
+    assert art.image_size(out) == (200, 200) and art.image_type(out) == "image/jpeg"
     big = image(tmp_path / "big.jpg", 2000, 1600)
-    out = metadata.download_art("https://art.test/2", tmp_path / "b.jpg", fetch=from_file(big))
-    assert metadata.image_size(out) == (1400, 1400)
+    out = art.download_art("https://art.test/2", tmp_path / "b.jpg", fetch=from_file(big))
+    assert art.image_size(out) == (1400, 1400)
     # A square JPEG no bigger than 1400 is right already: kept as it came, not compressed again.
     square = image(tmp_path / "square.jpg", 600, 600)
-    out = metadata.download_art("https://art.test/3", tmp_path / "c.jpg", fetch=from_file(square))
+    out = art.download_art("https://art.test/3", tmp_path / "c.jpg", fetch=from_file(square))
     assert out.read_bytes() == square.read_bytes()
     page = tmp_path / "page.html"
     page.write_text("<html>Not found</html>")
     with pytest.raises(VinylripError, match="isn't an image"):
-        metadata.download_art("https://art.test/4", tmp_path / "d.jpg", fetch=from_file(page))
+        art.download_art("https://art.test/4", tmp_path / "d.jpg", fetch=from_file(page))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg", "b.jpg", "big.jpg", "c.jpg", "page.html",
                                                          "small.png", "square.jpg"]
 
@@ -156,17 +156,17 @@ def test_the_cover_a_release_is_tagged_with(tmp_path):
         fetched.append(url)
         return image(tmp_path / "catalog.jpg", 500, 500).read_bytes()
 
-    assert metadata.cover(release(), cache, fetch) is None
-    assert metadata.cover(release(art_url="https://art.test/x", art_file=chosen), cache, fetch) == chosen and not fetched
-    linked = metadata.cover(release(art_url="https://art.test/x"), cache, fetch)
-    assert metadata.image_size(linked) == (500, 500) and linked.parent == cache
-    assert metadata.cover(release(art_url="https://art.test/x"), cache, fetch) == linked and len(fetched) == 1
-    assert metadata.cover(release(art_url=str(chosen)), cache, fetch) == chosen
+    assert art.cover(release(), cache, fetch) is None
+    assert art.cover(release(art_url="https://art.test/x", art_file=chosen), cache, fetch) == chosen and not fetched
+    linked = art.cover(release(art_url="https://art.test/x"), cache, fetch)
+    assert art.image_size(linked) == (500, 500) and linked.parent == cache
+    assert art.cover(release(art_url="https://art.test/x"), cache, fetch) == linked and len(fetched) == 1
+    assert art.cover(release(art_url=str(chosen)), cache, fetch) == chosen
     gone = tmp_path / "cover-ffffffffffffffff.png"
     with pytest.raises(VinylripError, match="isn't in the rip's folder"):
-        metadata.cover(release(art_file=gone), cache, fetch)
+        art.cover(release(art_file=gone), cache, fetch)
     with pytest.raises(VinylripError, match="isn't there any more"):
-        metadata.cover(release(art_url=str(gone)), cache, fetch)
+        art.cover(release(art_url=str(gone)), cache, fetch)
 
 
 def with_art(job, art: str):

@@ -23,10 +23,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, output, pipeline, tracklist
+from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, tracklist
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..services import Services
@@ -37,8 +38,7 @@ from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
-MAX_UPLOAD = 100 * 1024 ** 2          # an image to choose as a cover: a big TIFF or BMP is smaller once made a cover
-THUMB = 400                           # the page's copy of a cover, at most this wide and high (px)
+MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
 
 
 class PreviewCache:
@@ -403,41 +403,30 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return summarise(jobs.revert(job_id), job_id, True)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
-    def art(job_id: str, n: int, size: Literal["small", "full"] = "small"):
-        """Release `n`'s cover: as it's tagged (`full`), or a copy no bigger than 400 px. A catalog's is
-        fetched by the server and kept with the rip's cached files, so the page never loads images from other
-        sites. The link (`cover_url`) names which image it is, so it can be kept for a day."""
+    def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small"):
+        """Release `n`'s cover: as it's tagged (`full`), or a copy fitted within 400 px. A catalog's is fetched
+        by the server and kept with the rip's cached files, so the page never loads images from other sites.
+        The link (`cover_url`) names which image it is, so it can be kept for a day."""
         job_or_404(job_id)
         plan = jobs.plan(job_id)
         rels = list(plan.releases.values()) if plan else []
         if not 0 <= n < len(rels):
             raise HTTPException(404, "No cover art.")
-        keep = {"Cache-Control": "max-age=86400"}
         try:
             plan.cache.mkdir(parents=True, exist_ok=True)
-            path = metadata.cover(rels[n], plan.cache, fetch=lambda url: metadata.fetch(url, attempts=1))
+            path = art.cover(rels[n], plan.cache, fetch=lambda url: metadata.fetch(url, attempts=1))
             if path is None:
                 raise HTTPException(404, "No cover art.")
-            if size == "full":
-                return FileResponse(path, media_type=metadata.image_type(path) or "image/jpeg", headers=keep)
-            dest = plan.cache / f"art-web-{inputs.sha256_text(f'{path}:{path.stat().st_mtime_ns}')}.jpg"
-            if not dest.exists():
-                w, h = metadata.image_size(path) or (THUMB, THUMB)
-                scale = min(1.0, THUMB / max(w, h))
-                tmp = dest.with_name(f".{dest.stem}.{secrets.token_hex(4)}.jpg")
-                try:
-                    audio.run_ffmpeg(["-v", "error", "-y", "-i", str(path), "-vf",
-                                      f"scale={max(1, round(w * scale))}:{max(1, round(h * scale))}:flags=lanczos",
-                                      "-q:v", "3", "-frames:v", "1", str(tmp)])
-                    tmp.replace(dest)
-                finally:
-                    tmp.unlink(missing_ok=True)
+            if size == "small":
+                small = plan.cache / f"art-web-{inputs.sha256_text(f'{path}:{path.stat().st_mtime_ns}')}.jpg"
+                path = small if small.exists() else art.thumbnail(path, small)
         except VinylripError:
             raise HTTPException(404, "The cover art couldn't be had.") from None
-        return FileResponse(dest, media_type="image/jpeg", headers=keep)
+        return FileResponse(path, media_type=art.image_type(path) or "image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
 
     @app.post("/api/jobs/{job_id}/covers")
-    async def keep_cover(job_id: str, file: UploadFile = File(...)) -> schemas.CoverKept:
+    async def upload_cover(job_id: str, file: UploadFile = File(...)) -> schemas.CoverKept:
         """Keep an image in the rip's folder, to choose as a release's cover with the plan edit's `covers`. A JPEG
         or PNG is tagged as it is; another image (HEIC, WebP, AVIF, GIF, TIFF, BMP) is made into one."""
         job_or_404(job_id)
@@ -448,10 +437,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             with part.open("wb") as out:
                 while chunk := await file.read(1 << 20):
                     size += len(chunk)
-                    if size > MAX_UPLOAD:
+                    if size > MAX_COVER_UPLOAD:
                         raise VinylripError(f"{shown} is over 100 MB. Choose a smaller one.")
                     out.write(chunk)
-            return {"name": jobs.keep_cover(job_id, part, shown)}
+            # Reading and converting the image runs ffmpeg: not on the event loop, which streams progress.
+            return {"name": await run_in_threadpool(jobs.keep_cover, job_id, part, shown)}
         finally:
             part.unlink(missing_ok=True)
 
@@ -749,7 +739,8 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     for n, (key, rel) in enumerate(plan.releases.items()):
         releases.append({
             "id": key, "artist": rel.artist, "album": rel.album, "year": rel.year, "genre": rel.genre,
-            "label": rel.label, "art_url": cover_url(job_id, n, rel), "art_full_url": cover_url(job_id, n, rel, full=True),
+            "label": rel.label, "art_url": cover_url(job_id, n, rel),
+            "art_full_url": cover_url(job_id, n, rel, full=True),
             "cover": rel.art_file.name if rel.art_file else None, "source": rel.source, "source_url": rel.source_url,
             "total": rel.total,
         })

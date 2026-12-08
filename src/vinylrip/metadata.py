@@ -1,12 +1,9 @@
 """Release metadata from the iTunes Search API and Bandcamp pages."""
 
 import difflib
-import hashlib
 import html
 import json
-import os
 import re
-import threading
 import time
 import unicodedata
 import urllib.parse
@@ -18,10 +15,7 @@ from . import VinylripError
 
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 STOREFRONTS = ["us", "gb", "de", "nl", "fr", "ca", "au", "jp"]
-ART_SIZE = 1400          # a catalog's cover is cropped to a square and brought down to this, never up
-IMAGE_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}   # covers tagged as they are
-MAX_COVER = 20 * 1024 ** 2   # a cover goes into every file
-IMAGE_KINDS = "a JPEG, PNG, HEIC, WebP, AVIF, GIF, TIFF or BMP"     # what's taken as a cover, for messages
+ART_SIZE = 1400          # the largest cover asked of a catalog (and the largest a catalog's is made: see art.py)
 
 
 @dataclass
@@ -186,119 +180,3 @@ def split_bandcamp_title(title: str, artist: str) -> tuple[str, str, str]:
         elif not artist:
             artist, title = head, rest
     return position, artist, title.strip()
-
-
-def image_type(path: Path) -> str | None:
-    """A cover's MIME type, "image/jpeg" or "image/png", from its first bytes; None for anything else. These
-    are the two that ID3, FLAC pictures and MP4 `covr` all hold, and every DJ app reads."""
-    with path.open("rb") as f:
-        head = f.read(8)
-    return next((t for magic, t in IMAGE_TYPES.items() if head.startswith(magic)), None)
-
-
-def as_cover(src: Path, dest_stem: Path) -> Path:
-    """An image that isn't a JPEG or PNG (HEIC, WebP, AVIF, GIF, TIFF, BMP: anything ffmpeg reads) made into one
-    every format's tags hold, at its own size, as `dest_stem` with .jpg or .png. A photo (stored as YUV with no
-    transparency, as HEIC, AVIF and most WebPs are) becomes a JPEG at high quality; the rest a PNG, losslessly
-    and keeping any transparency, unless that's over MAX_COVER: then a JPEG. Its first frame, if it moves.
-    Raises VinylripError if ffmpeg can't read it."""
-    import subprocess
-
-    from .audio import run_ffmpeg
-
-    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt",
-                            "-of", "csv=p=0", str(src)], capture_output=True, text=True)
-    pix = probe.stdout.strip().split("\n")[0].strip(",") if probe.returncode == 0 else ""
-    if not pix or image_size(src) is None:
-        raise VinylripError("not an image ffmpeg reads")
-    photo = pix.startswith("yuv") and not pix.startswith("yuva")
-    part = dest_stem.with_name(f".{dest_stem.name}.{os.getpid()}.{threading.get_ident()}.part")
-    jpeg, png = part.with_suffix(".jpg"), part.with_suffix(".png")       # made whole, then named
-    try:
-        if not photo:
-            run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-frames:v", "1", "-update", "1", str(png)])
-            if png.stat().st_size <= MAX_COVER:
-                return png.replace(dest_stem.with_suffix(".png"))
-        run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-frames:v", "1", "-update", "1", "-q:v", "2", str(jpeg)])
-        return jpeg.replace(dest_stem.with_suffix(".jpg"))
-    finally:
-        jpeg.unlink(missing_ok=True)
-        png.unlink(missing_ok=True)
-
-
-def is_link(art: str) -> bool:
-    return bool(re.match(r"https?://", art, re.I))
-
-
-def cover(rel: Release, cache: Path, fetch=fetch) -> Path | None:
-    """The image a release's files are tagged with, or None when it has none. One chosen in the page, or an
-    Art: line's JPEG or PNG, is used as it is (an Art: line's other image is made into one once, in `cache`).
-    A link's (the catalog's, or an Art: line's) is downloaded once into
-    `cache`, made square and no bigger than 1400 (`download_art`). Raises when it can't be had."""
-    if rel.art_file:
-        if not rel.art_file.is_file():
-            raise VinylripError(f"the cover chosen for it, {rel.art_file.name}, isn't in the rip's folder any more")
-        return rel.art_file
-    if not rel.art_url:
-        return None
-    if not is_link(rel.art_url):
-        path = Path(rel.art_url).expanduser()
-        if not path.is_file():
-            raise VinylripError(f"{path} isn't there any more")
-        if image_type(path):
-            return path
-        from .inputs import sha256
-
-        stem = cache / f"art-{sha256(path)[:16]}"
-        made = next((p for p in (stem.with_suffix(".jpg"), stem.with_suffix(".png")) if p.exists()), None)
-        return made or as_cover(path, stem)
-    dest = cache / f"art-{hashlib.sha256(rel.art_url.encode()).hexdigest()[:16]}.jpg"
-    return dest if dest.exists() else download_art(rel.art_url, dest, fetch)
-
-
-def download_art(url: str, dest: Path, fetch=fetch) -> Path:
-    """Save a catalog's cover as a JPEG: the middle square of it, brought down to 1400×1400 if it's bigger,
-    and left at its size if it's smaller (scaling up adds bytes to every file, not detail)."""
-    from .audio import run_ffmpeg
-
-    raw = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.orig")
-    tmp = raw.with_suffix(".jpg")
-    try:
-        raw.write_bytes(fetch(url))
-        size = image_size(raw)
-        if size is None:
-            raise VinylripError(f"{url} isn't an image")
-        w, h = size
-        if image_type(raw) == "image/jpeg" and w == h <= ART_SIZE:
-            raw.replace(dest)  # already right: don't recompress
-            return dest
-        side = min(w, h, ART_SIZE)
-        run_ffmpeg(["-v", "error", "-y", "-i", str(raw), "-vf",
-                    f"crop={min(w, h)}:{min(w, h)},scale={side}:{side}:flags=lanczos",
-                    "-q:v", "2", "-frames:v", "1", str(tmp)])
-        tmp.replace(dest)
-        return dest
-    finally:
-        raw.unlink(missing_ok=True)
-        tmp.unlink(missing_ok=True)
-
-
-def image_size(path: Path) -> tuple[int, int] | None:
-    import subprocess
-
-    proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0",
-                           str(path)], capture_output=True, text=True)
-    try:
-        w, h = proc.stdout.strip().split(",")[:2]
-        size = int(w), int(h)
-    except ValueError:
-        return None
-    return size if min(size) > 0 else None       # ffprobe reads a damaged JPEG's header as 0×0
-
-
-def decodes(path: Path) -> bool:
-    """Whether ffmpeg can decode the image at `path` (its header can be fine when the rest isn't)."""
-    import subprocess
-
-    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-f", "null", "-"],
-                          capture_output=True).returncode == 0

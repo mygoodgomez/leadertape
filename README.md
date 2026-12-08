@@ -371,6 +371,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `output.py`: what's made: the formats, bit depth, rate and level (`OutputSpec`), and the file and folder name templates.
 - `tagging.py`: the tags, written by one function per kind of file (ID3 in MP3, AIFF and WAV; Vorbis comments in FLAC; MP4 atoms in ALAC).
 - `archive.py`: `--archive`: the recording as FLAC, its cue sheet and splits.
+- `art.py`: covers: which image a release is tagged with, a catalog's made square, and any other image made into a JPEG or PNG.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
   - `app.py`: the API.

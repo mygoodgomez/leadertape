@@ -70,7 +70,6 @@ export function JobPage({ id }: { id: string }) {
   const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open in Review
-  useEffect(() => setEditingRelease(null), [id]);
 
   // The stream ends once the rip stops running. What changes it then (a take starting or ending, Find tracks
   // started on another page, the queue reaching it) shows in the activity, asked every few seconds: follow it.

@@ -65,14 +65,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return handle<T>(res);
 }
 
+/** JSON, or a form (files) as it is: the browser sets its content type, with the boundary. */
 function send(method: string, path: string, body?: unknown) {
+  const json = body !== undefined && !(body instanceof FormData);
   return fetch(path, {
     method,
-    headers: {
-      "x-vinylrip-token": token,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { "x-vinylrip-token": token, ...(json ? { "content-type": "application/json" } : {}) },
+    body: json ? JSON.stringify(body) : (body as FormData | undefined),
   });
 }
 
@@ -118,18 +117,10 @@ export const api = {
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
   /** Keep an image in the rip's folder, to choose as a release's cover with `edit`'s `covers`. */
-  async keepCover(id: string, file: File): Promise<CoverKept> {
+  keepCover(id: string, file: File) {
     const form = new FormData();
     form.append("file", file, file.name);
-    let res: Response;
-    try {
-      res = await fetch(`/api/jobs/${id}/covers`, { method: "POST", headers: { "x-vinylrip-token": token }, body: form });
-    } catch {
-      setOnline(false);
-      throw new OfflineError("vinylrip isn't running. Start it again with `vinylrip serve`.");
-    }
-    setOnline(true);
-    return handle<CoverKept>(res);
+    return call<CoverKept>("POST", `/api/jobs/${id}/covers`, form);
   },
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */

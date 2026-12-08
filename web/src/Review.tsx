@@ -7,8 +7,9 @@ import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type Pla
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
 import { OutputBox, formatName } from "./Output";
+import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { player, usePlayer } from "./player";
-import { BRACKETED, Brackets, Button, Callout, Cover, Disc, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
@@ -929,8 +930,6 @@ function labelName(label: string | null) {
   return name && !/^\d{4}$/.test(name) ? name : null;   // only a year: nothing to show
 }
 
-type OnCover = (release: string, cover: string | null, before: string | null) => void;
-
 /** A release's cover, album, album artist, year and genre: the tags saved through its first track. */
 export function ReleaseFields({ plan, release, onSave, jobId, onCover, bare = false }: {
   plan: Plan; release: PlanRelease; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
@@ -949,75 +948,6 @@ export function ReleaseFields({ plan, release, onSave, jobId, onCover, bare = fa
         <Field label="Year" value={release.year} onCommit={save("year", release.year)} />
         <Field label="Genre" value={release.genre} onCommit={save("genre", release.genre)} />
       </div>
-    </div>
-  );
-}
-
-/** The cover a release's files are tagged with, shown whole, with its size. Another is chosen with the file
- * dialog or by dropping an image on it: a JPEG or PNG is tagged as it is (not cropped or resized); another image
- * (an iPhone's HEIC, a WebP…) is made into one by the server. */
-function ReleaseCover({ jobId, release, onCover }: { jobId: string; release: PlanRelease; onCover: OnCover }) {
-  const [over, setOver] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [size, setSize] = useState<{ url: string; w: number; h: number } | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const url = release.art_full_url;
-
-  const take = async (files: FileList | null | undefined) => {
-    const file = files?.[0];
-    if (!file) {
-      setError("Drop the image file itself, from the Finder.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const { name } = await api.keepCover(jobId, file);
-      if (name !== release.cover) onCover(release.id, name, release.cover);
-    } catch (e) {
-      setError(problem(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const holdsFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
-
-  return (
-    <div className="w-full shrink-0 sm:w-44">
-      <span className="text-[0.68rem] tracking-[0.15em] text-mute uppercase">Cover</span>
-      <div data-testid="cover-drop"
-        onDragOver={(e) => { if (holdsFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setOver(true); } }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files); }}
-        className={cx("relative mt-1 grid aspect-square w-44 max-w-full place-items-center border bg-panel",
-          over ? "border-dashed border-accent" : "border-ink")}>
-        {url
-          ? <img key={url} src={url} alt={`The cover of ${release.album || release.artist}`}
-              onLoad={(e) => setSize({ url, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-              className="max-h-full max-w-full object-contain" />
-          : <Disc bare className="size-3/5" />}
-        {(over || busy) && (
-          <span className="absolute inset-0 grid place-items-center bg-panel/85 text-xs text-ink">
-            {busy ? <span>Adding<Spinner /></span> : "Drop to use"}
-          </span>
-        )}
-      </div>
-      {/* Its size; and, for one chosen here, Revert: back to the cover the release came with (if any). */}
-      <div className="mt-1 flex h-5 items-center justify-between gap-2 text-xs text-mute">
-        <span className="tabular truncate">{!url ? "None yet" : size?.url === url ? `${size.w} × ${size.h}` : ""}</span>
-        {release.cover && (
-          <button type="button" className={cx(BRACKETED, "shrink-0")} disabled={busy}
-            title="Go back to the cover the release came with (from where its tracklist came from, or none)"
-            onClick={() => onCover(release.id, null, release.cover)}><Brackets>Revert</Brackets></button>
-        )}
-      </div>
-      <div className="mt-2">
-        <Button className="h-7 px-2 text-xs" disabled={busy} onClick={() => input.current?.click()}>Choose an image…</Button>
-      </div>
-      <input ref={input} type="file" accept="image/*,.heic,.heif,.avif,.webp" hidden aria-label="Choose a cover image"
-        onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
-      {error && <p className="mt-2 text-xs text-accent-ink">{error}</p>}
     </div>
   );
 }

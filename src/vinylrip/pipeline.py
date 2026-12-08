@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (VinylripError, archive, audio, clean, discogs, events, genres, inputs, levels, links, matching,
+from . import (VinylripError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, matching,
                metadata, output, paths, recorded, rig, tagging, tracklist)
 from .inputs import format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
@@ -331,7 +331,7 @@ def render(plan: Plan) -> Path:
     for key, rel in releases.items():
         art_files[key] = None
         try:
-            art_files[key] = metadata.cover(rel, cache)
+            art_files[key] = art.cover(rel, cache)
         except VinylripError as e:
             report.warn(f"Couldn't get the cover for {rel.album} ({e}): choose one under Edit release info.", "art")
             continue
@@ -644,13 +644,13 @@ def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, r
     rel.year = block.year or rel.year
     rel.label = block.label or rel.label
     name = f"{rel.artist} – {rel.album}"
-    if block.art and not metadata.is_link(block.art):
+    if block.art and not art.is_link(block.art):
         path = Path(block.art).expanduser()
         if not path.is_absolute():
             report.warn(f"{name}: the Art: line's {block.art} needs its whole path, as in ~/Pictures/cover.jpg.", "art")
-        elif not path.is_file() or metadata.image_size(path) is None:
+        elif not path.is_file() or art.probe(path) is None:
             report.warn(f"{name}: the Art: line's {block.art} isn't an image vinylrip can read "
-                        f"({metadata.IMAGE_KINDS}).", "art")
+                        f"({art.IMAGE_KINDS}).", "art")
         else:
             rel.art_url = str(path)
     else:

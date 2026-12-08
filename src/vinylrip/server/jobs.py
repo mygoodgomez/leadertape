@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, audio, clean, events, inputs, metadata, migrate, pipeline
+from .. import VinylripError, art, audio, clean, events, inputs, metadata, migrate, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
@@ -131,10 +131,10 @@ def given_text(text: str | None) -> str | None:
 def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False) -> str | None:
     """Where the page gets release `n`'s cover: a small copy (or, `full`, the image as it's tagged), or None
     when it has none. Which image it is is in the link, so a changed cover isn't the browser's cached one."""
-    art = rel.art_file or rel.art_url
-    if not art:
+    which = rel.art_file or rel.art_url
+    if not which:
         return None
-    return f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(art))[:8]}" + ("&size=full" if full else "")
+    return f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(which))[:8]}" + ("&size=full" if full else "")
 
 
 class JobManager:
@@ -163,33 +163,27 @@ class JobManager:
         return self.root / job_id
 
     def keep_cover(self, job_id: str, image: Path, shown: str = "That image") -> str:
-        """Keep an image chosen as a cover in the rip's folder, moved from `image`, and return its name there.
-        It's named by its contents, so choosing another doesn't replace the one an earlier plan (the one the
-        files were made with) is tagged with. A JPEG or PNG is kept as it is; any other image ffmpeg reads
-        (an iPhone's HEIC, a WebP…) is made into one (`metadata.as_cover`), as only those two go in every
-        format's tags. `shown`: the image's name, for what's said when it can't be used."""
-        made = None
+        """Keep the image at `image` in the rip's folder, as a cover to choose, and return its name there. A
+        JPEG or PNG is kept as it is; any other image ffmpeg reads (an iPhone's HEIC, a WebP…) is made into one
+        (`art.as_cover`). It's named by its contents, so choosing another doesn't replace the one an earlier
+        plan (the one the files were made with) is tagged with. `shown`: the image's name, for messages. The
+        caller removes `image`."""
+        kind = art.image_type(image)
+        if kind and image.stat().st_size > art.MAX_COVER:
+            raise VinylripError(f"{shown} is over 20 MB: it'd go into every file. Choose a smaller one.")
+        found = art.probe(image)
+        if found is None:
+            raise VinylripError(f"{shown} can't be read: it may be damaged. Choose another." if kind else
+                                f"{shown} isn't an image vinylrip can read. Choose {art.IMAGE_KINDS}.")
+        made = None if kind else art.as_cover(image, image.with_name(f"{image.name}.cover"), found)
         try:
-            if metadata.image_type(image) is None:
-                try:
-                    made = metadata.as_cover(image, image.with_name(f"{image.name}.cover"))
-                except VinylripError:
-                    raise VinylripError(f"{shown} isn't an image vinylrip can read. Choose {metadata.IMAGE_KINDS}."
-                                        ) from None
-                if made.stat().st_size > metadata.MAX_COVER:
-                    raise VinylripError(f"{shown} is too big to make into a cover under 20 MB. Choose a smaller one.")
-                image.unlink()
-                image = made
-            elif image.stat().st_size > metadata.MAX_COVER:
-                raise VinylripError(f"{shown} is over 20 MB: it'd go into every file. Choose a smaller one.")
-            elif metadata.image_size(image) is None or not metadata.decodes(image):
-                raise VinylripError(f"{shown} can't be read: it may be damaged. Choose another.")
-            name = f"cover-{inputs.sha256(image)[:16]}{COVER_EXT[metadata.image_type(image)]}"
+            cover = made or image
+            if cover.stat().st_size > art.MAX_COVER:
+                raise VinylripError(f"{shown} is too big to make into a cover under 20 MB. Choose a smaller one.")
+            name = f"cover-{inputs.sha256(cover)[:16]}{COVER_EXT[kind or art.image_type(cover)]}"
             dest = self.folder(job_id) / name
-            if dest.exists():
-                image.unlink()
-            else:
-                image.replace(dest)
+            if not dest.exists():
+                cover.replace(dest)
             return name
         finally:
             if made:

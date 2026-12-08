@@ -14,7 +14,7 @@ from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TRCK
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.wave import WAVE
 
-from .metadata import image_size, image_type
+from .art import image_size, image_type
 
 
 @dataclass

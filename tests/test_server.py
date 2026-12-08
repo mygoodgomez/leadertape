@@ -10,7 +10,7 @@ import mutagen
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import metadata
+from vinylrip import art
 from vinylrip.server.app import create_app
 
 from conftest import offline
@@ -524,7 +524,7 @@ def test_choosing_a_cover(client, tmp_path):
     small = client.get(rel["art_url"])
     assert small.headers["content-type"] == "image/jpeg"
     (tmp_path / "small.jpg").write_bytes(small.content)
-    assert metadata.image_size(tmp_path / "small.jpg") == (400, 333)            # its shape kept, not cropped
+    assert art.image_size(tmp_path / "small.jpg") == (400, 333)            # its shape kept, not cropped
 
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
@@ -569,7 +569,7 @@ def test_what_isnt_taken_as_a_cover(client, tmp_path):
 
 
 def test_an_upload_over_100_mb_isnt_kept(client, monkeypatch):
-    monkeypatch.setattr("vinylrip.server.app.MAX_UPLOAD", 1000)
+    monkeypatch.setattr("vinylrip.server.app.MAX_COVER_UPLOAD", 1000)
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     r = keep_cover(client, job_id, "TEST scan.tiff", bytes(2000))
@@ -615,3 +615,11 @@ def test_each_release_has_its_own_cover(client, tmp_path):
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     items = client.app.state.jobs.plan(job_id).items
     assert [apic(it.file) for it in items] == [None, (png, "image/png")]
+
+
+def test_a_recording_can_be_bigger_than_a_cover(client):
+    """The two uploads have limits of their own: a recording isn't held to a cover's 100 MB."""
+    from vinylrip.server import app
+    assert app.MAX_UPLOAD == 8 * 1024 ** 3 and app.MAX_COVER_UPLOAD == 100 * 1024 ** 2
+    r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(app.MAX_COVER_UPLOAD + 1), "audio/wav"))])
+    assert r.status_code == 200, r.text
