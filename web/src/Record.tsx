@@ -228,12 +228,16 @@ function Meters({ channels, meters, onResetClips }: { channels: number; meters: 
   );
 }
 
-const MARK_STEPS = [1, 2, 5, 10, 15, 30, 60];   // (min) between the waveform's time marks: the first that isn't crowded
+// (min) between the waveform's time marks: every minute for the first 10, then every 5 up to 50, then every 10.
+// A narrow screen skips on to the next step instead of crowding them.
+const MARK_STEPS = [1, 5, 10, 30, 60];
+const markEvery = (minutes: number) => (minutes <= 10 ? 1 : minutes <= 50 ? 5 : 10);
 const MARK_GAP_PX = 56;
 const AXIS_H = 14;
 
 /** What's been recorded so far, the whole take across the width (at least two minutes of it), with a mark
- * every minute (or 5, 10… as the take grows) and the minutes under it. The time recorded is the big one above. */
+ * every minute (every 5 once it passes 10 minutes, every 10 once it passes 50) and the minutes under it. The
+ * time recorded is the big one above. */
 function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) {
   useTheme();   // redrawn (it draws on every render) in the page's colours when light or dark changes
   const ref = useRef<HTMLCanvasElement>(null);
@@ -257,18 +261,25 @@ function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) 
     const span = Math.max(wave.frames, 120 / FRAME_S) / wave.per;        // points across the width
     const step = width / span;
     const pxPerMin = (60 / FRAME_S / wave.per) * step;
-    const every = MARK_STEPS.find((m) => m * pxPerMin >= MARK_GAP_PX) ?? 60;
+    const least = markEvery(wave.frames * FRAME_S / 60);
+    const every = MARK_STEPS.find((m) => m >= least && m * pxPerMin >= MARK_GAP_PX) ?? 60;
     ctx.font = CANVAS_FONT;
     ctx.textBaseline = "top";
+    let labelEnd = -Infinity;                                 // where the last label drawn ends
     for (let m = every; m * pxPerMin < width; m += every) {   // under the waveform, so they're never hidden by it
       const x = Math.round(m * pxPerMin) + 0.5;
       ctx.fillStyle = c.line;
       ctx.fillRect(x - 0.5, 0, 1, height);
       ctx.fillStyle = c.lineStrong;
       ctx.fillRect(x - 0.5, height, 1, 4);
-      ctx.fillStyle = c.mute;
+      // The label, unless it would run into the one before (the newest mark, at the right edge, until there's room).
       const label = m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60}` : `${m / 60} h`;
-      ctx.fillText(label, Math.min(x + 3, width - ctx.measureText(label).width), height + 3);
+      const w = ctx.measureText(label).width;
+      const at = Math.min(x + 3, width - w);
+      if (at < labelEnd + 6) continue;
+      ctx.fillStyle = c.mute;
+      ctx.fillText(label, at, height + 3);
+      labelEnd = at + w;
     }
     ctx.strokeStyle = c.line;
     ctx.setLineDash([2, 3]);
@@ -512,11 +523,7 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
   }
   const phase = status.phase;
   return (
-    <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : (
-      <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden className="rec-light size-2 rounded-full bg-accent" />REC
-      </span>
-    )}>
+    <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : undefined}>
       {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <div className="tabular text-3xl font-bold tracking-tight">{duration(status.seconds)}</div>
