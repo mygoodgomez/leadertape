@@ -141,10 +141,10 @@ export function StatusChip({ job }: { job: Pick<Job, "status" | "files_word" | "
 }
 
 /** A small × that removes something (a file, a rip). */
-export function RemoveButton({ label, title, onClick, className }: { label: string; title: string; onClick: () => void; className?: string }) {
+export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} title={title}
-      className={cx("grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink", className)}>
+      className="grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
       <Icon name="close" className="size-3.5" />
     </button>
   );

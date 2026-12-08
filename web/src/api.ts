@@ -17,7 +17,8 @@ export type {
 export type Settings = JobSettings;
 export type System = SystemInfo;
 
-export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];
+export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];       // the worker's
+export const STOPPED: Status[] = ["failed", "cancelled", "interrupted"];    // didn't finish: can be tried again
 
 export interface Peaks {
   data: Int8Array;      // min, max, min, max…, each a level in dB: 0 is −rangeDb or less, ±127 full scale

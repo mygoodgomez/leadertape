@@ -389,9 +389,9 @@ def main() -> int:
     threading.Thread(target=read, daemon=True).start()
     try:
         run(job, commands)
-    except OSError as e:                                # writing the file: what's written is offered back
+    except OSError as e:                                # writing the file: what's written goes to the rip
         send(t="error", text=f"Couldn't write the recording in {job['folder']}: {e.strerror or e}. What was "
-                             "recorded up to then is offered back on the Record page, if the disk still has it.")
+                             "recorded up to then is kept on its rip, if the disk still has it.")
         return 1
     except Exception as e:  # noqa: BLE001  (said to the server, which shows it)
         send(t="error", text=str(e) or repr(e))

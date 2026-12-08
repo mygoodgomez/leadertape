@@ -124,5 +124,5 @@ export function useRipTracklist(id: string) {
     return () => clearTimeout(t);
   }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { text: text ?? "", loaded: text !== null, setText, check, error, flush, saved: waiting === null };
+  return { text: text ?? "", loaded: text !== null, setText, check, error, flush };
 }

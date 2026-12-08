@@ -503,8 +503,10 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
   const { status, meters, wave, setStatus, resetClips } = useTake();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ending, setEnding] = useState<"stop" | "discard" | null>(null);    // what the take ended with, here
 
   async function act(name: string, fn: () => Promise<RecordStatus>) {
+    if (name === "stop" || name === "discard") setEnding(name);
     setBusy(name);
     setError(null);
     try {
@@ -519,7 +521,8 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
 
   // Between the take ending and the rip saying so: a moment.
   if (!status || status.job !== rip.id || status.phase === "idle") {
-    return <div className="mt-16 flex justify-center gap-2 text-sm text-mute">Saving the recording<Spinner /></div>;
+    return <div className="mt-16 flex justify-center gap-2 text-sm text-mute">
+      {ending === "discard" ? "Moving the take to the Trash" : "Saving the recording"}<Spinner /></div>;
   }
   const phase = status.phase;
   return (
@@ -557,11 +560,11 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
   );
 }
 
-function DiskLeft({ seconds, className }: { seconds: number; className?: string }) {
+function DiskLeft({ seconds }: { seconds: number }) {
   const low = seconds < 30 * 60;
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
   return (
-    <span className={cx("tabular text-xs", low ? "text-accent-ink" : "text-mute", className)}
+    <span className={cx("tabular text-xs", low ? "text-accent-ink" : "text-mute")}
       title="How long it can record before the disk is full (24-bit). It stops before then, keeping what's recorded.">
       {h ? `${h} h ${m} min` : `${m} min`} of disk left
     </span>

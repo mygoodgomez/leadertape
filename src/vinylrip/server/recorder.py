@@ -216,13 +216,12 @@ class Recorder:
             return self.status()
 
     def _unstick(self, proc: subprocess.Popen) -> None:
-        """The recorder hasn't stopped when asked: it's stopped, and its take is offered back as unfinished."""
+        """The recorder hasn't stopped when asked: it's stopped, and its take goes to its rip (see _listen)."""
         with self.lock:
             if self.proc is not proc or self.phase != "stopping" or proc.poll() is not None:
                 return
             proc.kill()
-            self.error = ("The recorder didn't stop when asked, so it was stopped. What it recorded is offered back "
-                          "below, as a take that didn't finish.")
+            self.error = "The recorder didn't stop when asked, so it was stopped. What it recorded is kept on its rip."
             self.phase = "idle"
             self._event("status", self.status())
 

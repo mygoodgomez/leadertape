@@ -2,14 +2,13 @@
 // tracklist, and Find tracks). And the strip across the top of every rip saying how far it's got.
 
 import { useState } from "react";
-import { api, problem, type Job } from "./api";
+import { STOPPED, api, problem, type Job } from "./api";
 import { refreshActivity } from "./activity";
 import { RecordPanel, RecordingStage } from "./Record";
 import { TracklistField, sendable, useRipTracklist } from "./Tracklist";
 import { Button, Callout, Icon, Section, cx } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
-const STOPPED: Job["status"][] = ["failed", "cancelled", "interrupted"];
 
 /** Whether the rip's tracks are still to be found (Find tracks didn't finish, or hasn't started): its tracklist
  * can change, and this page shows the stage it's at. */
@@ -122,11 +121,7 @@ function WhatWasIt({ job, tracklist, field, onChanged }: {
     await tracklist.flush();
     await api.find(job.id);
   });
-  const again = () => {
-    if (confirm("Put this take in the Trash and record it again? (Put Back in Finder brings it back.)")) {
-      act("again", () => api.startAgain(job.id));
-    }
-  };
+  const again = () => act("again", () => api.startAgain(job.id));
 
   return (
     <div className="mt-8 space-y-6">

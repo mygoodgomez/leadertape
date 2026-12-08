@@ -477,7 +477,6 @@ def test_record_in_the_browser(record_server):
         page = browser.new_page(viewport={"width": 1200, "height": 900})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on("dialog", lambda d: d.accept())
         page.goto(record_server)                                          # New rip: recording starts here
         expect(page.get_by_text("Test input · 48 kHz")).to_be_visible()
         expect(page.get_by_text("The input listens once you press Record.")).to_be_visible()

@@ -2,7 +2,7 @@
 // made (making them again when something's changed).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ACTIVE, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
+import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity } from "./activity";
 import { go } from "./nav";
@@ -95,23 +95,15 @@ export function JobPage({ id }: { id: string }) {
   }
 
   if (error) {
-    return (
-      <>
-        <p className="mt-10 text-sm text-mute">{error === "No such rip." ? "This rip has been deleted." : error}</p>
-      </>
-    );
+    return <p className="mt-10 text-sm text-mute">{error === "No such rip." ? "This rip has been deleted." : error}</p>;
   }
   if (!job) {
-    return (
-      <>
-        <div className="mt-16 flex justify-center text-mute"><Spinner /></div>
-      </>
-    );
+    return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
   }
 
   const active = ACTIVE.includes(job.status);
   const before = beforeTracks(job);
-  const stopped = job.status === "failed" || job.status === "cancelled" || job.status === "interrupted";
+  const stopped = STOPPED.includes(job.status);
   const filesStarted = job.status === "done" || job.status === "rendering" || (job.status === "queued" && job.stage === "render");
   const release = plan?.releases[0];
   const reviewing = plan && (job.status === "review" || job.status === "done");
@@ -170,11 +162,8 @@ export function JobPage({ id }: { id: string }) {
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            onClick={() => {
-              if (confirm(`Delete this rip from the list? The recording and any ${job.files_word} stay where they are.`)) {
-                act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); });
-              }
-            }}>
+            title={`Delete this rip from the list (moves it to the Trash). The recording and any ${job.files_word} stay where they are.`}
+            onClick={() => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); })}>
             Delete
           </Button>
         )}
