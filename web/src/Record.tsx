@@ -121,7 +121,7 @@ function khz(rate: number) {
   return `${num(rate / 1000, rate % 1000 ? 1 : 0)} kHz`;
 }
 
-const SELECT = "h-8 min-w-0 border border-ink bg-panel px-2 text-sm hover:bg-ink/[0.04] focus:outline-none disabled:opacity-50";
+const SELECT = "select h-8 min-w-0 border border-ink bg-panel pl-2 text-sm hover:bg-ink/[0.04] focus:outline-none disabled:opacity-50";
 
 /** The interface, which pair of its inputs, and the sample rate. */
 export function InputPicker({ devices, value, onChange, disabled = false }: {

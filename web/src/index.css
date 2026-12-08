@@ -128,6 +128,18 @@
   transform: translateY(-1px) rotate(-45deg);
 }
 
+/* A dropdown: the browser's arrow, which sits against the border, swapped for a small chevron set in from it. */
+.select {
+  appearance: none;
+  padding-right: 1.75rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%),
+    linear-gradient(135deg, var(--ink) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 55%, calc(100% - 10px) 55%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+
 /* Where a button has taken you: an orange outline that fades. */
 .flash {
   animation: flash 1.6s ease-out;
