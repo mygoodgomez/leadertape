@@ -111,6 +111,9 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
     app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
                   on_shutdown=[recorder.close])
     app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
+    # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
+    # request to finish before it stops, and a page left open would otherwise keep it running.
+    stopping = app.state.stopping = threading.Event()
     hosts = {"localhost", "127.0.0.1", "testserver"}
 
     @app.middleware("http")
@@ -373,7 +376,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
         async def gen():
             pos, last = 0, None
             while True:
-                if await request.is_disconnected():
+                if stopping.is_set() or await request.is_disconnected():
                     return
                 if path.exists():
                     with path.open("rb") as f:
@@ -599,7 +602,7 @@ def create_app(inbox: Path, output: Path, *, home: Path | None = None, notify: b
             seq = snap["seq"]
             yield sse("snapshot", snap)
             while True:
-                if await request.is_disconnected():
+                if stopping.is_set() or await request.is_disconnected():
                     return
                 new = recorder.since(seq)
                 if new is None:

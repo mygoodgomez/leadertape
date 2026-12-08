@@ -149,7 +149,20 @@ def serve(argv: list[str]) -> int:
               f"or over Tailscale)\n{launch.qr_text(phone)}", flush=True)
     if not args.no_open:
         threading.Timer(1.0, webbrowser.open, [url]).start()
-    uvicorn.run(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port, log_level="warning")
+    # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
+    # (it waits for every request to finish); anything else still going is cut off after a few seconds.
+    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port,
+                                           log_level="warning", timeout_graceful_shutdown=5))
+    handle_exit = server.handle_exit
+
+    def on_exit(sig, frame) -> None:
+        app.state.stopping.set()
+        handle_exit(sig, frame)
+    server.handle_exit = on_exit
+    try:
+        server.run()
+    except KeyboardInterrupt:                  # uvicorn passes Ctrl-C on once it has stopped cleanly
+        return 130
     return 0
 
 
