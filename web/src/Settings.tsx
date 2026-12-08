@@ -47,16 +47,16 @@ export function SettingsPage() {
                     { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
               </Row>
               <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-col items-start gap-2">
                   <Segmented label="Default level" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
                     onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
                       : { loud: false, output: { ...s.output, level: v } })} />
                   {s.loud && (
-                    <>
+                    <div className="flex flex-wrap gap-3">
                       <NumberField label="Target LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
                       <NumberField label="Max limiting dB" value={s.loud_max_gr_db} min={0} max={12}
                         onCommit={(v) => save({ loud_max_gr_db: v })} />
-                    </>
+                    </div>
                   )}
                 </div>
               </Row>

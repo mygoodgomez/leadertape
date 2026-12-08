@@ -107,6 +107,13 @@ def shoot(page, name):
     page.emulate_media(color_scheme="light")
 
 
+def two_lines(choice, *fields) -> bool:
+    """Loudness's fields, together on one line, under the level choice."""
+    top = choice.bounding_box()
+    ys = {round(f.bounding_box()["y"]) for f in fields}
+    return len(ys) == 1 and ys.pop() >= top["y"] + top["height"]
+
+
 def test_rip_in_the_browser(server):
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
@@ -209,6 +216,7 @@ def test_rip_in_the_browser(server):
             page.wait_for_timeout(100)
             box, field = cleanup.bounding_box(), cleanup.get_by_label("Max limit dB").bounding_box()
             assert field["x"] + field["width"] <= box["x"] + box["width"], width
+            assert two_lines(cleanup.get_by_role("radiogroup", name="Level"), lufs, cleanup.get_by_label("Max limit dB")), width
             tall[width] = box["height"]
         page.set_viewport_size({"width": 1200, "height": 900})
         shoot(page, "2d-review-loudness")
@@ -270,6 +278,13 @@ def test_settings_and_offline(server):
         expect(page.get_by_role("heading", name="Settings")).to_be_visible()
         page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
         expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+        # Loudness's target and limit go on a line of their own, under the choice.
+        level = page.get_by_role("radiogroup", name="Default level")
+        level.get_by_role("radio", name="Loudness").click()
+        expect(page.get_by_label("Target LUFS")).to_be_visible()
+        assert two_lines(level, page.get_by_label("Target LUFS"), page.get_by_label("Max limiting dB"))
+        level.get_by_role("radio", name="Peak −1 dB").click()
+        expect(page.get_by_label("Target LUFS")).to_be_hidden()
         # One format at a time: choosing one replaces the other.
         fmt = page.get_by_role("radiogroup", name="Format")
         fmt.get_by_role("radio", name="AIFF").click()
