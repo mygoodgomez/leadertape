@@ -148,7 +148,7 @@ def serve(argv: list[str]) -> int:
     ap.add_argument("--open", action="store_true", help="open the page in the browser (it's left to you otherwise, "
                     "so a tab already open isn't joined by another each time vinylrip starts)")
     ap.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)   # the old default's way out
-    ap.add_argument("--no-notify", action="store_true", help="no macOS notifications")
+    ap.add_argument("--no-notify", action="store_true", help="no macOS notifications, whatever Settings says")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on the home network, for a phone; prints a link and QR code to sign in with")
     args = ap.parse_args(argv)

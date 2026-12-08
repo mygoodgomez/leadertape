@@ -31,6 +31,7 @@ from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
 from ..plan import Options, Plan
 from ..services import Services
+from .notices import Notifier, rip_name
 
 ACTIVE = ("queued", "analysing", "rendering")                     # the worker's
 BEFORE_TRACKS = ("new", "recording", "recorded")                  # waiting for the take, or for Find tracks
@@ -126,9 +127,10 @@ def given_text(text: str | None) -> str | None:
 
 
 class JobManager:
-    def __init__(self, root: Path, inbox: Path, output: Path, notify: bool = True,
+    def __init__(self, root: Path, inbox: Path, output: Path, notify: Notifier | None = None,
                  services: Callable[[Options], Services] | None = None):
-        self.root, self.inbox, self.output, self.notify = root, inbox, output, notify
+        self.root, self.inbox, self.output = root, inbox, output
+        self.notify = notify or Notifier()                  # the recorder's notifications go through it too
         self.services = services or Services.default         # who the analysis asks, per rip
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -486,7 +488,7 @@ class JobManager:
                     plan = pipeline.analyse(opts, self.services(opts))
                     plan.save(self.folder(job.id) / "plan.json")
                     self.update(job.id, status="review", step=None, fraction=None, **self.summary_fields(job.id, plan))
-                    self._notify(f"Ready to review: {self.get(job.id).title}")
+                    self.notify("review", f"Ready to review: {self.name(job.id)}")
                 else:
                     plan = self.plan(job.id)
                     out = pipeline.render(plan)
@@ -498,16 +500,27 @@ class JobManager:
                     self.update(job.id, status="done", step=None, fraction=None, out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
                     words = plan.options.output.words
-                    self._notify(f"{words[0].upper()}{words[1:]} made: {self.get(job.id).title}")
+                    self.notify("made", f"{words[0].upper()}{words[1:]} made: {self.name(job.id)}")
         except events.Cancelled:
             self.update(job.id, status="cancelled", error=None)
             sink(events.Event("log", "Stopped."))
         except VinylripError as e:
             self.update(job.id, status="failed", error=str(e))
             sink(events.Event("error", str(e)))
+            self._failed(job)
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
             self.update(job.id, status="failed", error=f"Unexpected error: {e}")
             sink(events.Event("error", "".join(traceback.format_exception(e))))
+            self._failed(job)
+
+    def _failed(self, job: Job) -> None:
+        what = "Find tracks" if job.stage == "analyse" else "Making the files"
+        self.notify("failed", f"{what} failed: {self.name(job.id)}")
+
+    def name(self, job_id: str) -> str:
+        """The rip's name, as the page gives it: "Artist – Album" once known, else when it was started."""
+        job = self.get(job_id)
+        return rip_name(job.title, job.created)
 
     def options(self, job: Job) -> Options:
         s = job.settings
@@ -532,7 +545,3 @@ class JobManager:
             title += f" + {len(rels) - 1} more"
         return {"title": title, "art_url": f"/api/jobs/{job_id}/art/0" if first and first.art_url else None,
                 "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}
-
-    def _notify(self, text: str) -> None:
-        if self.notify:
-            pipeline.notify(text)

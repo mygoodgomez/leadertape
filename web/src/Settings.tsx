@@ -1,12 +1,12 @@
-// Settings: the web app's defaults for new rips (cleanup, level, what's made), the Discogs token, and where
-// files go.
+// Settings: the web app's defaults for new rips (cleanup, level, what's made), the input to record from, which
+// notifications are sent, the Discogs token, and where files go.
 
 import { useEffect, useState } from "react";
-import { api, problem, type AppSettings, type Settings } from "./api";
+import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { InputPicker, useInputs } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Icon, Section, Segmented, Spinner } from "./ui";
+import { Button, Icon, Section, Segmented, Spinner, Switch } from "./ui";
 
 export function SettingsPage() {
   const [s, setS] = useState<AppSettings | null>(null);
@@ -72,6 +72,8 @@ export function SettingsPage() {
 
           <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />
 
+          <Notifications s={s} onChange={(notify) => save({ notify })} />
+
           <Section title="Discogs">
             <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
               {s.discogs_from_env ? (
@@ -136,6 +138,68 @@ function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: st
           </>
         )}
       </Row>
+    </Section>
+  );
+}
+
+const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; example: string }[] = [
+  { kind: "review", label: "Ready to review", example: "When Find tracks finishes: “Ready to review: Artist – Album”" },
+  { kind: "made", label: "Files made", example: "When Make files finishes: “AIFFs made: Artist – Album”" },
+  { kind: "failed", label: "Something failed", example: "When Find tracks or Make files stops with an error: “Find tracks failed: Artist – Album”" },
+  { kind: "take_stopped", label: "A take stopped by itself", example: "When the input goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the input went away.”" },
+  { kind: "take_end", label: "A take reached the end of the record", example: "With Stop by itself when the record ends: “Needle's up: Artist – Album, 21:40 recorded”" },
+];
+
+/** Which macOS notifications the server sends: none, or (with Show system notifications on) those switched on.
+ * They come from the Mac running vinylrip, whichever browser this is. */
+function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: NotifySettings) => void }) {
+  const flag = s.notify_off_by_flag;       // started with --no-notify: nothing here can be changed
+  const on = s.notify.on;
+  const [test, setTest] = useState<{ sending: boolean; said: string | null }>({ sending: false, said: null });
+
+  async function sendTest() {
+    setTest({ sending: true, said: null });
+    try {
+      await api.testNotification();
+      setTest({ sending: false, said: "Sent. If nothing appeared, look in System Settings › Notifications: vinylrip's are listed under Script Editor." });
+    } catch (e) {
+      setTest({ sending: false, said: problem(e) });
+    }
+  }
+
+  return (
+    <Section title="Notifications">
+      <div className="space-y-6">
+        <Row label="Show" hint={flag ? undefined : on ? undefined : "Off: vinylrip shows no system notifications. Switch them on to choose which."}>
+          <label className={flag ? "flex min-h-8 items-center gap-2 text-sm text-mute" : "flex min-h-8 items-center gap-2 text-sm"}>
+            <Switch label="Show system notifications" checked={on && !flag} disabled={flag} onChange={(v) => onChange({ ...s.notify, on: v })} />
+            Show system notifications
+          </label>
+          {flag && <p className="mt-1.5 text-xs text-ink-2">Off: vinylrip was started with <code className="font-mono">--no-notify</code>.</p>}
+        </Row>
+        {on && !flag && (
+          <>
+            <Row label="Notify">
+              <ul className="space-y-3">
+                {NOTICES.map(({ kind, label, example }) => (
+                  <li key={kind}>
+                    <label className="flex items-center gap-2 text-sm">
+                      <Switch label={label} checked={s.notify[kind]} onChange={(v) => onChange({ ...s.notify, [kind]: v })} />
+                      {label}
+                    </label>
+                    <p className="mt-1 ml-11 text-xs text-mute">{example}</p>
+                  </li>
+                ))}
+              </ul>
+            </Row>
+            <Row label="Test" hint={test.said ?? "Sends one now, whichever are switched on, to check that macOS shows them."}>
+              <Button variant="secondary" className="h-8 text-xs" busy={test.sending} disabled={test.sending} onClick={sendTest}>
+                Send a test notification
+              </Button>
+            </Row>
+          </>
+        )}
+      </div>
     </Section>
   );
 }

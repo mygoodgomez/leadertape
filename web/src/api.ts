@@ -4,13 +4,13 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
+  Activity, AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, NotifySent, Opened,
   OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
-  LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
+  LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, Split, Status, TracklistCheck, Variant,
 } from "./api.gen";
@@ -116,6 +116,8 @@ export const api = {
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
+  /** Send a notification now, to see that macOS shows them. */
+  testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */

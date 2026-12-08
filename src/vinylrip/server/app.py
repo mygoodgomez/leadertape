@@ -31,6 +31,7 @@ from ..plan import Plan, relative
 from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings
+from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -90,12 +91,10 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
                fake_input: dict | None = None) -> FastAPI:
-    """`fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
+    """`notify`: false under --no-notify, when no notification is sent, whatever Settings says.
+    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
     home = home or paths.home()
     inbox.mkdir(parents=True, exist_ok=True)
-    jobs = JobManager(home / "jobs", inbox, out_root, notify=notify, services=services)
-    previews = PreviewCache(jobs)
-    token = token or secrets.token_urlsafe(24)
     defaults_file = home / "settings.json"
 
     def defaults() -> schemas.Defaults:
@@ -103,6 +102,15 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return schemas.Defaults(**json.loads(defaults_file.read_text()))
         except (OSError, ValueError, TypeError):
             return schemas.Defaults()
+
+    def wants(kind: str) -> bool:
+        n = defaults().notify
+        return n.on and getattr(n, kind)
+
+    notifier = Notifier(notify, wants)
+    jobs = JobManager(home / "jobs", inbox, out_root, notify=notifier, services=services)
+    previews = PreviewCache(jobs)
+    token = token or secrets.token_urlsafe(24)
 
     def rip_settings() -> Settings:
         d = defaults()
@@ -188,15 +196,18 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
         d = defaults()
-        return {**d.model_dump(), "making": d.output.spec().describe(), "discogs_token_set": bool(discogs.token()),
-                "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")), "inbox": str(inbox),
-                "output_folder": str(out_root)}
+        return {**d.model_dump(), "making": d.output.spec().describe(), "notify_off_by_flag": not notify,
+                "discogs_token_set": bool(discogs.token()), "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")),
+                "inbox": str(inbox), "output_folder": str(out_root)}
 
     @app.put("/api/settings")
     def put_settings(body: schemas.SettingsEdit) -> schemas.AppSettings:
         """Change the defaults for new rips and the input to record from: what's given; the rest is kept."""
         given = body.model_dump(include=body.model_fields_set - {"discogs_token"})
-        d = schemas.Defaults(**{**defaults().model_dump(), **given})
+        now = defaults().model_dump()
+        if "notify" in given:                    # a switch not given stays as it is
+            given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
+        d = schemas.Defaults(**{**now, **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise VinylripError("Unknown cleanup preset.")
         if not -20 <= d.loud_target <= -5:
@@ -209,6 +220,16 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if "discogs_token" in body.model_fields_set:
             discogs.save_token(body.discogs_token)
         return get_settings()
+
+    @app.post("/api/notify/test")
+    def test_notification() -> schemas.NotifySent:
+        """Send a notification, whichever kinds are switched on (with Show system notifications on), to show that
+        macOS lets them through."""
+        if not notify:
+            raise HTTPException(409, "Notifications are off: vinylrip was started with --no-notify.")
+        if not defaults().notify.on:
+            raise HTTPException(409, "Notifications are switched off: switch on Show system notifications first.")
+        return {"sent": notifier.test()}
 
     @app.post("/api/names/example")
     def name_example(body: schemas.OutputEdit) -> schemas.NameExampleResult:
