@@ -29,31 +29,14 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
 }) {
   const set = (change: Partial<OutputSettings>) => onChange({ ...value, ...change });
   const lossless = FORMATS.some((f) => f.lossless && value.formats.includes(f.value));
-  const toggle = (f: Format) => {
-    const on = value.formats.includes(f);
-    if (on && value.formats.length === 1) return;          // there's always one
-    // Kept in the order they're listed, so the folders and the first (the one shown) don't depend on clicks.
-    set({ formats: FORMATS.map((x) => x.value).filter((x) => (x === f ? !on : value.formats.includes(x))) });
-  };
   const cdj = value.formats.length === 1 && value.formats[0] === "aiff" && value.bits === 24 && value.rate === "max48";
 
   return (
     <div className={cx("grid gap-y-4 sm:items-center sm:gap-x-3", labels)}>
-      <Row label="Formats" tip="Choose one or more. With more than one, each goes in its own folder (AIFF/, MP3/).">
+      {/* One format here (the CLI's --format can make several, each in its own folder). */}
+      <Row label="Format" tip="Hover over each for what it's good for.">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div role="group" aria-label="Formats" className="inline-flex items-stretch border border-ink bg-panel">
-            {FORMATS.map((f, i) => {
-              const on = value.formats.includes(f.value);
-              return (
-                <button key={f.value} type="button" role="checkbox" aria-checked={on} title={f.hint}
-                  onClick={() => toggle(f.value)}
-                  className={cx("h-[calc(2rem-2px)] px-3 text-sm whitespace-nowrap transition-colors", i > 0 && "border-l border-ink",
-                    on ? "bg-ink text-paper" : "text-ink-2 hover:bg-ink/[0.07] hover:text-ink")}>
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
+          <Segmented label="Format" value={value.formats[0]} options={FORMATS} onChange={(f) => set({ formats: [f] })} />
           <button type="button" className={cx(BRACKETED, "text-sm", cdj && "text-mute")} disabled={cdj}
             title={"For DJ players: AIFF, 24-bit, at the recording's rate or, above 48 kHz, 44.1 or 48 kHz. Older players, "
               + "such as the first CDJ-2000, play WAV and AIFF only up to 48 kHz, and not FLAC: check the player's manual."}

@@ -270,6 +270,14 @@ def test_settings_and_offline(server):
         expect(page.get_by_role("heading", name="Settings")).to_be_visible()
         page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
         expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+        # One format at a time: choosing one replaces the other.
+        fmt = page.get_by_role("radiogroup", name="Format")
+        fmt.get_by_role("radio", name="AIFF").click()
+        expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "true")
+        expect(fmt.get_by_role("radio", name="MP3")).to_have_attribute("aria-checked", "false")
+        expect(page.get_by_text("Vinyl Rips 20", exact=False).filter(has_text=".aiff")).to_be_visible()
+        fmt.get_by_role("radio", name="MP3").click()
+        expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
         shoot(page, "5-settings")
 
         # New rips start with the saved default.
