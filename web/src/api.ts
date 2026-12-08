@@ -5,14 +5,14 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
   Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
-  OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
+  OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Report, RipTracklist, SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Split, Status, TracklistCheck, Variant,
+  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, Split, Status, TracklistCheck, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -144,7 +144,10 @@ export const api = {
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
   /** Track `index`'s file, once it's made, while the rest are being made. */
   madeUrl: (id: string, index: number) => `/api/jobs/${id}/made/${index}`,
+  /** The report from the last time the files were made, as a Markdown file to download. */
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
+  /** The same report, as data for the page. */
+  report: (id: string) => call<Report>("GET", `/api/jobs/${id}/report/data`),
   async inboxText(name: string): Promise<string> {
     const res = await fetch(`/api/inbox/${encodeURIComponent(name)}`);
     if (!res.ok) throw new ApiError(`Couldn't read ${name}.`);

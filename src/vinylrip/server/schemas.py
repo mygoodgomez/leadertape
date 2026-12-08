@@ -544,6 +544,67 @@ class Plan(Out):
     plugin: Plugin
 
 
+class ReportRelease(Out):
+    artist: str
+    album: str
+    year: str
+    genre: str
+    total: int | None
+    art_url: str | None              # its cover, as it was when the files were made
+
+
+class ReportTrack(Out):
+    artist: str
+    title: str
+    files: list[str]                 # a format each, in the order the formats were chosen
+    formats: list[str]               # their names: "MP3", "AIFF"
+    folder: str | None               # its folder's name, when it isn't the rip's
+    release: int                     # its release, in Report.releases
+    number: int | None
+    position: str
+    starts_at: str
+    length: str
+    vs_release: float | None         # its length against the release's (s)
+    cleanup: CleanStats | None
+    lufs_before: float | None
+    lufs_after: float | None
+    gain: float
+    limiting_db: float | None
+    limiter: str | None
+    cap_hit: bool
+    true_peak: float | None
+
+
+class ReportCleanup(Out):
+    steps: list[str]
+    cleaned: bool                    # the tracks have the cleanup's figures
+    loud: bool                       # the tracks have LUFS, gain and limiting
+    peak_format: str                 # whose true peak the tracks give
+    measured: bool                   # the figures are there (the files were made)
+
+
+class Report(Out):
+    """The report from the last time the files were made, as the Markdown file says it (see vinylrip.reporting)."""
+    name: str                        # the Markdown file's name
+    recording: str
+    dry_run: bool
+    out_dir: str
+    making: str
+    usual: bool                      # MP3s at 320 kbps
+    subfolders: bool
+    as_recorded: bool
+    releases: list[ReportRelease]
+    tracks: list[ReportTrack]
+    cleanup: ReportCleanup | None
+    eq: str | None
+    to_check: list[str]
+    splits_to_check: list[str]
+    notes: list[str]
+    unrecorded: list[str]
+    all_clear: str | None
+    closing: list[str]
+
+
 class Clicks(Out):
     times: list[float]
 

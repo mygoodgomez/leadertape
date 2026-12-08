@@ -131,13 +131,15 @@ def given_text(text: str | None) -> str | None:
     return text if text and text.strip() else None
 
 
-def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False) -> str | None:
+def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False, made: bool = False) -> str | None:
     """Where the page gets release `n`'s cover: a small copy (or, `full`, the image as it's tagged), or None
-    when it has none. Which image it is is in the link, so a changed cover isn't the browser's cached one."""
+    when it has none. Which image it is is in the link, so a changed cover isn't the browser's cached one.
+    `made`: from the plan the files were made with, where `rel` is from."""
     which = rel.art_file or rel.art_url
     if not which:
         return None
-    return f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(which))[:8]}" + ("&size=full" if full else "")
+    return (f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(which))[:8]}" + ("&size=full" if full else "")
+            + ("&made=1" if made else ""))
 
 
 class JobManager:
@@ -234,6 +236,11 @@ class JobManager:
 
     def plan(self, job_id: str) -> Plan | None:
         path = self.folder(job_id) / "plan.json"
+        return Plan.load(path) if path.exists() else None
+
+    def made_plan(self, job_id: str) -> Plan | None:
+        """The plan as it was when the files were last made, with that make's report."""
+        path = self.folder(job_id) / MADE
         return Plan.load(path) if path.exists() else None
 
     def revertible(self, job_id: str) -> bool:
@@ -460,11 +467,10 @@ class JobManager:
             job = self.get(job_id)
             if job.status in ACTIVE:
                 raise VinylripError("Wait for the rip to finish, or stop it, before changing it.")
-            made = self.folder(job_id) / MADE
-            if not made.exists():
+            plan = self.made_plan(job_id)
+            if plan is None:
                 raise VinylripError("There's no record of what the files were made with: they were made before "
                                     "vinylrip kept one. Make them again to start keeping it.")
-            plan = Plan.load(made)
             plan.save(self.folder(job_id) / "plan.json")
             self.update(job_id, status="done", **self.summary_fields(job_id, plan))
             return plan

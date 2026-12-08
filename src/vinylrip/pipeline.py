@@ -21,6 +21,7 @@ from . import (VinylripError, archive, art, audio, clean, discogs, events, genre
                metadata, output, paths, recorded, rig, tagging, tracklist)
 from .inputs import format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
+from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
 PEAKS_PER_SECOND = 100
@@ -776,91 +777,6 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged
-
-
-def render_report(plan: Plan, *, dry_run: bool, report: Report | None = None) -> str:
-    items, releases, opts, out_dir = plan.items, plan.releases, plan.options, plan.out_dir
-    report = report or plan.report
-    unrecorded = plan.unrecorded
-    spec = opts.output
-    lines = [f"# vinylrip: {opts.audio.name}", ""]
-    if dry_run:
-        lines += ["Dry run: nothing was encoded. These are the planned files.", ""]
-    else:
-        lines += [f"Files are in `{out_dir}`.", ""]
-    if spec.formats != ["mp3"] or spec.mp3 != "320":
-        lines += [f"Made as {spec.describe()}" + (", each format in its own folder." if spec.subfolders else "."), ""]
-    if spec.level == "as-recorded" and not opts.loud:
-        lines += ["Level: as recorded, with no gain.", ""]
-    planned = plan.plan_files() if dry_run else [it.files for it in items]
-    lines += ["| File | Release | # | Year | Genre | Starts at | Length | vs release |", "|---|---|---|---|---|---|---|---|"]
-    for it, files in zip(items, planned):
-        rel = releases[it.release_id]
-        seg = it.segment
-        num = f"{it.track.number}/{rel.total}" if it.track and it.track.number else "?"
-        if it.track and it.track.position:
-            num += f" ({it.track.position})"
-        shown = file_column(files, plan.folder_of(it), out_dir) if files else f"{it.out_artist} - {it.out_title}"
-        lines.append(
-            f"| {shown} | {rel.album} | {num} | {rel.year} | {rel.genre} | "
-            f"{format_time(opts.start + seg.cut_start)} | {format_time(seg.file_length)[:-4]} | "
-            + (f"{seg.file_diff:+.1f}s |" if seg.reference else "unknown |"))
-    lines.append("")
-    if report.chain:
-        lines += cleanup_section(items, report, opts)
-    if opts.eq:
-        lines += ["## EQ", "", f"- {opts.eq.describe()}, on every track", ""]
-    notes = plan.notes(report)
-    sections = [("Check these", report.actionable()), ("Track changes to check", report.uncertain),
-                ("Notes", notes),
-                ("Tracks on these releases that weren't recorded", unrecorded)]
-    for heading, entries in sections:
-        if entries:
-            lines += [f"## {heading}", ""] + [f"- {e}" for e in entries] + [""]
-    if not report.actionable() and not report.uncertain:
-        lines += ["Every track change had a clear gap, and nothing looks cut off or out of place.", ""]
-    if opts.start:
-        lines.append(f"Started at {format_time(opts.start)}; everything before it was ignored.")
-    lines.append("The original recording was not modified (checksum verified).")
-    return "\n".join(lines) + "\n"
-
-
-def file_column(files: dict[str, Path], folder: Path, out_dir: Path) -> str:
-    """A track's files in the report: 'Artist - Title.mp3', or 'Artist - Title (AIFF, MP3)' for several formats,
-    after its folder if that isn't the rip's."""
-    first = next(iter(files.values()))
-    shown = first.name if len(files) == 1 else f"{first.stem} ({', '.join(output.FORMATS[f].name for f in files)})"
-    return shown if folder == out_dir else f"{folder.name}/{shown}"
-
-
-def cleanup_section(items, report, opts) -> list[str]:
-    lines = ["## Cleanup and loudness", ""] + [f"- {c}" for c in report.chain] + [""]
-    if not any(it.out_peak is not None for it in items):
-        return lines
-    cols = ["File"]
-    if opts.clean and opts.clean.any:
-        cols += ["Removed", "Repairs/min", "On drum hits", "8–16 kHz", "40–60 Hz"]
-    if opts.loud:
-        cols += ["LUFS before → after", "Gain", "Limiting"]
-    shown = "mp3" if "mp3" in opts.output.formats else opts.output.formats[0]
-    cols += [f"{output.FORMATS[shown].name} true peak"]
-    lines += ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    for it in items:
-        row = [it.file.name if it.file else it.title]
-        if opts.clean and opts.clean.any:
-            s = it.clean_stats
-            row += ([f"{s.removed_db:.0f} dB", f"{s.repairs_per_min:.0f}", f"{s.on_hits_pct:.0f}%",
-                     f"{s.hf_change_db:+.1f} dB", f"{s.lf_change_db:+.1f} dB"] if s else ["not cleaned", "", "", "", ""])
-        if opts.loud:
-            row += [f"{it.lufs_before:.1f} → {it.out_lufs:.1f}", f"{it.gain:+.1f} dB",
-                    (f"≈{it.limiting_db:.1f} dB ({clean.LIMITER_NAMES[it.limiter]})" if it.limiter else "none")
-                    + (" (cap reached)" if it.cap_hit else "")]
-        row += [f"{it.out_peak:.1f} dBTP"]
-        lines.append("| " + " | ".join(row) + " |")
-    lines += ["", "“Removed” is the level of everything the cleanup took out, relative to the track. “Repairs” are short "
-              "bursts it took out above 1 kHz (mostly clicks); many of them on drum hits suggests the declick setting "
-              "is too strong. Listen with --keep-removed to be sure.", ""]
-    return lines
 
 
 def notify(text: str) -> None:

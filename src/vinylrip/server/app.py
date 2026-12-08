@@ -27,7 +27,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, tracklist
+from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..services import Services
@@ -403,12 +403,13 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return summarise(jobs.revert(job_id), job_id, True)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
-    def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small"):
+    def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small", made: bool = False):
         """Release `n`'s cover: as it's tagged (`full`), or a copy fitted within 400 px. A catalog's is fetched
         by the server and kept with the rip's cached files, so the page never loads images from other sites.
-        The link (`cover_url`) names which image it is, so it can be kept for a day."""
+        The link (`cover_url`) names which image it is, so it can be kept for a day. `made`: the cover the
+        files were made with, for the report."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) if made else jobs.plan(job_id)
         rels = list(plan.releases.values()) if plan else []
         if not 0 <= n < len(rels):
             raise HTTPException(404, "No cover art.")
@@ -512,16 +513,30 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/jobs/{job_id}/report")
     def job_report(job_id: str):
-        """The report from the last time the files were made: the rip's own copy, as the one in the output
-        folder may since have been replaced."""
+        """The report from the last time the files were made, as a Markdown file to download: the rip's own
+        copy, as the one in the output folder may since have been replaced."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) or jobs.plan(job_id)
         p = jobs.folder(job_id) / "report.md"
         if not p.exists() and plan is not None:
             p = plan.report_file
         if not p.exists():
             raise HTTPException(404, "There's no report yet.")
-        return FileResponse(p, media_type="text/markdown; charset=utf-8")
+        name = plan.report_file.name if plan is not None else "vinylrip report.md"
+        return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=name)
+
+    @app.get("/api/jobs/{job_id}/report/data")
+    def job_report_data(job_id: str) -> schemas.Report:
+        """The same report as data, for the page: gathered from the plan as it was when the files were made,
+        so it says what the Markdown says, whatever has changed since."""
+        job_or_404(job_id)
+        made = jobs.made_plan(job_id)
+        if made is None or made.result is None:
+            raise HTTPException(404, "There's no report yet.")
+        data = dataclasses.asdict(reporting.gather(made, dry_run=False, report=made.result))
+        for n, (rel, was) in enumerate(zip(data["releases"], made.releases.values())):
+            rel["art_url"] = cover_url(job_id, n, was, made=True)
+        return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")
     def reveal(job_id: str) -> schemas.Opened:
