@@ -25,7 +25,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, output, pipeline, tracklist
+from .. import VinylripError, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..services import Services
@@ -474,16 +474,32 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/jobs/{job_id}/report")
     def job_report(job_id: str):
-        """The report from the last time the files were made: the rip's own copy, as the one in the output
-        folder may since have been replaced."""
+        """The report from the last time the files were made, as a Markdown file to download: the rip's own
+        copy, as the one in the output folder may since have been replaced."""
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
+        plan = jobs.made_plan(job_id) or jobs.plan(job_id)
         p = jobs.folder(job_id) / "report.md"
         if not p.exists() and plan is not None:
             p = plan.report_file
         if not p.exists():
             raise HTTPException(404, "There's no report yet.")
-        return FileResponse(p, media_type="text/markdown; charset=utf-8")
+        name = plan.report_file.name if plan is not None else "vinylrip report.md"
+        return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=name)
+
+    @app.get("/api/jobs/{job_id}/report/data")
+    def job_report_data(job_id: str) -> schemas.Report:
+        """The same report as data, for the page: gathered from the plan as it was when the files were made,
+        so it says what the Markdown says, whatever has changed since."""
+        job_or_404(job_id)
+        made = jobs.made_plan(job_id)
+        if made is None or made.result is None:
+            raise HTTPException(404, "There's no report yet.")
+        data = dataclasses.asdict(reporting.gather(made, dry_run=False, report=made.result))
+        # The covers are served from the rip's plan as it is now: a release's is only shown while it's the same.
+        now = [r.art_url for r in plan.releases.values()] if (plan := jobs.plan(job_id)) else []
+        for n, (rel, was) in enumerate(zip(data["releases"], made.releases.values())):
+            rel["art_url"] = f"/api/jobs/{job_id}/art/{n}" if was.art_url and n < len(now) and now[n] == was.art_url else None
+        return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")
     def reveal(job_id: str) -> schemas.Opened:

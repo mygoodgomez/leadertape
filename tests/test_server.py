@@ -473,3 +473,40 @@ def test_output_edits_and_files_left_behind(client):
     # The MP3s made first, outside the formats' folders, are left as they were.
     out = Path(plan["out_dir"])
     assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
+
+
+def test_the_report_as_data_says_what_the_markdown_says(client):
+    """View report lays out the report the files were made with, from data gathered as the Markdown file's is; the
+    Markdown downloads under its own name. Changes after the make don't change either."""
+    from urllib.parse import unquote
+    from vinylrip import reporting
+    job_id = start(client, tracklist_text=TRACKLIST.replace("TEST Artist", "TEST Artïst"))
+    wait(client, job_id, ("review",))
+    assert client.get(f"/api/jobs/{job_id}/report/data").status_code == 404      # nothing made yet
+    assert client.get(f"/api/jobs/{job_id}/report").status_code == 404
+    client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"derumble": True}})     # so it has a cleanup section
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+
+    data = client.get(f"/api/jobs/{job_id}/report/data").json()
+    md = client.get(f"/api/jobs/{job_id}/report")
+    name = "TEST Artïst - TEST EP - vinylrip report.md"
+    assert data["name"] == name
+    kind, _, given = md.headers["content-disposition"].partition("; filename*=utf-8''")
+    assert kind == "attachment" and unquote(given) == name
+    # The same words: the Markdown is written from the same data, gathered from the plan the files were made with.
+    made = client.app.state.jobs.made_plan(job_id)
+    assert reporting.render_report(made, dry_run=False, report=made.result) == md.text
+    assert [t["files"] for t in data["tracks"]] == [["TEST Artïst - First.mp3"], ["TEST Artïst - Second.mp3"]]
+    for line in data["to_check"] + data["notes"] + data["cleanup"]["steps"] + data["closing"]:
+        assert line in md.text
+    assert data["releases"] == [{"artist": "TEST Artïst", "album": "TEST EP", "year": "", "genre": data["releases"][0]["genre"],
+                                 "total": 0, "art_url": None}]
+
+    # A tag changed and a check ticked off after the make: the files are out of date, the report isn't changed.
+    client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
+    if data["to_check"]:
+        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [data["to_check"][0]]})
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}/report/data").json() == data
+    assert client.get(f"/api/jobs/{job_id}/report").text == md.text

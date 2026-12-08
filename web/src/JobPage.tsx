@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type ProgressEvent } from "./api";
+import { ReportButton } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity } from "./activity";
 import { go } from "./nav";
@@ -421,9 +422,7 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
           </button>
         </span>
       )}
-      <a href={api.reportUrl(job.id)} target="_blank" rel="noreferrer" className={cx(BRACKETED, "shrink-0")} title={plan.report}>
-        <Brackets>View report</Brackets>
-      </a>
+      <ReportButton jobId={job.id} onReveal={onReveal} />
     </div>
   );
 }

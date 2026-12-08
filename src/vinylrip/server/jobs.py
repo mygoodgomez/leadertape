@@ -187,6 +187,11 @@ class JobManager:
         path = self.folder(job_id) / "plan.json"
         return Plan.load(path) if path.exists() else None
 
+    def made_plan(self, job_id: str) -> Plan | None:
+        """The plan as it was when the files were last made, with that make's report."""
+        path = self.folder(job_id) / MADE
+        return Plan.load(path) if path.exists() else None
+
     def revertible(self, job_id: str) -> bool:
         """Whether the plan the MP3s were made from is kept (it is for MP3s made since vinylrip kept it)."""
         return (self.folder(job_id) / MADE).exists()
@@ -411,11 +416,10 @@ class JobManager:
             job = self.get(job_id)
             if job.status in ACTIVE:
                 raise VinylripError("Wait for the rip to finish, or stop it, before changing it.")
-            made = self.folder(job_id) / MADE
-            if not made.exists():
+            plan = self.made_plan(job_id)
+            if plan is None:
                 raise VinylripError("There's no record of what the files were made with: they were made before "
                                     "vinylrip kept one. Make them again to start keeping it.")
-            plan = Plan.load(made)
             plan.save(self.folder(job_id) / "plan.json")
             self.update(job_id, status="done", **self.summary_fields(job_id, plan))
             return plan

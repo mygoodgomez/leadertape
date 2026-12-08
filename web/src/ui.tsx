@@ -1,6 +1,7 @@
 // Small building blocks shared by the screens.
 
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Job, Status } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -306,6 +307,82 @@ export function Callout({ tone = "amber", title, children, onDismiss }: {
       {children && <div className="px-3 py-3 text-sm">{children}</div>}
     </div>
   );
+}
+
+/** A window over the page, which dims behind it, for something to read or decide before going back to the
+ * page: the × or Esc closes it, and so does a click on the page around it. It's the browser's own <dialog>,
+ * opened as a modal, so it sits above everything (the menu bar, the bar at the foot, the waveforms), keeps
+ * focus inside it and leaves the page behind inert. Narrow for an explainer, wide for a report; on a phone it
+ * fills the screen. Its contents are only there while it's open.
+ *
+ * It's put at the end of the body, so it can be opened from anywhere (even inside a paragraph), and its clicks
+ * and keys stop at it rather than reaching whatever it was opened from. Window-wide shortcuts should leave
+ * alone keys from inside a dialog. */
+export function Modal({ open, onClose, title, width = "narrow", footer, children }: {
+  open: boolean; onClose: () => void; title: string; width?: "narrow" | "wide"; footer?: ReactNode; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const shown = useRef(open);       // the latest `open`, for the dialog's own close event
+  shown.current = open;
+  const pressed = useRef<EventTarget | null>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || !open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    dialog.showModal();
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = "hidden";       // the page behind doesn't scroll under a trackpad either
+    return () => {
+      root.style.overflow = overflow;
+      if (dialog.open) dialog.close();
+      // Back to what opened it: browsers do this themselves now, but not all of them, and not when it's
+      // closed by going away.
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [open]);
+  return createPortal(
+    <dialog ref={ref} aria-label={title}
+      // Esc closes the dialog itself; this tells the page, unless the page closed it.
+      onClose={() => { if (shown.current) onClose(); }}
+      // A click on the dimmed page around it lands on the dialog itself, as its box has no padding. Only if the
+      // press started there too: selecting text inside and letting go outside isn't a click outside.
+      onMouseDown={(e) => { pressed.current = e.target; }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget && pressed.current === e.currentTarget) onClose();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className={cx("m-auto max-h-[calc(100dvh-3rem)] max-w-none border border-ink bg-panel p-0 text-ink",
+        width === "wide" ? "w-[min(68rem,calc(100vw-3rem))]" : "w-[min(38rem,calc(100vw-3rem))]",
+        "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0",
+        "open:flex open:flex-col")}>
+      {open && (
+        <>
+          <TitleBar title={title} className="shrink-0" aside={
+            <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)"
+              className="-mr-1 grid size-7 place-items-center text-mute transition-colors hover:text-accent-ink">
+              <Icon name="close" className="size-3.5" />
+            </button>
+          } />
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
+          {footer && (
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-ink px-4 py-3 sm:px-5">
+              {footer}
+            </div>
+          )}
+        </>
+      )}
+    </dialog>,
+    document.body,
+  );
+}
+
+/** A track's length against the release's: in orange when it's far enough off to be worth a look. */
+export function VsRelease({ diff }: { diff: number | null }) {
+  if (diff === null) return <span className="text-faint">unknown</span>;
+  const off = Math.abs(diff) > 6;
+  return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
 /** Scroll to an element and outline it in orange for a moment, to show where a button has taken you. */

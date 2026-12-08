@@ -8,7 +8,7 @@ import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup"
 import { EqPanel } from "./Eq";
 import { OutputBox, formatName } from "./Output";
 import { player, usePlayer } from "./player";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, VsRelease, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
@@ -231,7 +231,8 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest("input, textarea, select, [contenteditable]")) return;
+      // Typing, or in a modal (a report over the page): its keys are its own.
+      if (el.closest("input, textarea, select, [contenteditable], dialog")) return;
       if (e.key === "?") {
         setHelp((h) => !h);
       } else if (e.key === "Escape") {
@@ -639,12 +640,6 @@ function ChangeToCheck({ split, tracks, onDismiss }: { split: Split; tracks: Pla
 /** As the release numbers it (A1, B2…), else its place in the recording. */
 function trackNumber(t: PlanTrack) {
   return t.position || t.number || t.index + 1;
-}
-
-function VsRelease({ diff }: { diff: number | null }) {
-  if (diff === null) return <span className="text-faint">unknown</span>;
-  const off = Math.abs(diff) > 6;
-  return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
 /** Whether the release's preview was found where the track is. In the Preview column the word "preview" goes
