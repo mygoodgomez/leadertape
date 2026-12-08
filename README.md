@@ -101,7 +101,7 @@ The commands are in [Quick start](#quick-start).
 
 Installing builds the web page too. After pulling changes, `vinylrip serve` rebuilds it if it's out of date. Without Node.js everything else still works, and the page says what to install.
 
-To check the setup, run the tests: `.venv/bin/playwright install chromium` once (for the browser test), then `.venv/bin/pytest`. They go nowhere online.
+To check the setup, run the tests: `.venv/bin/playwright install chromium` once (for the browser test), then `.venv/bin/pytest`. They go nowhere online. They run in parallel, one worker for each core; `.venv/bin/pytest -n 0` runs them one at a time.
 
 Nothing moves between computers with the repo:
 - your rips and settings (`data/` in the repo, which git ignores);
