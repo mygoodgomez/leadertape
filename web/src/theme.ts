@@ -28,15 +28,31 @@ function stored(): ThemeChoice {
 
 let choice: ThemeChoice = stored();
 let system: Scheme = dark.matches ? "dark" : "light";
-let state = { choice, scheme: (choice === "system" ? system : choice) as Scheme, system };
+const current = () => ({ choice, system, scheme: choice === "system" ? system : choice });
+let state = current();
 const listeners = new Set<() => void>();
 
+/** Switches with no transitions for that moment: the controls that fade their colours on hover would otherwise
+ * fade into the other theme while the rest of the page snaps to it. */
+function withoutTransitions(change: () => void) {
+  const style = document.createElement("style");
+  style.textContent = "*, *::before, *::after { transition: none !important; }";
+  document.head.appendChild(style);
+  change();
+  void document.body.offsetHeight;   // a layout: every element takes its new colours now, with no transitions
+  requestAnimationFrame(() => style.remove());
+}
+
 function update() {
-  const scheme = choice === "system" ? system : choice;
-  if (state.choice !== choice || state.scheme !== scheme || state.system !== system) state = { choice, scheme, system };
+  const next = current();
+  if (next.choice !== state.choice || next.system !== state.system || next.scheme !== state.scheme) state = next;
   const root = document.documentElement;
-  if (root.dataset.theme !== scheme) root.dataset.theme = scheme;
-  document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", scheme);
+  if (root.dataset.theme !== state.scheme) {
+    withoutTransitions(() => {
+      root.dataset.theme = state.scheme;
+      document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", state.scheme);
+    });
+  }
   listeners.forEach((l) => l());
 }
 

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, problem, type AppSettings, type Settings } from "./api";
 import { InputPicker, useInputs } from "./Record";
-import { setTheme, useTheme, type ThemeChoice } from "./theme";
+import { setTheme, useTheme } from "./theme";
 import { Button, Icon, Section, Segmented, Spinner, Switch } from "./ui";
 
 export function SettingsPage() {
@@ -105,7 +105,7 @@ function Appearance() {
     <Section title="Appearance">
       <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is. Kept in this browser only.`
         : "Kept in this browser only."}>
-        <Segmented label="Theme" value={choice} onChange={(v) => setTheme(v as ThemeChoice)}
+        <Segmented label="Theme" value={choice} onChange={setTheme}
           options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
       </Row>
     </Section>

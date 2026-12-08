@@ -161,8 +161,12 @@ def test_rip_in_the_browser(server):
         drawn = [c for c in canvas_inks(page) if c["light"]]
         assert drawn and not any(c["dark"] for c in drawn)
         page.emulate_media(color_scheme="dark")
-        page.wait_for_timeout(100)
-        assert all(c["dark"] and not c["light"] for c in canvas_inks(page) if c["light"] or c["dark"])
+        redrawn = lambda: all(c["dark"] and not c["light"] for c in canvas_inks(page) if c["light"] or c["dark"])
+        for _ in range(50):
+            if redrawn():
+                break
+            page.wait_for_timeout(100)
+        assert redrawn()
         page.emulate_media(color_scheme="light")
 
         # Play around the first track change, nudge the out point before it (selected to start with) with the
@@ -315,7 +319,15 @@ def test_theme_in_the_browser(server):
         expect(page.locator("html")).to_have_attribute("data-theme", "light")
         assert paper() == "rgb(242, 242, 240)"
         page.emulate_media(color_scheme="light")
-        group.get_by_role("radio", name="Dark").click()
+        # Switching snaps every control to the other theme, rather than those with a hover fade fading into it
+        # while the page snaps: System, unchosen throughout, is in dark's --ink-2 by the next frame.
+        assert page.evaluate("""async () => {
+            const radio = (name) => [...document.querySelectorAll('[role=radiogroup][aria-label=Theme] button')]
+              .find((b) => b.textContent === name);
+            radio('Dark').click();
+            await new Promise((r) => requestAnimationFrame(r));
+            return getComputedStyle(radio('System')).color;
+        }""") == "rgb(194, 194, 192)"
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         assert page.evaluate("document.querySelector('meta[name=color-scheme]').content") == "dark"
 
