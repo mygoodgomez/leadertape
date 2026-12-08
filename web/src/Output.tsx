@@ -1,5 +1,5 @@
 // What a rip makes: the formats, their bit depth and sample rate, what the files and folders are called, and
-// whether the whole recording is kept too. In Settings (for new rips) and in each rip's review.
+// whether the whole recording is kept too, in Settings; and the level, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings } from "./api";

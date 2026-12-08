@@ -6,9 +6,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
-import { OutputFields, formatName } from "./Output";
+import { formatName } from "./Output";
 import { player, usePlayer } from "./player";
-import { BRACKETED, Brackets, Button, Callout, Cover, Group, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Section, Segmented, Spinner, Tag, TitleBar, Tip, showAndFlash, cx, num, signed } from "./ui";
 import { Waveform, changeAt, clock, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
@@ -336,12 +336,6 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
           <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
           <EqPanel eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
-          <Group legend="Output" id="output" className="lg:col-span-2">
-            <div className="mt-1">
-              <OutputFields value={plan.settings.output}
-                onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />
-            </div>
-          </Group>
         </div>
         </div>
       </section>
