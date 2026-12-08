@@ -6,7 +6,11 @@ music carries on after it at the same level. Drum hits differ in one of two ways
   1–10 ms before and 1–10 ms after it, in the band above 2 kHz;
 - a kick's beater attack is as short as a click above 2 kHz, but the bass (and the overall level)
   jumps up right after it and stays up: so a spike followed by a rise of ONSET_DB or more is the start
-  of a sound in the music, not a click. The flagged samples are
+  of a sound in the music, not a click.
+And a click is a single event: a buzzy or gritty synth sets the detector off dozens of times in a row, many
+times a second, for as long as it plays. So BURST spikes within BURST_WINDOW of each other are the music, and so
+is any spike within NEAR_BURST of them. (On a record whose synth was taken for 800 clicks a minute this left 7;
+its tracks without the synth, and another record's, were unchanged.) The flagged samples are
 then rebuilt from the audio on both sides (least-squares autoregressive interpolation, Janssen et al.
 1986), and every other sample is left exactly as it was.
 """
@@ -23,6 +27,9 @@ NEAR = (1e-3, 10e-3)    # "just before / just after": 1–10 ms either side of t
 MAX_CLICK = 4e-3      # longest stretch repaired as one click (s)
 LEVELS = {"gentle": 24.0, "normal": 20.0, "strong": 16.0}   # dB a spike must stand above both sides
 ONSET_DB = 10.0         # a rise this big in the 25 ms after a spike means a kick, snare or other new sound
+BURST, BURST_WINDOW = 5, 0.1   # this many spikes within this long (s) are a sound in the music
+NEAR_BURST = 1.0        # (s) and so is any spike this close to them
+VERSION = 2             # what the detector finds changes with this: cleaned audio made before is made again
 
 
 @dataclass
@@ -77,7 +84,24 @@ def detect(x: np.ndarray, sr: int, threshold_db: float) -> list[Click]:
             merged[-1] = Click(last.start, max(last.end, c.end), max(last.height_db, c.height_db))
         else:
             merged.append(c)
-    return merged
+    return not_in_bursts(merged, sr)
+
+
+def not_in_bursts(clicks: list[Click], sr: int) -> list[Click]:
+    """The clicks (in order) that aren't part of, or near, a burst of them (see the module)."""
+    if len(clicks) < BURST:
+        return clicks
+    t = np.array([c.start for c in clicks]) / sr
+    half = BURST_WINDOW / 2
+    around = np.searchsorted(t, t + half, "right") - np.searchsorted(t, t - half, "left")
+    burst = t[around >= BURST]
+    if not len(burst):
+        return clicks
+    j = np.searchsorted(burst, t)                            # the burst spikes either side of each
+    before = burst[np.clip(j - 1, 0, len(burst) - 1)]
+    after = burst[np.clip(j, 0, len(burst) - 1)]
+    nearest = np.minimum(np.abs(t - before), np.abs(after - t))
+    return [c for c, d in zip(clicks, nearest) if d > NEAR_BURST]
 
 
 BANDS = ((None, 150), (150, 1000), (1000, 5000), (5000, None))   # Hz

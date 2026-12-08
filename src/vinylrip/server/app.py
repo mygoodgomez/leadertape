@@ -60,7 +60,7 @@ class PreviewCache:
             with self.lock:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, gain]))
+                                             plan.gap, gain, clean.clicks.VERSION]))
         folder = self.jobs.folder(job_id) / "previews"
         folder.mkdir(exist_ok=True)
         dest = folder / f"{key}.wav"
@@ -530,8 +530,9 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return {"times": []}
         if not 0 < end - start <= 120:
             raise VinylripError("Look for clicks in at most 2 minutes at a time.")
-        lo = max(0.0, start - 0.05)
-        x = clean.read_segment(plan.recording, lo, end + 0.05, plan.info)
+        margin = clean.clicks.NEAR_BURST + clean.clicks.BURST_WINDOW + 0.05      # to see a burst just out of view
+        lo = max(0.0, start - margin)
+        x = clean.read_segment(plan.recording, lo, end + margin, plan.info)
         sr = plan.info["sample_rate"]
         times = [lo + c.start / sr for c in clean.clicks.detect(x, sr, stage.params["threshold_db"])]
         return {"times": [round(t, 4) for t in times if start <= t <= end]}
