@@ -73,6 +73,10 @@ export interface Clicks {
   times: number[];
 }
 
+export interface CoverKept {
+  name: string;
+}
+
 export interface Deleted {
   deleted: string;
 }
@@ -264,6 +268,7 @@ export interface PlanEdit {
   loud?: LoudEdit | null;
   eq?: EqEdit | null;
   output?: OutputEdit | null;
+  covers?: Record<string, string | null>;
 }
 
 export interface PlanRelease {
@@ -274,6 +279,8 @@ export interface PlanRelease {
   genre: string;
   label: string | null;
   art_url: string | null;
+  art_full_url: string | null;
+  cover: string | null;
   source: string;
   source_url: string | null;
   total: number;

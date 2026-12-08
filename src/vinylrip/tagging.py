@@ -14,7 +14,7 @@ from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TRCK
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.wave import WAVE
 
-from .metadata import image_size
+from .art import image_size, image_type
 
 
 @dataclass
@@ -27,7 +27,7 @@ class Tags:
     total: int = 0
     year: str = ""
     genre: str = ""
-    art: Path | None = None             # a JPEG
+    art: Path | None = None             # a JPEG or PNG, tagged as it is
 
     @property
     def track(self) -> str:
@@ -49,6 +49,10 @@ def ffmpeg_metadata(tags: Tags) -> dict[str, str]:
             "date": tags.year, "genre": tags.genre}
 
 
+def art_type(path: Path) -> str:
+    return image_type(path) or "image/jpeg"
+
+
 def id3_frames(t: Tags) -> list:
     frames = [TIT2(encoding=3, text=t.title), TPE1(encoding=3, text=t.artist), TPE2(encoding=3, text=t.album_artist),
               TALB(encoding=3, text=t.album)]
@@ -59,7 +63,7 @@ def id3_frames(t: Tags) -> list:
     if t.genre:
         frames.append(TCON(encoding=3, text=t.genre))
     if t.art is not None:
-        frames.append(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=t.art.read_bytes()))
+        frames.append(APIC(encoding=3, mime=art_type(t.art), type=3, desc="Cover", data=t.art.read_bytes()))
     return frames
 
 
@@ -98,7 +102,7 @@ def write_flac(path: Path, t: Tags) -> None:
         f["GENRE"] = t.genre
     if t.art is not None:
         pic = Picture()
-        pic.type, pic.mime, pic.desc, pic.data = 3, "image/jpeg", "Cover", t.art.read_bytes()
+        pic.type, pic.mime, pic.desc, pic.data = 3, art_type(t.art), "Cover", t.art.read_bytes()
         pic.width, pic.height = image_size(t.art) or (0, 0)
         pic.depth = 24
         f.add_picture(pic)
@@ -118,7 +122,8 @@ def write_mp4(path: Path, t: Tags) -> None:
     if t.genre:
         f["\xa9gen"] = [t.genre]
     if t.art is not None:
-        f["covr"] = [MP4Cover(t.art.read_bytes(), imageformat=MP4Cover.FORMAT_JPEG)]
+        kind = MP4Cover.FORMAT_PNG if art_type(t.art) == "image/png" else MP4Cover.FORMAT_JPEG
+        f["covr"] = [MP4Cover(t.art.read_bytes(), imageformat=kind)]
     f.save()
 
 

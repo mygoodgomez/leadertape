@@ -4,7 +4,7 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob, Opened,
   OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, RipTracklist, SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
@@ -65,14 +65,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return handle<T>(res);
 }
 
+/** JSON, or a form (files) as it is: the browser sets its content type, with the boundary. */
 function send(method: string, path: string, body?: unknown) {
+  const json = body !== undefined && !(body instanceof FormData);
   return fetch(path, {
     method,
-    headers: {
-      "x-vinylrip-token": token,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { "x-vinylrip-token": token, ...(json ? { "content-type": "application/json" } : {}) },
+    body: json ? JSON.stringify(body) : (body as FormData | undefined),
   });
 }
 
@@ -117,6 +116,12 @@ export const api = {
     call<AppSettings>("PUT", "/api/settings", body),
   openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
+  /** Keep an image in the rip's folder, to choose as a release's cover with `edit`'s `covers`. */
+  keepCover(id: string, file: File) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return call<CoverKept>("POST", `/api/jobs/${id}/covers`, form);
+  },
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),

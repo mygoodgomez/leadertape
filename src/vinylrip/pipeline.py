@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (VinylripError, archive, audio, clean, discogs, events, genres, inputs, levels, links, matching,
+from . import (VinylripError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, matching,
                metadata, output, paths, recorded, rig, tagging, tracklist)
 from .inputs import format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
@@ -332,13 +332,13 @@ def render(plan: Plan) -> Path:
     art_files: dict[str, Path | None] = {}
     for key, rel in releases.items():
         art_files[key] = None
-        if rel.art_url:
-            try:
-                art_files[key] = metadata.download_art(rel.art_url, cache / f"art-{len(art_files):02d}.jpg")
-            except VinylripError as e:
-                report.warn(f"Couldn't get the cover for {rel.album} ({e}): add one under Edit release info.", "art")
-        else:
-            report.warn(f"No cover found for {rel.album}: add one under Edit release info.", "art")
+        try:
+            art_files[key] = art.cover(rel, cache)
+        except VinylripError as e:
+            report.warn(f"Couldn't get the cover for {rel.album} ({e}): choose one under Edit release info.", "art")
+            continue
+        if art_files[key] is None:
+            report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art")
     cleaner, failed = None, False
     if stages:
         cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes)
@@ -386,7 +386,7 @@ def render(plan: Plan) -> Path:
     if spec.archive:
         log("Keeping the recording as FLAC, with a cue sheet…", step="archive")
         with progress.part("archive"):
-            archive.write(plan, report)
+            archive.write(plan, report, art_files[items[0].release_id] if items else None)
 
     if inputs.sha256(src) != plan.checksum:
         report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.")
@@ -711,11 +711,21 @@ def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, r
     then the genre is chosen from the style tags."""
     rel.year = block.year or rel.year
     rel.label = block.label or rel.label
-    rel.art_url = block.art or rel.art_url
     name = f"{rel.artist} – {rel.album}"
+    if block.art and not art.is_link(block.art):
+        path = Path(block.art).expanduser()
+        if not path.is_absolute():
+            report.warn(f"{name}: the Art: line's {block.art} needs its whole path, as in ~/Pictures/cover.jpg.", "art")
+        elif not path.is_file() or art.probe(path) is None:
+            report.warn(f"{name}: the Art: line's {block.art} isn't an image vinylrip can read "
+                        f"({art.IMAGE_KINDS}).", "art")
+        else:
+            rel.art_url = str(path)
+    else:
+        rel.art_url = block.art or rel.art_url
     if rel.source == "discogs" and not rel.art_url and not discogs.token():
-        report.notes.append(f"{name}: no cover, as Discogs only gives covers with a token. Add one under Edit "
-                            "release info, or an Art: line with an image link.")
+        report.notes.append(f"{name}: no cover, as Discogs only gives covers with a token. Choose one under "
+                            "Edit release info, or give an Art: line with an image link or file.")
     typed = block.genre and source != "discogs"          # a Discogs page's Genre: is only "Electronic" and the like
     if typed:
         rel.genre = genres.broad(block.genre) or block.genre.strip()
