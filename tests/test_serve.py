@@ -16,7 +16,7 @@ def free_port() -> int:
 
 def test_ctrl_c_stops_it_with_the_record_page_open(tmp_path):
     port = free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "vinylrip", "serve", "--no-open", "--port", str(port),
+    proc = subprocess.Popen([sys.executable, "-m", "vinylrip", "serve", "--port", str(port),
                              "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out")],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:

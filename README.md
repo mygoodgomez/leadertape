@@ -23,7 +23,7 @@ cd vinylrip
 .venv/bin/vinylrip serve
 ```
 
-The last line starts the web app and opens it at http://127.0.0.1:8765/; Ctrl-C stops it. The lines before it are needed once. After that, from the `vinylrip` folder:
+The last line starts the web app at http://127.0.0.1:8765/: open that in the browser (a tab left open reconnects by itself when vinylrip starts again). Ctrl-C stops it. The lines before it are needed once. After that, from the `vinylrip` folder:
 
 ```
 .venv/bin/vinylrip serve     # the web app
@@ -185,7 +185,7 @@ B1  Another One      4:30
 ## Web app
 
 ```
-vinylrip serve            # opens http://127.0.0.1:8765/
+vinylrip serve            # at http://127.0.0.1:8765/
 ```
 
 The same rip, in the browser:
@@ -235,7 +235,7 @@ The first time, macOS asks whether the app that started `vinylrip serve` (Termin
 
 **Settings** sets what new rips start with (cleanup and loudness) and the recording input, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
 
-Options: `--port`, `--folder`, `--out`, `--no-open`, `--no-notify`, and:
+Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify`, and:
 
 - `--lan` also listens on the home network, for a phone. It prints a link and a QR code that sign the phone in. The key in it is kept in `data/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
 
