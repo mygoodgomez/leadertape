@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
@@ -132,7 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     except VinylripError as e:
         print(f"vinylrip: {e}", file=sys.stderr)
         if not args.no_notify and not args.dry_run:
-            notify(f"Failed: {e}"[:200])
+            with contextlib.suppress(OSError):
+                notify(f"Failed: {e}"[:200])
         return 1
     except KeyboardInterrupt:
         return 130

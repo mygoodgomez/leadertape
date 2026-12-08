@@ -284,3 +284,32 @@ def test_a_recorder_stuck_after_stop_doesnt_notify(client, sent, tmp_path, monke
 def _when(created: str) -> str:
     from vinylrip.server.notices import rip_name
     return rip_name(None, created).removeprefix("Rip of ")
+
+
+def test_any_text_reaches_osascript_as_it_is(monkeypatch):
+    """The text is osascript's argument, not part of its script: an en dash, curly quotes or an accent once made
+    the script unreadable, and the notification silently didn't show."""
+    from vinylrip import pipeline
+    ran = []
+
+    class Done:
+        returncode, stderr = 0, ""
+
+    monkeypatch.setattr("subprocess.run", lambda args, **kw: ran.append(args) or Done())
+    text = f"Ready to review: {TITLE} “é” \"q\" \\ -x"
+    pipeline.notify(text)
+    assert ran[0][0] == "osascript" and ran[0][-2:] == ["--", text]
+    assert not any(text in a for a in ran[0][:-1])
+
+    Done.returncode, Done.stderr = 1, "syntax error"
+    with pytest.raises(OSError, match="syntax error"):                  # so Send a test notification can say so
+        pipeline.notify(text)
+
+
+@pytest.mark.skipif(not shutil.which("osascript"), reason="osascript is macOS's")
+def test_the_notification_script_is_good_applescript():
+    """The script osascript is given compiles, as it is (osacompile, so nothing's shown)."""
+    import subprocess
+    from vinylrip import pipeline
+    done = subprocess.run(["osacompile", "-o", "/dev/null", *pipeline.NOTIFY], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
