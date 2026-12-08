@@ -93,6 +93,28 @@ def unplugged_server(tmp_path):
     yield from serve(app)
 
 
+def resize(page, width: int, height: int = 900) -> None:
+    """Make the window `width` wide (and `height` tall) and wait for the page to settle there. Some of it is sized from JavaScript
+    after a resize (the EQ watches its own width, and the Cleanup box beside it is as tall as it), so a fixed
+    wait can be too short when the machine is busy. Settled: the window is that wide, and nothing that has an id,
+    nor any canvas, has moved or changed size for three frames running."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_function("w => window.innerWidth === w", arg=width)
+    page.evaluate("""() => new Promise((done, fail) => {
+        const shape = () => JSON.stringify([...document.querySelectorAll('[id], canvas')].map((el) => {
+          const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+        let last = shape(), still = 0, frames = 0;
+        const tick = () => {
+          const now = shape();
+          still = now === last ? still + 1 : 0; last = now;
+          if (still >= 3) done();
+          else if (++frames > 600) fail(new Error("the page kept moving after the resize"));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    })""")
+
+
 def shoot(page, name):
     folder = os.environ.get("VINYLRIP_SHOTS")
     if not folder:
@@ -101,8 +123,7 @@ def shoot(page, name):
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
         for label, width in (("desktop", 1200), ("phone", 390)):
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(150)
+            resize(page, width)
             page.screenshot(path=f"{folder}/{name}-{label}-{scheme}.png", full_page=True)
     page.set_viewport_size({"width": 1200, "height": 900})
     page.emulate_media(color_scheme="light")
@@ -276,8 +297,7 @@ def test_rip_in_the_browser(server):
         # The box is as tall either way (the EQ beside it sets that), so choosing doesn't move the page.
         widths, tall = (1024, 1200, 1280, 1440, 1920), {}
         for width in widths:
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(100)
+            resize(page, width)
             box, field = cleanup.bounding_box(), cleanup.get_by_label("Max limit dB").bounding_box()
             assert field["x"] + field["width"] <= box["x"] + box["width"], width
             assert two_lines(cleanup.get_by_role("radiogroup", name="Level"), lufs, cleanup.get_by_label("Max limit dB")), width
@@ -287,8 +307,7 @@ def test_rip_in_the_browser(server):
         cleanup.get_by_role("radio", name="Peak −1 dB").click()
         expect(lufs).to_be_hidden(timeout=10_000)
         for width in widths:
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(100)
+            resize(page, width)
             assert cleanup.bounding_box()["height"] == tall[width], width
         page.set_viewport_size({"width": 1200, "height": 900})
 
@@ -369,7 +388,7 @@ def test_rip_in_the_browser(server):
         assert download.value.suggested_filename == "TEST Artist - TEST EP - vinylrip report.md"
         assert "| TEST Artist - Second (Edit).mp3 |" in Path(download.value.path()).read_text()
         # On a phone it fills the screen, and the tables scroll inside it.
-        page.set_viewport_size({"width": 390, "height": 800})
+        resize(page, 390, 800)
         assert report.bounding_box()["width"] == 390
         assert page.evaluate("() => document.documentElement.scrollWidth") <= 390
         page.set_viewport_size({"width": 1200, "height": 900})
