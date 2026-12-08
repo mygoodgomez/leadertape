@@ -122,19 +122,17 @@ export function Review({ job, plan, editor }: { job: Job; plan: Plan; editor: Pl
     }
   }, [variant, version, job.id]);
 
-  // Start on the out point before the first track change to check (or the first one), selected and in the
-  // middle of the view: it's what gets set, not the split, which in a long gap such as a side change can be
-  // far from it.
+  // Start on the out point before the first track change to check, if any (it's what gets set, not the split,
+  // which in a long gap such as a side change can be far from it); otherwise on the first track's in point,
+  // where the record starts playing. Either way selected, and in the middle of the view.
   useEffect(() => {
-    if (view) return;
-    const first = toCheck[0] ?? changes[0];
-    if (first !== undefined) {
-      setSelected({ track: first, edge: "end" });
-      setView(around(plan.tracks[first].ends_at, SPAN, plan.duration));
-    } else if (plan.tracks[0]) {
-      setView({ t0: Math.max(0, plan.tracks[0].starts_at - 2), t1: Math.min(plan.duration, plan.tracks[0].starts_at + 60) });
-    }
-  }, [changes, toCheck, plan, view]);
+    if (view || !plan.tracks.length) return;
+    const flagged = toCheck[0];
+    const at: EdgeRef = flagged !== undefined ? { track: flagged, edge: "end" } : { track: 0, edge: "start" };
+    const tr = plan.tracks[at.track];
+    setSelected(at);
+    setView(around(at.edge === "end" ? tr.ends_at : tr.starts_at, SPAN, plan.duration));
+  }, [toCheck, plan, view]);
 
   /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
   const setTrim = (i: number, edge: Edge, t: number | null): Promise<boolean> => {
