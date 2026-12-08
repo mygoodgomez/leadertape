@@ -145,6 +145,8 @@ export const api = {
   clicks: (id: string, start: number, end: number) =>
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
+  /** Track `index`'s file, once it's made, while the rest are being made. */
+  madeUrl: (id: string, index: number) => `/api/jobs/${id}/made/${index}`,
   /** The report from the last time the files were made, as a Markdown file to download. */
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
   /** The same report, as data for the page. */

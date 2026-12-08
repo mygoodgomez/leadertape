@@ -10,6 +10,8 @@ import copy
 import hashlib
 import subprocess
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,8 +30,8 @@ RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stat
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
 
 
-def log(text: str, step: str | None = None, fraction: float | None = None) -> None:
-    events.emit("step" if step else "log", text, step=step, fraction=fraction)
+def log(text: str, step: str | None = None, fraction: float | None = None, track: int | None = None) -> None:
+    events.emit("step" if step else "log", text, step=step, fraction=fraction, track=track)
 
 
 @dataclass
@@ -338,13 +340,12 @@ def render(plan: Plan) -> Path:
             continue
         if art_files[key] is None:
             report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art")
-    cleaned = None
+    cleaner, failed = None, False
     if stages:
-        log("Cleaning the recording…", step="clean")
-        try:
-            cleaned = clean.clean_recording(src, cache, stages, plan.gap, report.notes, log, refresh=opts.refresh)
-        except VinylripError as e:
-            report.warn(f"The cleanup failed ({e}), so the tracks are uncleaned.", "cleanup")
+        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes)
+        log(f"Cleaning each track before it's made: {cleaner.describe()}")
+    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items],
+                            info["duration"] if spec.archive else 0.0)
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
         events.checkpoint()
         rel = releases[it.release_id]
@@ -352,27 +353,41 @@ def render(plan: Plan) -> Path:
         it.files = files
         seg = it.segment
         start, end = opts.start + seg.cut_start, opts.start + seg.cut_end
-        source = src
-        if cleaned and (not opts.clean.tracks or pos in opts.clean.tracks):
-            source, it.cleaned = cleaned, True
-            removed = plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav" if opts.keep_removed else None
-            it.clean_stats = clean.track_stats(src, cleaned, start, end, info, removed,
-                                               clean.reference_filter(stages, info))
-            for w in clean.stat_warnings(it.clean_stats):
-                report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
+        source, offset = src, 0.0          # the audio to make it from, and where that starts in the recording
+        if cleaner and not failed and (not opts.clean.tracks or pos in opts.clean.tracks):
+            log(f"Cleaning “{title}”…", step="clean", track=pos)
+            with progress.part("clean", pos, cleaned=True):
+                try:
+                    source, offset = cleaner.span(start, end, refresh=opts.refresh)
+                    it.cleaned = True
+                except VinylripError as e:
+                    report.warn(f"The cleanup failed ({e}), so “{title}” and the tracks after it are uncleaned.",
+                                "cleanup")
+                    failed = True
+                if it.cleaned:
+                    removed = (plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
+                               if opts.keep_removed else None)
+                    it.clean_stats = clean.track_stats(src, source, start, end, info, removed,
+                                                       clean.reference_filter(stages, info), offset)
+                    for w in clean.stat_warnings(it.clean_stats):
+                        report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
         tags = tagging.Tags(title=title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,
                             number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
                             genre=rel.genre, art=art_files[it.release_id])
-        encode_track(it, source, start, end, info, opts, cache / f"render-{pos:02d}.wav", report, pos - 1, tags)
+        log(f"Making “{title}”…", step="encode", track=pos)
+        with progress.part("encode", pos, cleaned=it.cleaned):
+            encode_track(it, source, start - offset, end - offset, info, opts, cache / f"render-{pos:02d}.wav",
+                         report, pos - 1, tags)
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
-        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})",
-            fraction=pos / len(items))
-    if cleaned:
-        cleaned.unlink(missing_ok=True)   # 1–2 GB of float audio, only needed for this run
+        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
+    if cleaner:
+        cleaner.note_clicks()
+        cleaner.forget()
     if spec.archive:
         log("Keeping the recording as FLAC, with a cue sheet…", step="archive")
-        archive.write(plan, report, art_files[items[0].release_id] if items else None)
+        with progress.part("archive"):
+            archive.write(plan, report, art_files[items[0].release_id] if items else None)
 
     if inputs.sha256(src) != plan.checksum:
         report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.")
@@ -392,19 +407,74 @@ def render(plan: Plan) -> Path:
 
 
 
+class MakeProgress:
+    """How far a make has got, 0–1, for the bar in the menu bar: each track counts for its length, and the FLAC
+    of the recording, when it's kept, for a fifth of the recording's (encoding one FLAC is quick next to
+    cleaning and making the tracks). A cleaned track is shared between cleaning and making it by how long each
+    took on the tracks before it (half each, for the first). It never goes back.
+
+    Each progress event's `fraction` is how far the track it's on has got, cleaning and making it together, so
+    the track's own bar goes from 0 to 1 once, and is full when the track is done (for the FLAC: how far that
+    has got). It never goes back either."""
+
+    FLAC_SHARE = 0.2
+
+    def __init__(self, lengths: list[float], recording: float):
+        self.lengths = lengths
+        self.total = (sum(lengths) + self.FLAC_SHARE * recording) or 1.0
+        self.took = {"clean": 0.0, "encode": 0.0}     # (s) on the cleaned tracks so far
+        self.cleaning = 0.0                           # (s) the current track's cleaning took
+        self.shown = 0.0
+        self.track_shown: dict[int | None, float] = {}
+
+    @contextmanager
+    def part(self, step: str, pos: int | None = None, cleaned: bool = False) -> Iterator[None]:
+        """Within this: cleaning (`clean`) or making (`encode`) track `pos`, or keeping the FLAC (`archive`)."""
+        if pos is None:
+            lo = before = sum(self.lengths)
+            hi = self.total
+            length = hi - lo
+        else:
+            before, length = sum(self.lengths[:pos - 1]), self.lengths[pos - 1]
+            took = self.took["clean"] + self.took["encode"]
+            c = self.took["clean"] / took if took else 0.5
+            a, b = ((0.0, c) if step == "clean" else (c, 1.0)) if cleaned else (0.0, 1.0)
+            lo, hi = before + a * length, before + b * length
+
+        def report(f: float) -> None:
+            at = lo + (hi - lo) * f
+            self.shown = max(self.shown, at / self.total)
+            mine = self.track_shown[pos] = max(self.track_shown.get(pos, 0.0), (at - before) / length if length else f)
+            events.emit("progress", "", step=step, fraction=round(mine, 4), track=pos, overall=round(self.shown, 4))
+
+        t0 = time.monotonic()
+        with events.reporting(report):
+            report(0.0)
+            yield
+            report(1.0)
+        if cleaned and step == "clean":
+            self.cleaning = time.monotonic() - t0
+        elif cleaned:
+            self.took["clean"] += self.cleaning
+            self.took["encode"] += time.monotonic() - t0
+
+
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
                  report: Report, index: int | None, tags: tagging.Tags) -> None:
     """Make one track's files (`it.files`, a path per format), tagged. Its gain is worked out once, after the
     EQ (if set), to the level asked for: a peak at −1 dBFS; as recorded; or towards a loudness target, through
     a limiter if needed, which renders the limited track to `scratch`. Each format is encoded from the track,
     or that render, with the gain and the fades. An MP3's true peak is checked, as encoding it makes new
-    peaks, and it's encoded again quieter if needed: a lossless file's peaks are what was rendered."""
+    peaks, and it's encoded again quieter if needed: a lossless file's peaks are what was rendered. Says how
+    far it's got (events.progress), counting the EQ, measuring, limiting and each format as a part."""
     spec = opts.output
+    parts = events.Parts(bool(opts.eq) + 1 + bool(opts.loud) + len(spec.formats))
     eq_file = None
     if opts.eq:
         # The EQ comes first, so the loudness and the limiter see the track as it will sound.
         eq_file = scratch.with_name(f"{scratch.stem}-eq.wav")
-        clean.apply_eq(source, start, end, eq_file, opts.eq)
+        with parts.next():
+            clean.apply_eq(source, start, end, eq_file, opts.eq)
         source, start, end = eq_file, 0.0, end - start
     limited = False
     if opts.loud:
@@ -425,6 +495,7 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
                         f"so it was turned down {-it.gain:.2f} dB.", "loudness", index)
     else:
         it.gain = audio.PEAK_TARGET_DB - audio.peak_db(source, start, end)
+    parts.skip()                        # measured (a quick read, with nothing to say how far it's got)
     ceiling = opts.loud.ceiling_dbtp if opts.loud else 0.0
     seg = it.segment
     fades = dict(fade_in=seg.music_start - seg.cut_start, fade_out=seg.cut_end - seg.music_end, duration=end - start)
@@ -460,34 +531,39 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             # Limiting lowers the loudness, so measure the result and make up the shortfall,
             # never past the limiting cap.
             most = headroom + opts.loud.max_gr_db
-            for _ in range(3):
-                render_limited()
-                got, _ = audio.loudness(scratch)
-                short = opts.loud.target_lufs - got
-                if short < 0.2 or it.gain >= most - 0.05:
-                    break
-                it.gain = min(it.gain + short, most)
+            with parts.next():
+                for _ in range(3):
+                    render_limited()
+                    got, _ = audio.loudness(scratch)
+                    short = opts.loud.target_lufs - got
+                    if short < 0.2 or it.gain >= most - 0.05:
+                        break
+                    it.gain = min(it.gain + short, most)
             it.cap_hit = short >= 0.2 and it.gain >= most - 0.05
             it.limiting_db = it.gain - headroom
+        elif opts.loud:
+            parts.skip()                # loud enough without the limiter
         lossless = [f for f in spec.formats if output.FORMATS[f].lossless]
         for f in lossless:
-            make(f)
+            with parts.next():
+                make(f)
         if "mp3" in it.files:
             trim = 0.0
-            for attempt in range(3):
-                if limited and attempt:
-                    render_limited()
-                make("mp3", trim)
-                it.out_lufs, it.out_peak = audio.loudness(it.files["mp3"])
-                if it.out_peak < -0.1:
-                    break
-                over = it.out_peak + 0.1 + 0.2
-                if limited:
-                    ceiling -= over
+            with parts.next():
+                for attempt in range(3):
+                    if limited and attempt:
+                        render_limited()
+                    make("mp3", trim)
+                    it.out_lufs, it.out_peak = audio.loudness(it.files["mp3"])
+                    if it.out_peak < -0.1:
+                        break
+                    over = it.out_peak + 0.1 + 0.2
+                    if limited:
+                        ceiling -= over
+                    else:
+                        trim -= over
                 else:
-                    trim -= over
-            else:
-                report.warn(f"{it.files['mp3'].name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", index)
+                    report.warn(f"{it.files['mp3'].name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", index)
         else:
             it.out_lufs, it.out_peak = audio.loudness(it.files[lossless[0]])
     finally:

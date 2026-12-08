@@ -145,6 +145,8 @@ export interface Job {
   status: "new" | "recording" | "recorded" | "queued" | "analysing" | "review" | "rendering" | "done" | "failed" | "cancelled" | "interrupted";
   step: string | null;
   fraction: number | null;
+  track: number | null;
+  overall: number | null;
   stage: "analyse" | "render";
   error: string | null;
   title: string | null;
@@ -358,6 +360,8 @@ export interface ProgressEvent {
   step: string | null;
   fraction: number | null;
   at: number;
+  track?: number | null;
+  overall?: number | null;
 }
 
 /** Advice while recording (see vinylrip.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */

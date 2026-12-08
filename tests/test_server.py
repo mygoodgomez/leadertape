@@ -478,6 +478,54 @@ def test_output_edits_and_files_left_behind(client):
     assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
 
 
+def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    saved = []
+    update = jobs.update
+    monkeypatch.setattr(jobs, "update", lambda i, **c: (saved.append(c), update(i, **c))[1])
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "done", job["error"]
+    assert job["track"] is None and job["overall"] is None
+    # The track being made, and how far the whole make is, saved as it goes (never going back).
+    assert [c["track"] for c in saved if "step" in c and c.get("track")] == [1, 2]
+    overall = [c["overall"] for c in saved if c.get("overall") is not None]
+    assert overall and overall == sorted(overall) and overall[-1] > 0.5
+    # Not in the log, which the page replays.
+    lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+    assert not any(e["kind"] == "progress" for e in lines)
+    assert [e["track"] for e in lines if e["kind"] == "step" and e["track"]] == [1, 2]
+
+
+def test_a_tracks_bar_isnt_emptied_when_making_follows_cleaning(client, monkeypatch):
+    """Cleaning and making a track share its bar: making it carries on from where cleaning got to. Only a new
+    track starts empty."""
+    client.put("/api/settings", json={"clean": "light"})
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    saved = []
+    update = jobs.update
+    monkeypatch.setattr(jobs, "update", lambda i, **c: (saved.append(c), update(i, **c))[1])
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    steps = [(c["step"], c["track"], "fraction" in c) for c in saved if "step" in c and c.get("track")]
+    assert steps == [("clean", 1, True), ("encode", 1, False), ("clean", 2, True), ("encode", 2, False)]
+
+    # A track can be played as soon as it's made, while the rest are made.
+    assert client.get(f"/api/jobs/{job_id}/made/0").status_code == 404         # (done: it's in the plan now)
+    jobs.update(job_id, status="rendering", stage="render", step="encode", track=2)
+    r = client.get(f"/api/jobs/{job_id}/made/0")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and len(r.content) > 100_000
+    assert client.get(f"/api/jobs/{job_id}/made/1").status_code == 404        # being made
+    jobs.update(job_id, step="archive", track=None)
+    assert client.get(f"/api/jobs/{job_id}/made/1").status_code == 200
+    assert client.get(f"/api/jobs/{job_id}/made/2").status_code == 404
+    jobs.update(job_id, status="done", step=None)
+
+
 def test_the_report_as_data_says_what_the_markdown_says(client):
     """View report lays out the report the files were made with, from data gathered as the Markdown file's is; the
     Markdown downloads under its own name. Changes after the make don't change either."""

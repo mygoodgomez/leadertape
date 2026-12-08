@@ -246,6 +246,33 @@ def test_rip_in_the_browser(server):
             page.wait_for_timeout(200)
         assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
 
+        # J and K go through the in and out points in order: track 1's out point, track 2's in point, then back
+        # (and no further back than track 1's in point). Each is nudged, to see it's the one selected, and undone.
+        tracks = lambda: page.request.get(plan_url).json()["tracks"]
+
+        def nudged(key, track, edge):
+            page.keyboard.press(key)
+            page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
+            for _ in range(50):
+                if tracks()[track][f"{edge}_set"]:
+                    break
+                page.wait_for_timeout(100)
+            got = tracks()
+            assert got[track][f"{edge}_set"], (key, track, edge)
+            assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
+            page.keyboard.press("Meta+z")
+            for _ in range(50):
+                if not any(t["start_set"] or t["end_set"] for t in tracks()):
+                    break
+                page.wait_for_timeout(100)
+            assert not any(t["start_set"] or t["end_set"] for t in tracks())
+
+        nudged("k", 0, "end")
+        nudged("k", 1, "start")
+        nudged("j", 0, "end")
+        page.keyboard.press("j")
+        nudged("j", 0, "start")
+
         # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
         # removes, then add hiss reduction.
         removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
@@ -342,6 +369,9 @@ def test_rip_in_the_browser(server):
         shoot(page, "2b-review-editing")
 
         page.get_by_role("button", name="Make MP3s").click()
+        # While they're made, the tracks are a checklist, made a track at a time (each cleaned first).
+        making = page.locator("section", has=page.get_by_role("heading", name="Making MP3s"))
+        expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
         expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible(timeout=120_000)
         expect(page.get_by_text("2 MP3s made in")).to_be_visible()
         expect(page.get_by_role("button", name="New rip")).to_be_visible()     # the next record, in the bar at the bottom
@@ -395,7 +425,7 @@ def test_rip_in_the_browser(server):
         report.get_by_role("button", name="Close").last.click()
         expect(report).to_be_hidden()
         page.keyboard.press("?")
-        expect(page.get_by_text("Previous or next track change")).to_be_visible()
+        expect(page.get_by_text("Previous or next in or out point")).to_be_visible()
         # Changing something after the MP3s are made says they're out of date.
         page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
         page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style

@@ -385,7 +385,9 @@ class Job(Out):
     settings: JobSettings
     status: Status
     step: str | None
-    fraction: float | None           # how far through its step, 0–1, when known: the tracks made so far
+    fraction: float | None           # how far through its step, 0–1, when known: for a make, the track's step
+    track: int | None                # the track being cleaned or made (1 = first); the ones before it are made
+    overall: float | None            # how far the whole make is, 0–1
     stage: Stage
     error: str | None
     title: str | None
@@ -421,6 +423,8 @@ class ProgressEvent(Out):
     step: str | None
     fraction: float | None
     at: float
+    track: int | None = None         # the track a step is about (1 = first), when it's one track's
+    overall: float | None = None     # (only for how far a make is, which isn't in the stream: null)
 
 
 class Split(Out):
