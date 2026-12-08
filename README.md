@@ -264,13 +264,13 @@ Every rip is listed on the home page, and can be opened, retried if it failed or
 **Record** (a tab, and a link in the New rip box) records straight into `to-process/`, as a 24-bit WAV, a whole record side after side:
 
 1. Choose the input, and which pair of its inputs for an interface with more than two (or one, for mono), and the sample rate. Both are remembered, and can be set in **Settings** too. An optional tracklist or release link, given now or while it records, starts **Find tracks** by itself at Stop.
-2. **Check level** listens without saving anything: play the loudest part of the record, and it says how many dB to turn the gain up or down so the loudest parts peak between −12 and −6 dBFS.
+2. **Check level** listens without saving anything: play the loudest part of the record, and it says how many dB to turn the gain up if the loudest parts peak below −12 dBFS, or down if they clipped. Loud but not clipped is fine.
 3. Press **Record**, then drop the needle. The first seconds with the needle up are how it tells the needle up from the groove's noise and the music.
 
 While it records, the page shows the time recorded, the disk time left, L/R meters with peak hold and clip lights (click a clip light to reset it), the take as a waveform with a mark every minute (or 5, 10… as it grows), and what's happening: Waiting for the needle, Lead-in, Playing, Between tracks, Run-out, Needle up. Playing holds for 2 s after the music dips, so a fade doesn't flicker to Between tracks. Advice comes while the part it's about is playing, with the same measures and thresholds as **Things to check** after a rip:
 
 - **Start the side again**: no signal, clipping (in the music, not a needle drop's thump), a dead channel, or the computer missing audio.
-- **To fix before the next record**: close to clipping, too quiet, hum, a channel wired the wrong way round, unbalanced channels.
+- **To fix before the next record**: too quiet, hum, a channel wired the wrong way round, unbalanced channels.
 - Notes, with no heading: the side has finished, the needle's been up a while, the disk is getting full.
 
 **Stop** puts the file in `to-process/` and chooses it in the New rip box (or opens its rip, with a tracklist). **Start again** throws the take away, to the Trash (Put Back in Finder brings it back to `to-process/`). **Stop when the record ends** stops by itself once the needle's been up for 2 minutes after the music. It also stops by itself, keeping what's recorded, when the disk is about to fill up.

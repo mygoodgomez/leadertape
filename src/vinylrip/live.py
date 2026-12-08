@@ -63,7 +63,6 @@ POLARITY_AFTER_S = 30.0     # (s) of music with bass before saying a channel is 
 BALANCE_AFTER_S = 180.0     # (s) of music before saying the channels are unbalanced...
 BALANCE_PIECE_S = 30.0      # ...one quieter than the other in every piece this long
 BASS_PRESENT_DB = 40.0      # a 100 ms bin has bass when its bass is no more than this under the music's peak
-CLOSE_DB = -3.0             # the music peaking above this is close to clipping
 AIM_DB = -9.0               # the middle of levels.TARGET, what gain advice aims the loudest parts at
 TARGET_TOP_DB = -6.0        # the top of levels.TARGET: where music should peak, for hum before there's music
 RUN_OUT_S = 20.0            # (s) of only groove noise after music: the side has finished
@@ -448,7 +447,7 @@ class Take:
         peaks = [p for a, b in spans if (p := lv.music_peak_db(a, b)) is not None]
         loudest = max(peaks, default=None)
 
-        # Clipping, in the music only: a needle drop that clips isn't music.
+        # Clipping, in the music only: a needle drop that clips isn't music. Loud but not clipped is fine.
         overs = [o for o in lv.overs if any(a - BLOCK_S <= o < b + BLOCK_S for a, b in spans)]
         if overs and (playing or "clipping" in self.messages):
             down = max(round((lv.ceiling_db or 0.0) - AIM_DB), 3)
@@ -456,10 +455,6 @@ class Take:
             self._say("clipping", RESTART,
                       f"Clipped {'once' if n == 1 else f'{n:,} times'}, first at {format_length(overs[0])}. Turn the "
                       f"gain down by about {down} dB and start the side again: clipping can't be undone.")
-        elif loudest is not None and loudest > CLOSE_DB and "clipping" not in self.messages and \
-                (playing or "close" in self.messages):
-            self._say("close", FIX, f"The music peaks at {db(loudest, 1)} dBFS, close to clipping: louder parts later may "
-                                    "clip. A little less gain is safer.")
 
         # Too quiet: only on the music, once there's enough of it to go by.
         changes = len(spans) - 1
@@ -575,7 +570,8 @@ class Take:
             self.changed = True
 
     def gain_advice(self) -> str | None:
-        """Check level's advice for the loudest peak held."""
+        """Check level's advice for the loudest peak held: down only if it clipped (loud is fine), up if it's
+        too quiet."""
         if self.peak_hold is None:
             return None
         clipped = len(self.scanner.overs()[0]) > 0
@@ -584,11 +580,9 @@ class Take:
         p = self.peak_hold
         if p < -60:
             return "Nothing loud enough yet: play the loudest part of the record."
-        if p > TARGET_TOP_DB:
-            return f"Turn the input gain down by about {max(round(p - AIM_DB), 1)} dB."
         if p < -12:
             return f"Turn the input gain up by about {max(round(AIM_DB - p), 1)} dB."
-        return f"The level's right: the loudest part peaks {levels.TARGET}."
+        return f"The level's right: the loudest part peaks at {db(p, 1)} dBFS, and nothing clipped."
 
     def summary(self) -> dict:
         return {"state": self.state, "seconds": round(self.seconds, 2), "music_seconds": round(self.music_seconds(), 1),
