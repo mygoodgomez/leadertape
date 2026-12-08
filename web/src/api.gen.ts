@@ -35,6 +35,8 @@ export interface AppSettings {
   record_hostapi: string | null;
   record_first: number;
   record_rate: number | null;
+  notify: NotifySettings;
+  notify_off_by_flag: boolean;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
   inbox: string;
@@ -196,6 +198,29 @@ export interface NewJob {
   loud_target?: number;
   loud_max_gr_db?: number;
   output?: OutputEdit;
+}
+
+/** Which macOS notifications the server sends (see server/notices.py): all, unless switched off. */
+export interface NotifyEdit {
+  on?: boolean;
+  review?: boolean;
+  made?: boolean;
+  failed?: boolean;
+  take_stopped?: boolean;
+  take_end?: boolean;
+}
+
+export interface NotifySent {
+  sent: string;
+}
+
+export interface NotifySettings {
+  on: boolean;
+  review: boolean;
+  made: boolean;
+  failed: boolean;
+  take_stopped: boolean;
+  take_end: boolean;
 }
 
 export interface Opened {
@@ -505,6 +530,7 @@ export interface SettingsEdit {
   record_hostapi?: string | null;
   record_first?: number;
   record_rate?: number | null;
+  notify?: NotifyEdit;
   discogs_token?: string | null;
 }
 

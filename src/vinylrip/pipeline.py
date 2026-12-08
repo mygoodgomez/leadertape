@@ -5,9 +5,9 @@ tracklist pasted) to tagged files (MP3s, or lossless ones: see `output`) and a r
 the web app shows the plan for review in between.
 """
 
+import contextlib
 import copy
 import hashlib
-import json
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -385,8 +385,9 @@ def render(plan: Plan) -> Path:
     log("\n" + text)
     log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
-        notify(f"{len(items)} tracks in “{out_dir.name}”"
-               + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
+        with contextlib.suppress(OSError):      # the files are made either way
+            notify(f"{len(items)} tracks in “{out_dir.name}”"
+                   + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
 
 
@@ -711,6 +712,13 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
     return flagged
 
 
+NOTIFY = ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "vinylrip"', "-e", "end run"]
+
+
 def notify(text: str) -> None:
-    script = f'display notification {json.dumps(text)} with title "vinylrip"'
-    subprocess.run(["osascript", "-e", script], capture_output=True)
+    """Show a macOS notification. The text goes to osascript as an argument, never into the script, so any
+    character comes through as it is (AppleScript can't read the \\u escapes JSON gives an en dash or an accent).
+    Raises OSError if it can't be shown: no osascript (not a Mac), or osascript failed."""
+    done = subprocess.run(["osascript", *NOTIFY, "--", text], capture_output=True, text=True)
+    if done.returncode:
+        raise OSError(done.stderr.strip() or f"osascript stopped with {done.returncode}")

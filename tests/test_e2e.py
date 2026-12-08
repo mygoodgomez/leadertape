@@ -556,6 +556,60 @@ def test_settings_and_offline(server):
         browser.close()
 
 
+@pytest.fixture
+def notifying_server(offline_rip, tmp_path, monkeypatch):
+    """A server that sends notifications, into `.sent` instead of macOS."""
+    sent: list[str] = []
+    monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
+    here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
+    app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline())
+    for url in serve(app):
+        yield url, sent
+
+
+def test_notifications_in_the_browser(notifying_server, server):
+    from playwright.sync_api import expect, sync_playwright
+    url, sent = notifying_server
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url)
+        page.get_by_role("banner").get_by_role("link", name="Settings").click()
+        expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
+        # Switched off, the notifications to choose from go; back on, they're as they were.
+        show = page.get_by_role("switch", name="Show system notifications")
+        expect(show).to_have_attribute("aria-checked", "true")
+        made = page.get_by_role("switch", name="Files made")
+        expect(made).to_have_attribute("aria-checked", "true")
+        made.click()
+        expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+        page.reload()
+        expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
+        expect(page.get_by_role("switch", name="Ready to review")).to_have_attribute("aria-checked", "true")
+        show.click()
+        expect(page.get_by_text("Off: vinylrip shows no system notifications")).to_be_visible()
+        expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
+        expect(page.get_by_role("button", name="Send a test notification")).to_have_count(0)
+        show.click()
+        expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
+        # The test is sent whichever are switched on.
+        page.get_by_role("button", name="Send a test notification").click()
+        expect(page.get_by_text("Sent. If nothing appeared")).to_be_visible()
+        assert sent == ["vinylrip notifications are working"]
+        shoot(page, "7-notifications")
+
+        # Started with --no-notify: the switches can't be changed, and it says why.
+        page.goto(server)
+        page.get_by_role("banner").get_by_role("link", name="Settings").click()
+        expect(page.get_by_text("Off: vinylrip was started with")).to_be_visible()
+        expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
+        expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
+        assert not errors, errors
+        browser.close()
+
+
 def test_theme_in_the_browser(server):
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
