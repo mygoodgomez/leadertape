@@ -12,7 +12,7 @@ from vinylrip import VinylripError, events
 from vinylrip.server.app import create_app
 
 import takes as T
-from conftest import offline
+from conftest import offline, recorded
 from test_record import write
 
 TOKEN = "TEST-token"
@@ -240,7 +240,7 @@ def test_a_take_that_stops_at_the_end_of_the_record_notifies(client, sent, tmp_p
 def test_a_take_stopped_with_stop_doesnt_notify(client, sent, tmp_path):
     client.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
     client.post("/api/record", json={})
-    time.sleep(1.5)
+    recorded(client.recorder, 4)
     client.post("/api/record/stop")
     assert client.recorder.wait(30)["result"]["reason"] is None
     assert heard(sent, timeout=1) == []

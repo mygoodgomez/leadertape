@@ -80,3 +80,11 @@ def job(offline_rip, tmp_path):
     """Options for ripping the synthetic recording, made in a folder of the test's own."""
     rec, tl = offline_rip
     return pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
+
+
+def recorded(recorder, seconds: float, timeout: float = 20.0) -> None:
+    """Wait until the take being recorded is at least `seconds` long."""
+    deadline = time.monotonic() + timeout
+    while recorder.status()["seconds"] < seconds:
+        assert time.monotonic() < deadline, f"only {recorder.status()['seconds']} s recorded"
+        time.sleep(0.02)
