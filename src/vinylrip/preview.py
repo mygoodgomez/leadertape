@@ -36,7 +36,7 @@ def planned_gain(plan: Plan, index: int) -> tuple[float, str]:
     if loud:
         lufs, tp = audio.loudness(plan.recording, start, end)
         gain, limited, _ = clean.plan_gain(lufs, tp, loud)
-        return gain, clean.limiter_choice(loud) if limited else ""
+        return gain, clean.LIMITER if limited else ""
     if plan.options.output.level == "as-recorded":
         return 0.0, ""          # (the original can't be over full scale; what the cleanup does to it is heard as it is)
     return audio.PEAK_TARGET_DB - audio.peak_db(plan.recording, start, end), ""

@@ -1,0 +1,184 @@
+"""Crackle repair: find the many small impulses of vinyl crackle, and rebuild only those samples. A candidate
+to replace a decrackle plugin; not used by the pipeline yet (see docs/replacing-plugins.md).
+
+Declick (clicks.py) looks for spikes in the level above 2 kHz. Crackle is too small for that: a crackle
+impulse is often below the music's level, and only stands out because the music can't explain it. So
+this works on how predictable each sample is (Vaseghi & Rayner 1990; Godsill & Rayner, "Digital Audio
+Restoration", 1998, ch. 5):
+
+1. Each block of about 20 ms is modelled as an autoregressive (AR) process: each sample predicted from
+   the 32 before it. Music, even dense music, is mostly predictable at that scale; an impulse isn't.
+2. The prediction error (the residual) is roughly white noise at the level of what the music can't
+   predict, with crackle on top as isolated spikes. A sample is crackle when its residual stands
+   `k` times above the residual's typical level, measured both 0.5–3 ms before it and 0.5–3 ms after,
+   so the scale follows the music (a hat raises it for its whole length, so a hat isn't crackle).
+3. Anything where a band's level jumps and stays up (the start of a kick, snare or other sound) is left
+   alone, as declick does.
+4. Each impulse is rebuilt from the samples either side with the block's AR model (least-squares
+   AR interpolation, as in clicks.py, but solved as a small Toeplitz system, which is fast enough for
+   tens of thousands of repairs a minute).
+5. Then it runs again on the repaired audio: with the biggest impulses gone, the model fits better and
+   smaller ones show.
+
+Each channel is repaired on its own: crackle usually comes from one groove wall. Every sample that isn't
+repaired is left exactly as it was.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.linalg import solve_toeplitz
+from scipy.ndimage import maximum_filter1d, median_filter
+from scipy.signal import butter, lfilter, sosfiltfilt
+
+ORDER = 32              # AR model order
+BLOCK = 0.02            # s per AR model
+NEAR = (0.5e-3, 3e-3)   # the residual's level is measured this far before and after each sample (s)
+FRAME = 4               # samples per frame when measuring that level
+MAX_LEN = 1e-3          # longest impulse repaired (s); anything longer is a click, for declick
+PASSES = 2
+LEVELS = {"gentle": 7.0, "normal": 5.5, "strong": 4.5}   # how many times the residual's level (k)
+ONSET_DB = 10.0         # a band rising this much and staying up starts a sound: left alone
+
+
+@dataclass
+class Result:
+    repairs: int        # impulses rebuilt, over all channels and passes
+    samples: int        # samples rebuilt
+
+
+def _ar(seg: np.ndarray, order: int) -> np.ndarray | None:
+    """[1, -a1, ..., -ap]: the prediction-error filter for seg (autocorrelation method)."""
+    w = seg * np.hanning(len(seg))
+    r = np.correlate(w, w, "full")[len(w) - 1:len(w) + order]
+    if r[0] <= 1e-18:
+        return None
+    r[0] *= 1 + 1e-6                     # a little white noise, so the model is always stable
+    try:
+        a = solve_toeplitz(r[:order], r[1:order + 1])
+    except np.linalg.LinAlgError:
+        return None
+    return np.concatenate([[1.0], -a])
+
+
+def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
+    """Per sample: whether it's within 3 ms of the start of a sound: a band's level, in 1 ms frames, jumps
+    ONSET_DB or more from the 20 ms before to the 10 ms after, and stays up. Medians, not means, so that
+    an impulse (crackle itself) can't look like a sound starting: it lifts one frame, not half of them."""
+    hop = max(1, int(0.001 * sr))
+    frames = len(x) // hop
+    near = np.zeros(len(x), bool)
+    if frames < 64:
+        return near
+    hit = np.zeros(frames, bool)
+    for lo, hi in ((None, 150), (150, 1000), (1000, 5000), (5000, None)):
+        if lo and hi:
+            sos = butter(4, [lo, hi], "bandpass", fs=sr, output="sos")
+        elif hi:
+            sos = butter(4, hi, "lowpass", fs=sr, output="sos")
+        else:
+            sos = butter(4, lo, "highpass", fs=sr, output="sos")
+        lv = 10 * np.log10((sosfiltfilt(sos, x) ** 2)[: frames * hop].reshape(frames, hop).mean(axis=1) + 1e-20)
+        before = median_filter(lv, size=20, origin=9, mode="nearest")     # frames i-20 .. i-1
+        before = np.concatenate([[before[0]], before[:-1]])
+        after = median_filter(lv, size=10, origin=-5, mode="nearest")     # frames i .. i+9
+        rise = after - before
+        peak = (rise >= ONSET_DB) & (rise >= maximum_filter1d(rise, 21))  # the steepest point of the rise
+        hit |= peak
+    hit = maximum_filter1d(hit.astype(np.uint8), 7).astype(bool)           # ±3 ms
+    near[: frames * hop] = np.repeat(hit, hop)
+    return near
+
+
+def _scale(e: np.ndarray, sr: int) -> np.ndarray:
+    """The residual's typical level around each sample: the larger of the medians just before and just
+    after it (so an impulse doesn't raise its own scale, and the start of a noisy sound does)."""
+    frames = len(e) // FRAME
+    lv = np.abs(e[: frames * FRAME]).reshape(frames, FRAME).mean(axis=1)
+    a, b = int(NEAR[0] * sr / FRAME), max(int(NEAR[1] * sr / FRAME), int(NEAR[0] * sr / FRAME) + 2)
+    med = median_filter(lv, size=b - a + 1, mode="nearest")
+    shift = (a + b) // 2
+    before = np.concatenate([np.full(shift, med[0]), med[:-shift]])
+    after = np.concatenate([med[shift:], np.full(shift, med[-1])])
+    s = np.repeat(np.maximum(before, after), FRAME)
+    return np.concatenate([s, np.full(len(e) - len(s), s[-1] if len(s) else 0.0)])
+
+
+def _interpolate(seg: np.ndarray, g0: int, g1: int, coef: np.ndarray) -> np.ndarray:
+    """The values for seg[g0:g1] that make the AR prediction error smallest (least squares).
+
+    The prediction error is e = C·x for a banded Toeplitz C built from `coef`. Split x into the unknown
+    samples u and the known ones: e = C_u·u + C_k·x_k, minimised by (C_uᵀC_u)·u = −C_uᵀ·(C_k·x_k), and C_uᵀC_u
+    is Toeplitz with the autocorrelation of `coef` as its first row."""
+    p, gap = len(coef) - 1, g1 - g0
+    known = seg.copy()
+    known[g0:g1] = 0.0
+    rows = slice(g0, min(len(seg), g1 + p))
+    b = lfilter(coef, 1.0, known)[rows]                     # C_k·x_k on the rows the gap touches
+    ac = np.correlate(coef, coef, "full")[p:]               # autocorrelation of coef, lags 0..p
+    first = np.zeros(gap)
+    first[: min(gap, p + 1)] = ac[: min(gap, p + 1)]
+    # C_uᵀ·b: column j of C_u holds coef at rows j..j+p, so this is b correlated with coef.
+    rhs = np.correlate(b, coef, "valid")[:gap]
+    return solve_toeplitz(first, -rhs)
+
+
+def _repair_channel(y: np.ndarray, sr: int, k: float, protect: np.ndarray, changed: np.ndarray) -> int:
+    """One pass over one channel, in place. Returns how many impulses it rebuilt."""
+    n = len(y)
+    block = int(BLOCK * sr)
+    p = ORDER
+    max_len = int(MAX_LEN * sr)
+    e = np.zeros(n)
+    coefs = []
+    for s in range(0, n, block):
+        lo = max(0, s - p)
+        seg = y[lo:min(n, s + block)].astype(np.float64)
+        coef = _ar(seg, p)
+        coefs.append(coef)
+        if coef is not None:
+            e[s:s + block] = lfilter(coef, 1.0, seg)[s - lo:]
+    hot = (np.abs(e) > k * _scale(e, sr)) & ~protect
+    if not hot.any():
+        return 0
+    # Runs of flagged residual samples, merged when closer than 4 samples apart.
+    idx = np.flatnonzero(hot)
+    breaks = np.flatnonzero(np.diff(idx) > 4)
+    starts, ends = idx[np.r_[0, breaks + 1]], idx[np.r_[breaks, len(idx) - 1]] + 1
+    count = 0
+    for a, b in zip(starts, ends):
+        a, b = max(p, a - 1), min(n - p, b + 2)             # the impulse itself, plus its edges
+        if b - a > max_len or b <= a:
+            continue
+        coef = coefs[a // block]
+        if coef is None:
+            continue
+        lo, hi = max(0, a - 4 * p), min(n, b + 4 * p)
+        seg = y[lo:hi].astype(np.float64)
+        try:
+            fill = _interpolate(seg, a - lo, b - lo, coef)
+        except np.linalg.LinAlgError:
+            continue
+        around = np.abs(np.concatenate([seg[max(0, a - lo - 48):a - lo], seg[b - lo:b - lo + 48]]))
+        if not np.all(np.isfinite(fill)) or (len(around) and np.abs(fill).max() > 1.5 * around.max()):
+            continue                                        # the model didn't fit: leave it
+        y[a:b] = fill.astype(y.dtype)
+        changed[a:b] = True
+        count += 1
+    return count
+
+
+def repair(x: np.ndarray, sr: int, k: float) -> tuple[np.ndarray, Result]:
+    """x (channels, n) with its crackle rebuilt. `k`: how far above the residual's level (see LEVELS)."""
+    y = x.copy()
+    protect = _onsets(x.mean(axis=0).astype(np.float64), sr)
+    repairs = samples = 0
+    for ch in range(y.shape[0]):
+        changed = np.zeros(y.shape[1], bool)
+        for _ in range(PASSES):
+            found = _repair_channel(y[ch], sr, k, protect, changed)
+            repairs += found
+            if not found:
+                break
+        samples += int(changed.sum())
+    return y, Result(repairs, samples)

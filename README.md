@@ -108,7 +108,7 @@ Nothing moves between computers with the repo:
 - the cache of analyses and previews (`data/cache/`);
 - the Discogs token.
 
-Optional, for cleanup with the plugins (installed as VST3s in `/Library/Audio/Plug-Ins/VST3/`): `.venv/bin/pip install -e '.[clean]'`, which adds Spotify's pedalboard. Without it, cleanup uses ffmpeg only.
+Optional, for decrackle with a decrackle plugin (installed as a VST3 in `/Library/Audio/Plug-Ins/VST3/`): `.venv/bin/pip install -e '.[clean]'`, which adds Spotify's pedalboard. Without it, decrackle uses ffmpeg. Everything else, the limiter included, is vinylrip's own and needs no plugins.
 
 Then run `.venv/bin/vinylrip`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/vinylrip" ~/.local/bin/vinylrip`.
 
@@ -327,17 +327,18 @@ vinylrip --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 | `--decrackle [gentle\|normal\|strong]` | removes dense crackle | a decrackle plugin; ffmpeg has no real decrackler, so it falls back to gentle noise reduction |
 | `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from the longest clean stretch of groove noise: a gap between tracks, the lead-in or the run-out |
 | `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
-| `--loud [LUFS]` | raises each track towards −9.5 LUFS (or LUFS), with a true-peak limiter at −1 dBTP. Never turns a track down unless it's over the ceiling | a limiter plugin, else pedalboard's limiter, else ffmpeg `alimiter` at 192 kHz |
+| `--loud [LUFS]` | raises each track towards −9.5 LUFS (or LUFS), with a true-peak limiter at −1 dBTP. Never turns a track down unless it's over the ceiling | vinylrip's own true-peak limiter; ffmpeg `alimiter` at 192 kHz only if it fails |
 | `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
 | `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
 | `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
-| `--backend auto\|plugin\|ffmpeg` | `auto` uses plugins when the plugins and pedalboard are installed | |
+| `--backend auto\|plugin\|ffmpeg` | for decrackle: `auto` uses a decrackle plugin when it and pedalboard are installed | |
 
 How it works:
 
 - **Repair runs a track at a time, just before the track is made**: declick → decrackle → derumble → mono bass → dehiss. Each track is cleaned with 2 s of the recording either side of it, so it comes out as it would from cleaning the whole recording in one go. The noise reduction learns the noise from the quietest gap between tracks, as the earlier steps leave it. Only the tracks to be cleaned are cleaned, and the gaps between them aren't. Each result is a 32-bit float copy of the track, exactly in step with the original, so the split points still apply. It's checked for alignment before it's used. The cleaned tracks are kept until the run finishes, so a make that's stopped picks up where it left off. They need free disk space of about 1.4 GB per hour of stereo audio, in the cache folder.
 - **Loudness runs per track**, when encoding: plain gain if the target fits under the ceiling, otherwise gain into the limiter.
-- **The plugins run headless** through Spotify's [pedalboard](https://github.com/spotify/pedalboard), in a separate process, so a plugin crash can't take the run down. If one fails, ffmpeg does that step and the report says so.
+- **The limiter is vinylrip's own, not a plugin.** It measures true peak by oversampling 4x, looks 12 ms ahead, and only ever turns the audio down, by no more than each peak needs. The gain moves smoothly (a short hold, then a 60 ms release), so it rides the music rather than clipping it: a steady bass note pushed into it comes out turned down, not distorted. Afterwards it checks its own output and corrects any peak still over, so it holds −1 dBTP by ffmpeg's meter. It's in `limiter.py`, and takes 2–4 s per minute of audio. In one blind listen on a real record, at matched loudness, there was no reliable difference between it and a limiter plugin, and on test signals it distorted less; see `docs/replacing-plugins.md`.
+- **The plugin runs headless** through Spotify's [pedalboard](https://github.com/spotify/pedalboard), in a separate process, so a plugin crash can't take the run down. If it fails, ffmpeg does that step and the report says so.
 - **a denoise plugin isn't used.** Run this way, its reduction and threshold settings have no effect and it can't be taught a noise profile. Its adaptive mode cut a sustained note by 18 dB in testing.
 - **The report gets a "Cleanup and loudness" section.** It shows the chain, and for each track:
   - how much was removed;
@@ -360,7 +361,7 @@ How it works:
 - **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
 - **Recording with loud hum:** when the hum is as loud as the groove's own noise, the recorder can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
 - **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
-- **Only declick has been checked by ear so far**, on a real record with clicks. Decrackle, dehiss and the loudness settings are still starting points; see the last point under Cleaning up dirty vinyl.
+- **Only declick and the limiter have been checked by ear so far**, each on one real record. Decrackle, dehiss and the loudness target are still starting points; see the last point under Cleaning up dirty vinyl.
 
 ## Code layout
 
@@ -385,6 +386,8 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `archive.py`: `--archive`: the recording as FLAC, its cue sheet and splits.
 - `art.py`: covers: which image a release is tagged with, a catalog's made square, and any other image made into a JPEG or PNG.
 - `reporting.py`: the report, gathered once as data (`gather`) and written out as Markdown (`render_report`) for the file and the CLI, or sent as it is to the page, so the two can't say different things.
+- `limiter.py`: the true-peak limiter `--loud` uses.
+- `crackle.py`: an experimental crackle repair, not yet used by a rip; `docs/replacing-plugins.md` explains how it compares with a decrackle plugin.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
   - `app.py`: the API.

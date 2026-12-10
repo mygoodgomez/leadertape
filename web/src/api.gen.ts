@@ -132,7 +132,6 @@ export interface InputDevices {
 
 export interface Plugin {
   decrackle: boolean;
-  limiter: boolean;
 }
 
 export interface Job {
@@ -181,7 +180,6 @@ export interface LoudSettings {
   target_lufs: number;
   ceiling_dbtp: number;
   max_gr_db: number;
-  backend: "auto" | "plugin" | "ffmpeg";
 }
 
 /** Where a made-up track's first file would go (from the output folder), or what's wrong with the settings. */

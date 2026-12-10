@@ -847,7 +847,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
             "output": dataclasses.asdict(plan.options.output),
         },
-        "plugin": {"decrackle": clean.plugin_available("decrackle"), "limiter": clean.plugin_available("limiter")},
+        "plugin": {"decrackle": clean.plugin_available("decrackle")},
     }
 
 

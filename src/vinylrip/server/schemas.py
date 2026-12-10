@@ -521,7 +521,6 @@ class LoudSettings(Out):
     target_lufs: float
     ceiling_dbtp: float
     max_gr_db: float
-    backend: Backend
 
 
 class EqSettings(Out):
@@ -543,7 +542,6 @@ class PlanSettings(Out):
 
 class Plugin(Out):
     decrackle: bool
-    limiter: bool
 
 
 class Plan(Out):

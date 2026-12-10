@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--max-limiting", type=float, default=4.0, metavar="DB",
                     help="with --loud, at most this much limiting (default 4 dB)")
     cl.add_argument("--backend", choices=["auto", "plugin", "ffmpeg"], default="auto",
-                    help="auto (default): the plugins when installed, else ffmpeg")
+                    help="for decrackle: auto (default) uses a decrackle plugin when installed, else ffmpeg")
     return ap
 
 
@@ -255,7 +255,7 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
             raise VinylripError("--loud takes a target from -20 to -5 LUFS.")
         if not 0 <= args.max_limiting <= 12:
             raise VinylripError("--max-limiting takes 0 to 12 dB.")
-        loud = clean.LoudSpec(target_lufs=target, max_gr_db=args.max_limiting, backend=args.backend)
+        loud = clean.LoudSpec(target_lufs=target, max_gr_db=args.max_limiting)
     return (spec if spec.any else None), loud
 
 

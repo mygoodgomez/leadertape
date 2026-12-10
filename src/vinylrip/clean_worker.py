@@ -1,6 +1,6 @@
 """Run audio through plugins in a child process: `python -m vinylrip.clean_worker job.json`.
 
-Plugins (VST3s, pedalboard's own limiter) run here, not in the main process, so a plugin that
+Plugins (a decrackle plugin, or pedalboard's own effects) run here, not in the main process, so a plugin that
 crashes can't take the whole run down with it. The job file says what to read, what to write and
 which plugins to run:
 

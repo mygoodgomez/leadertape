@@ -483,7 +483,7 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         it.gain, limited, it.cap_hit = clean.plan_gain(lufs, tp, opts.loud)
         headroom = opts.loud.ceiling_dbtp - tp
         if limited:
-            it.limiter = clean.limiter_choice(opts.loud)
+            it.limiter = clean.LIMITER
     elif spec.level == "as-recorded":
         # No gain, unless the EQ, the cleanup or a recording in floating point has it over full scale: then
         # only as much as brings it back.
