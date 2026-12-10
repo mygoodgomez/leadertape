@@ -19,6 +19,7 @@ def quiet(fn, *a):
         return fn(*a), got
 
 
+@pytest.mark.cold_cache
 def test_analyse_finds_tracks_and_reports_steps(job):
     plan, got = quiet(pipeline.analyse, job, offline())
     assert [it.title for it in plan.items] == ["First", "Second"]
@@ -168,6 +169,7 @@ def test_move_split_outside_the_gap_is_refused(job):
         plan.move_split(0, 0.5)            # before the first track's music
 
 
+@pytest.mark.cold_cache
 def test_cancel_stops_the_run(job):
     cancel = threading.Event()
     cancel.set()
@@ -296,6 +298,7 @@ def test_a_typed_list_is_what_was_recorded(job, tmp_path):
     assert any("No genre for" in w for w in plan.report.warnings)
 
 
+@pytest.mark.cold_cache
 def test_a_tracklist_that_cant_be_read_says_what_to_add(job, tmp_path):
     bad = tmp_path / "bad.txt"
     bad.write_text("Modem\n1. Modem 5:41\n")

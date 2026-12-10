@@ -82,6 +82,7 @@ def make_files(client, job_id):
 
 # --- rips -------------------------------------------------------------------------------------------
 
+@pytest.mark.cold_cache
 def test_find_tracks_and_make_files_notify(client, sent):
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
@@ -101,6 +102,7 @@ def test_a_switch_off_stops_only_its_kind(client, sent):
     assert heard(sent) == [f"MP3s made: {TITLE}"]
 
 
+@pytest.mark.cold_cache
 def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypatch):
     def broken(*a, **k):
         raise VinylripError("TEST broken")

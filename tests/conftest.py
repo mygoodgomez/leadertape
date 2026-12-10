@@ -9,7 +9,7 @@ import pytest
 
 import urllib.request
 
-from vinylrip import pipeline
+from vinylrip import events, paths, pipeline
 from vinylrip.services import Services
 
 SR = 48000
@@ -104,9 +104,33 @@ def recording_made_once(tmp_path_factory):
     return make_recording(tmp_path_factory.mktemp("recording") / "TEST recording.aif")
 
 
+@pytest.fixture(scope="session")
+def recording_scanned_once(recording_made_once, tmp_path_factory):
+    """A cache folder holding the synthetic recording's scan (what `pipeline.analyse` keeps: its analysis copy,
+    waveform peaks and levels), made once a run (once a worker). `offline_rip` copies it into the test's own
+    cache, so a test of what comes after the scan doesn't wait 2 s for it again. A test whose point is a
+    first analysis (the scan itself, its progress, a cancel or failure during it) is marked `cold_cache`,
+    and its cache starts empty. A session fixture is set up before `private_places`, so it keeps its own."""
+    root = tmp_path_factory.mktemp("scanned")
+    tl = root / "tracklist.txt"
+    tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("HOME", "CACHE"):
+            mp.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
+        mp.setenv("VINYLRIP_ENV", str(root / ".env"))
+        mp.delenv("DISCOGS_TOKEN", raising=False)
+        with events.listening(lambda e: None):
+            pipeline.analyse(pipeline.Options(audio=recording_made_once, tracklist_file=tl, notify=False,
+                                              out_root=root / "out"), offline())
+    return root / "cache"
+
+
 @pytest.fixture
-def offline_rip(tmp_path, recording_made_once):
-    """A synthetic two-track recording and its tracklist file."""
+def offline_rip(tmp_path, recording_made_once, request):
+    """A synthetic two-track recording and its tracklist file, with the recording already scanned in the
+    test's cache (`recording_scanned_once`) unless the test is marked `cold_cache`."""
+    if not request.node.get_closest_marker("cold_cache"):
+        shutil.copytree(request.getfixturevalue("recording_scanned_once"), paths.cache(), dirs_exist_ok=True)
     rec = Path(shutil.copy(recording_made_once, tmp_path / "TEST recording.aif"))
     tl = tmp_path / "tracklist.txt"
     tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
