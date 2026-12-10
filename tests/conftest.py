@@ -51,6 +51,44 @@ def no_outside_calls(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("a test tried to go online"))
 
 
+# Backstops for macOS: the Trash, notifications and the Finder, as `no_outside_calls` is for the network.
+import threading  # noqa: E402
+import traceback  # noqa: E402
+
+from vinylrip import cli, inputs  # noqa: E402
+
+# What each one really is, for the few tests that call it with its own insides (subprocess.run) replaced.
+REAL_MACOS = {"trash": inputs.trash, "notify": pipeline.notify, "reveal": inputs.reveal}
+_MACOS = {"vinylrip.inputs.trash": "put {} in the Trash", "vinylrip.pipeline.notify": "show the notification {}",
+          "vinylrip.cli.notify": "show the notification {}", "vinylrip.inputs.reveal": "open {} in the Finder"}
+
+
+@pytest.fixture(autouse=True)
+def nothing_reaches_macos(monkeypatch):
+    """A backstop: a test that expects a file to go to the Trash, a notification, or a folder opened in the
+    Finder replaces that function itself (a later monkeypatch.setattr wins). Any other call is a test that
+    forgot. It's written down, answered as a machine without osascript or `open` would answer it (an OSError,
+    so the code goes on as it does on Linux), and fails the test when the test is over. Not in the call: some
+    come from a server's worker thread, or from code that lets a failed notification go (server/notices.py),
+    and a pytest.fail there would be caught or lost. This teardown runs after the test's other fixtures', so
+    after a test server's rips have been stopped (stop_jobs)."""
+    tried: list[str] = []
+
+    def backstop(what: str):
+        def refuse(arg, *args, **kwargs):
+            caller = traceback.extract_stack()[-2]
+            tried.append(f"{what.format(repr(str(arg)))} (from {Path(caller.filename).name}:{caller.lineno}, "
+                         f"thread {threading.current_thread().name})")
+            raise OSError("a test tried to reach macOS")
+        return refuse
+
+    for target, what in _MACOS.items():
+        monkeypatch.setattr(target, backstop(what))
+    yield
+    if tried:
+        pytest.fail("a test tried to " + "; and to ".join(tried), pytrace=False)
+
+
 def refuse_fetch(url: str) -> bytes:
     pytest.fail(f"a test tried to download {url}")
 
@@ -100,3 +138,34 @@ def stop_jobs(jobs) -> None:
     jobs.stop()
     jobs.thread.join(30)
     assert not jobs.thread.is_alive(), "a rip didn't stop when cancelled"
+
+
+# The page, built fresh once a run. The browser tests serve server/static/, and `vinylrip serve` (in
+# test_serve.py) builds it if it's out of date, so it's built here, in the main process before any worker
+# starts: then no test runs against yesterday's page, and none rebuilds it while another reads it. A build
+# that can't be done is passed to the workers (they inherit the environment) as the browser tests' skip
+# reason. With VINYLRIP_REQUIRE_E2E=1 it ends the run instead, as does a missing Playwright.
+PAGE_PROBLEM = "VINYLRIP_PAGE_PROBLEM"
+
+
+def pytest_configure(config):
+    import importlib.util
+    import os
+    from vinylrip.server import webbuild
+
+    if hasattr(config, "workerinput"):          # an xdist worker: the main process has done this already
+        return
+    problem = None
+    if (webbuild.WEB / "package.json").exists() and not webbuild.up_to_date():
+        problem = webbuild.build()
+    if not problem and not (webbuild.STATIC / "index.html").exists():
+        problem = "the page isn't built, and web/ isn't here to build it from"
+    if problem:
+        os.environ[PAGE_PROBLEM] = problem
+    else:
+        os.environ.pop(PAGE_PROBLEM, None)
+    if os.environ.get("VINYLRIP_REQUIRE_E2E") == "1":
+        if not importlib.util.find_spec("playwright"):
+            problem = (problem + "\n" if problem else "") + "Playwright isn't installed: pip install -e '.[dev]'."
+        if problem:
+            pytest.exit(f"VINYLRIP_REQUIRE_E2E=1, and the browser tests can't run:\n{problem}", returncode=1)

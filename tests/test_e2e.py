@@ -6,7 +6,6 @@ Screenshots of each screen, light and dark, desktop and phone width, go to $VINY
 import os
 import re
 import shutil
-import socket
 import threading
 import time
 from pathlib import Path
@@ -18,8 +17,11 @@ from vinylrip.server.app import STATIC, create_app
 
 from conftest import offline, stop_jobs
 
-playwright = pytest.importorskip("playwright.sync_api")
-pytestmark = pytest.mark.skipif(not (STATIC / "index.html").exists(), reason="the page isn't built")
+playwright = pytest.importorskip("playwright.sync_api", reason="Playwright isn't installed: pip install -e '.[dev]'")
+# conftest.py builds the page before the run, and says here why it couldn't (no Node, a failed build). The tests
+# skip then, rather than run against an older page left in static/.
+page_problem = os.environ.get("VINYLRIP_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
+pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 
 # Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
 PAGE = """TEST Artist – TEST EP
@@ -48,14 +50,17 @@ def server(offline_rip, tmp_path):
 
 
 def serve(app):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    # Port 0: the system picks a free port as uvicorn binds it, so no other worker can take it in between.
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
+    deadline = time.monotonic() + 10
     while not srv.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            srv.should_exit = True                   # (should it start after all)
+            pytest.fail("the server didn't start")
         time.sleep(0.05)
+    port = srv.servers[0].sockets[0].getsockname()[1]
     yield f"http://127.0.0.1:{port}/"
     srv.should_exit = True
     thread.join(5)
@@ -237,13 +242,24 @@ def test_rip_in_the_browser(server):
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
         page.keyboard.press("Space")
         page.keyboard.press("Shift+ArrowLeft")
-        expect(page.get_by_text("Saved · ⌘Z undoes")).to_be_visible(timeout=10_000)
+        # Wait for the page, not the server: the page has the nudge to undo only once the save's answer reaches
+        # it, a moment after the server has it, and ⌘Z pressed in that moment does nothing. After ⌘Z, wait for
+        # the undo's answer, then for the title bar to show there's nothing left to undo. (The title bar alone
+        # can't say the undo is done: "Saved · ⌘Z undoes" goes while a slow save says "Saving", and the page can
+        # redraw the bar with the history empty while the undo is still on its way.)
+        saved = page.get_by_text("Saved · ⌘Z undoes")
+        idle = page.get_by_text("Drag in/out points to adjust")
+        is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+
+        def undo(timeout):
+            with page.expect_response(is_edit, timeout=timeout) as answer:
+                page.keyboard.press("Meta+z")
+            answer.value.finished()
+            expect(idle).to_be_visible(timeout=timeout)
+
+        expect(saved).to_be_visible(timeout=10_000)
         assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["start_set"]
-        page.keyboard.press("Meta+z")
-        for _ in range(50):
-            if not first()["start_set"]:
-                break
-            page.wait_for_timeout(200)
+        undo(10_000)
         assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
 
         # J and K go through the in and out points in order: track 1's out point, track 2's in point, then back
@@ -253,18 +269,11 @@ def test_rip_in_the_browser(server):
         def nudged(key, track, edge):
             page.keyboard.press(key)
             page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
-            for _ in range(50):
-                if tracks()[track][f"{edge}_set"]:
-                    break
-                page.wait_for_timeout(100)
+            expect(saved).to_be_visible(timeout=5_000)
             got = tracks()
             assert got[track][f"{edge}_set"], (key, track, edge)
             assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
-            page.keyboard.press("Meta+z")
-            for _ in range(50):
-                if not any(t["start_set"] or t["end_set"] for t in tracks()):
-                    break
-                page.wait_for_timeout(100)
+            undo(5_000)
             assert not any(t["start_set"] or t["end_set"] for t in tracks())
 
         nudged("k", 0, "end")

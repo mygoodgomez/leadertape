@@ -250,7 +250,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if folder is None:
             raise HTTPException(404, "No such folder.")
         folder.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["open", str(folder)], check=False)
+        inputs.reveal(folder)
         return {"opened": str(folder)}
 
     @app.get("/api/inbox")
@@ -562,7 +562,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         job = job_or_404(job_id)
         if not job.out_dir or not Path(job.out_dir).exists():
             raise VinylripError("The output folder isn't there any more.")
-        subprocess.run(["open", job.out_dir], check=False)
+        inputs.reveal(job.out_dir)
         return {"opened": job.out_dir}
 
     @app.patch("/api/jobs/{job_id}/plan")
