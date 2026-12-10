@@ -90,6 +90,18 @@ def _get(path: str, params: dict | None = None, *, need_token: bool = True) -> d
     raise AssertionError
 
 
+def credited(artists: list[dict]) -> str:
+    """Artists as Discogs credits them, each with the word joining it to the next: "David Paglia, Jay Prouty",
+    "A & B", "A Feat. B"."""
+    out = ""
+    for i, a in enumerate(artists):
+        out += clean_artist(a.get("name", ""))
+        join = (a.get("join") or "").strip()
+        if join and i < len(artists) - 1:
+            out += ", " if join == "," else f" {join} "
+    return out.strip()
+
+
 def clean_artist(name: str) -> str:
     """'Martinez (2)' → 'Martinez'; drop the '*' Discogs adds to name variations."""
     return re.sub(r"\s*\(\d+\)$", "", name.replace("*", "")).strip()
@@ -126,15 +138,14 @@ def earliest_vinyl(master_id: int) -> int:
 
 def get_release(release_id: int) -> Release:
     d = _get(f"/releases/{release_id}", need_token=False)
-    main_artist = clean_artist(" ".join(a["name"] + (f" {a['join']}" if a.get("join") and a["join"] != "," else "")
-                                        for a in d.get("artists", [])).strip()) or "Various"
+    main_artist = credited(d.get("artists", [])) or "Various"
     tracks = []
     for t in d.get("tracklist", []):
         if t.get("type_", "track") != "track":
             continue
         artist = main_artist
         if t.get("artists"):
-            artist = clean_artist(" ".join(a["name"] for a in t["artists"]))
+            artist = credited(t["artists"])
         tracks.append(Track(number=len(tracks) + 1, title=t["title"], artist=artist,
                             duration=parse_duration(t.get("duration", "")), position=t.get("position", "")))
     images = d.get("images") or []
