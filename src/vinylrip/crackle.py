@@ -1,5 +1,5 @@
-"""Crackle repair: find the many small impulses of vinyl crackle, and rebuild only those samples. A candidate
-to replace a decrackle plugin; not used by the pipeline yet (see docs/replacing-plugins.md).
+"""Crackle repair, for --decrackle: find the many small impulses of vinyl crackle, and rebuild only those
+samples. It replaced a decrackle plugin (see docs/replacing-plugins.md).
 
 Declick (clicks.py) looks for spikes in the level above 2 kHz. Crackle is too small for that: a crackle
 impulse is often below the music's level, and only stands out because the music can't explain it. So
@@ -31,6 +31,7 @@ from scipy.linalg import solve_toeplitz
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
+VERSION = 1             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
 ORDER = 32              # AR model order
 BLOCK = 0.02            # s per AR model
 NEAR = (0.5e-3, 3e-3)   # the residual's level is measured this far before and after each sample (s)

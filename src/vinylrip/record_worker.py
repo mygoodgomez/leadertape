@@ -1,8 +1,7 @@
 """Record from the audio interface, in a process of its own: `python -m vinylrip.record_worker`.
 
 PortAudio hands over the input in a callback that needs Python's GIL; in the server's own process, a rip being
-analysed could hold it long enough to lose audio. So the recording happens here, as the plugins run in
-`clean_worker`. The callback only queues what it's given; everything else happens on the main thread: writing
+analysed could hold it long enough to lose audio. So the recording happens here. The callback only queues what it's given; everything else happens on the main thread: writing
 the file (`wavfile`), and making sense of it (`live.Take`).
 
     python -m vinylrip.record_worker --devices      # the inputs, as JSON

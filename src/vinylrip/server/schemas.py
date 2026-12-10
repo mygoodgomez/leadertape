@@ -16,7 +16,6 @@ Status = Literal["new", "recording", "recorded", "queued", "analysing", "review"
 Stage = Literal["analyse", "render"]
 Preset = Literal["none", "light", "standard", "heavy"]
 Level = Literal["gentle", "normal", "strong"]
-Backend = Literal["auto", "plugin", "ffmpeg"]
 Variant = Literal["original", "cleaned", "removed"]
 EventKind = Literal["stage", "step", "log", "warning", "error"]
 Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
@@ -42,7 +41,6 @@ class CleanupEdit(BaseModel):
     dehiss: float | None = None                 # dB, 3–12
     mono_bass: float | None = None              # Hz, 40–300
     tracks: list[int] | None = None             # positions to clean (1 = first); None = all
-    backend: Backend = "auto"
 
     def spec(self) -> clean.CleanSpec | None:
         if self.dehiss is not None and not 3 <= self.dehiss <= 12:
@@ -50,7 +48,7 @@ class CleanupEdit(BaseModel):
         if self.mono_bass is not None and not 40 <= self.mono_bass <= 300:
             raise VinylripError("Mono bass takes 40 to 300 Hz.")
         spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
-                               dehiss=self.dehiss, mono_bass=self.mono_bass, backend=self.backend,
+                               dehiss=self.dehiss, mono_bass=self.mono_bass,
                                tracks=set(self.tracks) if self.tracks else None)
         return spec if spec.any else None
 
@@ -283,8 +281,6 @@ class RecordMessages(Out):
 
 class SystemInfo(Out):
     ffmpeg: bool
-    pedalboard: bool
-    plugins: dict[str, bool]
     discogs_token: bool
     free_gb: float
     inbox: str
@@ -513,7 +509,6 @@ class CleanSettings(Out):
     decrackle: Level | None
     dehiss: float | None
     mono_bass: float | None
-    backend: Backend
     tracks: list[int] | None
 
 
@@ -540,10 +535,6 @@ class PlanSettings(Out):
     output: OutputSettings
 
 
-class Plugin(Out):
-    decrackle: bool
-
-
 class Plan(Out):
     """What the page shows about a rip's plan (and, after rendering, the results)."""
     recording: str
@@ -565,7 +556,6 @@ class Plan(Out):
     cleanup: list[str]
     out_dir: str
     settings: PlanSettings
-    plugin: Plugin
 
 
 class ReportRelease(Out):

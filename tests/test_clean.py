@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, audio, clean, cli
+from vinylrip import VinylripError, audio, clean, cli, crackle
 
 
 def parse(argv: list[str]):
@@ -48,20 +48,49 @@ def test_parse_positions():
     assert cli.parse_positions("1,3-5, 7") == {1, 3, 4, 5, 7}
 
 
-def test_plan_ffmpeg_order_and_merge():
+def test_plan_order():
     notes = []
-    spec = clean.CleanSpec(derumble=True, declick="normal", decrackle="strong", dehiss=6, mono_bass=100, backend="ffmpeg")
+    spec = clean.CleanSpec(derumble=True, declick="normal", decrackle="strong", dehiss=6, mono_bass=100)
     stages = clean.plan(spec, notes)
-    assert [s.step for s in stages] == ["declick", "derumble", "mono_bass", "dehiss"]
-    assert stages[-1].params["nr"] == 8            # the decrackle stand-in merged into dehiss
-    assert [s.engine for s in stages] == ["targeted", "fir", "ffmpeg", "ffmpeg"] and notes
+    assert [s.step for s in stages] == ["declick", "decrackle", "derumble", "mono_bass", "dehiss"]
+    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "ffmpeg", "ffmpeg"] and not notes
+    assert stages[1].params == {"k": crackle.LEVELS["strong"]} and stages[-1].params["nr"] == 6
+    assert len(clean.passes_of(stages)) == 4      # declick and decrackle are passes of their own
 
 
-def test_plan_without_plugins_falls_back(monkeypatch):
-    monkeypatch.setattr(clean, "plugin_available", lambda step: False)
-    notes = []
-    stages = clean.plan(clean.CleanSpec(decrackle="gentle", backend="plugin"), notes)
-    assert stages[0].engine == "ffmpeg" and stages[0].params["nr"] == 4 and notes
+def test_decrackle_repairs_crackle_and_leaves_the_rest(tmp_path):
+    """Crackle on a quiet tone with surface noise is rebuilt, a chunk at a time, and the result stays in step and
+    the same length."""
+    sr = 48000
+    t = np.arange(45 * sr) / sr                                   # longer than a chunk, so it's cut in three
+    rng = np.random.default_rng(1)
+    hiss = rng.normal(0, 3e-4, (2, len(t)))                       # a record's surface noise, about −70 dBFS
+    x = (np.stack([0.05 * np.sin(2 * np.pi * 220 * t), 0.05 * np.sin(2 * np.pi * 330 * t)]) + hiss).astype(np.float32)
+    at = rng.choice(np.arange(sr, len(t) - sr), 60, replace=False)
+    dirty = x.copy()
+    ch = rng.integers(0, 2, len(at))
+    dirty[ch, at] += rng.choice([-1, 1], len(at)) * 0.2
+    src, out = tmp_path / "in.wav", tmp_path / "out.wav"
+    audio.run_ffmpeg(["-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "pipe:0",
+                      "-c:a", "pcm_f32le", str(src)], input=np.ascontiguousarray(dirty.T).tobytes())
+    info = audio.probe(src)
+    stage = clean.plan(clean.CleanSpec(decrackle="normal"), [])[0]
+    clean.run_crackle_pass(src, out, stage, info)
+    y = clean.read_segment(out, None, None, audio.probe(out))
+    assert y.shape == x.shape
+    assert np.abs(y - x)[ch, at].max() < 0.02                     # every tick rebuilt
+    near = np.zeros(x.shape, bool)
+    for c, a in zip(ch, at):
+        near[c, a - 48:a + 48] = True
+    assert np.abs(y - dirty)[~near].max() < 0.005                 # elsewhere, at most a peak of the hiss
+    assert clean.alignment_lag(src, out, info) == 0
+
+
+def test_cleaned_audio_is_made_again_when_the_crackle_detector_changes(monkeypatch):
+    stages = clean.plan(clean.CleanSpec(decrackle="normal"), [])
+    before = clean.chain_key(stages, None)
+    monkeypatch.setattr(crackle, "VERSION", crackle.VERSION + 1)
+    assert clean.chain_key(stages, None) != before
 
 
 @pytest.mark.parametrize("sr", [44100, 96000])
@@ -140,7 +169,7 @@ def test_ffmpeg_pass_stays_aligned(tmp_path):
     src = tmp_path / "TEST tone.aif"
     sine_file(src)
     info = audio.probe(src)
-    stages = clean.plan(clean.CleanSpec(mono_bass=100, dehiss=8, backend="ffmpeg"), [])
+    stages = clean.plan(clean.CleanSpec(mono_bass=100, dehiss=8), [])
     out = tmp_path / "out.wav"
     clean.run_ffmpeg_pass(src, out, stages, (0.5, 2.0), info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 0.001
@@ -252,7 +281,7 @@ def test_clicks_close_together_are_still_clicks():
 
 def test_cleaned_audio_is_made_again_when_the_click_detector_changes(monkeypatch):
     from vinylrip import clicks
-    stages = clean.plan(clean.CleanSpec(declick="normal", backend="ffmpeg"), [])
+    stages = clean.plan(clean.CleanSpec(declick="normal"), [])
     before = clean.chain_key(stages, None)
     monkeypatch.setattr(clicks, "VERSION", clicks.VERSION + 1)
     assert clean.chain_key(stages, None) != before

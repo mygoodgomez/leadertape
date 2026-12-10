@@ -184,9 +184,9 @@ def test_cancel_kills_a_child_process():
 
 def test_previews(job, tmp_path):
     from vinylrip import clean, preview
-    job.clean = clean.CleanSpec(declick="normal", dehiss=6.0, backend="ffmpeg")
+    job.clean = clean.CleanSpec(declick="normal", decrackle="normal", dehiss=6.0)
     plan, _ = quiet(pipeline.analyse, job, offline())
-    assert [s.step for s in plan.stages] == ["declick", "dehiss"] and plan.gap
+    assert [s.step for s in plan.stages] == ["declick", "decrackle", "dehiss"] and plan.gap
     outs = {}
     for v in preview.VARIANTS:
         outs[v] = preview.preview(plan, 30.0, 40.0, v, tmp_path / f"{v}.wav")
@@ -342,24 +342,6 @@ def test_recordings_at_rates_an_mp3_cant_have(job, tmp_path, rate, mp3):
                               str(f)], capture_output=True, text=True, check=True).stdout.strip()
         assert got == f"{mp3},320000"
     assert len(list(out.glob("*.mp3"))) == 2
-
-
-def test_the_plugin_host_lines_up_an_mp3(job, tmp_path):
-    """The plugin host is given an MP3 decoded by ffmpeg, so what it returns lines up with everything else."""
-    pytest.importorskip("pedalboard")
-    import subprocess
-    from vinylrip import clean
-    mp3 = tmp_path / "TEST recording.mp3"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(job.audio), "-c:a", "libmp3lame", "-b:a", "320k", str(mp3)], check=True)
-    out = tmp_path / "limited.wav"
-    clean.run_worker(mp3, out, [{"builtin": "BrickwallLimiter", "params": {"ceiling_db": 0.0, "true_peak": False}}],
-                     start=10.0, end=20.0, timeout=120)       # the TEST tone peaks well under 0 dB: nothing is limited
-    info = audio.probe(mp3)
-    want = clean.read_segment(mp3, 10.0, 20.0, info)
-    got = clean.read_segment(out, None, None, audio.probe(out))
-    assert got.shape == want.shape
-    assert np.abs(got - want).max() < 1e-3
-    assert not (tmp_path / "limited-source.wav").exists()
 
 
 def test_the_waveform_keeps_a_fade():

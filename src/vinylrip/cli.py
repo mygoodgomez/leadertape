@@ -59,7 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "heavy (standard + decrackle + 8 dB dehiss)")
     cl.add_argument("--derumble", action="store_true", help="removes rumble below 20 Hz, without shifting the bass")
     cl.add_argument("--declick", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
-    cl.add_argument("--decrackle", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
+    cl.add_argument("--decrackle", nargs="?", const="normal", metavar="LEVEL",
+                    help="repairs crackle: gentle, normal (default) or strong")
     cl.add_argument("--dehiss", nargs="?", const="8", metavar="DB", help="surface-noise reduction, 3–12 dB (default 8)")
     cl.add_argument("--mono-bass", nargs="?", const="100", metavar="HZ",
                     help="make the bass mono below HZ (default 100); never part of a preset")
@@ -70,8 +71,6 @@ def build_parser() -> argparse.ArgumentParser:
                     help="raise each track towards LUFS (default -9.5) with a true-peak limiter at -1 dBTP")
     cl.add_argument("--max-limiting", type=float, default=4.0, metavar="DB",
                     help="with --loud, at most this much limiting (default 4 dB)")
-    cl.add_argument("--backend", choices=["auto", "plugin", "ffmpeg"], default="auto",
-                    help="for decrackle: auto (default) uses a decrackle plugin when installed, else ffmpeg")
     return ap
 
 
@@ -219,7 +218,7 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
         except ValueError:
             raise VinylripError(f"--{name.replace('_', '-')} takes a number, not {v!r}.") from None
 
-    spec = clean.CleanSpec(backend=args.backend)
+    spec = clean.CleanSpec()
     preset = value("clean", "standard")
     if preset is not None:
         if preset not in clean.PRESETS:
