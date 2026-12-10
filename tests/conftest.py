@@ -89,6 +89,15 @@ def nothing_reaches_macos(monkeypatch):
         pytest.fail("a test tried to " + "; and to ".join(tried), pytrace=False)
 
 
+# How each part of a test went (report_setup, report_call, report_teardown, on the test's item), so that a fixture
+# can tell, when it ends, whether its test failed: test_e2e.py's new_context keeps what the page showed if it did.
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    setattr(item, f"report_{report.when}", report)
+    return report
+
+
 def refuse_fetch(url: str) -> bytes:
     pytest.fail(f"a test tried to download {url}")
 
