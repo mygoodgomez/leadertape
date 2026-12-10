@@ -184,11 +184,9 @@ What doing them turned up, that nobody has dealt with yet:
   page shows "1 file waiting in to-process" (seen), which that text doesn't match. It passes because of the
   plural, and would pass too before the page has loaded the list at all. Worth making exact in C6: wait for
   "1 file waiting", open it, and see the tracklist there and no Rip button for the recording.
-- **Making the files again cleans every track again** (found in S4). After an edit to the genre alone, the
-  second make took as long as the first (about 10 to 12 s each with click repair and hiss reduction, against
-  about 4 to 5 s uncleaned, alone on 4 cores). If the cleaned audio could be kept between makes when the
-  cleanup hasn't changed, a make after a tag edit would be quicker for a person too. A product change: for
-  Nik to decide.
+- ~~Making the files again cleans every track again~~ (found in S4). Kept as it is, decided on 10 December
+  2026. It's deliberate: `pipeline.render` deletes the cleaned audio after every make (`cleaner.forget()`), as
+  for a whole record it's 1–2 GB, so a make after a tag edit takes as long as the first one.
 
 | Package | What | Size | Needs |
 |---|---|---|---|
