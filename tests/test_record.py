@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import audio, inputs, levels, paths, wavfile
+from vinylrip import audio, inputs, levels, paths, record_worker, wavfile
 from vinylrip.server.app import create_app
 from vinylrip.server.jobs import Settings
 
@@ -248,8 +248,10 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
     assert now["open"]["id"] == rip and now["open"]["status"] == "recording"
     server.recorder.wait(60)
+    # The rip is the one running from the moment the worker takes it up, a moment before it's analysing.
     deadline = time.time() + 30
-    while (now := server.get("/api/activity").json())["running"] is None and time.time() < deadline:
+    while ((now := server.get("/api/activity").json())["running"] or {"status": "queued"})["status"] == "queued" \
+            and time.time() < deadline:
         time.sleep(0.05)
     assert now["take"] is None and now["running"]["id"] == rip and now["running"]["status"] == "analysing"
     rip_after_find_tracks(server, rip)
@@ -455,9 +457,16 @@ def test_the_input_going_away_while_audio_carries_on(server, tmp_path):
     """Core Audio can carry an input whose device has gone (unplugged, a virtual device switched off) on from
     the Mac's microphone, as if nothing happened: the device is asked after, and the take stops there."""
     take = T.take(T.up(3), *T.side(music_secs=40))
-    server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=8, gone_at=20.0)
+    speed, gone_at = 8, 20.0
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=speed, gone_at=gone_at)
     server.post("/api/record", json={})
     result = server.recorder.wait(60)["result"]
-    assert result["reason"] == "input_lost" and "stopped at 0:20" in result["problem"]
+    assert result["reason"] == "input_lost"
+    # The device is asked after every DEVICE_EVERY by the clock, and this take plays at 8 times the clock's
+    # speed: so it stops within that long of the device going, which is up to 4 s further into the take
+    # (and a second more by the clock is allowed, for a busy machine). The time it says is where it stopped.
+    late = (result["seconds"] - gone_at) / speed
+    assert 0 <= late <= record_worker.DEVICE_EVERY + 1.0, result["seconds"]
+    assert f"stopped at {inputs.format_length(result['seconds'])}" in result["problem"]
     assert server.get(f"/api/jobs/{result['job']}").json()["take_problem"] == result["problem"]
-    assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=1)
+    assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(result["seconds"], abs=0.01)

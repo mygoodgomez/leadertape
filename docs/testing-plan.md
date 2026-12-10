@@ -147,9 +147,9 @@ to cross it. `docs/architecture-review.md` (item 8) already suggested Vitest for
 
 ### Order
 
-R1 to R4 are done (10 December 2026): their sections are kept below as the record of what was asked for.
-R7 came out of their stress runs, and is worth doing next, so that the stress check can be trusted. Then S1
-and S2, which are the cheapest speed. The rest can go in any order, except where "Needs" says otherwise.
+R1 to R4 and R7 are done (10 December 2026): their sections are kept below as the record of what was asked
+for. R7 came out of the others' stress runs; with it in, the stress check passed ten times running. Next are
+S1 and S2, which are the cheapest speed. The rest can go in any order, except where "Needs" says otherwise.
 
 | Package | What | Size | Needs |
 |---|---|---|---|
