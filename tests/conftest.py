@@ -100,3 +100,34 @@ def stop_jobs(jobs) -> None:
     jobs.stop()
     jobs.thread.join(30)
     assert not jobs.thread.is_alive(), "a rip didn't stop when cancelled"
+
+
+# The page, built fresh once a run. The browser tests serve server/static/, and `vinylrip serve` (in
+# test_serve.py) builds it if it's out of date, so it's built here, in the main process before any worker
+# starts: then no test runs against yesterday's page, and none rebuilds it while another reads it. A build
+# that can't be done is passed to the workers (they inherit the environment) as the browser tests' skip
+# reason. With VINYLRIP_REQUIRE_E2E=1 it ends the run instead, as does a missing Playwright.
+PAGE_PROBLEM = "VINYLRIP_PAGE_PROBLEM"
+
+
+def pytest_configure(config):
+    import importlib.util
+    import os
+    from vinylrip.server import webbuild
+
+    if hasattr(config, "workerinput"):          # an xdist worker: the main process has done this already
+        return
+    problem = None
+    if (webbuild.WEB / "package.json").exists() and not webbuild.up_to_date():
+        problem = webbuild.build()
+    if not problem and not (webbuild.STATIC / "index.html").exists():
+        problem = "the page isn't built, and web/ isn't here to build it from"
+    if problem:
+        os.environ[PAGE_PROBLEM] = problem
+    else:
+        os.environ.pop(PAGE_PROBLEM, None)
+    if os.environ.get("VINYLRIP_REQUIRE_E2E") == "1":
+        if not importlib.util.find_spec("playwright"):
+            problem = (problem + "\n" if problem else "") + "Playwright isn't installed: pip install -e '.[dev]'."
+        if problem:
+            pytest.exit(f"VINYLRIP_REQUIRE_E2E=1, and the browser tests can't run:\n{problem}", returncode=1)

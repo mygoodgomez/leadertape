@@ -18,8 +18,11 @@ from vinylrip.server.app import STATIC, create_app
 
 from conftest import offline, stop_jobs
 
-playwright = pytest.importorskip("playwright.sync_api")
-pytestmark = pytest.mark.skipif(not (STATIC / "index.html").exists(), reason="the page isn't built")
+playwright = pytest.importorskip("playwright.sync_api", reason="Playwright isn't installed: pip install -e '.[dev]'")
+# conftest.py builds the page before the run, and says here why it couldn't (no Node, a failed build). The tests
+# skip then, rather than run against an older page left in static/.
+page_problem = os.environ.get("VINYLRIP_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
+pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 
 # Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
 PAGE = """TEST Artist – TEST EP
