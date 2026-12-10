@@ -147,9 +147,16 @@ to cross it. `docs/architecture-review.md` (item 8) already suggested Vitest for
 
 ### Order
 
-Done by 10 December 2026: R1 to R5, R7, S1, S2 and S3. Their sections are kept below as the record of what was
-asked for. What's left can go in any order, except where "Needs" says otherwise. S4 is the next speed-up:
-the 48 s browser test is still the longest thing in the suite.
+Done by 10 December 2026: R1 to R5, R7, S1 to S4. Their sections are kept below as the record of what was
+asked for. What's left can go in any order, except where "Needs" says otherwise.
+
+S4 split the 48 s browser test into 11 (measured, 4 cores): the browser tests went from 44 s longest and 68 s
+in all to 14 s longest and 93 s in all, and the whole run's longest test is now one in `test_loud.py`
+(15 s). The whole run took about as long as before (169 s, against 173 s), as the cores were already busy:
+what it bought is a shorter floor for more cores, and a failure early in the journey no longer hides the
+rest. One part became two tests where the plan had one: making the files (cleaned, so the checklist is on
+screen long enough to be seen) and making them again after an edit (from MP3s made by the API, uncleaned),
+as together they took 26 s.
 
 What doing them turned up, that nobody has dealt with yet:
 
@@ -163,12 +170,25 @@ What doing them turned up, that nobody has dealt with yet:
 - **With `VINYLRIP_SHOTS` set, `test_rip_in_the_browser` fails now and then** at the canvases' colours,
   straight after the review screenshot (R5: 2 of 3 runs, on the code from before R5). Probably the canvases
   are still blank just after `shoot` puts the window back to 1200 wide. Runs without the variable aren't
-  affected.
+  affected. Since S4 the review screenshot ends the test that finds the tracks, and the canvases are checked
+  in a test of their own after waiting for the waveform to be drawn: 3 of 3 runs with the variable passed.
+  Whether the cause is gone, or only no longer in that test's way, isn't known.
 - **A test that has failed has no time limit on its teardown** (found merging R5): pytest-timeout lets go of a
   test once it fails. The browser fixtures now ask nothing of a Playwright whose loop has died, which was
   the one way a teardown was seen to hang. Any new fixture whose teardown can wait on something needs a
   limit of its own.
 - **S2 saved about 25 s on 4 cores, not the 45 s estimated**: 12 tests have to keep an empty cache.
+- **"The rip's files are no longer waiting" checks less than it says** (found in S4, moved unchanged into
+  `test_a_rips_tab_and_the_rips_page_in_the_browser`). It expects the text "files waiting in to-process" to be
+  hidden, but `TEST tracklist.txt` is still waiting (the rip's tracklist was typed, not taken from it), so the
+  page shows "1 file waiting in to-process" (seen), which that text doesn't match. It passes because of the
+  plural, and would pass too before the page has loaded the list at all. Worth making exact in C6: wait for
+  "1 file waiting", open it, and see the tracklist there and no Rip button for the recording.
+- **Making the files again cleans every track again** (found in S4). After an edit to the genre alone, the
+  second make took as long as the first (about 10 to 12 s each with click repair and hiss reduction, against
+  about 4 to 5 s uncleaned, alone on 4 cores). If the cleaned audio could be kept between makes when the
+  cleanup hasn't changed, a make after a tag edit would be quicker for a person too. A product change: for
+  Nik to decide.
 
 | Package | What | Size | Needs |
 |---|---|---|---|
