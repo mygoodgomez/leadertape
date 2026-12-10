@@ -418,7 +418,7 @@ While you work, run the quick tests, the ones that don't rip, serve or record:
 .venv/bin/pytest -m "not slow"
 ```
 
-That's 252 of the 396 tests, in about 11 seconds on 4 cores, where the whole suite takes about 4 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
+That's 254 of the 399 tests, in about 10 seconds on 4 cores, where the whole suite takes about 3 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
 
 To run the tests nearest what you changed:
 
