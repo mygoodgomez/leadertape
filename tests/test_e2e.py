@@ -6,7 +6,6 @@ Screenshots of each screen, light and dark, desktop and phone width, go to $VINY
 import os
 import re
 import shutil
-import socket
 import threading
 import time
 from pathlib import Path
@@ -48,14 +47,17 @@ def server(offline_rip, tmp_path):
 
 
 def serve(app):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    # Port 0: the system picks a free port as uvicorn binds it, so no other worker can take it in between.
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
+    deadline = time.monotonic() + 10
     while not srv.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            srv.should_exit = True                   # (should it start after all)
+            pytest.fail("the server didn't start")
         time.sleep(0.05)
+    port = srv.servers[0].sockets[0].getsockname()[1]
     yield f"http://127.0.0.1:{port}/"
     srv.should_exit = True
     thread.join(5)
