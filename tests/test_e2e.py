@@ -237,13 +237,24 @@ def test_rip_in_the_browser(server):
         page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
         page.keyboard.press("Space")
         page.keyboard.press("Shift+ArrowLeft")
-        expect(page.get_by_text("Saved · ⌘Z undoes")).to_be_visible(timeout=10_000)
+        # Wait for the page, not the server: the page has the nudge to undo only once the save's answer reaches
+        # it, a moment after the server has it, and ⌘Z pressed in that moment does nothing. After ⌘Z, wait for
+        # the undo's answer, then for the title bar to show there's nothing left to undo. (The title bar alone
+        # can't say the undo is done: "Saved · ⌘Z undoes" goes while a slow save says "Saving", and the page can
+        # redraw the bar with the history empty while the undo is still on its way.)
+        saved = page.get_by_text("Saved · ⌘Z undoes")
+        idle = page.get_by_text("Drag in/out points to adjust")
+        is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+
+        def undo(timeout):
+            with page.expect_response(is_edit, timeout=timeout) as answer:
+                page.keyboard.press("Meta+z")
+            answer.value.finished()
+            expect(idle).to_be_visible(timeout=timeout)
+
+        expect(saved).to_be_visible(timeout=10_000)
         assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["start_set"]
-        page.keyboard.press("Meta+z")
-        for _ in range(50):
-            if not first()["start_set"]:
-                break
-            page.wait_for_timeout(200)
+        undo(10_000)
         assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
 
         # J and K go through the in and out points in order: track 1's out point, track 2's in point, then back
@@ -253,18 +264,11 @@ def test_rip_in_the_browser(server):
         def nudged(key, track, edge):
             page.keyboard.press(key)
             page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
-            for _ in range(50):
-                if tracks()[track][f"{edge}_set"]:
-                    break
-                page.wait_for_timeout(100)
+            expect(saved).to_be_visible(timeout=5_000)
             got = tracks()
             assert got[track][f"{edge}_set"], (key, track, edge)
             assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
-            page.keyboard.press("Meta+z")
-            for _ in range(50):
-                if not any(t["start_set"] or t["end_set"] for t in tracks()):
-                    break
-                page.wait_for_timeout(100)
+            undo(5_000)
             assert not any(t["start_set"] or t["end_set"] for t in tracks())
 
         nudged("k", 0, "end")
