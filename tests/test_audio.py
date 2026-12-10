@@ -38,7 +38,7 @@ def test_long_gap_such_as_a_side_change():
 def test_tracks_that_run_together_are_flagged():
     db = synth_db([(1, -80), (200, -10), (1, -30), (150, -12), (5, -80)])
     segs = audio.find_segments(db, [201, 151])
-    assert any("run together" in f for f in segs[0].flags)
+    assert "there's no clear gap, so the tracks may run into each other" in segs[0].flags
     assert segs[1].music_start == pytest.approx(201.5, abs=1.0)
 
 
@@ -47,7 +47,17 @@ def test_unknown_lengths_use_the_clearest_gaps():
     segs = audio.find_segments(db, [None, None, None])
     assert [round(s.music_start) for s in segs] == [1, 204, 357]
     assert all(s.reference is None and s.length_diff == 0 for s in segs)
-    assert any("no track lengths" in f for f in segs[0].flags)
+    assert all(s.flags == [] for s in segs)      # clear gaps: nothing to check for want of lengths alone
+
+
+def test_a_gap_almost_as_quiet_is_named_with_its_time():
+    """With no lengths, a quiet breakdown nearly as quiet as a real gap could be the change: the split beside it
+    is flagged, with the breakdown's time in the recording (here, ripped from a start point of 1:00)."""
+    db = synth_db([(1, -80), (200, -10), (3, -80), (100, -10), (3, -76), (50, -10), (3, -78), (180, -10), (5, -80)])
+    segs = audio.find_segments(db, [None, None, None], offset=60.0)
+    assert [round(s.music_start) for s in segs] == [1, 204, 360]
+    assert segs[0].flags == []
+    assert segs[1].flags == ["another spot almost as quiet, at 6:05, could be the change"]
 
 
 def test_override_moves_a_split():

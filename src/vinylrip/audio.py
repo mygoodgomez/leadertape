@@ -363,8 +363,8 @@ def sound_before(db: np.ndarray, start: int, stop: int, threshold: float) -> int
     return stop - 1 - back if back is not None else None
 
 
-def find_segments(db: np.ndarray, references: list[float | None], *,
-                  overrides: dict[int, float] | None = None, upper: np.ndarray | None = None) -> list[Segment]:
+def find_segments(db: np.ndarray, references: list[float | None], *, overrides: dict[int, float] | None = None,
+                  upper: np.ndarray | None = None, offset: float = 0.0) -> list[Segment]:
     """Split the recording into len(references) tracks played back to back.
 
     With every track length known, each split is the quietest stretch near where the previous track's
@@ -402,8 +402,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             flags = []
             rivals = [x for x in cands if abs(x.time - chosen.time) > 3 and x.level - chosen.level < 6]
             if rivals and chosen.level > -60:
-                flags.append("a quiet point nearby is almost as quiet, at "
-                             + ", ".join(f"{r.time:.1f}s" for r in rivals))
+                flags.append(rival_flag(rivals, offset))
             splits.append((chosen, cands, flags))
             c = int(round(chosen.time * FPS))
             start = track_start(db, c, split_threshold(chosen.level, noise_ceiling(db, c)), quiet=chosen.level)
@@ -423,9 +422,10 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             # Without track lengths, any quiet point could be a split: offer them all, in time order.
             cands = [c] + sorted(spare, key=lambda s: s.time)
             chosen = _override(overrides, i, half) or c
-            flags = ["no track lengths, so placed by the gaps alone"]
-            if spare and c.level == weakest and min(s.level for s in spare) - weakest < 6:
-                flags.append("another gap is almost as quiet")
+            flags = []
+            rivals = [s for s in spare if s.level - weakest < 6]
+            if rivals and c.level == weakest:
+                flags.append(rival_flag(sorted(rivals, key=lambda s: s.level), offset))
             splits.append((chosen, cands, flags))
 
     segments: list[Segment] = []
@@ -445,7 +445,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
                           reference=ref, split_after=chosen, candidates=cands, flags=list(flags))
             if chosen.level > -45:
-                seg.flags.append(f"the tracks may run together (no gap quieter than {chosen.level:.0f} dBFS)")
+                seg.flags.append("there's no clear gap, so the tracks may run into each other")
             cut_floor = c
             start = track_start(db, c, thr, quiet=chosen.level)
         else:
@@ -662,6 +662,15 @@ def cut_off_warning(seg: Segment) -> str | None:
     if d > 6:
         return f"is {d:.1f} s longer than the release ({length_vs_release(seg)}); it may include part of another track"
     return None
+
+
+def rival_flag(rivals: list[Candidate], offset: float) -> str:
+    """Why a track change is to check when other quiet spots could be it: up to three of them, in recording time
+    (`offset` is the start point, s)."""
+    when = sorted(format_length(offset + r.time) for r in rivals[:3])
+    if len(when) == 1:
+        return f"another spot almost as quiet, at {when[0]}, could be the change"
+    return f"other spots almost as quiet, at {', '.join(when[:-1])} and {when[-1]}, could be the change"
 
 
 def length_vs_release(seg: Segment) -> str:

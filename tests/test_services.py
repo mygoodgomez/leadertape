@@ -198,8 +198,7 @@ def test_no_preview_is_said_once_for_a_release_with_none():
     items = [Item(title=t.title, artist="TEST Artist", album=rel.album, screen_time=None, release_id=key, track=t)
              for key, rel in (("v", vinyl), ("a", apple)) for t in rel.tracks]
     assert pipeline.no_preview_checks(items, {"v": vinyl, "a": apple}) == [
-        ("No preview audio for TEST Vinyl, so its tracks were placed by their lengths and the gaps between them, "
-         "not confirmed by their sound.", None),
+        ("TEST Vinyl has no preview audio, so its tracks were placed by their lengths and the gaps between them.", None),
         ("No preview audio for “Second”, so its identity and order aren't checked.", 3),
     ]
     # One track on its own is about that track.

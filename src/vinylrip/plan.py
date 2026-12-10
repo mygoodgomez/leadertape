@@ -339,7 +339,8 @@ class Plan:
 
     def resegment(self) -> None:
         sound, upper = self.sound_db()
-        segments = audio.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides, upper=upper)
+        segments = audio.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides, upper=upper,
+                                       offset=self.offset)
         for it, seg in zip(self.items, segments):
             it.segment = seg
         for i, it in enumerate(self.items):
