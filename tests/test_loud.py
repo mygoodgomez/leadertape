@@ -14,7 +14,9 @@ from vinylrip.output import OutputSpec
 
 from conftest import SR, offline
 
-LENGTHS = (60, 45)          # the tracks, in seconds
+# The tracks, in seconds. The first split is looked for up to 20 s past where the first track should end, so
+# the second and the gap before it must reach well past that, or the noise after the last track is split at.
+LENGTHS = (20, 20)
 
 
 def write_recording(path: Path, music) -> Path:
@@ -58,7 +60,7 @@ def rip(tmp_path, recordings):
     def run(name: str, loud: clean.LoudSpec | None) -> pipeline.Plan:
         rec = Path(shutil.copy(recordings[name], tmp_path / recordings[name].name))
         tl = tmp_path / "tracklist.txt"
-        tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
+        tl.write_text("First | TEST Artist | TEST EP | 0:20\nSecond | TEST Artist | TEST EP | 0:20\n")
         opts = pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out", loud=loud,
                                 output=OutputSpec(formats=["mp3", "wav"]))
         plan = pipeline.analyse(opts, offline())
