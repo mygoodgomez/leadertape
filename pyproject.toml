@@ -42,3 +42,6 @@ testpaths = ["tests"]
 addopts = "-n auto --dist worksteal"
 # Stops a test that hangs, with a traceback. The slowest takes under a minute, so this only ever stops a hang.
 timeout = 300
+markers = [
+    "slow: rips, serves or records, or takes over about a second; `-m \"not slow\"` leaves these out",
+]

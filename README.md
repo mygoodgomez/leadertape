@@ -412,4 +412,40 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 .venv/bin/pytest
 ```
 
+While you work, run the quick tests, the ones that don't rip, serve or record:
+
+```
+.venv/bin/pytest -m "not slow"
+```
+
+That's 252 of the 396 tests, in about 11 seconds on 4 cores, where the whole suite takes about 4 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
+
+To run the tests nearest what you changed:
+
+| What changed | Tests |
+|---|---|
+| `tracklist.py`, `links.py` | `test_tracklist.py` |
+| `services.py`, `discogs.py`, `genres.py`, `metadata.py`, `matching.py` | `test_services.py`, `test_misc.py` |
+| `pipeline.py`, `plan.py`, `preview.py`, `events.py` | `test_plan.py`, `test_make_progress.py` |
+| `output.py`, `tagging.py`, `archive.py` | `test_output.py`, `test_covers.py` |
+| `art.py` | `test_covers.py` |
+| `reporting.py` | `test_reporting.py` |
+| `migrate.py`, `tests/fixtures/` | `test_migrate.py` |
+| `clean.py`, `clicks.py` | `test_clean.py` |
+| `crackle.py` | `test_crackle.py` |
+| `limiter.py` | `test_limiter.py`, `test_loud.py` |
+| `levels.py` | `test_levels.py` |
+| `rig.py` | `test_rig.py` |
+| `live.py` | `test_live.py` |
+| `recorded.py` | `test_recorded.py` |
+| `audio.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
+| `wavfile.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
+| `coreaudio.py` | `test_coreaudio.py` (macOS only) |
+| `server/app.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
+| `server/notices.py` | `test_notifications.py` |
+| `server/schemas.py` | `test_openapi.py`, `test_server.py` |
+| `server/launch.py` | `test_launch.py` |
+| `cli.py` (`serve`) | `test_serve.py` |
+| `web/` | `test_e2e.py` |
+
 The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install chromium`. The test run builds the page itself, once before any test starts, when `web/` has changed since the last build, so the browser tests never run against an old page. If it can't (no Node, a failed build), the browser tests skip and say why. Set `VINYLRIP_REQUIRE_E2E=1` when they must run: then a page that can't be built, or Playwright missing, ends the run with an error instead of a quiet skip. With `VINYLRIP_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, desktop and phone width. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token. A test still running after 5 minutes has hung: it's stopped, with a traceback (`pytest-timeout`).

@@ -169,3 +169,53 @@ def pytest_configure(config):
             problem = (problem + "\n" if problem else "") + "Playwright isn't installed: pip install -e '.[dev]'."
         if problem:
             pytest.exit(f"VINYLRIP_REQUIRE_E2E=1, and the browser tests can't run:\n{problem}", returncode=1)
+
+
+# The quick run, for while you work: `pytest -m "not slow"`. A test is slow when it uses a fixture that rips,
+# serves or records, since those are what take the time, and marking by fixture keeps itself up to date as
+# tests are added. The two lists are the exceptions `--durations=0` found (10 December 2026): tests over about
+# a second that use none of those fixtures, because they make audio of their own (minutes of a synthetic take,
+# a recording to clean) or start a vinylrip process; and tests under half a second that use one but never get
+# as far as a rip. Parametrized tests are named once, for all their cases. To check the quick run is still
+# quick: `pytest -m "not slow" --durations=20` should show nothing much over a second.
+SLOW_FIXTURES = {"offline_rip", "job", "cleaned_plan", "client", "server", "record_server", "unplugged_server",
+                 "notifying_server", "stuck", "recordings", "rip"}
+SLOW_WITHOUT_THEM = {
+    "test_clean.py": {"test_decrackle_repairs_crackle_and_leaves_the_rest",
+                      "test_derumble_removes_rumble_and_leaves_the_kick",
+                      "test_targeted_pass_keeps_length_and_alignment"},
+    "test_levels.py": {"test_bass_peaks_that_nearly_reach_the_top_arent_clipping",
+                       "test_a_clipped_track_is_a_thing_to_check", "test_a_quiet_recording_is_a_thing_to_check"},
+    "test_live.py": {"test_a_side_is_told_apart", "test_steady_music_isnt_taken_for_the_groove",
+                     "test_a_fade_doesnt_flicker_between_playing_and_between_tracks",
+                     "test_clipping_is_said_but_not_a_needle_drop_that_clips",
+                     "test_too_quiet_after_the_first_track_change", "test_too_quiet_without_a_phono_preamp",
+                     "test_quiet_where_nothing_is_wrong", "test_a_quiet_intro_that_goes_away_with_louder_music",
+                     "test_the_run_out_and_the_needle_up_a_long_time",
+                     "test_hum_as_loud_as_the_groove_still_lets_the_music_be_found", "test_channel_faults",
+                     "test_unbalanced_channels_take_a_few_minutes", "test_the_input_going_silent_mid_take",
+                     "test_music_first_isnt_taken_for_the_needle_up"},
+    "test_record.py": {"test_the_take_is_saved_when_the_server_goes_away"},
+    "test_rig.py": {"test_wrong_speed_in_a_rip", "test_setup_checks_in_a_rip"},
+    "test_serve.py": {"test_ctrl_c_stops_it_with_the_record_page_open"},
+}
+QUICK_WITH_THEM = {
+    "test_notifications.py": {"test_the_switches_are_kept_one_at_a_time",
+                              "test_settings_from_before_have_every_notification_on",
+                              "test_the_test_notification_is_sent_with_every_switch_off"},
+    "test_plan.py": {"test_cancel_stops_the_run", "test_a_tracklist_that_cant_be_read_says_what_to_add"},
+    "test_record.py": {"test_a_tracklist_that_cant_be_read_is_said_before_recording"},
+    "test_server.py": {"test_settings", "test_guards", "test_upload", "test_upload_of_a_file_already_there",
+                       "test_inbox_lists_files", "test_tracklist_check", "test_interrupted_jobs_are_marked"},
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        name = getattr(item, "originalname", item.name)
+        if SLOW_FIXTURES & set(item.fixturenames):
+            slow = name not in QUICK_WITH_THEM.get(item.path.name, ())
+        else:
+            slow = name in SLOW_WITHOUT_THEM.get(item.path.name, ())
+        if slow:
+            item.add_marker(pytest.mark.slow)
