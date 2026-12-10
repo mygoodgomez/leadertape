@@ -51,6 +51,44 @@ def no_outside_calls(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("a test tried to go online"))
 
 
+# Backstops for macOS: the Trash, notifications and the Finder, as `no_outside_calls` is for the network.
+import threading  # noqa: E402
+import traceback  # noqa: E402
+
+from vinylrip import cli, inputs  # noqa: E402
+
+# What each one really is, for the few tests that call it with its own insides (subprocess.run) replaced.
+REAL_MACOS = {"trash": inputs.trash, "notify": pipeline.notify, "reveal": inputs.reveal}
+_MACOS = {"vinylrip.inputs.trash": "put {} in the Trash", "vinylrip.pipeline.notify": "show the notification {}",
+          "vinylrip.cli.notify": "show the notification {}", "vinylrip.inputs.reveal": "open {} in the Finder"}
+
+
+@pytest.fixture(autouse=True)
+def nothing_reaches_macos(monkeypatch):
+    """A backstop: a test that expects a file to go to the Trash, a notification, or a folder opened in the
+    Finder replaces that function itself (a later monkeypatch.setattr wins). Any other call is a test that
+    forgot. It's written down, answered as a machine without osascript or `open` would answer it (an OSError,
+    so the code goes on as it does on Linux), and fails the test when the test is over. Not in the call: some
+    come from a server's worker thread, or from code that lets a failed notification go (server/notices.py),
+    and a pytest.fail there would be caught or lost. This teardown runs after the test's other fixtures', so
+    after a test server's rips have been stopped (stop_jobs)."""
+    tried: list[str] = []
+
+    def backstop(what: str):
+        def refuse(arg, *args, **kwargs):
+            caller = traceback.extract_stack()[-2]
+            tried.append(f"{what.format(repr(str(arg)))} (from {Path(caller.filename).name}:{caller.lineno}, "
+                         f"thread {threading.current_thread().name})")
+            raise OSError("a test tried to reach macOS")
+        return refuse
+
+    for target, what in _MACOS.items():
+        monkeypatch.setattr(target, backstop(what))
+    yield
+    if tried:
+        pytest.fail("a test tried to " + "; and to ".join(tried), pytrace=False)
+
+
 def refuse_fetch(url: str) -> bytes:
     pytest.fail(f"a test tried to download {url}")
 

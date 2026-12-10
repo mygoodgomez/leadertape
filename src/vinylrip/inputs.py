@@ -45,6 +45,11 @@ def trash(path: Path) -> None:
         raise VinylripError(f"Couldn't move {path.name} to the Trash.")
 
 
+def reveal(path: Path | str) -> None:
+    """Open a folder in the Finder."""
+    subprocess.run(["open", str(path)], check=False)
+
+
 def recording_date(path: Path) -> str:
     """The date in a name like '1-Audio 0001 [2026-12-03 105035].aif', else the file's modified date."""
     m = re.search(r"\[(\d{4}-\d{2}-\d{2})[ \]]", path.name)

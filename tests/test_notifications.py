@@ -12,7 +12,7 @@ from vinylrip import VinylripError, events
 from vinylrip.server.app import create_app
 
 import takes as T
-from conftest import offline, recorded, stop_jobs
+from conftest import REAL_MACOS, offline, recorded, stop_jobs
 from test_record import write
 
 TOKEN = "TEST-token"
@@ -297,6 +297,7 @@ def test_any_text_reaches_osascript_as_it_is(monkeypatch):
         returncode, stderr = 0, ""
 
     monkeypatch.setattr("subprocess.run", lambda args, **kw: ran.append(args) or Done())
+    monkeypatch.setattr("vinylrip.pipeline.notify", REAL_MACOS["notify"])     # past the backstop: osascript isn't run
     text = f"Ready to review: {TITLE} “é” \"q\" \\ -x"
     pipeline.notify(text)
     assert ran[0][0] == "osascript" and ran[0][-2:] == ["--", text]
