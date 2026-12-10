@@ -480,7 +480,7 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −12 and −6 dBFS."],
   hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
   channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
-  preview: ["No preview", "No preview audio to find in the recording, so the tracks were placed by their lengths and the gaps between them. If the lengths match the release's, they're almost certainly right."],
+  preview: ["No preview", "Other tracks on the release had preview audio to find in the recording, but this one didn't, so it was placed by its length and the gaps around it. Listen to check it's the right track."],
   tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
   limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave, or raise the cap under Loudness to make them louder."],
@@ -636,7 +636,7 @@ function ChangeToCheck({ split, tracks, onDismiss }: { split: Split; tracks: Pla
         <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />
         <p className="min-w-0 flex-1 text-accent-ink">
           <span className="font-medium">{trackNumber(a)} → {trackNumber(b)}:</span>{" "}
-          {split.reasons.length ? split.reasons.join("; ") : split.doubt}. Listen across it, and move the out or in point if it's wrong.
+          {split.reasons.length ? split.reasons.join("; ") : split.doubt?.replace(/\.$/, "")}. Listen across it, and move the out or in point if it's wrong.
         </p>
         <Button variant="ghost" className="-my-1 h-7 shrink-0 text-xs" onClick={onDismiss}>Looks right</Button>
       </div>

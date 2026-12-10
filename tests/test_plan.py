@@ -25,10 +25,10 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     assert plan.items[0].segment.music_start == pytest.approx(1.0, abs=0.05)
     assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
     assert {e.step for e in got if e.kind == "step"} >= {"checksum", "analyse"}
-    previews = [t for t in plan.report.warnings if plan.report.check(t).kind == "preview"]
-    assert previews == ["No preview audio for TEST EP, so its tracks were placed by their lengths and the gaps "
-                        "between them, not confirmed by their sound."]
-    assert plan.report.check(previews[0]).track is None
+    # A release with no previews at all is how the tracks were placed, not something to check: a note.
+    assert not [t for t in plan.report.warnings if plan.report.check(t).kind == "preview"]
+    assert "TEST EP has no preview audio, so its tracks were placed by their lengths and the gaps between them." \
+        in plan.report.notes
     peaks = np.load(plan.peaks_file)
     assert peaks.shape == (pytest.approx(11100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
 
@@ -285,6 +285,27 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     assert "tracks" in {e.step for e in got if e.kind == "step"}
 
 
+def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_path):
+    """A compilation pasted from Discogs with no lengths, as many vinyl-only releases are: the track changes are
+    placed at the clearest gaps, and how that was done (every track kept, no previews) is said in notes, not as
+    things to check. People look at the in and out points anyway."""
+    pasted = tmp_path / "pasted.txt"
+    pasted.write_text("Various – TEST Comp\nLabel:\nTEST Label – TEST002\nStyle:\nHouse\n"
+                      "A1\tTEST One–\tFirst\nB1\tTEST Two–\tSecond\n")
+    job.tracklist_file = pasted
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    assert [(it.artist, it.title) for it in plan.items] == [("TEST One", "First"), ("TEST Two", "Second")]
+    assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.5)
+    # Nothing about the track changes, the tracklist or previews. (Offline, the release isn't looked up; and these
+    # TEST tones stop dead, so they're checked for being cut off.)
+    assert {c.kind for _, c in plan.to_check()} <= {"release", "cut_off"}
+    assert not plan.report.uncertain
+    assert any(n.startswith("All 2 tracks of ") and n.endswith(
+        " – TEST Comp were kept: with no track lengths or previews, vinylrip can't tell whether only some were "
+        "recorded. If so, add a Tracks: line (such as Tracks: A1, B2) and rip again.") for n in plan.notes())
+    assert "TEST Comp has no preview audio, so its tracks were placed by the gaps between them." in plan.notes()
+
+
 def test_a_typed_list_is_what_was_recorded(job, tmp_path):
     """A list typed out isn't narrowed down: it says what was recorded."""
     typed = tmp_path / "typed.txt"
@@ -387,7 +408,7 @@ def test_what_asks_for_nothing_is_a_note(job):
     texts = [t for t, _ in plan.to_check()]
     assert "TEST not found" in texts and "TEST capped" not in texts
     assert not any(c.kind == "preview" for _, c in plan.to_check())
-    assert "TEST capped" in plan.notes() and any("No preview audio" in n for n in plan.notes())
+    assert "TEST capped" in plan.notes() and any("has no preview audio" in n for n in plan.notes())
     report = pipeline.render_report(plan, dry_run=True)
     check_these = report.split("## Check these")[1].split("## ")[0]
     assert "TEST not found" in check_these and "TEST capped" not in check_these

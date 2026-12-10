@@ -19,7 +19,7 @@ import numpy as np
 
 from . import (VinylripError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, matching,
                metadata, output, paths, recorded, rig, tagging, tracklist)
-from .inputs import format_time
+from .inputs import format_length, format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
 from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
@@ -137,13 +137,16 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         if it in items:
             report.warn(text, kind, items.index(it))
     for text, index in no_preview_checks(items, releases):
-        report.warn(text, "preview", index)
+        if index is None:
+            report.notes.append(text)       # a whole release without previews: how it was done, nothing to fix
+        else:
+            report.warn(text, "preview", index)
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = audio.find_segments(sound, [it.reference for it in items], upper=upper)
+    segments = audio.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start)
     for f in collect_flags(items, segments, sound, opts.start):
-        line = (f"Where “{items[f['index']].title}” ends and “{items[f['index'] + 1].title}” starts, "
-                f"around {format_time(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]))
+        line = (f"Check the change from “{items[f['index']].title}” to “{items[f['index'] + 1].title}” at "
+                f"{format_length(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]) + ".")
         report.doubt(f["index"], line)
     for i, (it, seg) in enumerate(zip(items, segments)):
         it.segment = seg
@@ -217,15 +220,16 @@ def recording_checks(src: Path, info: dict, cache: Path, analysis: Path, items: 
 
 def no_preview_checks(items: list[Item], releases: dict[str, metadata.Release]) -> list[tuple[str, int | None]]:
     """The recorded tracks with no preview to find in the recording, so placed by length alone. A release
-    with none at all (any vinyl-only one) gets one line, as it would say the same for each of its tracks;
-    one where only some lack a preview gets a line for each of those, about that track."""
+    with none at all (any vinyl-only one) gets one line, with no track (it becomes a note: it's how the tracks
+    were placed, not something to put right); one where only some lack a preview gets a line for each of those,
+    about that track (something to check: the others had one)."""
     out: list[tuple[str, int | None]] = []
     for key, rel in releases.items():
         on = [i for i, it in enumerate(items) if it.release_id == key]
         missing = [i for i in on if not (items[i].track and items[i].track.clip_url)]
         if len(on) > 1 and len(missing) == len(on):
-            out.append((f"No preview audio for {rel.album or rel.artist}, so its tracks were placed by their "
-                        "lengths and the gaps between them, not confirmed by their sound.", None))
+            by = "their lengths and the gaps between them" if any(items[i].reference for i in on) else "the gaps between them"
+            out.append((f"{rel.album or rel.artist} has no preview audio, so its tracks were placed by {by}.", None))
         else:
             out += [(f"No preview audio for “{items[i].title}”, so its identity and order aren't checked.", i)
                     for i in missing]
@@ -256,9 +260,9 @@ def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, repo
         on = [it for it in kept if it in g.items]
         name = f"{g.release.artist} – {g.release.album}"
         if not choice.evidence and len(g.items) > 1:
-            report.warn(f"{name} has no track lengths or previews, so every track was kept. If only some are on the "
-                        "recording, list them in a Tracks: line (such as Tracks: A1, B2) and rip again.",
-                        "tracklist")
+            report.notes.append(f"All {len(g.items)} tracks of {name} were kept: with no track lengths or previews, "
+                                "vinylrip can't tell whether only some were recorded. If so, add a Tracks: line "
+                                "(such as Tracks: A1, B2) and rip again.")
         elif len(on) < len(g.items):
             report.notes.append(f"{name}: {len(on)} of its {len(g.items)} tracks are on the recording, going by "
                                 + ("their previews and lengths" if any(it.found_at is not None for it in g.items)
@@ -777,12 +781,12 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
             if who.found_at is not None:
                 own = segments[items.index(who)]
                 if not own.music_start - 5 <= who.found_at <= own.music_end + 5:
-                    reasons.append(f"“{who.title}”'s preview is at {format_time(offset + who.found_at)}, outside "
-                                   "the track")
+                    reasons.append(f"“{who.title}”'s preview turns up at {format_length(offset + who.found_at)}, "
+                                   "outside where the track was placed")
         for who, s in ((it, seg), (nxt, segments[i + 1])):
             if abs(s.file_diff) > 6:
-                reasons.append(f"“{who.title}” is {s.file_diff:+.1f} s off the release's length "
-                               f"({audio.length_vs_release(s)})")
+                reasons.append(f"“{who.title}” comes out {abs(s.file_diff):.0f} s {'longer' if s.file_diff > 0 else 'shorter'} "
+                               f"than the release says ({audio.length_vs_release(s)})")
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged
