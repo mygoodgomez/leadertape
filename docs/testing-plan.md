@@ -147,8 +147,9 @@ to cross it. `docs/architecture-review.md` (item 8) already suggested Vitest for
 
 ### Order
 
-Do R1 to R4 first: they're small, and everything after is easier to trust once they're in. Then S1 and S2,
-which are the cheapest speed. The rest can go in any order, except where "Needs" says otherwise.
+R1 to R4 are done (10 December 2026): their sections are kept below as the record of what was asked for.
+R7 came out of their stress runs, and is worth doing next, so that the stress check can be trusted. Then S1
+and S2, which are the cheapest speed. The rest can go in any order, except where "Needs" says otherwise.
 
 | Package | What | Size | Needs |
 |---|---|---|---|
@@ -158,6 +159,7 @@ which are the cheapest speed. The rest can go in any order, except where "Needs"
 | R4 | Backstops for the Trash, notifications and Finder | small | |
 | R5 | Keep what a failed browser test saw | medium | |
 | R6 | CI | medium | R2, R3; a decision from Nik |
+| R7 | Two recorder tests that fail now and then | small | |
 | S1 | A quick run for while you work | small | |
 | S2 | Start each test with the recording already scanned | small | |
 | S3 | Shorter audio in `test_loud.py` | small | |
@@ -303,6 +305,33 @@ and a Mac? On every push, or only on pull requests?
 
 **Check:** a pull request that breaks a test on purpose goes red, with the screenshot attached. Then remove
 the break.
+
+### R7. Two recorder tests that fail now and then
+
+**Why:** the stress check, run about 30 times in all while R1 to R4 were done, failed on two tests in
+`tests/test_record.py` that have nothing to do with those packages. Neither has been reproduced on purpose
+yet: the causes below come from reading the code, so prove each before changing anything.
+
+1. `test_the_input_going_away_while_audio_carries_on` (seen 3 times). The fake input goes at 20 s
+   (`gone_at=20.0`) and the test expects the take's problem to say "stopped at 0:20". It said 0:21 once and
+   0:24 once. The likely cause: the recorder asks after the device on a timer (find the interval in
+   `record_worker.py` or `server/recorder.py`), and the take plays at `speed=8`, so on a busy machine
+   several seconds of audio pass between one check and the next. The file's length is already allowed a
+   second either way; the message is held to the exact second.
+2. `test_activity_says_whats_happening_anywhere` (seen once). It waits until `/api/activity` has a `running`
+   rip, then asserts that rip's status is `analysing`. A rip is `queued` for a moment first, and the test
+   caught it there.
+
+**Change:** for the second, wait for the status the test means (`analysing`), not for any running rip. For
+the first, decide which is wrong, the test or the recorder. If the device check's interval is real time
+and the fake input's speed makes it coarse, that's the test's doing: lower the speed for this test, or
+assert the time within what the interval allows, and say what that is in a comment. If the recorder could
+know more exactly when the input went (and tell a person the right time), that's a product change: ask Nik.
+Don't simply widen the assertion until it passes.
+
+**Prove it:** make each fail on purpose first (a `time.sleep` in the worker's device check, or in the job
+worker before it sets `analysing`), then show it pass with the same delay in, then take the delay out.
+Run the stress check ten times, keeping every run's full output, and report any failure by test name.
 
 ---
 
