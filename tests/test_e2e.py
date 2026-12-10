@@ -49,19 +49,32 @@ def failures_folder() -> Path | None:
     return None
 
 
-@pytest.fixture(scope="session")
+def still_running(thing) -> bool:
+    """Whether Playwright's own loop (a greenlet the sync API switches to while it waits) is still going. If it has
+    died of an error, every Playwright call from then on waits for ever, and nothing stops it: pytest-timeout
+    lets go of a test once it has failed, so its teardown has no time limit."""
+    fiber = getattr(thing, "_dispatcher_fiber", None)
+    return fiber is not None and not fiber.dead
+
+
+@pytest.fixture
 def browser():
-    """One browser for each worker (each process), rather than one for each test. Started and stopped here, on
-    the thread the tests run on, as Playwright's sync API must be; and stopped however the run ends."""
+    """A browser for each test, on a Playwright of its own, so nothing of one test's can reach the next. (One
+    shared by a worker's tests was tried. An answer that came late for one test's page, closed by then, arrived
+    during the next test and ended Playwright's loop there.) Started and stopped here, on the thread the tests run
+    on, as Playwright's sync API must be. If the loop has died, they aren't asked to close, which would wait for
+    ever: the driver's process is stopped instead, and the browser goes with it."""
     pw = playwright.sync_playwright().start()
     try:
-        chromium = pw.chromium.launch()
-        try:
-            yield chromium
-        finally:
-            chromium.close()
+        yield pw.chromium.launch()
     finally:
-        pw.stop()
+        if still_running(pw):
+            pw.stop()                              # closes the browser too
+        else:
+            try:
+                os.kill(pw._impl_obj._connection._transport._proc.pid, signal.SIGKILL)
+            except Exception:  # noqa: BLE001  (Playwright's insides, which may change: it goes when the run ends)
+                pass
 
 
 def timeouts_stop_the_test():
@@ -129,6 +142,10 @@ def new_context(browser, request):
     keep = folder / re.sub(r"[^\w.-]+", "_", request.node.name) if folder and failed else None
     if keep:
         keep.mkdir(parents=True, exist_ok=True)
+    if not still_running(browser):                 # nothing more can be asked of the pages: see still_running
+        console.append("(Playwright's loop had stopped, so there's no screenshot or trace)")
+        pages, contexts = [], []
+    if keep:
         for n, page in enumerate(pages, 1):
             if not page.is_closed():
                 try:
