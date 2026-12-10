@@ -423,7 +423,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *,
             # Without track lengths, any quiet point could be a split: offer them all, in time order.
             cands = [c] + sorted(spare, key=lambda s: s.time)
             chosen = _override(overrides, i, half) or c
-            flags = ["no track lengths, so placed by the gaps alone"]
+            flags = []
             if spare and c.level == weakest and min(s.level for s in spare) - weakest < 6:
                 flags.append("another gap is almost as quiet")
             splits.append((chosen, cands, flags))

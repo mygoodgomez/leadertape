@@ -534,7 +534,7 @@ they can be shared out. In rough order of worth:
 4. **Dropping a recording on New rip:** the upload, its progress, and a file that isn't audio refused. The
    cover test shows how to build a drop with `DataTransfer`.
 5. **Things to check:** needs a recording whose split is unsure. `tests/takes.py` and `test_audio.py` have
-   the makings (a release with no lengths sends every split to review, per the README). Each item takes you
+   the makings (tracks with no gap between them, or a second gap almost as quiet, send a split to review). Each item takes you
    to its place on the waveform, and can be dismissed.
 6. **The EQ:** a band changed, heard (the request for audio carries it), kept on the rip, reset.
 7. **Phone width, asserted:** at 390 wide, no page scrolls sideways
