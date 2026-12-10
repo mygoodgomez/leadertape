@@ -17,7 +17,7 @@ def quiet(fn, *a):
 
 @pytest.fixture
 def cleaned_plan(job):
-    job.clean = clean.CleanSpec(declick="normal", derumble=True, dehiss=6.0, backend="ffmpeg")
+    job.clean = clean.CleanSpec(declick="normal", derumble=True, dehiss=6.0)
     plan, _ = quiet(pipeline.analyse, job, offline())
     assert [s.step for s in plan.stages] == ["declick", "derumble", "dehiss"] and plan.gap
     return plan

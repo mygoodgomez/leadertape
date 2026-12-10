@@ -5,7 +5,6 @@ export type Status = "new" | "recording" | "recorded" | "queued" | "analysing" |
 export type Stage = "analyse" | "render";
 export type Preset = "none" | "light" | "standard" | "heavy";
 export type Level = "gentle" | "normal" | "strong";
-export type Backend = "auto" | "plugin" | "ffmpeg";
 export type Variant = "original" | "cleaned" | "removed";
 export type EventKind = "stage" | "step" | "log" | "warning" | "error";
 export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
@@ -49,7 +48,6 @@ export interface CleanSettings {
   decrackle: "gentle" | "normal" | "strong" | null;
   dehiss: number | null;
   mono_bass: number | null;
-  backend: "auto" | "plugin" | "ffmpeg";
   tracks: number[] | null;
 }
 
@@ -68,7 +66,6 @@ export interface CleanupEdit {
   dehiss?: number | null;
   mono_bass?: number | null;
   tracks?: number[] | null;
-  backend?: "auto" | "plugin" | "ffmpeg";
 }
 
 export interface Clicks {
@@ -128,10 +125,6 @@ export interface InputDevice {
 export interface InputDevices {
   devices: InputDevice[];
   problem: string | null;
-}
-
-export interface Plugin {
-  decrackle: boolean;
 }
 
 export interface Job {
@@ -271,7 +264,6 @@ export interface Plan {
   cleanup: string[];
   out_dir: string;
   settings: PlanSettings;
-  plugin: Plugin;
 }
 
 /** A thing to check: an uncertain split or a warning. */
@@ -554,8 +546,6 @@ export interface Spot {
 
 export interface SystemInfo {
   ffmpeg: boolean;
-  pedalboard: boolean;
-  plugins: Record<string, boolean>;
   discogs_token: boolean;
   free_gb: number;
   inbox: string;

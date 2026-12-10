@@ -174,8 +174,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return round(shutil.disk_usage(p).free / 1024 ** 3, 1)
         return {
             "ffmpeg": shutil.which("ffmpeg") is not None,
-            "pedalboard": clean.pedalboard_available(),
-            "plugins": {name: path.exists() for name, path in clean.PLUGINS.items()},
             "discogs_token": bool(discogs.token()),
             "free_gb": free_gb(out_root),
             "inbox": str(inbox), "output": str(out_root),
@@ -847,7 +845,6 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
             "output": dataclasses.asdict(plan.options.output),
         },
-        "plugin": {"decrackle": clean.plugin_available("decrackle")},
     }
 
 
@@ -905,7 +902,7 @@ def plain_cleanup(plan: Plan) -> list[str]:
         level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("threshold_db")), "")
         out.append({
             "declick": f"Click repair ({level or 'custom'})",
-            "decrackle": "Crackle reduction" + (" (a decrackle plugin)" if s.engine == "plugin" else ""),
+            "decrackle": f"Crackle repair ({next((k for k, v in clean.crackle.LEVELS.items() if v == s.params.get('k')), 'custom')})",
             "derumble": "Rumble filter (below 20 Hz)",
             "mono_bass": f"Mono bass (below {s.params.get('below_hz', 100):g} Hz)",
             "dehiss": f"Hiss reduction ({s.params.get('nr', 0):g} dB)",

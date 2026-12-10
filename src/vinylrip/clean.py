@@ -9,40 +9,34 @@ Backends:
 - Declick is vinylrip's own targeted repair (clicks.py): it finds clicks by how they differ from drum
   hits and rebuilds only those samples. a declick plugin and ffmpeg's adeclick aren't used: on a techno
   record, at every setting that removed anything, nearly all they removed was drum transients.
-- Decrackle uses a decrackle plugin, hosted headless by pedalboard in a child process
-  (clean_worker), when it's installed; otherwise ffmpeg's afftdn stands in for a decrackler.
+- Decrackle is vinylrip's own too (crackle.py): it finds the impulses the music can't explain and rebuilds
+  only those samples. It replaced a decrackle plugin, which dulled the highs of dense music, and in a blind
+  listen on a real record every level of it came out ahead of every level of the plugin.
 - The limiter (for loudness) is vinylrip's own true-peak limiter (limiter.py): cleaner than a limiter plugin on every measure tried, and no different by ear; ffmpeg's alimiter only if it fails.
 - Derumble is vinylrip's own: a zero-phase high-pass (a long symmetric FIR), so it takes rumble out
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
-- Mono bass and dehiss always use ffmpeg (a side-channel high-pass, afftdn). a denoise plugin isn't used: hosted headless, its reduction and threshold settings have no effect
-  and it can't be taught a noise profile, and its adaptive mode treats sustained notes as noise.
+- Mono bass and dehiss use ffmpeg (a side-channel high-pass, afftdn, with the noise learned from a gap).
+No plugins are needed: see docs/replacing-plugins.md for how vinylrip's own steps replaced the plugins.
 """
 
 import functools
 import hashlib
-import importlib.util
 import json
 import math
 import subprocess
-import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from . import VinylripError, audio, clicks, events
+from . import VinylripError, audio, clicks, crackle, events
 
-VST3 = Path("/Library/Audio/Plug-Ins/VST3")
-PLUGINS = {
-    "decrackle": VST3 / "Decrackle.vst3",
-}
 LEVELS = ("gentle", "normal", "strong")
 
 # Starting points, to be checked on a genuinely dirty record by listening to the "(removed)" files.
-# Declick levels (how far a spike must stand above its surroundings) are in clicks.LEVELS.
+# Declick levels (how far a spike must stand above its surroundings) are in clicks.LEVELS, decrackle's
+# (how far above the music's unpredictable part) in crackle.LEVELS.
 DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 20 Hz, 48 dB/octave below
-PLUGIN_DECRACKLE = {"gentle": 2.0, "normal": 3.5, "strong": 5.0}    # a decrackle plugin strength (1–10)
-FFMPEG_DECRACKLE_NR = {"gentle": 4, "normal": 6, "strong": 8}        # afftdn dB: ffmpeg has no real decrackler
 
 PRESETS = {
     "light": {"derumble": True, "declick": "gentle"},
@@ -58,7 +52,6 @@ class CleanSpec:
     decrackle: str | None = None        # gentle | normal | strong
     dehiss: float | None = None         # dB of reduction, 3–12
     mono_bass: float | None = None      # Hz: below this, the side channel is removed
-    backend: str = "auto"               # auto | plugin | ffmpeg
     tracks: set[int] | None = None      # positions in the recording (1 = first); None = all
 
     @property
@@ -136,48 +129,23 @@ class LoudSpec:
 @dataclass
 class Stage:
     step: str                           # declick | decrackle | derumble | mono_bass | dehiss
-    engine: str                         # plugin | ffmpeg
+    engine: str                         # targeted (declick) | crackle | fir (derumble) | ffmpeg
     params: dict = field(default_factory=dict)
 
     def describe(self) -> str:
-        p = ", ".join(f"{k} {v}" for k, v in self.params.items() if k != "vst3")
-        engine = {"plugin": Path(self.params.get("vst3", "")).stem, "targeted": "vinylrip", "fir": "vinylrip"}.get(self.engine, "ffmpeg")
+        p = ", ".join(f"{k} {v}" for k, v in self.params.items())
+        engine = "ffmpeg" if self.engine == "ffmpeg" else "vinylrip"
         return f"{self.step.replace('_', ' ')} ({engine}{': ' + p if p else ''})"
 
 
-def pedalboard_available() -> bool:
-    return importlib.util.find_spec("pedalboard") is not None
-
-
-def plugin_available(step: str) -> bool:
-    return pedalboard_available() and PLUGINS[step].exists()
-
-
 def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
-    """The stages to run, in order, each with the backend it uses."""
-    def use_plugin(step: str) -> bool:
-        if spec.backend == "ffmpeg":
-            return False
-        ok = plugin_available(step)
-        if not ok and spec.backend == "plugin":
-            notes.append(f"{step}: the plugin or pedalboard isn't installed, so ffmpeg did it.")
-        return ok
-
+    """The stages to run, in order. (`notes` is for anything about them the report should say.)"""
     stages: list[Stage] = []
     if spec.declick:
         stages.append(Stage("declick", "targeted", {"threshold_db": clicks.LEVELS[spec.declick]}))
     dehiss_db = float(np.clip(spec.dehiss, 3, 12)) if spec.dehiss else None
     if spec.decrackle:
-        if use_plugin("decrackle"):
-            stages.append(Stage("decrackle", "plugin", {
-                "vst3": str(PLUGINS["decrackle"]), "quality": "High", "strength": PLUGIN_DECRACKLE[spec.decrackle]}))
-        else:
-            notes.append("ffmpeg has no real decrackler, so gentle surface-noise reduction (afftdn) stood in for one.")
-            stand_in = FFMPEG_DECRACKLE_NR[spec.decrackle]
-            if dehiss_db:
-                dehiss_db = max(dehiss_db, stand_in)     # one noise-reduction pass does both
-            else:
-                stages.append(Stage("decrackle", "ffmpeg", {"nr": stand_in, "gs": 8}))
+        stages.append(Stage("decrackle", "crackle", {"k": crackle.LEVELS[spec.decrackle]}))
     if spec.derumble:
         stages.append(Stage("derumble", "fir", {"cutoff_hz": DERUMBLE_HZ, "order": DERUMBLE_ORDER}))
     if spec.mono_bass:
@@ -188,15 +156,14 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
 
 
 def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
-    """Names the cleaned file: changes with the chain, its settings, the noise gap and plugin versions."""
+    """Names the cleaned file: changes with the chain, its settings, the noise gap and the detectors' versions."""
     data = []
     for s in stages:
         d = asdict(s)
-        if s.engine == "plugin":
-            plist = Path(s.params["vst3"]) / "Contents" / "Info.plist"
-            d["plugin_version"] = plist.stat().st_mtime if plist.exists() else None
         if s.step == "declick":
             d["detector"] = clicks.VERSION
+        if s.step == "decrackle":
+            d["detector"] = crackle.VERSION
         data.append(d)
     data.append(gap)
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -211,7 +178,7 @@ def ffmpeg_filter(stage: Stage) -> str:
         # To mid/side, two 2-pole high-passes on the side channel only, back to left/right.
         return (f"stereotools=mode=lr>ms,highpass=f={hz}:p=2:c=FR,highpass=f={hz}:p=2:c=FR,"
                 "stereotools=mode=ms>lr")
-    if stage.step in ("decrackle", "dehiss"):
+    if stage.step == "dehiss":
         return f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
     raise AssertionError(stage.step)
 
@@ -240,7 +207,7 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     src, dest = src.resolve(), dest.resolve()           # ffmpeg runs in dest's folder
     gap_src = (gap_src or src).resolve()
     chain = [s for s in stages if not (s.step == "mono_bass" and info["channels"] != 2)]
-    nr_at = next((i for i, s in enumerate(chain) if s.step in ("decrackle", "dehiss")), None)
+    nr_at = next((i for i, s in enumerate(chain) if s.step == "dehiss"), None)
     filters = [ffmpeg_filter(s) for s in chain]
     out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
     if nr_at is None:
@@ -323,54 +290,6 @@ def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: 
         raise VinylripError(f"ffmpeg couldn't write {dest.name}")
 
 
-# --- plugin stages ------------------------------------------------------------------------------------
-
-PLUGIN_HOST_READS = {".wav", ".aif", ".aiff"}   # the rest is decoded by ffmpeg first, as everything else reads it
-
-
-def run_worker(src: Path, dest: Path, plugins: list[dict], *, start=None, end=None, gain_db=0.0,
-               timeout: int = 6 * 3600) -> dict:
-    """Run audio through plugins in a child process, so a crashing plugin can't take the run down."""
-    if src.suffix.lower() not in PLUGIN_HOST_READS:
-        # The plugin host could open an MP3 or FLAC itself, but its decoder may not trim an MP3's
-        # encoder delay as ffmpeg does, which would shift the audio against the splits.
-        wav = dest.with_name(f"{dest.stem}-source.wav")
-        span = [*(["-ss", f"{start:.6f}"] if start is not None else []), *(["-to", f"{end:.6f}"] if end is not None else [])]
-        audio.run_ffmpeg(["-v", "error", "-y", *span, "-i", str(src), "-map", "0:a:0",
-                          "-c:a", "pcm_f32le", "-rf64", "auto", str(wav)])
-        try:
-            return run_worker(wav, dest, plugins, gain_db=gain_db, timeout=timeout)
-        finally:
-            wav.unlink(missing_ok=True)
-    job = {"input": str(src), "output": str(dest), "start": start, "end": end, "chunk_seconds": 10,
-           "gain_db": gain_db, "plugins": plugins}
-    job_file = dest.with_suffix(".job.json")
-    job_file.write_text(json.dumps(job))
-    try:
-        proc = events.run([sys.executable, "-m", "vinylrip.clean_worker", str(job_file)], text=True, timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        raise VinylripError("the plugin host timed out") from e
-    finally:
-        job_file.unlink(missing_ok=True)
-    lines = [l for l in proc.stdout.splitlines() if l.startswith("{")]
-    if proc.returncode != 0 or not lines:
-        detail = [l for l in proc.stderr.splitlines() if "objc[" not in l and l.strip()]
-        raise VinylripError(f"the plugin host failed (exit {proc.returncode}): {' '.join(detail)[-400:]}")
-    return json.loads(lines[-1])
-
-
-def plugin_specs(stages: list[Stage]) -> list[dict]:
-    return [{"vst3": s.params["vst3"], "params": {k: v for k, v in s.params.items() if k != "vst3"}}
-            for s in stages]
-
-
-def ffmpeg_equivalent(stage: Stage) -> Stage:
-    if stage.step == "decrackle":
-        level = min(PLUGIN_DECRACKLE, key=lambda k: abs(PLUGIN_DECRACKLE[k] - stage.params["strength"]))
-        return Stage("decrackle", "ffmpeg", {"nr": FFMPEG_DECRACKLE_NR[level], "gs": 8})
-    raise AssertionError(stage.step)
-
-
 # --- the whole recording ------------------------------------------------------------------------------
 
 def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, float] | None:
@@ -417,7 +336,8 @@ def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, floa
 
 
 MARGIN = 2.0     # (s) cleaned either side of a stretch, then left out: more than any pass needs at an edge
-                 # (derumble's filter reaches 0.5 s each way, declick looks 50 ms around a click)
+                 # (derumble's filter reaches 0.5 s each way, declick looks 50 ms around a click,
+                 # decrackle 0.1 s)
 
 
 def passes_of(stages: list[Stage]) -> list[list[Stage]]:
@@ -447,8 +367,8 @@ class Cleaner:
     picks up where it left off: `forget` removes them."""
 
     def __init__(self, src: Path, workdir: Path, stages: list[Stage], gap: tuple[float, float] | None,
-                 notes: list[str], *, plugin_timeout: int = 6 * 3600):
-        self.src, self.workdir, self.gap, self.notes, self.timeout = src, workdir, gap, notes, plugin_timeout
+                 notes: list[str]):
+        self.src, self.workdir, self.gap, self.notes = src, workdir, gap, notes
         self.info = audio.probe(src)
         self.key = chain_key(stages, gap)
         self.passes = passes_of(stages)
@@ -537,16 +457,10 @@ class Cleaner:
             found = run_targeted_pass(src, dest, group[0], info)
             if count:
                 self.clicks += found
-        elif engine == "plugin":
-            try:
-                run_worker(src, dest, plugin_specs(group), timeout=self.timeout)
-            except VinylripError as e:
-                self.passes[i] = [ffmpeg_equivalent(s) for s in group]      # and for the tracks after this one
-                self.notes.append(f"The plugins failed ({e}), so ffmpeg did "
-                                  + " and ".join(s.step for s in self.passes[i]) + " instead.")
-                self._pass(i, src, dest, info, noise, count)
+        elif engine == "crackle":
+            run_crackle_pass(src, dest, group[0], info)
         else:
-            learns = any(s.step in ("decrackle", "dehiss") for s in group)
+            learns = any(s.step == "dehiss" for s in group)
             gap_src, gap = noise() if learns else (None, None)
             run_ffmpeg_pass(src, dest, group, gap, info, gap_src=gap_src)
 
@@ -568,6 +482,21 @@ def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
     except VinylripError:
         raise VinylripError("ffmpeg couldn't write the declicked audio") from None
     return found
+
+
+def run_crackle_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
+    """Decrackle the whole file a chunk at a time (crackle.py), with 0.1 s of context either side: more than
+    its AR blocks (20 ms), its onset test (20 ms before a sound, 10 ms after) and each repair need."""
+    sr = info["sample_rate"]
+
+    def process(x, lead, keep):
+        y, _ = crackle.repair(x, sr, stage.params["k"])
+        return y[:, lead:lead + keep]
+
+    try:
+        run_chunked(src, dest, info, int(0.1 * sr), process)
+    except VinylripError:
+        raise VinylripError("ffmpeg couldn't write the decrackled audio") from None
 
 
 def read_segment(path: Path, start: float | None, end: float | None, info: dict, af: str | None = None) -> np.ndarray:
@@ -795,7 +724,7 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
     if spec and spec.any:
         stages = plan(spec, notes)
         chain = [s.describe() for s in stages]
-        if any(s.engine == "ffmpeg" and s.step in ("decrackle", "dehiss") for s in stages):
+        if any(s.step == "dehiss" for s in stages):
             gap = find_gap(segments, offset, db)
             chain.append(f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
                          "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile")

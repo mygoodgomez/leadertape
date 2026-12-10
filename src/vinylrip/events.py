@@ -3,7 +3,7 @@
 The pipeline calls `emit()` instead of printing. By default an event is printed exactly as the CLI
 always printed it. A caller that wants the events (the web server) runs the pipeline inside
 `listening(sink, cancel)`: every event goes to `sink`, and setting `cancel` stops the run at the next
-event, between steps, or by killing the child process (ffmpeg, the plugin host) it's waiting on.
+event, between steps, or by killing the child process (ffmpeg) it's waiting on.
 
 How far a long piece of work has got goes the same way, but only to a caller that follows it (`reporting`):
 the work says how far through it is, 0–1 (`progress`), and each layer around it says what share of its own

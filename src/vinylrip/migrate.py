@@ -3,6 +3,7 @@ older rips. Each saved document has a `version`. To change a format: bump its ve
 that turns the previous version into the new one, e.g. `PLAN[1] = lambda d: {**d, "new_field": ...}`.
 tests/fixtures/ holds a document of each version, which the tests load."""
 
+import dataclasses
 from collections.abc import Callable
 
 from . import VinylripError
@@ -23,8 +24,41 @@ def _plan_2(d: dict) -> dict:
     return {**d, "options": {**d.get("options", {}), "output": dict(MP3_OUTPUT)}, "items": items}
 
 
-PLAN_VERSION = 2
-PLAN: Migrations = {1: _plan_2}       # version n → a function from version n to n + 1
+STEP_LINES = ("declick (", "decrackle (", "derumble (", "mono bass (", "dehiss (")
+GAP_LINES = ("noise profile learned", "no clean gap")
+
+
+def _plan_3(d: dict) -> dict:
+    """3: decrackle is vinylrip's own (crackle.py), not a decrackle plugin or ffmpeg's stand-in for it, and there's no
+    backend to choose. A plan set to decrackle gets its stages planned again, which can also leave its dehiss
+    as asked (the stand-in was folded into it) and no gap to learn from (when the stand-in needed one alone)."""
+    from . import clean
+
+    options = {**d.get("options", {})}
+    spec = options.get("clean")
+    if spec is None:
+        return d
+    spec = {k: v for k, v in spec.items() if k != "backend"}
+    options["clean"] = spec
+    d = {**d, "options": options}
+    if not spec.get("decrackle"):
+        return d
+    fields = {k: v for k, v in spec.items() if k in clean.CleanSpec.__dataclass_fields__}
+    fields["tracks"] = set(fields["tracks"]) if fields.get("tracks") else None
+    stages = clean.plan(clean.CleanSpec(**fields), [])
+    dehiss = any(s.step == "dehiss" for s in stages)
+    report = {**d.get("report", {})}
+    rest = [line for line in report.get("chain", []) if not line.startswith(STEP_LINES)
+            and (dehiss or not line.startswith(GAP_LINES))]
+    report["chain"] = [s.describe() for s in stages] + rest
+    report["cleanup_notes"] = [n for n in report.get("cleanup_notes", [])
+                               if "decrackler" not in n and "plugins" not in n]
+    return {**d, "stages": [dataclasses.asdict(s) for s in stages], "gap": d.get("gap") if dehiss else None,
+            "report": report}
+
+
+PLAN_VERSION = 3
+PLAN: Migrations = {1: _plan_2, 2: _plan_3}       # version n → a function from version n to n + 1
 
 JOB_VERSION = 4
 JOB: Migrations = {

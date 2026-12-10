@@ -86,3 +86,40 @@ def test_a_rip_from_before_takes_were_its_own_was_not_recorded_here():
     assert not job.recorded_here and job.length is None and job.take_problem is None
     job = Job.from_dict(fixture("job-v4.json"))
     assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5
+
+
+def test_a_plan_set_to_plugin_decrackle_uses_vinylrips_own():
+    """Before 3, decrackle was a decrackle plugin (or ffmpeg's stand-in, folded into dehiss), with a backend to choose."""
+    d = fixture("plan-v2.json")
+    d["options"]["clean"] = {"derumble": False, "declick": None, "decrackle": "strong", "dehiss": 6.0,
+                             "mono_bass": None, "backend": "auto", "tracks": [2]}
+    d["stages"] = [{"step": "decrackle", "engine": "plugin",
+                    "params": {"vst3": "/Library/Audio/Plug-Ins/VST3/Decrackle.vst3", "quality": "High",
+                               "strength": 5.0}},
+                   {"step": "dehiss", "engine": "ffmpeg", "params": {"nr": 6.0, "gs": 8}}]
+    d["gap"] = [1.0, 3.0]
+    d["report"]["chain"] = ["decrackle (a decrackle plugin: quality High, strength 5.0)", "dehiss (ffmpeg: nr 6.0, gs 8)",
+                            "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
+    plan = Plan.from_dict(d)
+    assert [(s.step, s.engine) for s in plan.stages] == [("decrackle", "crackle"), ("dehiss", "ffmpeg")]
+    assert plan.options.clean.decrackle == "strong" and plan.options.clean.tracks == {2}
+    assert plan.gap == (1.0, 3.0)
+    assert plan.report.chain[0].startswith("decrackle (vinylrip") and plan.report.chain[2:] == [
+        "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
+
+    # The stand-in alone needed a noise profile; vinylrip's decrackle doesn't.
+    d["options"]["clean"] = {"decrackle": "gentle", "backend": "ffmpeg"}
+    d["stages"] = [{"step": "decrackle", "engine": "ffmpeg", "params": {"nr": 4, "gs": 8}}]
+    d["report"]["chain"] = ["decrackle (ffmpeg: nr 4, gs 8)", "noise profile learned from 0:01–0:03"]
+    d["report"]["cleanup_notes"] = ["ffmpeg has no real decrackler, so gentle surface-noise reduction (afftdn) "
+                                    "stood in for one."]
+    plan = Plan.from_dict(d)
+    assert [s.engine for s in plan.stages] == ["crackle"] and plan.gap is None
+    assert len(plan.report.chain) == 1 and plan.report.cleanup_notes == []
+
+
+def test_the_current_plan_fixture_loads_as_saved():
+    d = fixture(f"plan-v{migrate.PLAN_VERSION}.json")
+    plan = Plan.from_dict(d)
+    assert [s.engine for s in plan.stages] == ["targeted", "crackle", "fir", "ffmpeg"]
+    assert plan.to_dict()["stages"] == d["stages"] and plan.report.chain == d["report"]["chain"]

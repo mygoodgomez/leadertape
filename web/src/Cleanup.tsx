@@ -22,7 +22,7 @@ export function cleanupNow(plan: Plan): CleanSettings {
   const c = plan.settings.clean;
   return {
     derumble: c?.derumble ?? false, declick: c?.declick ?? null, decrackle: c?.decrackle ?? null,
-    dehiss: c?.dehiss ?? null, mono_bass: c?.mono_bass ?? null, tracks: c?.tracks ?? null, backend: c?.backend ?? "auto",
+    dehiss: c?.dehiss ?? null, mono_bass: c?.mono_bass ?? null, tracks: c?.tracks ?? null,
   };
 }
 
@@ -62,8 +62,7 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
         </Row>
-        <Row label="Crackle" tip={plan.plugin.decrackle ? "Reduces the steady crackle of surface noise (a decrackle plugin). Strong can soften transients."
-          : "Reduces the steady crackle of surface noise. ffmpeg has no real decrackler, so gentle noise reduction stands in."}>
+        <Row label="Crackle" tip="Repairs the many small ticks of crackle, leaving the music in between alone. Strong catches quieter ticks.">
           <Segmented label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ decrackle: v === "off" ? null : v })} />
         </Row>
