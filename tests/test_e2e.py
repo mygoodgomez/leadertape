@@ -154,6 +154,7 @@ def two_lines(choice, *fields) -> bool:
     return len(ys) == 1 and ys.pop() >= top["y"] + top["height"]
 
 
+@pytest.mark.cold_cache
 def test_rip_in_the_browser(server):
     from playwright.sync_api import expect, sync_playwright
     with sync_playwright() as p:
@@ -462,6 +463,7 @@ def test_rip_in_the_browser(server):
         browser.close()
 
 
+@pytest.mark.cold_cache
 def test_cover_in_the_browser(server, tmp_path):
     """The header's cover opens Edit release info, where a cover is chosen with the file dialog or by dropping
     it; ⌘Z and Revert put the release's own back. With two releases, each cover opens its own."""

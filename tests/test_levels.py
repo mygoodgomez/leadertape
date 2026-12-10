@@ -203,6 +203,7 @@ def test_a_quiet_recording_is_a_thing_to_check(tmp_path):
     assert not checks(plan, "clipping")
 
 
+@pytest.mark.cold_cache
 def test_a_well_set_recording_has_neither(offline_rip, tmp_path):
     rec, tl = offline_rip
     opts = pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out")
