@@ -150,6 +150,32 @@ def test_discogs_links_need_no_token(monkeypatch):
     assert discogs.release_id_from_url("https://www.discogs.com/de/TEST-Artist-TEST-EP/release/42") == 42
 
 
+def test_discogs_artists_keep_the_words_that_join_them(monkeypatch):
+    """Discogs lists collaborators as separate names, each with the word joining it to the next: kept, so two
+    artists aren't run together into one ("David Paglia Jay Prouty")."""
+    def track(position, title, artists):
+        return {"position": position, "title": title, "type_": "track", "artists": artists}
+
+    def get(path, params=None, *, need_token=True):
+        return {"title": "TEST EP", "artists": [{"name": "TEST A (2)", "join": "&"}, {"name": "TEST B*", "join": ""}],
+                "tracklist": [
+                    track("A1", "One", [{"name": "TEST Paglia", "join": ","}, {"name": "TEST Prouty (3)", "join": ""}]),
+                    track("A2", "Two", [{"name": "TEST X", "join": "Feat."}, {"name": "TEST Y", "join": ""}]),
+                    track("B1", "Three", [{"name": "TEST X", "join": "vs."}, {"name": "TEST Y", "join": "&"},
+                                          {"name": "TEST Z", "join": ""}]),
+                    track("B2", "Four", []),
+                ]}
+
+    monkeypatch.setattr(discogs, "_get", get)
+    rel = discogs.get_release(1)
+    assert rel.artist == "TEST A & TEST B"
+    assert [t.artist for t in rel.tracks] == ["TEST Paglia, TEST Prouty", "TEST X Feat. TEST Y",
+                                              "TEST X vs. TEST Y & TEST Z", "TEST A & TEST B"]
+    # A compilation with no release artist is "Various".
+    monkeypatch.setattr(discogs, "_get", lambda *a, **k: {"title": "TEST Comp", "artists": [], "tracklist": []})
+    assert discogs.get_release(2).artist == "Various"
+
+
 def test_a_catalog_that_cant_be_reached():
     """Offline, or a catalog down: the rip goes on, tagged from the tracklist, and says why."""
     class Down(Catalog):
