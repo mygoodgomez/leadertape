@@ -147,9 +147,26 @@ to cross it. `docs/architecture-review.md` (item 8) already suggested Vitest for
 
 ### Order
 
-R1 to R4 and R7 are done (10 December 2026): their sections are kept below as the record of what was asked
-for. R7 came out of the others' stress runs; with it in, the stress check passed ten times running. Next are
-S1 and S2, which are the cheapest speed. The rest can go in any order, except where "Needs" says otherwise.
+Done by 10 December 2026: R1 to R5, R7, S1, S2 and S3. Their sections are kept below as the record of what was
+asked for. What's left can go in any order, except where "Needs" says otherwise. S4 is the next speed-up:
+the 48 s browser test is still the longest thing in the suite.
+
+What doing them turned up, that nobody has dealt with yet:
+
+- **⌘Z during a save does nothing, for a person too** (R1). A small fix in `usePlanEdits`, waiting on Nik.
+- **A short last track may be split in the noise after it** (S3). The split after a track is looked for up to
+  20 s past where the track should end. With a 15 s last track on the synthetic recording, the noise after
+  the last track was chosen as the split ("The recording ran out after 1 of 2 tracks"). Not tried on a real
+  record: worth a test in `test_audio.py` that pins it down, then a decision.
+- **With `VINYLRIP_SHOTS` set, `test_rip_in_the_browser` fails now and then** at the canvases' colours,
+  straight after the review screenshot (R5: 2 of 3 runs, on the code from before R5). Probably the canvases
+  are still blank just after `shoot` puts the window back to 1200 wide. Runs without the variable aren't
+  affected.
+- **A test that has failed has no time limit on its teardown** (found merging R5): pytest-timeout lets go of a
+  test once it fails. The browser fixtures now ask nothing of a Playwright whose loop has died, which was
+  the one way a teardown was seen to hang. Any new fixture whose teardown can wait on something needs a
+  limit of its own.
+- **S2 saved about 25 s on 4 cores, not the 45 s estimated**: 12 tests have to keep an empty cache.
 
 | Package | What | Size | Needs |
 |---|---|---|---|

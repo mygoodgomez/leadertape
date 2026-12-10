@@ -88,6 +88,7 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
 
 
+@pytest.mark.cold_cache
 def test_a_file_with_no_tracklist_waits_for_one(client):
     """A recording dropped on the page is a rip at once; Find tracks starts when it's told what it is."""
     client.put("/api/settings", json={"clean": "light", "output": {"formats": ["aiff"]}})
@@ -183,6 +184,7 @@ def test_guards(client):
     assert r.status_code == 400
 
 
+@pytest.mark.cold_cache
 def test_full_rip(client):
     job_id = start(client)
     job = wait(client, job_id, ("review", "failed"))
@@ -281,6 +283,7 @@ class ScriptedCatalog:
         return None
 
 
+@pytest.mark.cold_cache
 def test_cancel_and_retry(client, catalogs):
     from vinylrip import events
 
@@ -308,6 +311,7 @@ def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
     app.state.jobs.stop()
 
 
+@pytest.mark.cold_cache
 def test_worker_survives_anything(client, catalogs):
     class Weird(BaseException):
         pass

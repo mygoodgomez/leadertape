@@ -42,3 +42,7 @@ testpaths = ["tests"]
 addopts = "-n auto --dist worksteal"
 # Stops a test that hangs, with a traceback. The slowest takes under a minute, so this only ever stops a hang.
 timeout = 300
+markers = [
+    "cold_cache: the test's cache starts empty, without the synthetic recording's scan that offline_rip copies in",
+    "slow: rips, serves or records, or takes over about a second; `-m \"not slow\"` leaves these out",
+]

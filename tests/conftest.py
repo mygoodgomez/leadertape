@@ -9,7 +9,7 @@ import pytest
 
 import urllib.request
 
-from vinylrip import pipeline
+from vinylrip import events, paths, pipeline
 from vinylrip.services import Services
 
 SR = 48000
@@ -89,6 +89,15 @@ def nothing_reaches_macos(monkeypatch):
         pytest.fail("a test tried to " + "; and to ".join(tried), pytrace=False)
 
 
+# How each part of a test went (report_setup, report_call, report_teardown, on the test's item), so that a fixture
+# can tell, when it ends, whether its test failed: test_e2e.py's new_context keeps what the page showed if it did.
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    setattr(item, f"report_{report.when}", report)
+    return report
+
+
 def refuse_fetch(url: str) -> bytes:
     pytest.fail(f"a test tried to download {url}")
 
@@ -104,9 +113,33 @@ def recording_made_once(tmp_path_factory):
     return make_recording(tmp_path_factory.mktemp("recording") / "TEST recording.aif")
 
 
+@pytest.fixture(scope="session")
+def recording_scanned_once(recording_made_once, tmp_path_factory):
+    """A cache folder holding the synthetic recording's scan (what `pipeline.analyse` keeps: its analysis copy,
+    waveform peaks and levels), made once a run (once a worker). `offline_rip` copies it into the test's own
+    cache, so a test of what comes after the scan doesn't wait 2 s for it again. A test whose point is a
+    first analysis (the scan itself, its progress, a cancel or failure during it) is marked `cold_cache`,
+    and its cache starts empty. A session fixture is set up before `private_places`, so it keeps its own."""
+    root = tmp_path_factory.mktemp("scanned")
+    tl = root / "tracklist.txt"
+    tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("HOME", "CACHE"):
+            mp.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
+        mp.setenv("VINYLRIP_ENV", str(root / ".env"))
+        mp.delenv("DISCOGS_TOKEN", raising=False)
+        with events.listening(lambda e: None):
+            pipeline.analyse(pipeline.Options(audio=recording_made_once, tracklist_file=tl, notify=False,
+                                              out_root=root / "out"), offline())
+    return root / "cache"
+
+
 @pytest.fixture
-def offline_rip(tmp_path, recording_made_once):
-    """A synthetic two-track recording and its tracklist file."""
+def offline_rip(tmp_path, recording_made_once, request):
+    """A synthetic two-track recording and its tracklist file, with the recording already scanned in the
+    test's cache (`recording_scanned_once`) unless the test is marked `cold_cache`."""
+    if not request.node.get_closest_marker("cold_cache"):
+        shutil.copytree(request.getfixturevalue("recording_scanned_once"), paths.cache(), dirs_exist_ok=True)
     rec = Path(shutil.copy(recording_made_once, tmp_path / "TEST recording.aif"))
     tl = tmp_path / "tracklist.txt"
     tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
@@ -169,3 +202,53 @@ def pytest_configure(config):
             problem = (problem + "\n" if problem else "") + "Playwright isn't installed: pip install -e '.[dev]'."
         if problem:
             pytest.exit(f"VINYLRIP_REQUIRE_E2E=1, and the browser tests can't run:\n{problem}", returncode=1)
+
+
+# The quick run, for while you work: `pytest -m "not slow"`. A test is slow when it uses a fixture that rips,
+# serves or records, since those are what take the time, and marking by fixture keeps itself up to date as
+# tests are added. The two lists are the exceptions `--durations=0` found (10 December 2026): tests over about
+# a second that use none of those fixtures, because they make audio of their own (minutes of a synthetic take,
+# a recording to clean) or start a vinylrip process; and tests under half a second that use one but never get
+# as far as a rip. Parametrized tests are named once, for all their cases. To check the quick run is still
+# quick: `pytest -m "not slow" --durations=20` should show nothing much over a second.
+SLOW_FIXTURES = {"offline_rip", "job", "cleaned_plan", "client", "server", "record_server", "unplugged_server",
+                 "notifying_server", "stuck", "recordings", "rip"}
+SLOW_WITHOUT_THEM = {
+    "test_clean.py": {"test_decrackle_repairs_crackle_and_leaves_the_rest",
+                      "test_derumble_removes_rumble_and_leaves_the_kick",
+                      "test_targeted_pass_keeps_length_and_alignment"},
+    "test_levels.py": {"test_bass_peaks_that_nearly_reach_the_top_arent_clipping",
+                       "test_a_clipped_track_is_a_thing_to_check", "test_a_quiet_recording_is_a_thing_to_check"},
+    "test_live.py": {"test_a_side_is_told_apart", "test_steady_music_isnt_taken_for_the_groove",
+                     "test_a_fade_doesnt_flicker_between_playing_and_between_tracks",
+                     "test_clipping_is_said_but_not_a_needle_drop_that_clips",
+                     "test_too_quiet_after_the_first_track_change", "test_too_quiet_without_a_phono_preamp",
+                     "test_quiet_where_nothing_is_wrong", "test_a_quiet_intro_that_goes_away_with_louder_music",
+                     "test_the_run_out_and_the_needle_up_a_long_time",
+                     "test_hum_as_loud_as_the_groove_still_lets_the_music_be_found", "test_channel_faults",
+                     "test_unbalanced_channels_take_a_few_minutes", "test_the_input_going_silent_mid_take",
+                     "test_music_first_isnt_taken_for_the_needle_up"},
+    "test_record.py": {"test_the_take_is_saved_when_the_server_goes_away"},
+    "test_rig.py": {"test_wrong_speed_in_a_rip", "test_setup_checks_in_a_rip"},
+    "test_serve.py": {"test_ctrl_c_stops_it_with_the_record_page_open"},
+}
+QUICK_WITH_THEM = {
+    "test_notifications.py": {"test_the_switches_are_kept_one_at_a_time",
+                              "test_settings_from_before_have_every_notification_on",
+                              "test_the_test_notification_is_sent_with_every_switch_off"},
+    "test_plan.py": {"test_cancel_stops_the_run", "test_a_tracklist_that_cant_be_read_says_what_to_add"},
+    "test_record.py": {"test_a_tracklist_that_cant_be_read_is_said_before_recording"},
+    "test_server.py": {"test_settings", "test_guards", "test_upload", "test_upload_of_a_file_already_there",
+                       "test_inbox_lists_files", "test_tracklist_check", "test_interrupted_jobs_are_marked"},
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        name = getattr(item, "originalname", item.name)
+        if SLOW_FIXTURES & set(item.fixturenames):
+            slow = name not in QUICK_WITH_THEM.get(item.path.name, ())
+        else:
+            slow = name in SLOW_WITHOUT_THEM.get(item.path.name, ())
+        if slow:
+            item.add_marker(pytest.mark.slow)
