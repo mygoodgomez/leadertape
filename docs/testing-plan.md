@@ -153,7 +153,9 @@ the 48 s browser test is still the longest thing in the suite.
 
 What doing them turned up, that nobody has dealt with yet:
 
-- **⌘Z during a save does nothing, for a person too** (R1). A small fix in `usePlanEdits`, waiting on Nik.
+- ~~⌘Z during a save does nothing, for a person too~~ (R1). Fixed on 10 December 2026: ⌘Z takes back a nudge
+  that hasn't been sent yet, and otherwise waits for the saves on their way.
+- The whole suite passed on Nik's Mac on 10 December 2026 (399 passed, none skipped, 33 s on 18 workers).
 - **A short last track may be split in the noise after it** (S3). The split after a track is looked for up to
   20 s past where the track should end. With a 15 s last track on the synthetic recording, the noise after
   the last track was chosen as the split ("The recording ran out after 1 of 2 tracks"). Not tried on a real

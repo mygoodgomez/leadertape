@@ -376,11 +376,9 @@ def test_rip_in_the_browser(server, page):
     page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
     page.keyboard.press("Space")
     page.keyboard.press("Shift+ArrowLeft")
-    # Wait for the page, not the server: the page has the nudge to undo only once the save's answer reaches
-    # it, a moment after the server has it, and ⌘Z pressed in that moment does nothing. After ⌘Z, wait for
-    # the undo's answer, then for the title bar to show there's nothing left to undo. (The title bar alone
-    # can't say the undo is done: "Saved · ⌘Z undoes" goes while a slow save says "Saving", and the page can
-    # redraw the bar with the history empty while the undo is still on its way.)
+    # After ⌘Z, wait for the undo's answer, then for the title bar to show there's nothing left to undo.
+    # (The title bar alone can't say the undo is done: "Saved · ⌘Z undoes" goes while a slow save says
+    # "Saving", and the page can redraw the bar with the history empty while the undo is still on its way.)
     saved = page.get_by_text("Saved · ⌘Z undoes")
     idle = page.get_by_text("Drag in/out points to adjust")
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
@@ -394,6 +392,35 @@ def test_rip_in_the_browser(server, page):
     expect(saved).to_be_visible(timeout=10_000)
     assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["start_set"]
     undo(10_000)
+    assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
+
+    # ⌘Z straight after a nudge, before it has been sent to be saved, takes the nudge back: nothing is saved.
+    edits = []
+    sent = lambda r: r.method == "PATCH" and r.url == plan_url
+    page.on("request", lambda r: edits.append(r) if sent(r) else None)
+    page.keyboard.press("Shift+ArrowLeft")
+    page.keyboard.press("Meta+z")
+    page.wait_for_timeout(1_000)                        # a nudge is sent half a second after the last one
+    assert not edits and not first()["start_set"]
+    expect(idle).to_be_visible()
+
+    # And ⌘Z while the save is on its way waits for its answer, then undoes it. Saves are held up here so
+    # that the ⌘Z is sure to come first.
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.unhurried = () => { window.fetch = real; };
+        window.fetch = async (...args) => {
+            const answer = await real(...args);
+            if (args[1]?.method === "PATCH") await new Promise((later) => setTimeout(later, 400));
+            return answer;
+        };
+    }""")
+    with page.expect_response(is_edit, timeout=5_000):
+        page.keyboard.press("Shift+ArrowLeft")
+    assert first()["start_set"]                         # the server has it, and the page doesn't know yet
+    undo(5_000)
+    assert len(edits) == 2
+    page.evaluate("() => window.unhurried()")
     assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
 
     # J and K go through the in and out points in order: track 1's out point, track 2's in point, then back

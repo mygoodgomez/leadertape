@@ -22,7 +22,11 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const [error, setError] = useState<string | null>(null);
   const history = useRef<PlanEdit[]>([]);
 
-  const edit = useCallback(async (body: PlanEdit, undo?: PlanEdit) => {
+  // The saves and undos still on their way. ⌘Z waits for them: an edit can be undone only once its save
+  // has answered, so pressed any sooner it would do nothing, or undo the edit before.
+  const busy = useRef<Promise<unknown>>(Promise.resolve());
+
+  const send = useCallback(async (body: PlanEdit, undo?: PlanEdit) => {
     const slow = setTimeout(() => setSaving(true), SAVING_AFTER_MS);
     setError(null);
     try {
@@ -38,10 +42,21 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
     }
   }, [jobId, onPlan]);
 
-  const undo = useCallback(async () => {
-    const last = history.current.pop();
-    if (last) await edit(last);   // with no inverse, so undoing doesn't add to the history
-  }, [edit]);
+  const edit = useCallback((body: PlanEdit, undo?: PlanEdit) => {
+    const sent = send(body, undo);
+    busy.current = Promise.all([busy.current, sent]);
+    return sent;
+  }, [send]);
+
+  /** Undo the last edit, once everything before this has been saved (so two ⌘Zs undo two edits, in order). */
+  const undo = useCallback(() => {
+    const done = busy.current.then(async () => {
+      const last = history.current.pop();
+      if (last) await send(last);   // with no inverse, so undoing doesn't add to the history
+    });
+    busy.current = done;
+    return done;
+  }, [send]);
 
   /** Change a release's tags, through its first track. */
   const saveTags = useCallback((i: number, tags: Record<string, string>, before: Record<string, string>) =>
@@ -248,7 +263,14 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
         setHelp(false);
       } else if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
-        undo();
+        if (nudge.current) {
+          // A nudge not yet sent to be saved: undoing it is not sending it.
+          clearTimeout(nudge.current);
+          nudge.current = null;
+          setDraft(null);
+        } else {
+          undo();
+        }
       } else if (e.key === " ") {
         e.preventDefault();
         playOrPause();
