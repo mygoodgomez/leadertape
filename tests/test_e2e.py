@@ -294,8 +294,73 @@ def two_lines(choice, *fields) -> bool:
     return len(ys) == 1 and ys.pop() >= top["y"] + top["height"]
 
 
-@pytest.mark.cold_cache
+RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s to-process folder
+
+
+def until(page, server, job: str, status: str, timeout: float) -> None:
+    """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
+    deadline = time.monotonic() + timeout
+    while (now := page.request.get(f"{server}api/jobs/{job}").json())["status"] != status:
+        assert now["status"] not in ("failed", "cancelled", "interrupted"), now
+        assert time.monotonic() < deadline, f"the rip is still {now['status']}, not {status}"
+        page.wait_for_timeout(100)
+
+
+def found(page, server, **edit) -> tuple[str, dict]:
+    """A rip of the recording, with PAGE as its tracklist, started and taken as far as review by the API, its plan
+    then changed by `edit` (the body of PATCH /plan) if given. Returns the rip's id and the headers a change needs."""
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    if edit:
+        r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers, data=edit)
+        assert r.ok, r.text()
+    return job, headers
+
+
+def analysed(page, server, **edit) -> str:
+    """The page open on a rip ready to review, got to by the API (see `found`). Returns its plan's address."""
+    from playwright.sync_api import expect
+    job, _ = found(page, server, **edit)
+    page.goto(f"{server}#/rip/{job}")
+    expect(page.get_by_text("Ready to review")).to_be_visible()
+    return f"{server}api/jobs/{job}/plan"
+
+
+def made(page, server, **edit) -> str:
+    """The page open on a rip whose MP3s are made, got to by the API (see `found`). Returns its plan's address."""
+    from playwright.sync_api import expect
+    job, headers = found(page, server, **edit)
+    r = page.request.post(f"{server}api/jobs/{job}/render", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "done", timeout=120)
+    page.goto(f"{server}#/rip/{job}")
+    expect(page.get_by_text("2 MP3s made in")).to_be_visible()
+    return f"{server}api/jobs/{job}/plan"
+
+
 def test_rip_in_the_browser(server, page):
+    """The whole way, by clicking: a recording ripped, its tracklist given, Find tracks, Make MP3s, the MP3s made.
+    The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    page.get_by_role("button", name="2 files waiting in to-process").click()
+    page.get_by_role("button", name=f"Rip {RECORDING}").click()
+    expect(page.get_by_role("heading", name="What was it?")).to_be_visible()
+    with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
+        page.get_by_label("Tracklist or release link").fill(PAGE)
+    page.get_by_role("button", name="Find tracks", exact=True).click()
+    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    page.get_by_role("button", name="Make MP3s").click()
+    expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
+    expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible()
+
+
+def test_the_tracklist_box_on_new_rip_in_the_browser(server, page):
+    """What the box reads from a file waiting in the to-process folder, what it can't read, and its guide."""
     from playwright.sync_api import expect
     page.goto(server)
 
@@ -329,6 +394,14 @@ def test_rip_in_the_browser(server, page):
     expect(guide).to_be_hidden()
     expect(page.get_by_role("button", name="what vinylrip reads")).to_be_focused()
 
+
+@pytest.mark.cold_cache
+def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, page):
+    """Ripped with the box empty, the rip asks for its tracklist, keeps it as it's typed, and finds the tracks.
+    (Its cache starts empty, so that "Analysing the audio" is there to be seen.)"""
+    from playwright.sync_api import expect
+    page.goto(server)
+    page.get_by_role("button", name="2 files waiting in to-process").click()
     # A recording ripped with the box empty is a rip at once, asking what it was.
     page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
     expect(page).to_have_url(re.compile(r"#/rip/"))
@@ -354,12 +427,21 @@ def test_rip_in_the_browser(server, page):
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
     expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
-    plan_url = f"{server.rstrip('/')}/api/jobs/{page.url.split('/rip/')[1]}/plan"
-    first = lambda: page.request.get(plan_url).json()["tracks"][0]
-    before = first()["starts_at"]
     shoot(page, "2-review")
 
+
+def test_review_by_keyboard_in_the_browser(server, page):
+    """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
+    while its save is on its way; J and K go through the in and out points."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    first = lambda: page.request.get(plan_url).json()["tracks"][0]
+    before = first()["starts_at"]
+
     # The canvases draw in the page's colours, so they redraw when the system goes dark with the page open.
+    # (Opened on a rip already found, the waveform is drawn once its peaks arrive: wait for that first.)
+    page.wait_for_function(f"(inks) => ({INKS})(inks).some((c) => c.light)", arg=[LIGHT_INK, DARK_INK], polling=100,
+                           timeout=10_000)
     drawn = [c for c in canvas_inks(page) if c["light"]]
     assert drawn and not any(c["dark"] for c in drawn)
     page.emulate_media(color_scheme="dark")
@@ -443,6 +525,11 @@ def test_rip_in_the_browser(server, page):
     page.keyboard.press("j")
     nudged("j", 0, "start")
 
+
+def test_cleanup_in_the_browser(server, page):
+    """Click repair and what it removes, hiss reduction, and a switch of what to hear while a stretch is loading."""
+    from playwright.sync_api import expect
+    analysed(page, server)
     # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
     # removes, then add hiss reduction.
     removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
@@ -481,6 +568,11 @@ def test_rip_in_the_browser(server, page):
     expect(page.get_by_role("checkbox", name="Clean “First”")).to_be_checked()
     shoot(page, "2c-review-cleanup")
 
+
+def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
+    """Loudness's fields stay inside the Cleanup box, and the box keeps its height, at each width."""
+    from playwright.sync_api import expect
+    analysed(page, server)
     # Loudness's two fields stay inside the Cleanup box, so clear of the EQ beside it, at every width.
     cleanup = page.locator("#cleanup")
     # A quick save doesn't blink the waveform's title bar to "Saving" and back.
@@ -508,6 +600,10 @@ def test_rip_in_the_browser(server, page):
         assert cleanup.bounding_box()["height"] == tall[width], width
     page.set_viewport_size({"width": 1200, "height": 900})
 
+
+def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
+    from playwright.sync_api import expect
+    analysed(page, server)
     # Output, at the foot: closed, a line on what's made and the first file; open, the fields, for this rip.
     out = page.locator("#output")
     summary = out.get_by_role("button", name="MP3 (320 kbps)")
@@ -538,6 +634,12 @@ def test_rip_in_the_browser(server, page):
     expect(page.get_by_text("edited")).to_be_visible(timeout=10_000)
     shoot(page, "2b-review-editing")
 
+
+def test_making_the_files_in_the_browser(server, page):
+    """The checklist while they're made, and an MP3 played. Got to with the cleanup and the corrected title the tests
+    before this one leave the rip with: the cleanup also keeps the make going long enough to see the checklist."""
+    from playwright.sync_api import expect
+    analysed(page, server, cleanup={"declick": "normal", "dehiss": 6}, tags={1: {"title": "Second (Edit)"}})
     page.get_by_role("button", name="Make MP3s").click()
     # While they're made, the tracks are a checklist, made a track at a time (each cleaned first).
     making = page.locator("section", has=page.get_by_role("heading", name="Making MP3s"))
@@ -551,6 +653,24 @@ def test_rip_in_the_browser(server, page):
     page.wait_for_function("() => document.querySelector('audio[data-mp3]').currentTime > 0.2", timeout=10_000)
     page.get_by_role("button", name="Pause MP3", exact=True).click()
     shoot(page, "3-done")
+
+
+def test_files_out_of_date_after_an_edit_are_made_again_in_the_browser(server, page):
+    from playwright.sync_api import expect
+    made(page, server)
+    # Changing something after the MP3s are made says they're out of date.
+    page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
+    page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style
+    page.get_by_label("Genre").press("Enter")
+    expect(page.get_by_text("MP3s out of date")).to_be_visible(timeout=10_000)
+    page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
+    expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
+
+
+def test_the_report_in_the_browser(server, page):
+    """The report opens over the page: its keys, a click outside it, the download, and a phone's width."""
+    from playwright.sync_api import expect
+    made(page, server, tags={1: {"title": "Second (Edit)"}})
     # The report opens over the page, laid out, rather than as Markdown in a new tab.
     view = page.get_by_role("button", name="View report")
     view.click()
@@ -596,14 +716,11 @@ def test_rip_in_the_browser(server, page):
     expect(report).to_be_hidden()
     page.keyboard.press("?")
     expect(page.get_by_text("Previous or next in or out point")).to_be_visible()
-    # Changing something after the MP3s are made says they're out of date.
-    page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
-    page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style
-    page.get_by_label("Genre").press("Enter")
-    expect(page.get_by_text("MP3s out of date")).to_be_visible(timeout=10_000)
-    page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
-    expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
 
+
+def test_a_rips_tab_and_the_rips_page_in_the_browser(server, page):
+    from playwright.sync_api import expect
+    made(page, server)
     # The open rip has a tab of its own, named after the record.
     banner = page.get_by_role("banner")
     expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_visible()
