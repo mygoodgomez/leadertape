@@ -260,9 +260,8 @@ def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, repo
         on = [it for it in kept if it in g.items]
         name = f"{g.release.artist} – {g.release.album}"
         if not choice.evidence and len(g.items) > 1:
-            report.notes.append(f"All {len(g.items)} tracks of {name} were kept: with no track lengths or previews, "
-                                "vinylrip can't tell whether only some were recorded. If so, add a Tracks: line "
-                                "(such as Tracks: A1, B2) and rip again.")
+            report.notes.append(f"All {len(g.items)} tracks of {name} were kept. If only some of the tracks were "
+                                "recorded, add a Tracks: line to the Tracklist (such as Tracks: A1, B2) and rip again.")
         elif len(on) < len(g.items):
             report.notes.append(f"{name}: {len(on)} of its {len(g.items)} tracks are on the recording, going by "
                                 + ("their previews and lengths" if any(it.found_at is not None for it in g.items)

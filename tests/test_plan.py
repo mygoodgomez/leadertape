@@ -301,8 +301,8 @@ def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_pat
     assert {c.kind for _, c in plan.to_check()} <= {"release", "cut_off"}
     assert not plan.report.uncertain
     assert any(n.startswith("All 2 tracks of ") and n.endswith(
-        " – TEST Comp were kept: with no track lengths or previews, vinylrip can't tell whether only some were "
-        "recorded. If so, add a Tracks: line (such as Tracks: A1, B2) and rip again.") for n in plan.notes())
+        " – TEST Comp were kept. If only some of the tracks were recorded, add a Tracks: line to the Tracklist "
+        "(such as Tracks: A1, B2) and rip again.") for n in plan.notes())
     assert "TEST Comp has no preview audio, so its tracks were placed by the gaps between them." in plan.notes()
 
 
