@@ -1147,6 +1147,93 @@ def test_the_report_in_the_browser(server, page):
     expect(page.get_by_text("Previous or next start or end")).to_be_visible()
 
 
+# Times, by the page's clock, when the pointer came onto a label with a help balloon and when a balloon opened.
+BALLOON_TIMES = """() => { window.balloonTimes = {};
+    document.addEventListener('pointerenter', (e) => {
+      if (e.target.hasAttribute?.('aria-describedby')) window.balloonTimes.entered = performance.now(); }, true);
+    document.addEventListener('toggle', (e) => {
+      if (e.newState === 'open') window.balloonTimes.opened = performance.now(); }, true); }"""
+
+
+def test_help_balloons_in_the_browser(server, page):
+    """A label's explanation comes up in a help balloon, not the browser's tooltip: a moment after the pointer
+    stops on it, at once when it's tabbed to. It goes on leaving, Escape or a scroll; it sits below the label,
+    or above it at the window's foot; and screen readers have it as the label's description all along."""
+    from playwright.sync_api import expect
+    resize(page, 1200, 700)
+    analysed(page, server)
+    balloon = page.get_by_role("tooltip")                     # only one showing: hidden ones aren't counted
+    rumble = page.get_by_text("Rumble filter", exact=True)
+    assert rumble.get_attribute("title") is None
+    expect(rumble).to_have_accessible_description(re.compile(r"^Cuts everything below 20 Hz: the low rumble"))
+    expect(balloon).to_have_count(0)
+    # Pointed at, after a moment (by the page's clock, so a busy machine can't make it look early).
+    page.evaluate(BALLOON_TIMES)
+    rumble.hover()
+    expect(balloon).to_have_text(re.compile(r"^Cuts everything below 20 Hz: the low rumble"))
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") >= 290
+    # Below the label, in the window, over the inspector's edge rather than clipped by it.
+    at, box = rumble.bounding_box(), balloon.bounding_box()
+    assert box["y"] >= at["y"] + at["height"]
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 1200
+    page.mouse.move(1, 1)
+    expect(balloon).to_have_count(0)
+    # By the keyboard: at once, one at a time, and Escape puts it away, leaving the focus where it was.
+    clicks = page.get_by_text("Clicks", exact=True)
+    clicks.focus()
+    expect(balloon).to_have_text(re.compile(r"^Repairs clicks and pops"))
+    page.keyboard.press("Tab")                                  # to its control
+    expect(balloon).to_have_count(0)
+    page.keyboard.press("Tab")
+    crackle = page.get_by_text("Crackle", exact=True)
+    expect(crackle).to_be_focused()
+    expect(balloon).to_have_text(re.compile(r"^Repairs the many small ticks of crackle"))
+    page.keyboard.press("Escape")
+    expect(balloon).to_have_count(0)
+    expect(crackle).to_be_focused()
+    # A scroll puts it away: the label moves from under it.
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(balloon).to_have_count(1)
+    crackle.evaluate("""(el) => { let box = el.parentElement;
+        while (box.scrollHeight <= box.clientHeight) box = box.parentElement;
+        box.scrollBy(0, 40); }""")
+    expect(balloon).to_have_count(0)
+    # At the window's foot, above the label instead.
+    folder = page.get_by_text("Folder", exact=True)
+    folder.evaluate("(el) => el.scrollIntoView({ block: 'end' })")
+    folder.hover()
+    expect(balloon).to_have_text(re.compile(r"^Fields:"))
+    at, box = folder.bounding_box(), balloon.bounding_box()
+    assert box["y"] + box["height"] <= at["y"]
+    assert box["y"] >= 0
+
+
+def test_help_balloons_in_a_modal_in_the_browser(server, page):
+    """A help balloon in a modal shows over it (the report's columns), and Escape there puts the balloon away
+    before the modal, when it came up from the keyboard."""
+    from playwright.sync_api import expect
+    made(page, server)
+    page.get_by_role("button", name="View report").first.click()
+    report = page.get_by_role("dialog", name="Report")
+    balloon = page.get_by_role("tooltip")
+    starts = report.get_by_text("Starts at", exact=True)
+    starts.hover()
+    expect(balloon).to_have_text("Where the track starts in the recording")
+    assert balloon.evaluate("(el) => el.matches(':popover-open') && !!el.closest('dialog')")
+    page.mouse.move(1, 1)
+    expect(balloon).to_have_count(0)
+    expect(report).to_be_visible()
+    starts.focus()
+    expect(balloon).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(balloon).to_have_count(0)
+    expect(report).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(report).to_be_hidden()
+
+
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     from playwright.sync_api import expect
     made(page, server)

@@ -1,6 +1,6 @@
 // Small building blocks shared by the screens.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
 
@@ -331,13 +331,102 @@ export function Switch({ checked, onChange, label, disabled }: {
   );
 }
 
-/** A label with a dotted underline whose explanation shows on hover. */
+/** A label with a dotted underline whose explanation comes up in a help balloon, as System 7's did: a box with a
+ * hard shadow and a stepped tail pointing at the label. It comes up a moment after the pointer stops on the
+ * label (so sweeping down a column of settings doesn't flash one after another), or at once when the label is
+ * tabbed to, and goes on leaving, Escape, or a scroll.
+ *
+ * The label takes focus, so the explanation is there from the keyboard too, at the cost of a tab stop each;
+ * the balloon is its `aria-describedby`, which screen readers read whether or not it's showing. It's a popover,
+ * in the top layer, so no panel's overflow clips it and it shows over a modal; it lives at the end of the
+ * modal it's in (else the body), out of the label's text, so a heading or a row reads only its own words. */
 export function Tip({ tip, children, className }: { tip?: string; children: ReactNode; className?: string }) {
+  const id = useId();
+  const ref = useRef<HTMLSpanElement>(null);
+  const [host, setHost] = useState<Element | null>(null);
+  const [open, setOpen] = useState<"hover" | "focus" | null>(null);
+  const timer = useRef(0);
+  const pressed = useRef(false);
+  useLayoutEffect(() => { if (tip) setHost(ref.current!.closest("dialog") ?? document.body); }, [tip]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const close = useCallback(() => { clearTimeout(timer.current); setOpen(null); }, []);
   if (!tip) return <span className={className}>{children}</span>;
   return (
-    <span title={tip} className={cx("cursor-help underline decoration-line-strong decoration-dotted underline-offset-4", className)}>
+    <span ref={ref} tabIndex={0} aria-describedby={id}
+      className={cx("cursor-help underline decoration-line-strong decoration-dotted underline-offset-4", className)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "touch" || open) return;
+        clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setOpen("hover"), 300);
+      }}
+      onPointerLeave={() => { if (open !== "focus") close(); }}
+      // Only focus from the keyboard: a click focuses it too, and the pointer's balloon is on its way then.
+      onPointerDown={() => { pressed.current = true; }}
+      onFocus={() => { if (!pressed.current) { clearTimeout(timer.current); setOpen("focus"); } }}
+      onBlur={() => { pressed.current = false; close(); }}>
       {children}
+      {host && createPortal(<Balloon id={id} anchor={ref} open={!!open} byKeyboard={open === "focus"} onClose={close}>{tip}</Balloon>, host)}
     </span>
+  );
+}
+
+/** One balloon at a time: the one showing, closed when another opens. */
+let shownBalloon: (() => void) | null = null;
+
+/** Tip's balloon: there all along for screen readers, shown below the label (above it, where there's no room
+ * below), with its tail's point just under the label's start. Placed once it's showing, as its size is only
+ * known then. */
+function Balloon({ id, anchor, open, byKeyboard, onClose, children }: {
+  id: string; anchor: RefObject<HTMLElement | null>; open: boolean; byKeyboard: boolean; onClose: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const tail = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    if (!open || !el.showPopover) return;
+    if (shownBalloon) shownBalloon();
+    shownBalloon = onClose;
+    el.showPopover();
+    const at = anchor.current!.getBoundingClientRect();
+    const { width, height } = el.getBoundingClientRect();
+    const margin = 6, gap = 2, inset = 14;                    // the tail's point is `inset` in from the balloon's left
+    const point = at.left + Math.min(at.width / 2, 10);
+    const left = Math.max(margin, Math.min(point - inset, window.innerWidth - margin - width));
+    const below = at.bottom + gap + height <= window.innerHeight - margin || at.top - gap - height < margin;
+    el.dataset.side = below ? "below" : "above";
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(below ? at.bottom + gap : at.top - gap - height)}px`;
+    // Shifted along to stay in the window, the tail still points at the label, as far as the box reaches.
+    tail.current!.style.marginLeft = `${Math.round(Math.max(2, Math.min(point - left, width - 18)))}px`;
+    // Anything scrolling moves the label from under it; Escape puts it away (and, if it came up from the
+    // keyboard, only it: the modal it's in stays).
+    const onScroll = () => onClose();
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (byKeyboard) { e.preventDefault(); e.stopPropagation(); }
+      onClose();
+    };
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", onScroll);
+    document.addEventListener("keydown", onKey, { capture: true });
+    return () => {
+      if (shownBalloon === onClose) shownBalloon = null;
+      if (el.matches(":popover-open")) el.hidePopover();
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onScroll);
+      document.removeEventListener("keydown", onKey, { capture: true });
+    };
+  }, [open, byKeyboard, anchor, onClose]);
+  return (
+    <div ref={ref} id={id} role="tooltip" popover="manual"
+      className="group pointer-events-none fixed inset-auto m-0 hidden flex-col overflow-visible border-0 bg-transparent p-0 text-xs text-ink data-[side=above]:flex-col-reverse [&:popover-open]:flex">
+      {/* The tail, in whole steps: a staircase from the box up to a point, upside down above the label. */}
+      <svg ref={tail} aria-hidden width="22" height="14" viewBox="0 0 11 7" shapeRendering="crispEdges"
+        className="relative -mb-px block shrink-0 fill-ink group-data-[side=above]:mt-[-1px] group-data-[side=above]:mb-0 group-data-[side=above]:-scale-y-100">
+        <path d="M0 0h1v1h1v1h1v1h1v1h1v1h1v1h1v1H4V6H3V4H2V3H1V1H0z" />
+      </svg>
+      <div className="w-max max-w-[30ch] border border-ink bg-panel px-2.5 py-2 leading-snug shadow-[2px_2px_0_var(--ink)]">{children}</div>
+    </div>
   );
 }
 
