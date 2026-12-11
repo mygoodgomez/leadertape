@@ -12,7 +12,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, when } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -98,6 +98,7 @@ export function JobPage({ id }: { id: string }) {
   // Done, or a make that stopped: its files (or where it got to), or, after “Review again”, the review.
   const [view, setView] = useState<"files" | "review">("files");
   const [report, setReport] = useState(false);
+  const confirmDelete = useConfirmDelete();
 
   // The stream ends once the rip stops running. What changes it then (a take starting or ending, Find tracks
   // started on another page, the queue reaching it) shows in the activity, asked every few seconds: follow it.
@@ -170,13 +171,14 @@ export function JobPage({ id }: { id: string }) {
     onPlan(p);
   }, () => {});
   const reveal = () => act("reveal", () => api.reveal(id), () => {});
-  const remove = () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); });
+  const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
   const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
 
   return (
     <>
+      {confirmDelete.element}
       {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
       {!reviewing && <Header job={job} plan={plan} rendering={rendering} several={several} release={release}
         saving={activity?.take?.job === id && (activity.take.phase === "stopping" || activity.take.phase === "saving")} />}
@@ -242,7 +244,7 @@ export function JobPage({ id }: { id: string }) {
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            title={`The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.`}
+            title={`The rip and its recording go to the Trash; any files made stay where they are.`}
             onClick={remove}>
             Delete rip
           </Button>

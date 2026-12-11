@@ -581,6 +581,26 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
   );
 }
 
+/** Asks before a rip is deleted, in a modal: the one place the page asks first. (Start again and the rest
+ * don't: what they move to the Trash, Put Back brings back, and asking every time teaches clicking through.)
+ * `ask(name, run)` opens it for the rip called `name`; Delete runs `run`, Cancel or Esc does nothing. */
+export function useConfirmDelete() {
+  const [asked, setAsked] = useState<{ name: string; run: () => void } | null>(null);
+  const close = () => setAsked(null);
+  const element = (
+    <Modal open={asked !== null} onClose={close} title="Delete rip" footer={<>
+      <Button variant="ghost" onClick={close}>Cancel</Button>
+      <Button variant="danger" onClick={() => { const run = asked!.run; close(); run(); }}>Delete</Button>
+    </>}>
+      <p className="text-sm leading-relaxed">
+        Delete <span className="font-medium">{asked?.name}</span>? The rip and its recording go to the Trash. Any files made
+        stay where they are.
+      </p>
+    </Modal>
+  );
+  return { ask: (name: string, run: () => void) => setAsked({ name, run }), element };
+}
+
 /** A part of a modal, under a small spaced-out heading. */
 export function Part({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return (

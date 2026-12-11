@@ -486,6 +486,12 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
     shoot(page, "1c-needs-release-info")
+    # Delete rip asks first; Esc leaves the rip as it is.
+    page.get_by_role("button", name="Delete rip").click()
+    expect(page.get_by_role("dialog", name="Delete rip")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog", name="Delete rip")).to_be_hidden()
+    expect(find).to_be_disabled()                                              # still the rip's page
     box = page.get_by_label("Release info")
     box.fill("1. First\n2. Second")
     expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
@@ -1317,9 +1323,20 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     expect(bar.get_by_text("2 of 2 rips need you")).to_be_visible()
     shoot(page, "5.2-rips-to-review")
 
-    # Deleted from the list: the rip and its recording go to the Trash, and the other is at the top now.
+    # Deleted from the list, once it's been asked: Cancel keeps it; Delete puts the rip and its recording in the
+    # Trash, and the other is at the top now.
     rows.nth(0).hover()
     rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    ask = page.get_by_role("dialog", name="Delete rip")
+    expect(ask.get_by_text(re.compile(r"^Delete Recording, .*\? The rip and its recording go to the Trash"))).to_be_visible()
+    shoot(page, "5.2b-delete-asks")
+    ask.get_by_role("button", name="Cancel").click()
+    expect(ask).to_be_hidden()
+    expect(rows).to_have_count(2)
+    assert not any(trash.iterdir())
+    rows.nth(0).hover()
+    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    ask.get_by_role("button", name="Delete", exact=True).click()
     expect(rows).to_have_count(1)
     assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other])
     expect(turn.get_by_role("heading", name="TEST EP")).to_be_visible()
@@ -1336,6 +1353,7 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     tile = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
     tile.hover()
     tile.get_by_role("button", name="Delete TEST Artist – TEST EP").click()
+    page.get_by_role("dialog", name="Delete rip").get_by_role("button", name="Delete", exact=True).click()
     expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
     assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other, reviewed, RECORDING])
 

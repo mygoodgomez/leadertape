@@ -3,12 +3,12 @@
 
 import { useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
-import { refreshActivity } from "./activity";
+import { refreshActivity, ripName } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
 import { ReleaseInfoField, sendable, useRipTracklist } from "./Tracklist";
-import { Button, Callout, Icon, Section, cx } from "./ui";
+import { Button, Callout, Icon, Section, cx, useConfirmDelete } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
 
@@ -103,6 +103,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const confirmDelete = useConfirmDelete();
   const stopped = STOPPED.includes(job.status);
   const ready = tracklist.loaded && tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
   const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Paste a link to the release, or its tracklist, first."
@@ -128,7 +129,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
     await api.find(job.id);
   });
   const again = () => act("again", () => api.startAgain(job.id));
-  const remove = () => act("delete", () => api.remove(job.id), () => go("/rips"));
+  const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(job.id), () => go("/rips")));
 
   return (
     <>
@@ -142,6 +143,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
           {field}
         </Section>
       </div>
+      {confirmDelete.element}
       <ActionBar>
         <div className="mr-auto -ml-1.5 flex min-w-0 items-center gap-2">
           {job.recorded_here && (
@@ -151,7 +153,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
             </Button>
           )}
           <Button variant="danger" onClick={remove} busy={busy === "delete"} disabled={busy !== null}
-            title="The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.">
+            title="The rip and its recording go to the Trash; any files made stay where they are.">
             Delete rip
           </Button>
           {hint && <p className="ml-2 min-w-0 truncate text-sm text-mute">{hint}</p>}

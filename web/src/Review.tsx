@@ -449,7 +449,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
         </div>
         <Button variant="danger" busy={bar.deleting} onClick={bar.onDelete}
-          title="The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.">
+          title="The rip and its recording go to the Trash; any files made stay where they are.">
           Delete rip
         </Button>
         {bar.onBack && (
@@ -769,13 +769,6 @@ function ChangeToCheck({ split, tracks, onDismiss }: { split: Split; tracks: Pla
 
 // --- tracks and tags ----------------------------------------------------------------------------------
 
-/** Whether the release's preview was found where the track is. */
-function preview(t: PlanTrack) {
-  if (t.found_by_preview) return "Found";
-  if (t.has_preview) return <span className="text-accent-ink">Not found</span>;
-  return "None";
-}
-
 /** A column of the tracks: its heading, what it means, and its width in the tracks' box as it narrows: wide (from
  * 720 px), middling (630 px) and narrow, where null leaves it out. */
 interface Column {
@@ -799,8 +792,6 @@ function columns(made: string | null, unrecorded: boolean): Column[] {
     { name: "Length", help: "The track's length as it will be cut", wide: "3.75rem", middling: "3.75rem", narrow: "3.75rem", right: true },
     { name: "Release", help: "The track's length on the release. Orange: the track as cut is more than 6 s longer or shorter, so a start or end may be in the wrong place.",
       wide: "4rem", middling: "4rem", narrow: null, right: true },
-    { name: "Preview", help: "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it.",
-      wide: "5.5rem", middling: null, narrow: null },
     // Only when some of a release's tracks aren't on the recording: they're listed too, greyed.
     ...(unrecorded ? [{ name: "Rec'd", help: "Whether the track is on the recording. Those that aren't get no file.",
       wide: "3rem", middling: "3rem", narrow: "3rem" }] : []),
@@ -884,9 +875,6 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                   title={t.vs_release === null ? "The release doesn't say how long it is" : `${signed(t.vs_release)} s against the release`}>
                   {t.vs_release === null ? "–" : clock(t.length - t.vs_release)}
                 </span>
-                <span className={cx("truncate", col("Preview"))} title={t.found_by_preview ? "The release's preview was found here" : t.has_preview ? "The release's preview wasn't found here" : "The release has no preview for this track"}>
-                  {preview(t)}
-                </span>
                 {unrecorded && <span>Yes</span>}
                 {mp3s && (
                   <span className="flex min-w-0 items-center gap-2">
@@ -920,7 +908,6 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 <span className="truncate">{rel.artist}</span>
                 <span className="tabular text-right">–</span>
                 <span className={cx("tabular text-right", col("Release"))}>{m.length === null ? "–" : clock(m.length)}</span>
-                <span className={col("Preview")} />
                 <span>No</span>
                 {mp3s && <span />}
               </li>
@@ -1107,7 +1094,7 @@ function releaseName(r: PlanRelease) {
   return [r.artist, r.album].filter(Boolean).join(" – ") || "this release";
 }
 
-/** A release's heading over its tracks: its cover, what it is, and how many of its tracks were recorded.
+/** A release's heading over its tracks: its cover and what it is (label, catalogue number, year, genre).
  * "Edit release info" (or the cover) opens its cover, album, album artist, year and genre under it, on a tinted
  * ground, as a track opens under its row (the only place they're edited). */
 function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, jobId, onCover }: {
@@ -1116,11 +1103,7 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, 
   jobId: string; onCover: OnCover;
 }) {
   const n = plan.releases.indexOf(release);
-  const recorded = plan.tracks.filter((t) => t.release === release.id).length;
-  const total = Math.max(release.total, recorded + release.missing.length);
-  const count = total > recorded ? `${recorded} of ${total} tracks recorded`
-    : recorded === 1 ? "1 track, recorded" : `${recorded} tracks, all recorded`;
-  const facts = [labelName(release.label), release.catno, release.year, release.genre, count].filter(Boolean);
+  const facts = [labelName(release.label), release.catno, release.year, release.genre].filter(Boolean);
   return (
     <li id={`release-${n}`} className={cx("scroll-mt-14 scroll-mb-20 border-b border-dashed border-line-strong",
       !first && "border-t border-t-ink", open && "bg-accent-soft")}>
@@ -1134,7 +1117,6 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, 
             {facts.map((f, i) => <Fragment key={i}>{i > 0 && <span className="text-faint"> // </span>}{f}</Fragment>)}
           </div>
         </div>
-        {release.source_url && <span className="shrink-0 text-xs text-mute">from <SourceLink release={release} /></span>}
         <button type="button" className={cx(BRACKETED, "shrink-0 px-1.5 text-sm")} aria-expanded={open} onClick={onToggle}>
           <Brackets>{open ? "Done" : "Edit release info"}</Brackets>
         </button>
@@ -1169,29 +1151,6 @@ export function ReleaseFields({ plan, release, onSave, jobId, onCover }: {
       </div>
     </div>
   );
-}
-
-/** Where the release's details came from. `className` sets its display too (such as "hidden sm:inline-flex"). */
-export function SourceLink({ release, className = "inline-flex" }: { release: PlanRelease; className?: string }) {
-  if (!release.source_url) return null;
-  return (
-    <a href={release.source_url} target="_blank" rel="noreferrer noopener"
-      className={cx("items-center gap-1 text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-ink", className)}>
-      {sourceName(release.source, release.source_url)} <Icon name="external" className="size-3.5" />
-    </a>
-  );
-}
-
-/** The name of where a release's details came from: "Discogs". */
-export function sourceName(source: string, url: string) {
-  if (source === "apple") return "Apple Music";
-  if (url.includes("discogs.com")) return "Discogs";
-  if (url.includes("bandcamp.com")) return "Bandcamp";
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "Source";
-  }
 }
 
 export function Notes({ plan, className }: { plan: Plan; className?: string }) {

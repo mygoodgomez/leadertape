@@ -8,7 +8,7 @@ import { ACTIVE, api, problem, type Job } from "./api";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { player, usePlayer } from "./player";
-import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, when, yourTurn } from "./ui";
+import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, useConfirmDelete, when, yourTurn } from "./ui";
 
 export function RipsPage({ only }: { only: "review" | null }) {
   const [all, setJobs] = useState<Job[] | null>(null);
@@ -21,7 +21,9 @@ export function RipsPage({ only }: { only: "review" | null }) {
     return () => clearInterval(t);
   }, [refresh]);
 
-  async function remove(j: Job) {
+  const confirmDelete = useConfirmDelete();
+  const remove = (j: Job) => confirmDelete.ask(ripName(j), () => removeNow(j));
+  async function removeNow(j: Job) {
     setError(null);
     try {
       await api.remove(j.id);
@@ -54,6 +56,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
   const total = count(all.length);
   return (
     <div className="[&>:first-child]:mt-0 [&>section+section]:mt-5">
+      {confirmDelete.element}
       {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
       {turn && <YourTurn key={turn.id} job={turn} onNext={() => next(turn)} />}
       {only === "review" ? (
