@@ -169,7 +169,8 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             <div className="space-y-5">
               <Row label="Interface" hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
                 <div className="flex max-w-xl items-start gap-2">
-                  <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose} /></div>
+                  <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
+                    fallback={!keptIsHere(devices, kept)} /></div>
                   <button type="button" onClick={reloadAll} aria-label="Refresh the list"
                     title="List the interfaces again (one just plugged in)"
                     className="grid size-8 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">

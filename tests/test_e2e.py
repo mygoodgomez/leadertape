@@ -1311,6 +1311,7 @@ def test_settings_and_offline(server, page):
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
+    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute("href", "#/settings/output")
     expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
@@ -1526,6 +1527,29 @@ def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, pa
     page.get_by_role("button", name="Stop listening").click()
     expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
     until_idle(page, record_server, 4)
+
+
+def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
+    """With no interface kept, Settings and New rip show the Mac's default, and listen only when asked; choosing
+    that one, though it's already shown, keeps it, and from then on they listen by themselves."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="vinylrip-token" content="([^"]+)"', page.request.get(record_server).text())[1]
+    kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
+    for where in ("#/settings/recording", "#/"):
+        r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                             data={"record_device": None, "record_hostapi": None})
+        assert r.ok, r.text()
+        page.goto(record_server + where)
+        expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+        expect(page.get_by_text("Not listening.")).to_be_visible()
+        assert record_phase(page, record_server) == "idle"
+        page.get_by_role("combobox", name="Interface").click()
+        page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
+        expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+        assert kept() == "Test input"
+        page.get_by_role("button", name="Stop listening").click()
+        expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+        until_idle(page, record_server, 4)
 
 
 def record_phase(page, url) -> str:

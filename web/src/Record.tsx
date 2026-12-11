@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { refreshActivity, useActivity } from "./activity";
 import { ActionBar } from "./frame";
 import { useLiveCheck, type Listening } from "./listening";
-import { choiceKept, findDevice, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
+import { choiceKept, findDevice, keptIsHere, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import {
   api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
@@ -110,9 +110,10 @@ export function useInputs() {
 }
 
 
-/** The interface, which pair of its inputs, and the sample rate, side by side. */
-export function InputPicker({ devices, value, onChange, disabled = false }: {
-  devices: InputDevice[]; value: InputChoice; onChange: (c: InputChoice) => void; disabled?: boolean;
+/** The interface, which pair of its inputs, and the sample rate, side by side. `fallback`: the interface shown is
+ * only the one "Record" falls back on (none kept, or the kept one unplugged), so choosing it keeps it. */
+export function InputPicker({ devices, value, onChange, disabled = false, fallback = false }: {
+  devices: InputDevice[]; value: InputChoice; onChange: (c: InputChoice) => void; disabled?: boolean; fallback?: boolean;
 }) {
   const dev = findDevice(devices, value);
   const pairs = dev ? Math.max(1, Math.floor(dev.channels / 2)) : 1;
@@ -127,7 +128,7 @@ export function InputPicker({ devices, value, onChange, disabled = false }: {
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,9rem)] gap-2">
-        <Select label="Interface" disabled={disabled} value={dev ? key(dev) : null} placeholder="Choose the audio interface"
+        <Select label="Interface" disabled={disabled} value={dev ? key(dev) : null} placeholder="Choose the audio interface" repick={fallback}
           options={devices.map((d) => ({
             value: key(d), label: twice(d) ? `${d.name} · ${d.hostapi}` : d.name,
             note: d.default ? "the Mac's default input" : undefined,
@@ -594,7 +595,8 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
                   <Icon name="reset" className="size-3.5" />
                 </button>
               </div>
-              <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy} />
+              <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
+                fallback={!kept || !keptIsHere(devices, kept)} />
               <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
               <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />

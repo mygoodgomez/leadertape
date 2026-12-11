@@ -383,10 +383,12 @@ export interface Choice<T> {
 }
 
 /** One of a list, in an ink box with a chevron; the list opens under it with a tick on the one chosen, as a
- * Mac's pop-up button does. Arrows, Home and End move through it, Enter or Space chooses, Esc closes it. */
-export function Select<T extends string | number>({ label, value, options, onChange, placeholder = "", disabled, className }: {
+ * Mac's pop-up button does. Arrows, Home and End move through it, Enter or Space chooses, Esc closes it.
+ * `repick`: choosing the one shown says so too (for a value that's only shown, until it's chosen). */
+export function Select<T extends string | number>({ label, value, options, onChange, placeholder = "", disabled, className,
+  repick = false }: {
   label: string; value: T | null; options: Choice<T>[]; onChange: (v: T) => void; placeholder?: string;
-  disabled?: boolean; className?: string;
+  disabled?: boolean; className?: string; repick?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [atWas, setAt] = useState(0);                    // the option the keyboard (or the pointer) is on...
@@ -419,7 +421,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
   };
   const pick = (i: number) => {
     close();
-    if (options[i] && i !== chosen) onChange(options[i].value);
+    if (options[i] && (i !== chosen || repick)) onChange(options[i].value);
   };
   const onListKey = (e: KeyboardEvent) => {
     const last = options.length - 1;

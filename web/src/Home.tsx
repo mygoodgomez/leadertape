@@ -163,7 +163,7 @@ export function NewRipPage() {
           By default, makes {settings.making} with {CLEAN_NAMES[settings.clean]} applied and {settings.loud
             ? `the volume raised to ${plain(settings.loud_target)} LUFS (with at most ${plain(settings.loud_max_gr_db)} dB limiting)`
             : settings.output.level === "as-recorded" ? "the volume as recorded" : "peaks at −1 dB"}.
-          You can change all of this in <a href="#/settings" className={LINK}>Settings</a>.
+          You can change all of this in <a href="#/settings/output" className={LINK}>Settings</a>.
         </p>
       )}
     </>
