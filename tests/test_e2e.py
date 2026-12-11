@@ -348,7 +348,7 @@ def in_review(page):
     return page.get_by_role("main").get_by_role("heading", name="Tracks", exact=True)
 
 
-def choose(page, box, option: str) -> None:
+def pick(page, box, option: str) -> None:
     """Choose `option` from a pop-up list (`Select`), as a person does: open it, click the option."""
     box.click()
     page.get_by_role("listbox").get_by_role("option", name=option, exact=True).click()
@@ -584,14 +584,14 @@ def test_cleanup_in_the_browser(server, page):
     # removes, then add hiss reduction.
     removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
     expect(removed).to_be_disabled()
-    choose(page, page.get_by_role("combobox", name="Click repair"), "Normal")
+    pick(page, page.get_by_role("combobox", name="Click repair"), "Normal")
     expect(removed).to_be_enabled(timeout=10_000)
     removed.click()
     page.get_by_role("button", name="Play", exact=True).click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=30_000)
     page.keyboard.press("Space")
     hiss = page.get_by_role("combobox", name="Hiss reduction")
-    choose(page, hiss, "6 dB")
+    pick(page, hiss, "6 dB")
     expect(hiss).to_have_text("6 dB", timeout=10_000)
     # Switching while a stretch is still loading plays the one asked for last, not the one loading.
     what = page.get_by_role("radiogroup", name="What to hear")
@@ -639,7 +639,7 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     for width in widths:
         resize(page, width)
         tall[width] = cleanup.bounding_box()["height"]
-    choose(page, volume, "Loudness")
+    pick(page, volume, "Loudness")
     lufs = cleanup.get_by_label("LUFS")
     expect(lufs).to_be_visible(timeout=10_000)
     assert not [t for t in page.evaluate("window.barSaw") if "Saving" in t]
@@ -653,7 +653,7 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     page.set_viewport_size({"width": 1200, "height": 900})
     shoot(page, "2d-review-loudness")
     # Back to Peak −1 dB, the box is as it was at every width: the inspector is the same width at each.
-    choose(page, volume, "Peak −1 dB")
+    pick(page, volume, "Peak −1 dB")
     expect(lufs).to_be_hidden(timeout=10_000)
     for width in widths:
         resize(page, width)
@@ -672,7 +672,7 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     expect(fmt).to_have_text("MP3")
     expect(out).to_contain_text("Makes: Vinyl Rips 2026-12-03/TEST Artist - First.mp3")
     shoot(page, "2e-review-output")
-    choose(page, fmt, "AIFF")
+    pick(page, fmt, "AIFF")
     expect(fmt).to_have_text("AIFF", timeout=10_000)
     expect(out).to_contain_text("TEST Artist - First.aiff")
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_text("24-bit")
@@ -680,11 +680,11 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     mp3 = out.get_by_role("combobox", name="MP3 quality")
     expect(mp3).to_have_count(0)                     # only for MP3s
     shoot(page, "2f-review-output-open")
-    choose(page, fmt, "MP3")
-    choose(page, mp3, "192 kbps")
+    pick(page, fmt, "MP3")
+    pick(page, mp3, "192 kbps")
     expect(mp3).to_have_text("192 kbps", timeout=10_000)
     assert making() == "MP3 (192 kbps)"
-    choose(page, mp3, "320 kbps")
+    pick(page, mp3, "320 kbps")
     expect(mp3).to_have_text("320 kbps", timeout=10_000)
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_count(0)
 

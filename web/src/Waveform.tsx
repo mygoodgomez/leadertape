@@ -605,7 +605,7 @@ function Names({ tracks, duration, current, onPick }: {
       {tracks.map((tr) => (
         <button key={tr.index} type="button" onClick={() => onPick(tr)} title={`${trackNumber(tr)}: ${tr.title}`}
           aria-label={`Show the start of ${trackNumber(tr)}`}
-          className={cx("absolute inset-y-0 truncate px-1 text-left transition-colors",
+          className={cx("absolute inset-y-0 truncate px-1 text-left",
             tr.starts_at > 0 && "border-l border-ink",
             tr.index === current ? "bg-ink text-paper" : "bg-panel hover:bg-ink/[0.07]")}
           style={{ left: at(tr.starts_at), width: span(tr.starts_at, tr.ends_at) }}>
