@@ -31,11 +31,12 @@ def write(path, x):
 
 @pytest.fixture
 def server(tmp_path, monkeypatch):
-    """A server whose recorder records `fake` (set it before starting a take)."""
+    """A server whose recorder records `fake` (set it before starting a take). A recording found in the
+    to-process folder doesn't become a rip by itself (see test_server.py for that)."""
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     fake: dict = {}
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(), fake_input=fake)
+                     services=lambda opts: offline(), fake_input=fake, watch_folder=False)
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         c.fake, c.recorder, c.inbox = fake, app.state.recorder, tmp_path / "inbox"
         yield c

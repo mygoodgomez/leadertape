@@ -1,6 +1,7 @@
 """The web app's API, end to end on a synthetic recording (no lookups)."""
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -8,13 +9,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import mutagen
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import art, audio
+from vinylrip import art, audio, wavfile
+from vinylrip.server import found as found_py
 from vinylrip.server.app import create_app
 
-from conftest import offline, stop_jobs
+from conftest import make_recording, offline, stop_jobs
 
 TOKEN = "TEST-token"
 
@@ -26,7 +29,14 @@ def catalogs():
 
 
 @pytest.fixture
-def client(offline_rip, tmp_path, catalogs, monkeypatch):
+def watch_folder():
+    """Whether a recording found in the to-process folder becomes a rip by itself (found.py). Off, as the tests
+    make their rips of the file in it themselves; a test of it turns it on by parametrizing this."""
+    return False
+
+
+@pytest.fixture
+def client(offline_rip, tmp_path, catalogs, watch_folder, monkeypatch):
     # Nothing a test deletes goes to the real Trash.
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     rec, tl = offline_rip
@@ -35,7 +45,7 @@ def client(offline_rip, tmp_path, catalogs, monkeypatch):
     shutil.copy(rec, inbox / rec.name)
     shutil.copy(tl, inbox / tl.name)
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(catalogs=catalogs))
+                     services=lambda opts: offline(catalogs=catalogs), watch_folder=watch_folder)
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         yield c
     stop_jobs(app.state.jobs)
@@ -922,3 +932,202 @@ def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_pa
     assert "made=1" in reported and reported != now["art_url"]
     assert client.get(reported + "&size=full").content == png
     assert client.get(now["art_full_url"]).content == jpg
+
+
+# --- every recording is a rip ----------------------------------------------------------------------------------
+# Most of these look at the to-process folder themselves (Found.look), at made-up times, rather than wait for the
+# server's own looks: what's decided at each look is then the same however busy the machine is.
+
+SETTLED = found_py.SETTLE_S + 0.01        # (s) long enough, after a file's first seen, for it to be all there
+
+
+def rip_of(client, name, **given):
+    """A rip of the file `name` in the to-process folder, as the page makes one (with no release info, unless
+    given)."""
+    r = client.post("/api/jobs", json={"recording": name, **given})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_deleting_a_rip_puts_its_recording_in_the_trash_too(client, tmp_path, monkeypatch):
+    """"Delete" puts the rip and its recording in the Trash, unless another rip uses the recording; a recording
+    that has gone already doesn't stop it. Put back from the Trash, the recording is a new rip."""
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
+    inbox = tmp_path / "inbox"
+    one, two = rip_of(client, "TEST recording.aif"), rip_of(client, "TEST recording.aif")
+    assert client.delete(f"/api/jobs/{one}").status_code == 200
+    assert [p.name for p in trash.iterdir()] == [one] and (inbox / "TEST recording.aif").is_file()  # two uses it
+    assert client.delete(f"/api/jobs/{two}").status_code == 200
+    assert sorted(p.name for p in trash.iterdir()) == sorted([one, two, "TEST recording.aif"])
+    assert client.get("/api/jobs").json() == [] and not (inbox / "TEST recording.aif").exists()
+    assert (inbox / "tracklist.txt").is_file()                                  # (not a rip's)
+
+    (trash / "TEST recording.aif").rename(inbox / "TEST recording.aif")         # Put Back
+    found, t = client.app.state.found, time.monotonic()
+    assert found.look(t) == []
+    [again] = found.look(t + SETTLED)
+    assert again.recording == "TEST recording.aif" and again.id not in (one, two)
+
+    (inbox / "TEST recording.aif").unlink()                                     # gone already
+    assert client.delete(f"/api/jobs/{again.id}").status_code == 200
+    assert client.get("/api/jobs").json() == [] and again.id in [p.name for p in trash.iterdir()]
+
+
+def test_a_recording_copied_into_the_folder_becomes_a_rip_once(client, tmp_path):
+    """A recording copied in by hand (as the fixture's is), which no rip uses, becomes a rip with no release info
+    ("Needs release info") once it has been the same size for a few seconds; and only once."""
+    found, t = client.app.state.found, time.monotonic()
+    assert found.look(t) == [] and found.look(t + found_py.SETTLE_S - 0.1) == []
+    [made] = found.look(t + SETTLED)
+    job = client.get(f"/api/jobs/{made.id}").json()
+    assert job["recording"] == "TEST recording.aif" and job["status"] == "recorded" and job["tracklist"] is None
+    assert job["take_problem"] is None and not job["recorded_here"] and job["length"] == pytest.approx(61, abs=0.1)
+    assert {f["name"]: f["used_by"] for f in client.get("/api/inbox").json()} == {
+        "TEST recording.aif": made.id, "tracklist.txt": None}                  # a text file is left as it is
+    assert found.look(t + 10) == [] and found.look(t + 100) == []
+    assert [j["id"] for j in client.get("/api/jobs").json()] == [made.id]
+
+
+def test_a_recording_still_being_copied_in_waits(client, tmp_path):
+    inbox = tmp_path / "inbox"
+    rip_of(client, "TEST recording.aif")                       # (the fixture's has its rip)
+    data = (inbox / "TEST recording.aif").read_bytes()
+    found, t = client.app.state.found, time.monotonic()
+    with (inbox / "TEST copying.aif").open("wb") as f:
+        for n in range(4):                                     # a quarter every 2 s
+            f.write(data[n * len(data) // 4:(n + 1) * len(data) // 4])
+            f.flush()
+            assert found.look(t + 2 * n) == []
+        done = t + 6                                           # the last quarter's in
+        assert found.look(done + found_py.SETTLE_S - 0.1) == []
+        [made] = found.look(done + SETTLED)
+    assert made.recording == "TEST copying.aif" and made.length == pytest.approx(61, abs=0.1)
+
+
+def test_a_file_that_cant_be_read_is_left_alone_and_not_tried_again(client, tmp_path, monkeypatch):
+    """A file ffprobe can't read isn't tried at every look, only once it has changed. A hidden one (as a take
+    being recorded and an upload being saved are) isn't looked at."""
+    inbox = tmp_path / "inbox"
+    rip_of(client, "TEST recording.aif")
+    (inbox / "TEST broken.wav").write_bytes(b"not a recording, TEST " * 100)
+    shutil.copy(inbox / "TEST recording.aif", inbox / ".TEST hidden.aif")
+    probed = []
+    probe = audio.probe
+    monkeypatch.setattr("vinylrip.audio.probe", lambda p: (probed.append(Path(p).name), probe(p))[1])
+    found, t = client.app.state.found, time.monotonic()
+    for at in (0, SETTLED, 10, 60, 600):
+        assert found.look(t + at) == []
+    assert probed == ["TEST broken.wav"]
+    shutil.copy(inbox / "TEST recording.aif", inbox / "TEST broken.wav")      # a good one, over it
+    assert found.look(t + 700) == []
+    [made] = found.look(t + 700 + SETTLED)
+    assert made.recording == "TEST broken.wav" and ".TEST hidden.aif" not in probed
+    assert {j["recording"] for j in client.get("/api/jobs").json()} == {"TEST recording.aif", "TEST broken.wav"}
+
+
+def test_a_recording_uploaded_through_the_page_makes_one_rip(client, tmp_path):
+    """The page uploads the file, then makes its rip (with the release info in the box): the file isn't made a
+    rip by itself meanwhile, nor afterwards. One the page doesn't make a rip of (if the release info in the box
+    couldn't be read, say) is made one in the end, as any other recording."""
+    rip_of(client, "TEST recording.aif")
+    found = client.app.state.found
+    dropped = make_recording(tmp_path / "TEST dropped.aif", ((2, 0.3, 220), (1, 0.0005, 0)))
+    t = time.monotonic()
+    r = client.post("/api/inbox", files=[("files", ("TEST dropped.aif", dropped.read_bytes(), "audio/aiff"))])
+    assert r.json() == {"saved": ["TEST dropped.aif"], "already": []}
+    assert found.look(t) == [] and found.look(t + SETTLED) == [] and found.look(t + 60) == []
+    rip = rip_of(client, "TEST dropped.aif")
+    assert found.look(t + 61) == [] and found.look(t + 600) == []
+    assert [j["recording"] for j in client.get("/api/jobs").json()].count("TEST dropped.aif") == 1
+    assert client.get(f"/api/jobs/{rip}").json()["recording"] == "TEST dropped.aif"
+
+    left = make_recording(tmp_path / "TEST left.aif", ((3, 0.3, 330),))
+    t = time.monotonic()
+    client.post("/api/inbox", files=[("files", ("TEST left.aif", left.read_bytes(), "audio/aiff"))])
+    assert found.look(t + found_py.HOLD_S - 1) == [] and found.look(t + found_py.HOLD_S + 1) == []
+    [made] = found.look(t + found_py.HOLD_S + 1 + SETTLED)
+    assert made.recording == "TEST left.aif"
+
+
+@pytest.fixture
+def quick_looks(monkeypatch):
+    """The server looks at the to-process folder every 0.05 s, and a file is all there once it has been the same
+    size for 0.2 s (as against 2 s and 3 s): for the tests of the server's own looks. Ask for it before the
+    server, so it's so from the start."""
+    monkeypatch.setattr(found_py, "EVERY_S", 0.05)
+    monkeypatch.setattr(found_py, "SETTLE_S", 0.2)
+
+
+def until(what, timeout=20.0):
+    """Wait until `what()` is true, and return it."""
+    deadline = time.monotonic() + timeout
+    while not (got := what()):
+        assert time.monotonic() < deadline, "it didn't happen"
+        time.sleep(0.05)
+    return got
+
+
+@pytest.mark.parametrize("watch_folder", [True])
+def test_the_server_looks_for_recordings_by_itself(quick_looks, client, tmp_path):
+    """As it starts, and from then on."""
+    first = until(lambda: client.get("/api/jobs").json())
+    assert [j["recording"] for j in first] == ["TEST recording.aif"] and first[0]["status"] == "recorded"
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / "TEST side B.aif")
+    both = until(lambda: len(jobs := client.get("/api/jobs").json()) == 2 and jobs)
+    assert {j["recording"] for j in both} == {"TEST recording.aif", "TEST side B.aif"}
+
+
+def test_a_take_recorded_here_isnt_made_a_rip_again(quick_looks, offline_rip, tmp_path, monkeypatch):
+    """The take, hidden while it records, is its rip's from Record on, and once it's saved it's that rip's
+    recording: no other rip is made of it, though the server keeps looking all the while."""
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
+    rec, _ = offline_rip
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 16})
+    found = app.state.found
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        rip = c.post("/api/record", json={}).json()["job"]
+        assert found.look(time.monotonic() + 100) == []                         # while it records
+        status = app.state.recorder.wait(60)
+        assert status["error"] is None and status["result"]["job"] == rip
+        t = time.monotonic()
+        assert found.look(t) == [] and found.look(t + 100) == []
+        jobs = c.get("/api/jobs").json()
+        assert [(j["id"], j["recording"]) for j in jobs] == [(rip, status["result"]["file"])]
+        # While a take is being saved, its file is in the folder under a name its rip learns only once it's
+        # saved (" (2)" if its own was taken): nothing is made a rip then.
+        recorder = app.state.recorder
+        saved = shutil.copy(rec, tmp_path / "inbox" / "TEST take (2).wav")
+        with recorder.lock:
+            recorder.mode, recorder.phase = "record", "saving"
+        t = time.monotonic()
+        assert found.look(t) == [] and found.look(t + 100) == []
+        with recorder.lock:
+            recorder.phase = "idle"
+        assert found.look(t + 101) == []
+        assert [j.recording for j in found.look(t + 101 + SETTLED)] == [Path(saved).name]
+    stop_jobs(app.state.jobs)
+
+
+def test_a_take_left_over_when_vinylrip_stopped_gets_one_rip(quick_looks, tmp_path):
+    """vinylrip stopped while a take recorded. As it starts again, the take is made whole and given a rip
+    (Recorder), before the server first looks at the folder, which leaves it to that rip."""
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    name = "vinylrip [2026-12-07 184012].wav"
+    w = wavfile.Writer(inbox / f".{name}.recording", 2, 48000)
+    w.write(wavfile.quantise(np.full((48000, 2), 0.1)))
+    w.f.flush()
+    old = time.time() - 60                         # long still: no recorder is saving it
+    os.utime(inbox / f".{name}.recording", (old, old))
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), fake_input={})
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        t = time.monotonic()
+        assert app.state.found.look(t) == [] and app.state.found.look(t + 100) == []
+        jobs = c.get("/api/jobs").json()
+        assert [(j["recording"], j["recorded_here"]) for j in jobs] == [(name, True)]
+        assert jobs[0]["take_problem"].startswith("vinylrip stopped while this was recording.")
+    stop_jobs(app.state.jobs)
