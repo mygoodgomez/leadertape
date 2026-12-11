@@ -58,6 +58,21 @@ def recording_date(path: Path) -> str:
     return dt.date.fromtimestamp(path.stat().st_mtime).isoformat()
 
 
+def recording_time(path: Path) -> str:
+    """When the recording was made, to the second, by the Mac's clock (as an ISO time with no zone): the date and
+    time in a name like '1-Audio 0001 [2026-12-03 105035].aif' (vinylrip's own takes are named so too), else the
+    file's own time, the earlier of when it was created and last changed (a copy keeps one or the other)."""
+    m = re.search(r"\[(\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})(\d{2})\]", path.name)
+    if m:
+        try:
+            return dt.datetime.fromisoformat(f"{m[1]}T{m[2]}:{m[3]}:{m[4]}").isoformat(timespec="seconds")
+        except ValueError:                       # not a real time: the file's, then
+            pass
+    st = path.stat()
+    made = min(st.st_mtime, getattr(st, "st_birthtime", st.st_mtime))
+    return dt.datetime.fromtimestamp(made).isoformat(timespec="seconds")
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:

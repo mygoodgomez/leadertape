@@ -89,6 +89,17 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
   );
 }
 
+/** vinylrip's mark: half a record, in pixels, turning into level bars; the one orange for its label.
+ *  On a 16-unit grid, so at its title-bar size each square is one pixel. index.html's favicon is the same drawing. */
+export function Mark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
+      <path className="fill-ink" d="M6 1h2v1H6zM4 2h2v1H4zM3 3h1v1H3zM2 4h1v2H2zM1 6h1v4H1zM2 10h1v2H2zM3 12h1v1H3zM4 13h2v1H4zM6 14h2v1H6zM9 1h1v14H9zM11 2h1v12h-1zM13 4h1v8h-1z" />
+      <rect x="6" y="6" width="2" height="4" className="fill-accent" />
+    </svg>
+  );
+}
+
 /** A record, in line, for a release without cover art. */
 export function Disc({ className = "size-12", bare = false }: { className?: string; bare?: boolean }) {
   return (

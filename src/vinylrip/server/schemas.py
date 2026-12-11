@@ -400,6 +400,8 @@ class Job(Out):
     stage: Stage
     error: str | None
     title: str | None
+    artist: str | None               # the first release's artist, once known...
+    album: str | None                # ...and its title ("+ 1 more" with several releases), if it has one
     art_url: str | None
     tracks: int
     to_check: int
@@ -408,6 +410,8 @@ class Job(Out):
     recorded_here: bool              # its recording is a take made in vinylrip
     length: float | None             # (s) the recording's
     take_problem: str | None         # why the take stopped before Stop, or what was lost of it
+    recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);
+                                     # null: a take made here (named by `created`), or a rip from before
     updated: str
     version: int
 
@@ -427,6 +431,7 @@ class RipSummary(Out):
     status: Status
     tracklist: str | None
     take_problem: str | None
+    recorded: str | None
 
 
 class Activity(Out):
