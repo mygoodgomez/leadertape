@@ -3,6 +3,7 @@ With --fake-input, it records a file instead of an audio interface, or has none.
 
 import contextlib
 import json
+import os
 import re
 import signal
 import socket
@@ -24,11 +25,16 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def own_home(tmp_path) -> dict:
+    """The environment for a `vinylrip serve` of the test's own: its rips and settings in `tmp_path`, never in the
+    checkout's data/ (where the real ones are)."""
+    return {**os.environ, "VINYLRIP_HOME": str(tmp_path / "home")}
+
 def test_ctrl_c_stops_it_with_the_record_page_open(tmp_path):
     port = free_port()
     proc = subprocess.Popen([sys.executable, "-m", "vinylrip", "serve", "--port", str(port),
                              "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out")],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=own_home(tmp_path))
     try:
         deadline = time.monotonic() + 20
         while True:
@@ -57,7 +63,7 @@ def serving(tmp_path, *args):
     port = free_port()
     proc = subprocess.Popen([sys.executable, "-m", "vinylrip", "serve", "--port", str(port), "--no-notify",
                              "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out"), *args],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=own_home(tmp_path))
 
     def get(path):
         conn = HTTPConnection("127.0.0.1", port, timeout=10)
