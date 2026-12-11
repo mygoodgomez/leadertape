@@ -127,8 +127,13 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     def defaults() -> schemas.Defaults:
         try:
-            return schemas.Defaults(**json.loads(defaults_file.read_text()))
-        except (OSError, ValueError, TypeError):
+            kept = json.loads(defaults_file.read_text())
+            # Auto-stop's wait could be as short as 10 s until it was made 30 s at least: kept shorter, it's 30 s
+            # now, rather than the file not being read and every setting going back to how it starts.
+            if isinstance(after := kept.get("record_stop_after_s"), (int, float)) and after < 30:
+                kept["record_stop_after_s"] = 30
+            return schemas.Defaults(**kept)
+        except (OSError, ValueError, TypeError, AttributeError):
             return schemas.Defaults()
 
     def wants(kind: str) -> bool:
