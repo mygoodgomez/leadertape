@@ -224,7 +224,6 @@ export function JobPage({ id }: { id: string }) {
           onBack: madeStop ? () => setView("files") : undefined,
           next: job.status === "review" ? { label: <>{`Make ${files}${plan.made ? " again" : ""}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
             : madeStop ? { label: again, busy: busy === "retry", run: retry }
-            : job.status === "done" ? { label: <>New rip <span aria-hidden>→</span></>, busy: false, run: () => go("/") }
             : undefined,
         }} />}
 
@@ -266,7 +265,6 @@ export function JobPage({ id }: { id: string }) {
           <Button onClick={reveal} busy={busy === "reveal"}>
             <Icon name="folder" /> Show in Finder
           </Button>
-          <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>
         </>}
       </ActionBar>}
     </>

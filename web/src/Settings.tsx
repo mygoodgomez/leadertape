@@ -10,7 +10,7 @@ import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Callout, Icon, Section, Segmented, Select, Spinner, Switch, Tabs, cx } from "./ui";
+import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx } from "./ui";
 
 const PANES = [
   { id: "general", label: "General" },
@@ -153,7 +153,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
     <>
       <Section title="Recording">
         {live.error && <div className="mb-5"><Callout tone="red" title={live.error} onDismiss={live.dismiss} /></div>}
-        {devices === null || !status ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
+        {devices === null || !status ? <LoadingInterfaces className="h-8" />
           : devices.length === 0 || !choice ? (
             <Callout title="No audio interface found">
               {why && <p className="mb-2 text-mute">{why}</p>}

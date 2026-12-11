@@ -22,7 +22,7 @@ import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
 import { go, type Route } from "./nav";
-import { Brackets, BRACKETED, Cover, Icon, Label, Mark, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
+import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
 
 /** ⌃⌘S shows or hides the sidebar; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
 function useKeys() {
@@ -249,7 +249,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
       <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-ink/[0.05]"
         title="The interface “Record” records from: change it on New rip or in Settings">
         <Label className="mb-1.5">Interface</Label>
-        {iface === null ? <Spinner /> : iface.name === null ? (
+        {iface === null ? <LoadingInterfaces /> : iface.name === null ? (
           <span className="text-sm text-accent-ink">None found</span>
         ) : (
           <>

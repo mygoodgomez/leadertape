@@ -60,6 +60,11 @@ export function Spinner({ className }: { className?: string }) {
   return <span aria-hidden className={cx("spin inline-block w-[1ch] shrink-0 text-center leading-none", className)} />;
 }
 
+/** While the audio interfaces are being asked for: the spinner, and what it's waiting on. */
+export function LoadingInterfaces({ className }: { className?: string }) {
+  return <span role="status" className={cx("flex items-center gap-2 text-sm text-mute", className)}><Spinner /> Loading interfaces</span>;
+}
+
 const paths = {
   check: "M3.5 8.5l3 3 6-7",
   cross: "M4 4l8 8M12 4l-8 8",
@@ -525,7 +530,7 @@ export function Modal({ open, ...props }: ModalProps & { open: boolean }) {
   return open ? createPortal(<OpenModal {...props} />, document.body) : null;
 }
 
-type ModalProps = { onClose: () => void; title: string; width?: "narrow" | "wide"; footer?: ReactNode; children: ReactNode };
+type ModalProps = { onClose: () => void; title: string; width?: "narrow" | "medium" | "wide"; footer?: ReactNode; children: ReactNode };
 
 function OpenModal({ onClose, title, width = "narrow", footer, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -557,7 +562,8 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
       }}
       onKeyDown={(e) => e.stopPropagation()}
       className={cx("m-auto max-h-[calc(100dvh-3rem)] max-w-none border border-ink bg-panel p-0 text-ink open:flex open:flex-col",
-        width === "wide" ? "w-[min(68rem,calc(100vw-3rem))]" : "w-[min(38rem,calc(100vw-3rem))]",
+        width === "wide" ? "w-[min(68rem,calc(100vw-3rem))]" : width === "medium" ? "w-[min(52rem,calc(100vw-3rem))]"
+          : "w-[min(38rem,calc(100vw-3rem))]",
         "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0")}>
       <TitleBar title={title} className="shrink-0" aside={
         <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)"

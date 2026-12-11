@@ -346,7 +346,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   // The recording: its file, when the rip was started, and what's on it.
   const about = [job.recording, `started ${started(job.created)}`, counts].filter(Boolean).join(" · ");
   return (
-    <div data-fill className="flex flex-1 flex-col">
+    <div>
       <section ref={waveformBox} className="@container scroll-mt-4 scroll-mb-4 border border-ink bg-panel">
         <TitleBar title={<span title={about}>Recording</span>} squeeze aside={
           <>
@@ -388,7 +388,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               onTrim={(i, edge, t) => setTrim(i, edge, t)}
               busy={playerState.loading ? loadingText(variant) : null} />
           ) : (
-            <div className="flex h-[275px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
+            <div className="flex h-[267px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
           )}
         </div>
       </section>
@@ -400,12 +400,10 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
           onCleanup={showCleanup} onRelease={showRelease} onDismiss={(texts) => edit({ dismiss: texts })} />
       )}
 
-      {/* Down to the action bar, whose top edge closes it. */}
-      <section className="@container mt-4 flex flex-1 flex-col border border-b-0 border-ink bg-panel">
+      {/* As tall as what's in it, closed by its own bottom edge. */}
+      <section className="@container mt-4 border border-ink bg-panel">
         <TitleBar title="Tracks" squeeze aside={
-          <span className="min-w-0 truncate">
-            <span className="tabular">{counts}</span><span className="text-faint"> // </span>click a track for its tags, start and end
-          </span>
+          <span className="tabular min-w-0 truncate">{counts}</span>
         } />
         <TrackList plan={plan} editing={editing} current={current} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
           editingRelease={editingRelease} onEditRelease={onEditRelease} jobId={job.id} onCover={editor.saveCover}

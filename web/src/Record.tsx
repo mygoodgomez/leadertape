@@ -16,8 +16,8 @@ import { useTheme } from "./theme";
 import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, sendable, type useRipTracklist } from "./Tracklist";
 import {
-  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, Section, Select, Spinner, StatusChip, colours, cx,
-  duration, num, size, when,
+  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
+  colours, cx, duration, num, size, when,
 } from "./ui";
 
 const STATES: Record<LiveState, string> = {
@@ -515,7 +515,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
       <div className="space-y-6">
         <div>
           <Label className="mb-2">Interface</Label>
-          {devices === null || choice === null ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
+          {devices === null || choice === null ? <LoadingInterfaces className="h-8" />
             : devices.length === 0 ? (
               <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
             ) : changing || !dev ? (
@@ -677,7 +677,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
           <div className="mb-5"><Callout tone="red" title={status.error}
             onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
         )}
-        {!status || devices === null || choice === null ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
+        {!status || devices === null || choice === null ? <LoadingInterfaces className="h-8" />
           : devices.length === 0 ? (
             <Callout title="No audio interface found">
               {why && <p className="mb-2 text-mute">{why}</p>}

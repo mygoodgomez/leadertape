@@ -281,8 +281,7 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  const aside = [open && "drag in the waveform to move", open && `Space to ${player.playing ? "pause" : "play"}`, count,
-    bytes ? size(bytes) : null].filter(Boolean).join(" // ");
+  const aside = [count, bytes ? size(bytes) : null].filter(Boolean).join(" // ");
   return (
     <>
       <Section title="Files" aside={<span className="tabular">{aside}</span>} className="mt-5">
@@ -328,7 +327,7 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
 const WAVE_H = 56;
 
 /** The open file's waveform (from S3's peaks, drawn as the review draws the recording's), the part played
- * tinted and an accent line where it's got to, with "2:21 / 6:09" beside it. Click or drag in it to move; the
+ * tinted and an accent line where it's got to (gone once it's played out), with "2:21 / 6:09" beside it. Click or drag in it to move; the
  * arrow keys move 5 seconds. */
 function FileWave({ jobId, file, title, length, audio, onSeek }: {
   jobId: string; file: string; title: string; length: number;
@@ -369,7 +368,10 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
         const total = d ?? duration;
         const f = total > 0 ? Math.min(1, a.currentTime / total) : 0;
         if (played.current) played.current.style.width = `${f * 100}%`;
-        if (line.current) line.current.style.left = `calc(${f * 100}% - 1px)`;
+        if (line.current) {
+          line.current.style.left = `calc(${f * 100}% - 1px)`;
+          line.current.hidden = a.ended;      // played out: no line left at its end
+        }
         if (Math.floor(a.currentTime) !== second) {
           second = Math.floor(a.currentTime);
           setAt(a.currentTime);
@@ -414,7 +416,7 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
         }}>
         <div ref={played} aria-hidden className="absolute inset-y-0 left-0 bg-accent-soft" style={{ width: 0 }} />
         <canvas ref={canvas} className="absolute inset-0" />
-        <div ref={line} aria-hidden className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: -1 }} />
+        <div ref={line} aria-hidden data-playhead className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: -1 }} />
       </div>
       <span className="tabular w-24 shrink-0 text-right font-normal text-mute">
         <span className="font-bold text-ink">{clock(at)}</span> / {clock(duration)}

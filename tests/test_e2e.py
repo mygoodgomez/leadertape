@@ -412,7 +412,8 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
     expect(page.get_by_text("WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.")).to_be_visible()
-    expect(page.get_by_role("heading", name="Release info // the same for both.", exact=False)).to_be_visible()
+    expect(page.get_by_role("heading", name="Release info", exact=True).first).to_be_visible()
+    expect(page.get_by_text("the same for both", exact=False)).to_have_count(0)
     expect(page.get_by_text("A copied page", exact=True)).to_be_visible()
     expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
     expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
@@ -446,7 +447,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     # By its label, the guide to what vinylrip reads, in a modal over the page.
     box.fill("")
     page.get_by_role("button", name="How to type it").click()
-    guide = page.get_by_role("dialog", name="Release info")
+    guide = page.get_by_role("dialog", name="Release Info input")
     expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
     expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
     shoot(page, "1b2-home-tracklist-guide")
@@ -851,7 +852,7 @@ def test_making_the_files_in_the_browser(server, page):
     expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - Second (Edit).mp3")
     expect(files.get_by_role("listitem").last).to_contain_text("LUFS")
     expect(files.get_by_text(re.compile(r"Vinyl Rips 2026-\d\d-\d\d"))).to_be_visible()
-    expect(page.get_by_role("button", name="New rip")).to_be_visible()     # the next record, in the bar at the bottom
+    expect(page.get_by_role("button", name="New rip")).to_have_count(0)     # not in the bar at the bottom (the sidebar's is a link)
     # The files play from Done.
     files.get_by_role("button", name="Play “First”").click()
     page.wait_for_function("() => document.querySelector('audio[data-file]').currentTime > 0.2", timeout=10_000)
@@ -880,7 +881,8 @@ def test_playing_a_made_file_in_the_browser(server, page):
     files.get_by_role("button", name="Play “First”").click()
     wave = files.get_by_role("slider", name="Position in “First”")
     expect(wave).to_be_visible()
-    expect(files.get_by_text("drag in the waveform to move // Space to pause // 2 files")).to_be_visible()
+    expect(files.get_by_role("heading", name="Files").locator("..")).to_contain_text("2 files")
+    expect(files.get_by_text("drag in the waveform to move")).to_have_count(0)
     page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
     # The file's waveform, drawn from its peaks.
     page.wait_for_function("""() => { const c = document.querySelector('[role=slider] canvas');
@@ -903,7 +905,6 @@ def test_playing_a_made_file_in_the_browser(server, page):
     # Space pauses it, and plays it again from there.
     page.keyboard.press("Space")
     expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
-    expect(files.get_by_text("drag in the waveform to move // Space to play")).to_be_visible()
     assert page.evaluate(f"{AUDIO}.paused")
     expect(wave).to_be_visible()                     # the row stays open while paused
     page.keyboard.press("Space")
@@ -921,6 +922,7 @@ def test_playing_a_made_file_in_the_browser(server, page):
     page.mouse.click(box["x"] + box["width"] * 0.98, box["y"] + box["height"] / 2)
     expect(files.get_by_role("button", name="Play “Second”")).to_be_visible(timeout=10_000)
     assert page.evaluate(f"{AUDIO}.ended")
+    expect(second.locator("[data-playhead]")).to_be_hidden()          # played out: no line left at its end
     expect(files.get_by_role("button", name="Pause “First”")).to_have_count(0)
 
 

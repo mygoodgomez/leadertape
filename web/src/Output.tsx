@@ -64,15 +64,13 @@ const RATES: { value: OutputSettings["rate"]; label: string }[] = [
   { value: "max48", label: "Up to 48 kHz" },
 ];
 const ARCHIVE_TIP = "Also keeps the whole recording, as FLAC (about half the size), with a cue sheet of the tracks and exactly where each starts and ends. With it, you can delete the original and still split it differently later. The original is never changed.";
-const CDJ_TIP = "For DJ players: AIFF, 24-bit, at the recording's rate or, above 48 kHz, 44.1 or 48 kHz. Older players, "
-  + "such as the first CDJ-2000, play WAV and AIFF only up to 48 kHz, and not FLAC: check the player's manual.";
 // A line of the inspector: its name, and a pop-up list as wide as the cleanup's.
 const LINE = "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-3";
 
 /** The formats and the rest, one component in two layouts. `rows`, for new rips in Settings: a row each, with
  * buttons to choose from; `labels` sizes the column of row names, as the page around it does. `inspector`, for a
  * rip in its review's inspector: a name and a pop-up list a line each, then what it all `making`s, the names
- * (with what they `made` of the first track), For CDJs and any other buttons (`children`). */
+ * (with what they `made` of the first track), and any buttons (`children`). */
 export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1fr]", layout = "rows", made, making, children }: {
   value: OutputSettings; onChange: (next: OutputSettings) => void; labels?: string;
   layout?: "rows" | "inspector"; made?: string | null; making?: string; children?: ReactNode;
@@ -80,7 +78,6 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
   const set = (change: Partial<OutputSettings>) => onChange({ ...value, ...change });
   // Bit depth and sample rate are for the lossless formats: any of them, of several.
   const lossless = FORMATS.some((f) => f.lossless && value.formats.includes(f.value));
-  const cdj = value.formats.length === 1 && value.formats[0] === "aiff" && value.bits === 24 && value.rate === "max48";
   const inspector = layout === "inspector";
   /** A choice: buttons in a row, or a pop-up list in the inspector. */
   const choice = <T extends string>(label: string, v: T, options: { value: T; label: string; hint?: string }[], on: (v: T) => void) =>
@@ -92,12 +89,6 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
   const rate = choice("Sample rate", value.rate, RATES, (v) => set({ rate: v }));
   const wav = value.formats.includes("wav")
     && <p className={cx("text-xs text-accent-ink", !inspector && "mt-1.5")}>{WAV_WARNING}</p>;
-  const forCdjs = (
-    <button type="button" className={cx(BRACKETED, inspector ? "px-1.5" : "text-sm", cdj && "text-mute")} disabled={cdj}
-      title={CDJ_TIP} onClick={() => set({ formats: ["aiff"], bits: 24, rate: "max48" })}>
-      <Brackets>{cdj ? "Set for CDJs" : "For CDJs"}</Brackets>
-    </button>
-  );
 
   if (inspector) {
     return (
@@ -117,8 +108,8 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
           </>}
           <div>
             <label className="flex items-center justify-between gap-3">
-              <Tip tip={ARCHIVE_TIP}>Keep the recording too</Tip>
-              <Switch label="Keep the recording too" checked={value.archive} onChange={(v) => set({ archive: v })} />
+              <Tip tip={ARCHIVE_TIP}>Keep original recording</Tip>
+              <Switch label="Keep original recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
             </label>
             <p className="mt-1.5 text-xs text-mute">As one FLAC with a cue sheet, next to the files.</p>
           </div>
@@ -126,10 +117,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
         </div>
         <div className="mt-4 border-t border-dotted border-line-strong pt-3">
           <Names value={value} onChange={onChange} stacked made={made} />
-          <div className="-mx-1.5 mt-3 flex flex-wrap gap-x-1.5 gap-y-1 text-sm">
-            {forCdjs}
-            {children}
-          </div>
+          {children && <div className="-mx-1.5 mt-3 flex flex-wrap gap-x-1.5 gap-y-1 text-sm">{children}</div>}
         </div>
       </>
     );
@@ -138,10 +126,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
     <div className={cx("grid gap-y-4 sm:items-center sm:gap-x-3", labels)}>
       {/* One format here (the CLI's --format can make several, each in its own folder). */}
       <Row label="Format" tip={FORMAT_TIP}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {format}
-          {forCdjs}
-        </div>
+        {format}
         {wav}
       </Row>
       {value.formats.includes("mp3") && <Row label="MP3" tip={MP3_TIP}>{mp3}</Row>}

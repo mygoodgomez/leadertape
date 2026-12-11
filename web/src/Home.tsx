@@ -149,8 +149,7 @@ export function NewRipPage() {
         </Section>
       </div>
 
-      <Step n={2} title="Release info" aside="the same for both. Give it now, while it records, or afterwards"
-        className="mt-7" />
+      <Step n={2} title="Release info" className="mt-7" />
       <div className="mt-2.5 [&>section]:mt-0">
         <Section title="Release info">
           <ReleaseInfoField text={text} onText={setText} check={check}
