@@ -407,7 +407,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `Output.tsx`: what's made, in Settings and each rip's Output format box; the volume, set with the cleanup.
   - `Review.tsx`: the review, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx` and the EQ in `Eq.tsx`.
   - `player.ts`: the single audio player every Play button shares.
-  - `Record.tsx`: Record (the interface, the live meter and Record in the action bar) and the recording as it's made.
+  - `Record.tsx`: Record (the interface, the live meter and Record, in its box) and the recording as it's made.
 
 ## Tests
 

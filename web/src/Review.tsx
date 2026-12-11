@@ -1,6 +1,6 @@
 // Review: the recording as a waveform with each track's start and end on it, the things to check, and the tracks
 // (each release's info and each track's tags, start and end, edited under its row); in the inspector at the right,
-// what applies to the whole rip: the cleanup, the EQ and the output; in the action bar, playing it. All editable
+// what applies to the whole rip: the cleanup, the EQ and the output; under the waveform, playing it. All editable
 // before (and after) the files are made. Every change is saved straight away and can be undone with ⌘Z.
 
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -81,9 +81,9 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
 export type PlanEditor = ReturnType<typeof usePlanEdits>;
 
 /** `editingRelease` is whose details are open under its heading in the tracks; the rip page holds it, so a thing to
- * check about a release can open them too (`onShowRelease`, by the release's index). `actions`: the rip page's
- * buttons, at the right of the action bar (Delete rip, Make…), after the review's own (playing it). */
-/** The buttons at the end of the review's action bar, after playing it: Delete rip and what's next. */
+ * check about a release can open them too (`onShowRelease`, by the release's index). `bar`: the rip page's buttons
+ * in the action bar: Delete rip at its left, what's next at its right. */
+/** The review's action bar: Delete rip, and what's next. */
 export interface ReviewBar {
   deleting: boolean;
   onDelete: () => void;
@@ -362,17 +362,6 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               {saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · Undo with ⌘Z"
                 : <span className="tabular">{duration(plan.duration)} <span className="text-faint">//</span> {khz(plan.sample_rate)}</span>}
             </span>
-            {view && (
-              <span className="flex h-5 shrink-0 items-stretch border border-ink text-ink">
-                <button type="button" aria-label="Zoom out" {...help("Zoom out (⌘ scroll)")} className="w-5 hover:bg-ink hover:text-paper"
-                  onClick={() => zoom(2)}>−</button>
-                <span className="tabular grid min-w-9 place-items-center border-x border-ink px-1 text-mute" {...help("Seconds in view", true)}>
-                  {Math.round(view.t1 - view.t0)}s
-                </span>
-                <button type="button" aria-label="Zoom in" {...help("Zoom in (⌘ scroll)")} className="w-5 hover:bg-ink hover:text-paper"
-                  onClick={() => zoom(0.5)}>+</button>
-              </span>
-            )}
             <button type="button" onClick={() => setShortcuts((h) => !h)} aria-expanded={shortcuts} aria-label="Keyboard shortcuts"
               {...help("Keyboard shortcuts (?)")}
               className={cx("flex size-5 shrink-0 items-center justify-center border border-ink",
@@ -390,6 +379,32 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
           ) : (
             <div className="flex h-[267px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
           )}
+        </div>
+        {/* Playing it, under the waveform: play, where the playhead is, the zoom, and what to hear. */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-ink px-3 py-2.5">
+          <button type="button" aria-label={playerState.playing ? "Pause" : "Play"} {...help(`${playerState.playing ? "Pause" : "Play"} (Space)`)}
+            onClick={playOrPause}
+            className={cx("grid size-8 shrink-0 place-items-center border border-ink transition-colors",
+              playerState.playing ? "bg-ink text-paper" : "bg-panel hover:bg-ink hover:text-paper")}>
+            <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
+          </button>
+          <Timecode tracks={plan.tracks} />
+          {view && (
+            <div className="flex h-8 items-stretch border border-ink text-sm">
+              <Tag>Zoom</Tag>
+              <button type="button" aria-label="Zoom out" {...help("Zoom out (⌘ scroll)")} className="w-8 hover:bg-ink hover:text-paper"
+                onClick={() => zoom(2)}>−</button>
+              <span className="tabular grid min-w-12 place-items-center border-x border-ink px-2 text-mute" {...help("Seconds in view", true)}>
+                {Math.round(view.t1 - view.t0)}s
+              </span>
+              <button type="button" aria-label="Zoom in" {...help("Zoom in (⌘ scroll)")} className="w-8 hover:bg-ink hover:text-paper"
+                onClick={() => zoom(0.5)}>+</button>
+            </div>
+          )}
+          <Segmented label="What to hear" value={variant} onChange={setVariant}
+            options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
+              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
+              { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
         </div>
       </section>
       {error && peaks && <p role="alert" className="mt-2 text-sm text-accent-ink">{error}</p>}
@@ -435,20 +450,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       </Inspector>
 
       <ActionBar>
-        <div className="mr-auto flex flex-wrap items-center gap-2">
-          <button type="button" aria-label={playerState.playing ? "Pause" : "Play"} {...help(`${playerState.playing ? "Pause" : "Play"} (Space)`)}
-            onClick={playOrPause}
-            className={cx("grid size-8 shrink-0 place-items-center border border-ink transition-colors",
-              playerState.playing ? "bg-ink text-paper" : "bg-panel hover:bg-ink hover:text-paper")}>
-            <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
-          </button>
-          <Timecode tracks={plan.tracks} />
-          <Segmented label="What to hear" value={variant} onChange={setVariant}
-            options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
-              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
-              { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
-        </div>
-        <Button variant="danger" busy={bar.deleting} onClick={bar.onDelete}
+        <Button variant="danger" className="mr-auto" busy={bar.deleting} onClick={bar.onDelete}
           {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
           Delete rip
         </Button>
@@ -640,7 +642,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
    * "“Gaze”: 57% of …" reads "57% of …", "“Gaze” reached the cap …" reads "Reached the cap …". */
   const said = (c: PlanCheck, shared = "") => {
     const t = trackOf(c);
-    let text = c.text.replace("(listen to the removed file)", "(listen with Removed, in the bar at the foot)");   // the CLI's words
+    let text = c.text.replace("(listen to the removed file)", "(listen with Removed, under the waveform)");   // the CLI's words
     if (shared && text.endsWith(shared)) text = text.slice(0, -shared.length).trimEnd();
     const quoted = t && `“${t.title}”`;
     if (!t || splitOf(c) || !quoted || !text.startsWith(quoted)) return text;
