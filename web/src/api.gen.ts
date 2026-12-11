@@ -25,6 +25,8 @@ export interface Activity {
 
 export interface AppSettings {
   clean: "none" | "light" | "standard" | "heavy";
+  derumble: boolean | null;
+  mono_bass: number | null;
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
@@ -158,6 +160,8 @@ export interface Job {
 export interface JobSettings {
   start: string;
   clean: "none" | "light" | "standard" | "heavy";
+  derumble: boolean | null;
+  mono_bass: number | null;
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
@@ -187,6 +191,8 @@ export interface NewJob {
   tracklist_text?: string | null;
   start?: string;
   clean?: "none" | "light" | "standard" | "heavy";
+  derumble?: boolean | null;
+  mono_bass?: number | null;
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;
@@ -516,6 +522,8 @@ export interface Saved {
 
 export interface SettingsEdit {
   clean?: "none" | "light" | "standard" | "heavy";
+  derumble?: boolean | null;
+  mono_bass?: number | null;
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;

@@ -416,6 +416,63 @@ def test_settings(client, tmp_path, monkeypatch):
     assert client.post("/api/open/elsewhere").status_code == 404
 
 
+def cleanup_of(client, job_id):
+    """A rip's cleanup once its tracks are found: the settings, and the steps in words."""
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    return plan["settings"]["clean"], plan["cleanup"]
+
+
+def test_a_rip_started_with_the_low_end_defaults_has_them_in_its_cleanup(client):
+    s = client.put("/api/settings", json={"clean": "light", "mono_bass": 120}).json()
+    assert s["derumble"] is None and s["mono_bass"] == 120
+    job = client.get(f"/api/jobs/{start(client)}").json()
+    assert job["settings"]["derumble"] is None and job["settings"]["mono_bass"] == 120
+    spec, steps = cleanup_of(client, job["id"])
+    assert spec["declick"] == "gentle" and spec["derumble"] and spec["mono_bass"] == 120    # light's, and mono bass
+    assert sorted(steps) == ["Click repair (gentle)", "Mono bass (below 120 Hz)", "Rumble filter (below 20 Hz)"]
+
+
+def test_with_no_preset_and_the_rumble_filter_on_only_the_rumble_filter_runs(client):
+    client.put("/api/settings", json={"clean": "none", "derumble": True})
+    spec, steps = cleanup_of(client, start(client))
+    assert spec == {"derumble": True, "declick": None, "decrackle": None, "dehiss": None, "mono_bass": None,
+                    "tracks": None}
+    assert steps == ["Rumble filter (below 20 Hz)"]
+
+
+def test_the_rumble_filter_switched_off_is_off_whatever_the_preset(client):
+    client.put("/api/settings", json={"clean": "standard", "derumble": False})
+    spec, steps = cleanup_of(client, start(client))
+    assert not spec["derumble"] and spec["declick"] == "normal"          # the rest of the preset stays
+    assert steps == ["Click repair (normal)"]
+
+
+def test_a_mono_bass_default_out_of_range_is_refused(client):
+    assert client.put("/api/settings", json={"mono_bass": 100}).status_code == 200
+    for hz in (39, 301):
+        r = client.put("/api/settings", json={"mono_bass": hz})
+        assert r.status_code == 400 and r.json()["detail"] == "Mono bass takes 40 to 300 Hz.", r.text
+    assert client.get("/api/settings").json()["mono_bass"] == 100        # nothing saved
+    for hz in (40, 300):
+        assert client.put("/api/settings", json={"mono_bass": hz}).status_code == 200
+    # A rip's own is held to the same.
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": TRACKLIST, "mono_bass": 30})
+    assert r.status_code == 400 and r.json()["detail"] == "Mono bass takes 40 to 300 Hz."
+
+
+def test_a_rips_own_low_end_choices_beat_the_defaults(client):
+    client.put("/api/settings", json={"clean": "none", "derumble": True, "mono_bass": 100})
+    job_id = start(client, tracklist_text=TRACKLIST, derumble=False, mono_bass=None)     # both off, for this rip
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["settings"]["derumble"] is False and job["settings"]["mono_bass"] is None
+    assert cleanup_of(client, job_id) == (None, [])
+    job_id = start(client, tracklist_text=TRACKLIST, mono_bass=150)       # what isn't given is the defaults'
+    spec, steps = cleanup_of(client, job_id)
+    assert spec["derumble"] and spec["mono_bass"] == 150
+    assert sorted(steps) == ["Mono bass (below 150 Hz)", "Rumble filter (below 20 Hz)"]
+
+
 def test_output_settings_and_names(client):
     s = client.get("/api/settings").json()
     assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
