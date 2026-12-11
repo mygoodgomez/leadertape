@@ -127,25 +127,31 @@ export function PixelIcon({ name, className = "size-4" }: { name: keyof typeof p
   );
 }
 
-/** A record, in line, for a release without cover art. */
-export function Disc({ className = "size-12", bare = false }: { className?: string; bare?: boolean }) {
+/** A record, in line, for a release without cover art. `turning`: it's being recorded, so it turns, at 33⅓. */
+export function Disc({ className = "size-12", bare = false, turning = false }: { className?: string; bare?: boolean; turning?: boolean }) {
   return (
     <div className={cx("grid shrink-0 place-items-center bg-panel", !bare && "border border-ink", className)}>
-      <svg viewBox="0 0 32 32" className="size-4/5 text-ink" aria-hidden fill="none" stroke="currentColor" strokeWidth="0.6">
+      <svg viewBox="0 0 32 32" className={cx("size-4/5 text-ink", turning && "disc-turn")} aria-hidden fill="none"
+        stroke="currentColor" strokeWidth="0.6">
         <circle cx="16" cy="16" r="14" />
         <circle cx="16" cy="16" r="11" strokeDasharray="1 1.5" />
         <circle cx="16" cy="16" r="8" strokeDasharray="1 1.5" />
         <circle cx="16" cy="16" r="5" />
         <circle cx="16" cy="16" r="1" fill="currentColor" />
+        {/* A tick on the label: every ring is round, so without it a turning record would look still. */}
+        <line x1="16" y1="12" x2="16" y2="14.2" strokeWidth="1.2" />
       </svg>
     </div>
   );
 }
 
-/** A release's cover, or a drawn record where there's none. `bare`: without its border, as in a grid of them. */
-export function Cover({ url, className = "size-12", bare = false }: { url: string | null; className?: string; bare?: boolean }) {
+/** A release's cover, or a drawn record where there's none. `bare`: without its border, as in a grid of them.
+ * `turning`: the rip is being recorded, so the drawn record turns (a cover stays as it is). */
+export function Cover({ url, className = "size-12", bare = false, turning = false }: {
+  url: string | null; className?: string; bare?: boolean; turning?: boolean;
+}) {
   const [failed, setFailed] = useState<string | null>(null);
-  if (!url || failed === url) return <Disc className={className} bare={bare} />;
+  if (!url || failed === url) return <Disc className={className} bare={bare} turning={turning} />;
   return <img src={url} alt="" onError={() => setFailed(url)}
     className={cx("shrink-0 bg-panel object-cover", !bare && "border border-ink", className)} />;
 }

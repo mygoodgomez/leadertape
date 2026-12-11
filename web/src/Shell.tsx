@@ -16,7 +16,7 @@
 // (`Rail`). Narrower than 1100px, it's the strip, and the toggle opens it full over the page.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { doing, refreshActivity, ripName, useActivity, useTakeSeconds } from "./activity";
+import { doing, refreshActivity, ripName, useActivity, useTakeSeconds, useTurning } from "./activity";
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
@@ -155,12 +155,13 @@ function Count({ n }: { n: number | undefined }) {
 
 function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean; current: boolean }) {
   const name = ripName(rip);
+  const turning = useTurning(rip.id);
   return (
     <li>
       <a href={`#/rip/${rip.id}`} title={name} aria-current={current ? "page" : undefined}
         className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",
           current ? "bg-ink/[0.07]" : "hover:bg-ink/[0.05]")}>
-        <Cover url={rip.art_url} className="size-9" />
+        <Cover url={rip.art_url} className="size-9" turning={turning} />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
           <span className="w-full truncate text-sm">{name}</span>
           <StatusChip job={rip} saving={saving} />
