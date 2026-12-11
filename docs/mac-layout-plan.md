@@ -1,0 +1,719 @@
+# The Mac layout: implementation plan
+
+Written 11 December 2026, against `main` at 9a5ab40.
+
+vinylrip is getting the layout of a Mac app: a sidebar on the left, one window-sized page per state of a rip,
+an action bar along the foot, an inspector on the right of Review. The design was worked out as 37 mock
+screens. This plan turns those screens into work.
+
+Two things shape the order:
+
+- **The app stays a web page served by `vinylrip serve` until the very end.** Every package below ends with
+  something Nik can open in a browser at `http://127.0.0.1:8765/` and try. Wrapping the page and the Python
+  engine up as a Mac app is the last package (M1), and nothing before it may depend on it.
+- **Almost all of it is the page.** The server already does nearly everything the screens show. Five small
+  server changes are needed (S1 to S5).
+
+Contents: [the screens](#1-the-screens), [words](#2-words), [rules for every package](#3-rules-for-every-package),
+[how the page is built](#4-how-the-page-is-built), [order](#5-order), [the packages](#6-the-packages),
+[decisions](#7-decisions), [not part of this](#8-not-part-of-this).
+
+
+## 1. The screens
+
+The mocks are pictures in `docs/mac-layout/screens/`, one per state, 1320 × 840. They are the reference for
+layout, spacing and wording. They are drawings with made-up data, not code to copy: the page is built from the
+components and tokens it already has (`web/src/ui.tsx`, `web/src/index.css`), which the mocks were drawn from.
+
+Where a mock and this plan disagree, the plan wins. Where a mock leaves out something the app does today (see
+"Nothing is removed by omission" in the rules), the app wins.
+
+| Screens | State | Today's code |
+|---|---|---|
+| 1.1 to 1.3, 1.8 | New rip: ready, no interface, release info given, choosing the interface | `Home.tsx`, `Record.tsx` (`RecordPanel`, `InputPicker`) |
+| 1.4 to 1.7 | Recording: without and with release info, the record has ended, saving | `Record.tsx` (`RecordingStage`, `TakeWave`, `Advice`) |
+| 2.1 to 2.3 | A rip that needs release info: empty, a question, read cleanly | `RipStages.tsx` (`BeforeTracks`, `WhatWasIt`), `Tracklist.tsx` |
+| 2.4 | Check the recording | `RipStages.tsx` |
+| 2.5, 2.6 | Waiting its turn, ID'ing tracks | `JobPage.tsx` (`Progress`) |
+| 3.1 to 3.7 | Review | `Review.tsx`, `Waveform.tsx`, `Cleanup.tsx`, `Eq.tsx`, `Output.tsx` |
+| 4.1 | Making the files | `JobPage.tsx` (`Making`) |
+| 4.2, 4.3, 4.7 | Done: the files, the report, a file playing | `JobPage.tsx` (`Made`), `Report.tsx` |
+| 4.4 to 4.6 | Failed, interrupted, stopped | `JobPage.tsx` |
+| 5.1 to 5.3 | Rips: all, to review, before the first one | `Rips.tsx` |
+| 6.1 to 6.6 | Settings: general, recording, cleanup, output, notifications, Discogs | `Settings.tsx` |
+
+Things in the pictures that are **not** to be built:
+
+- The three coloured dots at the top left (the Mac's window buttons). In the browser the title bar starts with
+  the sidebar toggle. M1 puts real ones there.
+- Striped placeholder squares where covers go. The app shows the real cover, as now.
+- Anything saying "Prototype:". None should be left in the pictures; if one is, ignore it.
+
+
+## 2. Words
+
+These were decided on 10 December 2026 and apply everywhere a person reads: the page, notifications, error
+messages from the server, the README. Names in code (`take`, `tracklist`, `find`) may stay as they are; W1
+says where the line is.
+
+| Was | Is | Notes |
+|---|---|---|
+| take | **recording** | "Recording, Today at 21:06" names a rip that has no release yet |
+| tracklist (the box, the status) | **release info** | "tracklist" is kept only for the literal list of tracks |
+| Needs a tracklist | **Needs release info** | status chip |
+| Check the take | **Check the recording** | status chip |
+| Find tracks (button) | **ID tracks** | |
+| Finding tracks (status) | **ID'ing tracks** | |
+| Ready to record | (no chip) | such a rip is the New rip screen with its release info filled in |
+| input / audio input | **interface**, and its **inputs** | "USB Audio Interface", "Inputs 1–2" |
+| loudness, level (of the files) | **volume** | "Level" is kept for the input meter only |
+| in point / out point | **start** / **end** | "A2's start", "End // A1" |
+| Making (status) | **Making files** | the button stays "Make AIFFs →" (from `files_word`) |
+| MP3s, when meaning the output | **files** | |
+
+A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
+
+Don't name the to-process folder in anything new that a person reads. Say "the recording", or
+"Music › Vinyl Rips" for where files go.
+
+The statuses, as chips. Three chips share the server's one `recorded` status, as `StatusChip` in `ui.tsx`
+already works out:
+
+| Chip | Server status | Kind |
+|---|---|---|
+| Recording | `recording` | working |
+| Saving | `recording`, while the recorder's phase is `stopping` or `saving` | working |
+| Needs release info / Check the recording / Recorded | `recorded` | your turn |
+| Waiting | `queued` | waiting |
+| ID'ing tracks | `analysing` | working |
+| Ready to review | `review` | your turn |
+| Making files | `rendering` | working |
+| Done | `done` | ended |
+| Failed | `failed` | ended |
+| Interrupted | `interrupted` | ended |
+| Stopped | `cancelled` | ended |
+
+
+## 3. Rules for every package
+
+- **Set up as the README says.** In a cloud container: `python -m venv .venv`, then
+  `.venv/bin/pip install -e ".[dev]" playwright==1.63.0`, then `cd web && npm install && npm run build`. Don't
+  run `playwright install` there.
+- **The browser is the test bench.** Each package says what Nik should be able to do in the browser when it's
+  done. Do it yourself first, in Chromium at 1320 × 840 and at 1100 × 700, light and dark, and attach
+  screenshots of each screen the package touched next to its mock.
+- **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests in
+  `tests/test_e2e.py` find things by their words and roles, so most packages change tests. Change a test only
+  to follow a change this plan asks for, and say in the pull request which tests changed and why.
+- **Before and after:** run the whole suite once (`.venv/bin/python -m pytest -q -p no:cacheprovider`) and
+  write down the passed and skipped counts. After changing a test that waits on something, run the stress
+  check in `docs/testing-plan.md` ("Rules for every package") three times.
+- **After changing `server/schemas.py`:** `.venv/bin/python -m vinylrip.server.openapi`, and commit
+  `web/src/api.gen.ts`.
+- **Nothing is removed by omission.** If the app does something today that no mock shows (zoom buttons on the
+  waveform, ⌘Z, the keyboard shortcuts and their help, several releases on one rip,
+  files left over from an earlier make), it stays, placed where it fits the new
+  layout. Removing a feature needs a line in this plan or a yes from Nik. The removals this plan does make are
+  listed in each package under "Goes".
+- **Nothing native yet.** No package before M1 may need anything a browser can't do. Settings that only make
+  sense in the Mac app (open at login, menu bar, Dock) are built in L9 but shown only when the page is told it
+  is running inside the app (section 4).
+- **Use what's there.** `Section`, `Button`, `Brackets`, `Segmented`, `Callout`, `StatusChip`, `Modal`, the
+  colour tokens. No new colours, no rounded corners, no new font. If a mock needs a part the kit lacks, add it
+  to `ui.tsx` once and use it everywhere.
+- **One package, one branch, one pull request** (if asked for one), into the branch section 5 names.
+
+
+## 4. How the page is built
+
+**Routes stay hash routes** (`web/src/nav.ts`): `#/` New rip, `#/rips`, `#/rip/<id>`, `#/settings`. Added:
+`#/rips/review` (the To review list, 5.2) and `#/settings/<pane>` (so a link such as "Auto-stop settings" on
+1.6 can open the right pane). The "open rip" tab in today's menu bar goes: the sidebar's Recent list does its
+job.
+
+**The frame** (new, in `main.tsx` or a new `Shell.tsx`): the page fills the window and doesn't scroll as a
+whole.
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ title bar: sidebar toggle · vinylrip · what's running        │  38px
+├───────────┬───────────────────────────────────┬──────────────┤
+│ sidebar   │ main: scrolls by itself           │ inspector    │
+│ 250px     │                                   │ 300px        │
+│           │                                   │ (Review only)│
+│           ├───────────────────────────────────┤              │
+│           │ action bar: 52px, never scrolls   │              │
+└───────────┴───────────────────────────────────┴──────────────┘
+```
+
+Each page gives the frame three things: its body, its action bar (may be empty), and (Review only) its
+inspector. Today's `ActionBar` in `JobPage.tsx` is the start of the second.
+
+**Desktop only** (decided 11 December). The page is laid out for a window 1100px wide or more and isn't
+arranged for a phone any longer. Under 1100px the sidebar hides itself (the toggle still opens it, over the
+page); nothing else adapts. Today's phone-width classes (`max-sm:`, `sm:`) can go as each page is rebuilt.
+`vinylrip serve --lan` and its QR code are left alone: the page still opens on a phone, only it isn't laid out
+for one. The README's lines about using a phone are changed to say so (in Q1).
+
+**Running inside the Mac app.** One module, `web/src/host.ts`, exports `host.native` (false in a browser) and
+no-op functions for what only the app can do. M1 fills them in. Until then, anything behind `host.native` is
+hidden, and a test checks the browser never shows it.
+
+**State.** `useActivity` (`activity.ts`) already asks the server every two seconds what's running. The
+sidebar's counts and Recent list need the list of rips too: extend `/api/activity` to carry them (id, name,
+cover, status, in the order Rips shows them, the newest eight) and the two counts, so the sidebar costs no
+second request. That is a small server change inside L1.
+
+
+## 5. Order
+
+Work lands on a long-lived branch, `feature/mac-layout`, package by package, and that branch is merged to
+`main` once Q1 passes (decided 11 December). Until then `main` keeps the layout it has.
+
+```
+W1 words ──┐
+           ├─► L1 frame ─┬─► L2 Rips (S5 lands with it)
+D0 fake    │             ├─► L3 New rip ──► L4 Recording ──► (S1 auto-stop)
+input ─────┘             ├─► L5 before ID (S4 lands with it)
+                         ├─► L6 Review
+                         ├─► L7 making, done, stopped ──► L8 file player (needs S3)
+                         └─► L9 Settings (S2 lands with it)
+                                      │
+                 all of the above ──► Q1 the whole journey ──► M1 the Mac app
+```
+
+- **W1 first.** It changes words the browser tests look for. Doing it before the layout means each later
+  package's test changes are about layout only.
+- **D0 any time before L4.** Without it nobody without a turntable can try recording in a browser.
+- **L1 before every other L.** After L1 the old pages sit inside the new frame and still work; L2 to L9 then
+  replace them one at a time, in any order, and can be done side by side by different people. L4 needs L3 (they
+  share a file), L8 needs L7.
+- **S1 to S5 are small and independent of the layout.** They can be done at any point; each names the L
+  package that shows it.
+
+Rough sizes, for planning: W1 medium, D0 small, L1 medium, L2 small, L3 medium, L4 medium, L5 medium,
+L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, S5 small, Q1 small, M1 large.
+
+
+## 6. The packages
+
+### W1. The words
+
+**What:** apply section 2's table everywhere a person reads.
+
+- The page: every `.tsx` in `web/src`. The most are in `Record.tsx`, `RipStages.tsx`, `Tracklist.tsx`,
+  `Home.tsx`, `JobPage.tsx`, `ui.tsx` (`statusLook`), `activity.ts` (`doing`).
+- The server's sentences: `server/notices.py` (notification titles), `live.py` and `recorded.py` (advice about
+  a recording), `server/jobs.py`, `server/recorder.py` and `server/app.py` (errors a person sees), `plan.py`
+  and `reporting.py` (things to check, the report).
+- `README.md`, and the settings' labels in `server/schemas.py` comments where they're quoted on the page.
+- The tests that look for the old words.
+
+**Leave alone:** names in code and in the API (`take_problem`, `tracklist_text`, `/find`), file names, saved
+data, the CLI's flags. No migration is needed. The CLI's printed sentences follow the table.
+
+**Goes:** the "Ready to record" chip (a rip with `new` status shows no chip; see L3).
+
+**Done when:** `grep -rniE "\btake\b|find(ing)? tracks|tracklist" web/src src/vinylrip` shows only code
+names, the literal track list, and comments; the suite passes; the page reads right from New rip to Done.
+
+**In the browser:** the app as it is today, with the new words.
+
+
+### D0. A pretend interface for `vinylrip serve`
+
+**Why:** `Recorder` can already play a file in instead of the interface (`fake`, used by the tests'
+`record_server`). Only tests can switch it on.
+
+**What:** `vinylrip serve --fake-input FILE` (hidden from `--help`'s main list, described as for development):
+passes `fake` to the `Recorder`, lists one interface called "Pretend interface (FILE's name)". A second flag,
+`--fake-input none`, lists no interface, for 1.2.
+
+**Done when:** with the flag, Record → Stop in a browser makes a rip from the file; a test covers the flag;
+without the flag nothing changes.
+
+**In the browser:** recording can be tried without a turntable.
+
+
+### L1. The frame: title bar, sidebar, action bar
+
+**Mocks:** every screen's outer parts. 3.7 for the sidebar hidden.
+
+**What:**
+
+- Replace `MenuBar` in `main.tsx` with the frame in section 4.
+- **Title bar:** the sidebar toggle (a button, `aria-pressed`, remembers its state in `localStorage`; ⌃⌘S),
+  the mark and "vinylrip" centred between stripes, and on the right what's running, as today's `Running`
+  shows it (REC and the time, SAVING, or the spinner and what's being done, each a link to its rip, with
+  `MadeBar` under it). `Health` (ffmpeg missing) and `OfflineBanner` stay, under the title bar.
+- **Sidebar**, top to bottom: "New rip" with a + at its right (`#/`); "Rips" with the count of all rips;
+  "To review" with the count of rips whose chip is a "your turn" one (`#/rips/review`); a "Recent" heading and
+  up to eight rips, each a cover (or the disc drawing for one with no release), its name on one line cut with
+  an ellipsis, and its status chip, linking to the rip; pinned to the foot, "Interface" with the chosen
+  interface's name and "Inputs 1–2 · 96 kHz · 24-bit" (from the settings and `/api/record/inputs`; "None
+  found" in accent ink when there is none); and "Settings" with "⌘," at its right. The entry for the page
+  you're on is inverted (ink background).
+- **Action bar:** a slot each page fills. Left side: quiet text or a danger link. Right side: buttons, the
+  main one last.
+- Extend `/api/activity` as section 4 says.
+- The old pages render inside the frame unchanged, so everything still works after this package alone.
+
+**Goes:** the top menu bar's tabs, and the open-rip tab with its close button (`openRip` in `nav.ts` can go
+once nothing reads it).
+
+**Tests:** `test_a_rips_tab_and_the_rips_page_in_the_browser` is about the tab that goes: rewrite it as the
+sidebar's Recent list and counts. Add: the toggle hides and shows the sidebar and survives a reload; the
+counts follow a rip from "Needs release info" to "Done".
+
+**In the browser:** the new frame around the old pages; every page still reachable and working.
+
+
+### L2. Rips
+
+**Mocks:** 5.1, 5.2, 5.3.
+
+**What:**
+
+- 5.1 `#/rips`: when a rip is waiting on you, a "Your turn" panel at the top for the newest such rip (cover,
+  name, artist, what's known, "Listen" and "Review →", or "Add release info →" for one that needs it). Then
+  the list: cover, name, artist or "21 minutes recorded", chip. Delete stays, as today (a bracket button at
+  the row's right on hover and focus). Action bar: "23 rips" at the left; "Show in Finder" and "New rip →" at
+  the right.
+- 5.2 `#/rips/review`: the same list, only rips whose chip is a "your turn" one, each with its one action as a
+  button. Under it: "Everything else is done, or working by itself." Action bar: "2 of 23 rips need you".
+- 5.3: no rips yet. One panel: "Put a record on and press “Record”. vinylrip records the side, works out
+  where each track starts and ends, and makes a tagged file for each." and "New rip →".
+
+**Goes:** any list of recordings that aren't rips. After S5 there are none: every recording is a rip, in the
+one list.
+
+**Not built:** file counts and sizes in the action bar (the server doesn't report them; decided 11 December).
+
+**In the browser:** the three states, by deleting every rip, then making one, then leaving one to review.
+
+
+### L3. New rip
+
+**Mocks:** 1.1, 1.2, 1.3, 1.8.
+
+**What:** `NewRipPage` becomes two numbered steps.
+
+- **"1 Recording // make one now, or use one you already have"**: two boxes side by side with a dashed "or"
+  between them.
+  - **Record it now** (wider). Title bar aside: "41 hours of disk space" (from `disk_seconds`). One row:
+    interface, inputs, sample rate, as three selects (today's `InputPicker`, relaid). Opening the interface
+    select lists the interfaces with a tick on the chosen one and "// the Mac's default input" after that one
+    (1.8). Under the row, the level meter with the target area (−12 to −6 dBFS) highlighted and one line of
+    advice under it. **The meter is live** (decided 11 December, replacing the 8 December decision): the
+    page starts a level check (`/api/record` with `mode: "check"`) when New rip is the page in front and an
+    interface is chosen, and stops it when you leave the page, hide the tab, or press "Record" (which turns
+    the check into a recording, as the server already allows). Nothing is saved by a check. While files are
+    being made the meter still runs.
+  - No interface (1.2): the box shows a callout, "No audio interface found. Plug the interface in, then
+    refresh the list", with the refresh icon button (the `reset` icon) that asks `/api/record/inputs` again.
+    "Record" in the action bar is disabled.
+  - **Use a file.** A dashed drop area: "Drop a recording you already have", "WAV, AIFF or FLAC. One at a
+    time: each is a rip of its own.", "Choose a file", and "The file opens as a rip. Release info filled in
+    below goes with it; if it's empty, the rip asks for it." Dropping or choosing uploads it and opens the
+    rip, as `ripOf` does today. MP3 is accepted today (`ACCEPT` in `Home.tsx`): keep accepting it and add it
+    to the sentence.
+- **"2 Release info // the same for both. Give it now, while it records, or afterwards"**: the release info
+  box (see L5, which owns the box; L3 uses it). Empty: the field and three hints in a row (A link, A copied
+  page, Typed). Filled (1.3): the field, and under it what was read: release at the left, tracks at the right.
+- **Action bar:** at the left, "At “Stop”, the rip asks for its release info." or, with release info given,
+  "At “Stop”, “ID tracks” starts."; at the right, "Record" (accent). While files are being made, "Record" is
+  disabled and the text says "Recording waits while the files are made."
+
+**Stays though not drawn:** the line saying what will be made, with its link to Settings.
+
+**Goes:** the "Stop by itself when the record ends" checkbox (it becomes a setting: S1). The "Check level"
+link (the meter is live). The list of recordings waiting in the folder (`Waiting` in `Home.tsx`): after S5
+every recording is a rip, so there is nothing to list.
+
+**Tests:** `test_the_tracklist_box_on_new_rip_in_the_browser`, `test_record_in_the_browser`.
+
+**In the browser:** with D0's flag, all four states; a dropped file opens its rip.
+
+
+### L4. Recording
+
+**Mocks:** 1.4, 1.5, 1.6, 1.7. Needs L3.
+
+**What:** the rip page while its status is `recording` (`RecordingStage`).
+
+- **Header:** the cover or disc, "Rip // Today, 21:06", the name ("Recording, Today at 21:06" until there's a
+  release), "21:40 recorded" counting up, the "Recording" chip.
+- **The waveform** (`TakeWave`): the last six minutes. New audio is drawn at a fixed "Now" line 84% of the
+  way across and slides left; the 16% to the right of Now stays empty. Until six minutes have passed, the
+  drawing starts at a dashed "Record pressed" marker that slides left with the audio. Caption under it: "The
+  last 6 minutes // new audio is drawn at Now and slides left ←". The meters sit under or beside it as today.
+- **Two boxes under it:** "Release info" (the L5 box; with nothing in it: "It can wait. Without it, the rip
+  asks for it when you press “Stop”."), and "Notes": the recorder's advice (`Advice`), each line with a tick
+  or a warning, and "Flip the record whenever you like. The recording carries on."
+- **The record has ended** (1.6, live state `run_out`): a callout, "Nothing but run-out groove for 20
+  seconds. Flip it and the recording carries on, or press “Stop”.", with "Stop now" and "Auto-stop settings"
+  (to `#/settings/recording`).
+- **Saving** (1.7, recorder phase `stopping` or `saving`): the chip and the title bar say "Saving"; the
+  waveform stops, its Now label reads "End"; the action bar's buttons are disabled.
+- **Action bar:** "Recording // Today, 21:06" at the left; "Start again" (danger link) and "Stop" at the
+  right.
+
+**Tests:** `test_record_in_the_browser`, `test_the_interface_unplugged_while_recording_in_the_browser`. Add
+one for the Now line: after a few seconds of the pretend interface, the newest audio is left of Now and
+nothing is drawn right of it.
+
+**In the browser:** with D0's flag: Record, watch it draw, paste a link while it records, Stop, see Saving,
+land on the rip.
+
+
+### L5. A rip before its tracks are ID'd
+
+**Mocks:** 2.1 to 2.6.
+
+**What:** the rip page while `beforeTracks(job)` is true or it's queued or analysing.
+
+- **Header** as L4's, with the right chip.
+- **"Recording" box:** a play button and the whole recording's waveform, with "21:40 // 96 kHz, 24-bit" in
+  its title bar. Play works today for a rip that has its file (`/api/inbox/{name}`). The waveform before
+  ID'ing needs S4.
+- **The release info box**, one component used on New rip, while recording, and here (today:
+  `TracklistField` and `WhatWasIt`). One rule everywhere: the field at full width; under it, what vinylrip
+  made of it.
+  - Empty (2.1): label "A release link, a copied Discogs page, or the tracks typed", the field, three hints in
+    a row.
+  - A question (2.2): under the field, at the left, the question as a callout ("Is “Mojo Rhythm” the artist
+    or the album?" with a button for each answer); at the right, the tracks as read so far.
+  - Read (2.3): at the left, cover, album, artist, "read as 4 tracks // found on Discogs: cover, year, label";
+    at the right, the tracks.
+  - The field is one line for a link and grows with typed lines.
+  - Today's format help (`FormatHelp`, `FormatGuide`) stays, behind a small "How to type it" link by the label.
+- **Check the recording** (2.4): a callout with what's wrong and what to do, above the release info box.
+  Action bar: "Start again" with "The recording goes to the Trash; the rip stays, to record again." and "ID
+  tracks anyway →".
+- **Action bar otherwise:** "Start again" at the left; a hint ("Paste a link to the release, or its
+  tracklist, first." / "Nothing starts until the tracklist reads cleanly."); "ID tracks →" at the right,
+  disabled until the release info reads.
+- **Waiting** (2.5): a "Waiting" box saying what it's waiting for (`useWaitingFor`) and "“ID tracks” starts
+  by itself when the recording stops." Action bar: "Cancel".
+- **ID'ing tracks** (2.6): a "Progress" box with the steps as a checklist (today's `Progress`), the time left
+  in its title bar. Action bar: "Cancel".
+- **Cancel**, on Waiting and on ID'ing, puts the rip back to "Recorded" (2.3), ready for “ID tracks” again,
+  with nothing lost. It doesn't show a "Stopped" page. Today the server makes such a rip `cancelled`: either
+  have `/cancel` put a rip that was queued or analysing back to `recorded`, or have the page show a
+  `cancelled` rip whose stage is `analyse` as 2.3. The first is cleaner; say which was done.
+
+**Tests:** `test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser`, `test_rip_in_the_browser`.
+
+**In the browser:** drop a file with no release info; answer the question; ID the tracks; watch progress.
+
+
+### L6. Review
+
+**Mocks:** 3.1 to 3.7. The largest package. Split it into two pull requests in this order if that helps:
+(a) the layout and the Tracks table, (b) the inspector.
+
+**What:**
+
+- **Main column, top to bottom:**
+  - **"Recording" box** (`Waveform`): the overview strip with the track names above it (the current one
+    inverted) and diagonal hatching over a gap such as the flip; the zoomed waveform with "End // A1" and
+    "Start // A2" flags; the time axis. Zoom buttons, the playhead, dragging, and every key stay. The
+    waveform's two-layer drawing stays exactly as `drawWave` draws it.
+  - **Things to check** (`ToCheck`): an accent callout, "1 thing to check." and the thing, with "Show" and
+    "Looks right". Gone when nothing's left (3.3).
+  - **"Tracks" box**, running down to the action bar with no gap under it: the column headings (Title,
+    Artist, Length, Release, Preview, Rec'd); then per release a heading row (cover, "Artist – Album", "Label
+    // Cat // Year // Genre // 4 tracks, all recorded", where it's from, "Edit release info" / "Done"), which
+    opens the release's fields under itself (3.5: Artist, Album, Year, Genre, "Change cover"; today's
+    `ReleaseFields`); then the tracks. A track with something to check has its number in accent.
+  - **A track opens under its own row** (3.4; decided 11 December, as the app does today with
+    `TrackEditor`): clicking a row inverts it and opens, on a tinted ground, Title, Artist, Start and End
+    fields in one row; under them "Length 6:09 // 2 s shorter than the release's 6:11" at the left and "Set
+    to playhead" and "Revert" at the right; under a dotted rule, a "Clean this track" switch at the left and
+    "Done" at the right. One track is open at a time. The release's fields open the same way under its
+    heading, so both kinds of metadata are edited in the table.
+- **Inspector** (right, 300px), with no heading of its own. It holds only what applies to the whole rip,
+  and scrolls by itself:
+  - "Cleanup" group (Clicks, Crackle, Hiss, Rumble filter, Mono bass below 100 Hz, Volume: today's
+    `CleanupPanel` and the level control);
+  - "EQ" group with its on/off switch sitting on the group's top border at the right, the curve with all
+    three handles, and one line saying what it does (`EqPanel`);
+  - "Output" group, edited in place (`OutputFields`): Format (one choice: see below), bit depth, sample rate,
+    "Keep the recording too", file name, folder, "Makes: …", "Back to the defaults".
+- **Action bar:** Play, the position, the Original / Cleaned / Removed switch, then at the right "Delete rip"
+  (danger link) and "Make AIFFs →".
+- **Sidebar hidden** (3.7): the main column takes the room.
+
+**EQ off:** turning the switch off sends `eq: null`; the page keeps the bands (in `localStorage`, by rip) and
+sends them back when it's turned on. The server needs no change.
+
+**Stays though not drawn:** the keyboard shortcuts and their help (move the "?" button to the "Recording"
+box's title bar); ⌘Z and "Saved · ⌘Z undoes"; the MP3 quality, shown when the format is MP3; leftover files;
+`Notes`.
+
+**One format** (decided 11 December): Format is a single choice (AIFF, WAV, FLAC, ALAC, MP3), here and in
+Settings. The page sends `formats` with one entry; the server and the CLI keep taking several. A rip saved
+with several shows the first and, beside it, "also made: MP3" until the format is changed.
+
+**Goes:** making several formats at once from the page. The bar of key hints under the waveform. "Start again" on Review (the server refuses it once
+tracks are ID'd): "Delete rip" takes its place.
+
+**Tests:** `test_review_by_keyboard_in_the_browser`, `test_cleanup_in_the_browser`,
+`test_the_cleanup_box_at_every_width_in_the_browser` (the box now lives in a 300px column: test the inspector
+at the widths the frame gives it), `test_the_output_box_and_a_corrected_title_in_the_browser`,
+`test_cover_in_the_browser`.
+
+**In the browser:** review a rip end to end: move a start, undo it, fix a title, change cleanup and EQ, turn
+EQ off and on, change the output format, edit the release, hide the sidebar.
+
+
+### L7. Making, done, and when it stops
+
+**Mocks:** 4.1 to 4.6.
+
+**What:**
+
+- **Making files** (4.1): header with where the files go and what they are; a "Making files" box with the
+  bar, "Track 3 of 4", the time left, and a row per track ("Made" with its length, LUFS and clicks repaired;
+  "Cleaning"; "Waiting"). Action bar: "Recording waits while the files are made." and "Stop".
+- **Done** (4.2): "Files" box: a row per file (play, number, file name, length, LUFS), then the folder line
+  and what was kept beside them. If the report has something, a dashed note: "1 thing in the report: …" with
+  "View report". Action bar: "Delete rip"; "Review again", "View report", "Show in Finder", "New rip →".
+- **The report** (4.3): today's modal (`Report.tsx`), unchanged but for the words.
+- **Failed** (4.4): what failed, in a callout; "Nothing was written. “Try again” uses whatever was already
+  worked out, so it's quicker."; the log, open. Action bar: "Delete rip"; "Try again".
+- **Interrupted** (4.5): "**vinylrip was quit while the files were being made.** 2 of 4 were finished.
+  “Carry on” picks up where things left off." and the per-track rows. Action bar: "Carry on".
+- **Stopped** (4.6): "**You stopped the file creation.** The recording, its release info, and your review are
+  kept along with the already generated files." and the rows. Action bar: "Delete rip"; "Review",
+  "Make AIFFs →".
+- Interrupted and stopped while ID'ing (not making files) need their own sentences: "vinylrip was quit while
+  the tracks were being ID'd. “Carry on” starts that again." and "You stopped the ID'ing. The recording and
+  its release info are kept."
+
+**Tests:** `test_making_the_files_in_the_browser`,
+`test_files_out_of_date_after_an_edit_are_made_again_in_the_browser`, `test_the_report_in_the_browser`.
+
+**In the browser:** make the files, stop half way, make them again, open the report; kill the server mid-make
+and start it again to see Interrupted.
+
+
+### L8. Playing a finished file
+
+**Mock:** 4.7. Needs L7 and S3.
+
+**What:** on Done, a file's play button opens that row: the button becomes pause (inverted), the row goes
+bold, and under it sits the file's waveform (drawn as everywhere else, from S3's peaks) with the played part
+tinted and an accent line at the position, and "2:21 / 6:09" at its right. Click or drag in the waveform to
+move. Space plays and pauses. Only one row is open; playing another closes this one. Playback stops at the
+end of the file. The "Files" title bar says "drag in the waveform to move // Space to pause" while a row is
+open.
+
+Use `player.ts`, as Review's `useMp3` does to play a made file. The waveform is a new small component, not `Waveform` (which
+is about track edges).
+
+**In the browser:** play each file, scrub, pause with Space, switch files.
+
+
+### L9. Settings
+
+**Mocks:** 6.1 to 6.6.
+
+**What:** `SettingsPage` becomes six panes with a tab row (General, Recording, Cleanup, Output,
+Notifications, Discogs) and a "Saved" mark at the right that shows after a change. `#/settings/<pane>`.
+
+- **General:** "Appearance" (Theme: System / Light / Dark, and what that is now). "The app" (Open vinylrip at
+  login; Show the recording in the menu bar; Show progress on the Dock icon): built, but shown only when
+  `host.native` (section 4), so not in the browser.
+- **Recording:** the interface, inputs and sample rate, as on New rip, with "What “Record” records from…
+  Recording always makes a 24-bit WAV."; the level meter (live while this pane is open, as on New rip: L3);
+  "The end of the record" (S1).
+- **Cleanup:** "New rips cleanup": Off / Gentle / Normal / Strong (the server's `none`, `light`, `standard`,
+  `heavy`); "Low end": Rumble filter, Mono bass below 100 Hz (S2); "Volume": Peak −1 dB / As recorded /
+  Loudness, and for Loudness the target and the most limiting.
+- **Output:** today's `OutputFields`, with Format as one choice (L6), with the example of what's made, and "Each rip can be changed in its
+  review. Changing these doesn't change rips already started."
+- **Notifications:** today's, with the new words.
+- **Discogs:** today's token field.
+
+**Goes from the page:** the "Folders" section (decided 11 December: choosing the folder is a later, larger
+piece of work). The folders stay where they are and `vinylrip serve --folder/--out` still set them.
+
+**Tests:** `test_settings_and_offline`, `test_notifications_in_the_browser`, `test_theme_in_the_browser`.
+
+**In the browser:** every pane but the three native switches.
+
+
+### S1. Auto-stop after a chosen time in the run-out groove
+
+**Shown in:** L4 (1.6's link), L9 (6.2).
+
+**Today:** `RecordStart.stop_at_end` is a tick on New rip, off by default. With it on, `live.Take` stops the
+recording when the needle has been *up* for `NEEDLE_UP_LONG_S` (120 s) after music.
+
+**Wanted:** a setting, off by default: "Auto-stop recording when the record ends", and with it on, "After
+[1 minute] of run-out groove", from 10 seconds to 5 minutes (choices: 10 s, 20 s, 30 s, 1 min, 2 min, 5 min).
+Flipping the record within that time carries the recording on.
+
+**Change:**
+
+- `server/schemas.py` `Defaults` / `AppSettings`: `record_stop_at_end: bool = False` and
+  `record_stop_after_s: float = 60` (10 to 300). Saved with the other settings.
+- `RecordStart`: keep `stop_at_end`; add `stop_after_s`. When the page leaves them out, the server uses the
+  saved settings (so the Mac app's menu bar, later, needn't know them).
+- `live.Take`: with `stop_at_end`, set `should_stop` when the state has been `run_out` **or** `needle_up`
+  for `stop_after_s` since the music ended, whichever comes first. Music starting again resets it. The fixed
+  120 s rule goes. Mind `_locked_groove()`: a locked groove's click must not count as music starting again.
+  `RUN_OUT_S` (20 s, when the page first says the side has finished) doesn't change, so a 10 s setting stops
+  the recording before that message would have shown: that's fine, and worth a test.
+- The stop's `reason` stays `"end"`, and the `take_end` notification still fires.
+- The page: 6.2's two rows; the second greyed out while the first is off. No tick on New rip.
+
+**Tests** (`tests/test_live.py`, with made-up audio as the others there): stops after the chosen time in the
+run-out; doesn't stop when off; a flip inside the time carries on; a needle lifted straight after the music
+also stops after the time; 10 s and 300 s both honoured.
+
+**In the browser:** with D0's flag and a file that ends in run-out noise, turn it on at 10 seconds and watch
+the recording stop by itself.
+
+
+### S2. Defaults for the rumble filter and mono bass
+
+**Shown in:** L9 (6.3).
+
+**Today:** new rips' cleanup default is one preset (`Defaults.clean`). Every preset but `none` turns the
+rumble filter on; none sets mono bass.
+
+**Change:** `Defaults` gains `derumble: bool | None = None` (None: as the preset says) and
+`mono_bass: float | None = None` (Hz; None: off). `Settings.specs()` in `server/jobs.py` lays them over the
+preset. `NewJob` gets the same two so a rip is started with them. The CLI is unchanged.
+
+**Tests:** in `tests/test_server.py`: a rip started with the defaults has them in its plan's cleanup; with
+the preset `none` and the rumble filter on, only the rumble filter runs.
+
+
+### S3. Waveform peaks for a made file
+
+**Shown in:** L8.
+
+**Change:** `GET /api/jobs/{job_id}/files/{name}/peaks`, in the same form as `/api/jobs/{id}/peaks` (int8
+min and max pairs and the same headers, with the offset 0), worked out from the made file with the function
+that makes the recording's (`pipeline.waveform_peaks`), and kept beside the plan's cache so a second ask is
+free. Only for a file the plan lists (as `job_file` checks). Where a rip makes several formats, the peaks of
+one serve them all.
+
+**Tests:** in `tests/test_server.py`: the peaks' length matches the file's; a name not in the plan is a 404;
+the second ask doesn't read the file again.
+
+
+### S4. The recording's waveform before its tracks are ID'd
+
+**Shown in:** L5's "Recording" box. Decided 11 December: do it.
+
+**Today:** peaks are made during ID'ing (`pipeline.py`), so a rip that's only been recorded has none.
+
+**Change:** make the peaks when the recording is saved (the recorder already holds a coarse wave) or on first
+ask, for a rip with a file and no plan: `GET /api/jobs/{id}/peaks` answers from them instead of 404.
+
+L5 can be built before S4 lands: until then its box shows the play button and a plain position bar.
+
+
+### S5. Every recording is a rip
+
+**Shown in:** L2 (one list), L3 (no list of waiting files), L6 and L7 ("Delete rip").
+
+**Why:** decided 11 December. A recording file with no rip can come about in two ways today: a rip is
+deleted and its recording stays in the folder, or a file is copied into the folder by hand. Showing those
+means showing the folder, which is to stay out of sight. So neither is allowed to last.
+
+**Change 1: "Delete rip" takes the recording with it.** `Jobs.delete` (in `server/jobs.py`) moves the rip's
+folder to the Trash today and leaves `job.recording` where it is. It should also move the recording to the
+Trash (`inputs.trash`), whether it was recorded here or brought in, unless another rip uses the same file
+(`Jobs.uses`). If the recording has already gone, the delete still succeeds. The confirmation on the page
+says so: "Delete this rip? The rip and its recording go to the Trash." Files already made are left where they
+are, as today. ("Start again" is unchanged: it bins only a recording made here.)
+
+**Change 2: a recording found in the folder becomes a rip.** When the server starts, and each time the list
+of rips is asked for (or on a timer of a few seconds; say which), any audio file in the folder that no rip
+uses (`/api/inbox`'s `used_by` is null) gets a rip made for it with `Jobs.create`, with no release info, so it
+shows as "Needs release info". Take care with:
+
+- a file still being copied in: leave it until its size has stayed the same for a few seconds;
+- the file the recorder is writing, and unfinished takes that settle at startup: they have their rip already;
+- dot-files and anything `audio.probe` can't read: left alone, and not tried again on every pass;
+- a file put back from the Trash after its rip was deleted: it becomes a new rip, which is right;
+- the first start after this lands: every file sitting in the folder becomes a rip at once. Say so in the
+  pull request, and in the README.
+
+Text files in the folder are no longer offered anywhere on the page (the API's `NewJob.tracklist` stays).
+
+**Tests** (`tests/test_server.py`, with `inputs.trash` stubbed as elsewhere): deleting a rip trashes its
+recording; not when another rip uses it; a file copied into the folder becomes a "Needs release info" rip,
+once only; a file that's still growing doesn't yet; the recorder's own file isn't picked up twice.
+
+**In the browser:** copy a WAV into the folder in Finder and watch it appear under Rips; delete it and see
+both the rip and the file in the Trash.
+
+
+### Q1. The whole journey
+
+Needs everything above.
+
+**What:** one person, in a browser, with D0's flag and then (Nik) with a real turntable: New rip → Record →
+release info pasted while recording → Stop → ID → Review (one edit of each kind) → Make → play a file → the
+report → Rips → Settings. Then the side roads: a dropped file, no interface, a question about the release
+info, check the recording, a second rip waiting, stop while making, interrupted, failed. Light and dark, the
+window at 1320 × 840 and at 1100 × 700.
+
+Compare every screen with its mock and list the differences: each is fixed, or written down as intended.
+
+Then: update the README's screenshots and its "Web app" section; merge `feature/mac-layout` to `main`.
+
+
+### M1. The Mac app
+
+Last. Nothing above depends on it. To be planned in detail when Q1 has passed; what's known now:
+
+- **Shape:** a small native window that shows the page from a bundled `vinylrip serve`, started with the app
+  and stopped with it. The page and the engine don't change; `host.ts` is the only seam.
+- **What the app adds:** real window buttons in the title bar (the page leaves 78px for them when
+  `host.native`); a menu bar item with the time, the levels and Stop while recording; progress on the Dock
+  icon; open at login; ⌘, for Settings, ⌃⌘S for the sidebar, and a File menu; dropping a file on the Dock
+  icon; native notifications in place of the `osascript` ones; the microphone permission asked for the app
+  itself, not Terminal.
+- **What must be bundled:** Python and the package's dependencies, and ffmpeg (check its licence terms for
+  shipping; see `docs/before-launch.md` on licences).
+- **To decide then:** the wrapper (a Swift app with a web view is the likeliest; pywebview and Tauri are the
+  alternatives), signing and notarising, how updates arrive, and where the app keeps its data and folders
+  (which is also the "choose the folder" feature left out of L9).
+
+
+## 7. Decisions
+
+Settled on 11 December 2026, and written into the packages above:
+
+| | Decided | Where |
+|---|---|---|
+| Where the work lands | `feature/mac-layout`, merged to `main` after Q1 | section 5 |
+| The level meter on New rip | Live while the page is in front, as the mock shows (this replaces the 8 December decision not to listen until "Record" or "Check level") | L3, L9 |
+| Recordings in the folder that aren't rips | There are to be none: "Delete rip" trashes the recording too, and a file found in the folder becomes a rip by itself. No list of them anywhere | S5, L2, L3 |
+| Output formats | One format per rip from the page | L6, L9 |
+| Editing a track | Under its row in the Tracks table, as the release is; the inspector holds only rip-wide settings | L6 |
+| The waveform before ID'ing | Do it | S4, L5 |
+| "Cancel" on Waiting and ID'ing | Back to "Recorded" (2.3) | L5 |
+| Phone layout | Dropped: desktop only | section 4 |
+| The third volume choice | Stays "Loudness" (it is the one that targets LUFS) | L6, L9 |
+
+Nothing is open as of 11 December.
+
+
+## 8. Not part of this
+
+- Choosing where rips are saved from the page (left out on 11 December; comes with M1's data folders).
+- Editing a release's label, catalogue number, style and link (left out on 11 December; it belongs with
+  issue 12's "Tags" section).
+- File counts and sizes on the Rips page.
+- Sides and the flip as things the app knows about; naming the recording after the release; stop after the
+  last side (step 4 of the record-first plan, still waiting).
+- A layout for phones.
+- The older static mock set (W screens) and the first Swift-style set: superseded by the screens here.
