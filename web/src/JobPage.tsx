@@ -36,13 +36,27 @@ function useJob(id: string) {
     let closed = false;
     setEvents([]);
     const es = new EventSource(`/api/jobs/${id}/events`);
-    // Each connection replays the job's events from the start, so a reconnect starts the list again.
+    // Each connection replays the job's events from the start, so a reconnect starts the list again. The replay
+    // is shown all at once, with the job that follows it: a part of it on its own could be the last run's (its
+    // tracks made) without the marker that starts this one.
+    let backlog: ProgressEvent[] | null = null;
     es.onopen = () => {
+      backlog = [];
       setEvents([]);
       setOnline(true);
     };
-    es.addEventListener("progress", (e) => setEvents((xs) => [...xs, JSON.parse((e as MessageEvent).data)]));
-    es.addEventListener("job", (e) => setJob(JSON.parse((e as MessageEvent).data)));
+    es.addEventListener("progress", (e) => {
+      const event: ProgressEvent = JSON.parse((e as MessageEvent).data);
+      if (backlog) backlog.push(event);
+      else setEvents((xs) => [...xs, event]);
+    });
+    es.addEventListener("job", (e) => {
+      if (backlog) {
+        setEvents(backlog);
+        backlog = null;
+      }
+      setJob(JSON.parse((e as MessageEvent).data));
+    });
     es.addEventListener("end", () => {
       es.close();
       if (!closed) api.plan(id).then(setPlan).catch(() => setPlan(null));
@@ -60,7 +74,13 @@ function useJob(id: string) {
     };
   }, [id, tick]);
 
-  return { job, events, plan, error, reconnect: () => setTick((t) => t + 1), setJob, setPlan };
+  // Reconnecting replays the events from the start: until then there are none, rather than the last run's
+  // (which a make just queued would read as its own tracks made).
+  const reconnect = useCallback(() => {
+    setEvents([]);
+    setTick((t) => t + 1);
+  }, []);
+  return { job, events, plan, error, reconnect, setJob, setPlan };
 }
 
 export function JobPage({ id }: { id: string }) {

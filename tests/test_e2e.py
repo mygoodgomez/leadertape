@@ -773,15 +773,23 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
         page.locator("#release-0").get_by_role("button", name="Edit release info").click()
         page.get_by_label("Genre").fill("Techno")
         page.get_by_label("Genre").press("Enter")
+        # Not even for a moment, as the page goes from the last make to this one.
+        page.evaluate("""() => { window.sawMade = false;
+          new MutationObserver(() => { window.sawMade ||= [...document.querySelectorAll('section')].some((s) =>
+            s.querySelector('h2')?.textContent === 'Making files'
+            && [...s.querySelectorAll('li span')].some((x) => x.textContent === 'Made')); })
+            .observe(document.body, { subtree: true, childList: true, characterData: true }); }""")
         page.get_by_role("button", name="Make MP3s again").click()
         making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
         expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
         expect(making.get_by_role("listitem")).to_have_count(2)
         expect(making.get_by_role("listitem").filter(has_text="Waiting")).to_have_count(2)
         expect(making.get_by_text("Made", exact=True)).to_have_count(0)
+        assert not page.evaluate("window.sawMade")
         expect(making.get_by_role("button", name=re.compile("^Play"))).to_have_count(0)
         expect(page.get_by_text("Recording waits while the files are made.")).to_be_hidden()
         expect(page.get_by_text("You can close this page; it keeps going")).to_be_visible()
+        shoot(page, "3w-waiting")
         page.get_by_role("button", name="Stop", exact=True).click()
         expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
         got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
