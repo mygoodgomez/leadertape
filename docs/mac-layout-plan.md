@@ -668,12 +668,11 @@ Settled on 11 December 2026, and written into the packages above:
 | The waveform before ID'ing | Do it | S4, L5 |
 | "Cancel" on Waiting and ID'ing | Back to "Recorded" (2.3) | L5 |
 | Phone layout | Dropped: desktop only | section 4 |
+| The third volume choice | Stays "Loudness" (it is the one that targets LUFS) | L6, L9 |
 
 Still open, with the default the packages assume:
 
-1. **The name of the third volume choice.** "Peak −1 dB / As recorded / Loudness" still says Loudness, though
-   the control is now called Volume. Default: leave it. (L6, L9.)
-2. **Where "Recordings not yet ripped" sits.** Default: the foot of the Rips page, as L2 says. The other
+1. **Where "Recordings not yet ripped" sits.** Default: the foot of the Rips page, as L2 says. The other
    place talked about was the sidebar; it has no mock in either place yet. (L2.)
 
 
