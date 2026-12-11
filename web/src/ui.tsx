@@ -370,7 +370,8 @@ export function Select<T extends string | number>({ label, value, options, onCha
   disabled?: boolean; className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [at, setAt] = useState(0);                       // the option the keyboard (or the pointer) is on
+  const [atWas, setAt] = useState(0);                    // the option the keyboard (or the pointer) is on...
+  const at = Math.max(0, Math.min(atWas, options.length - 1));      // ...of those there are now
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -383,6 +384,12 @@ export function Select<T extends string | number>({ label, value, options, onCha
     window.addEventListener("pointerdown", away);
     return () => window.removeEventListener("pointerdown", away);
   }, [open]);
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-${at}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, at, id]);
   const show = () => {
     setAt(Math.max(0, chosen));
     setOpen(true);
@@ -429,9 +436,9 @@ export function Select<T extends string | number>({ label, value, options, onCha
         <Icon name="chevron" className="size-3.5 shrink-0" />
       </button>
       {open && (
-        <ul ref={list} id={id} role="listbox" aria-label={label} tabIndex={-1} aria-activedescendant={`${id}-${at}`}
-          onKeyDown={onListKey}
-          className="absolute top-full left-0 z-30 w-max max-w-[min(26rem,80vw)] min-w-full border border-ink bg-panel py-1 shadow-[3px_3px_0_var(--ink)] outline-none">
+        <ul ref={list} id={id} role="listbox" aria-label={label} tabIndex={-1} onKeyDown={onListKey}
+          aria-activedescendant={options.length ? `${id}-${at}` : undefined}
+          className="absolute top-full left-0 z-30 max-h-64 w-max max-w-[min(26rem,80vw)] min-w-full overflow-y-auto border border-ink bg-panel py-1 shadow-[3px_3px_0_var(--ink)] outline-none">
           {options.map((o, i) => (
             <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
               onPointerEnter={() => setAt(i)} onClick={() => pick(i)}

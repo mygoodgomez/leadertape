@@ -15,8 +15,12 @@ While it records, a take is hidden in the to-process folder. If it doesn't finis
 stuck: it's stopped if it hasn't started within READY_S or finished stopping within STOP_S; vinylrip or the Mac
 stopped), it's made whole up to where it stopped and given to its rip (`_settle`): at once, or when vinylrip
 starts again.
+
+A check of the level (New rip's meter, while it's the page in front) saves nothing. It has a lease: once no page
+is watching the event stream (a tab closed, a browser gone, a Mac gone to sleep), it stops within LEASE_S.
 """
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -36,6 +40,8 @@ LOG = 4000                 # events kept for pages to catch up with; one further
 WAVE_POINTS = 3000         # the waveform's most points: past that, two become one
 READY_S = 20.0             # (s) the most the interface may take to start
 STOP_S = 20.0              # (s) the most the recorder may take to stop, before it's stopped (saving can take longer)
+LEASE_S = 5.0              # (s) how long a check carries on once no page is watching
+LET_GO_S = 15.0            # (s) the most Record waits for a check to stop
 QUIET_S = 3.0              # (s) at start, how long a take left behind must have been still: a recorder that outlived
                            # vinylrip may still be saving it
 
@@ -77,6 +83,9 @@ class Recorder:
         self.result: dict | None = None
         self.error: str | None = None
         self.stderr_tail = ""
+        self.watchers = 0                    # pages on the event stream
+        self.records_asked = 0               # Records waiting for a check to stop: no check starts meanwhile
+        self.order: dict = {}
         self._reset()
         jobs.hold = lambda: self.mode == "record" and self.busy
         self._settle_left_over()
@@ -141,15 +150,31 @@ class Recorder:
               stop_at_end: bool = False, stop_after_s: float = live.STOP_AFTER_S, tracklist_text: str | None = None,
               job: str | None = None, name: str | None = None) -> dict:
         """Check the level, or record a take: for the rip `job` (one waiting for its take), or a new rip with the
-        tracklist `tracklist_text`, if given."""
+        tracklist `tracklist_text`, if given.
+
+        A check listens at the interface's own rate: asking for another would set the interface to it, for every
+        app using it. A check asked for while one is starting or running joins it; one asked for while a take
+        records, or Record waits to, doesn't start (the status says what's happening instead). Record while a
+        check is starting, running or stopping stops it, waits for it, and records."""
+        if mode == "check":
+            rate = None
         text = given_text(tracklist_text) if mode == "record" and not job else None
         if text:
             tracklist.parse(text)                 # says what's missing now, not after the side's recorded
         if mode == "record" and job:
             self.jobs.waiting_for_take(job)
         with self.lock:
-            if self.phase == "checking" and mode == "record":
-                self._finish_check()
+            if mode == "check" and (self.mode == "check" and self.phase in ("starting", "checking")
+                                    or self.records_asked or self.mode == "record" and self.busy):
+                return self.status()
+            if mode == "record":
+                self.records_asked += 1
+                try:
+                    self._let_check_go()
+                finally:
+                    self.records_asked -= 1
+            else:
+                self._let_check_go()                  # one stopping, for another interface
             if self.busy:
                 raise VinylripError("vinylrip is already recording." if self.mode == "record" else
                                     "vinylrip is already checking the level.")
@@ -168,6 +193,7 @@ class Recorder:
             order = {"mode": mode, "device": device, "hostapi": hostapi, "first": first, "channels": 2, "rate": rate,
                      "folder": str(self.inbox), "name": name, "stop_at_end": stop_at_end, "stop_after_s": stop_after_s,
                      "fake": self.fake}
+            self.order = order                    # (the last one given: the tests look)
             self.proc = subprocess.Popen([sys.executable, "-m", "vinylrip.record_worker"], stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
             self.proc.stdin.write(json.dumps(order) + "\n")
@@ -189,15 +215,18 @@ class Recorder:
                 raise VinylripError(self.error)
             return self.status()
 
-    def _finish_check(self) -> None:
-        """Stop checking the level, and wait until it has, to record."""
-        proc = self.proc
-        self._command("stop")
+    def _let_check_go(self) -> None:
+        """(Holding the lock.) A check starting, running or stopping: stopped, and waited for (with the lock let go
+        meanwhile), so a take can start."""
+        if self.mode != "check" or self.phase == "idle":
+            return
+        if self.phase in ("starting", "checking"):
+            self.phase = "stopping"
+            self._command("stop")
+            self._event("status", self.status())
         self.lock.release()
         try:
-            if proc:
-                proc.wait(10)
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + LET_GO_S
             while self.phase != "idle" and time.monotonic() < deadline:
                 time.sleep(0.02)
         finally:
@@ -207,10 +236,30 @@ class Recorder:
         return self._end("stop", ("checking", "recording"))
 
     def stop_check(self) -> dict:
-        """Stop checking the level; a take being recorded (a check that Record has just turned into one) carries
-        on."""
+        """Stop checking the level, even one still starting; a take being recorded (a check that Record has just
+        turned into one) carries on."""
         with self.lock:                          # (an RLock: _end takes it again)
-            return self._end("stop", ("checking",)) if self.mode == "check" else self.status()
+            return self._end("stop", ("starting", "checking")) if self.mode == "check" else self.status()
+
+    @contextlib.contextmanager
+    def watched(self):
+        """A page watching the event stream, while it does. Once none is, a check stops after LEASE_S."""
+        with self.lock:
+            self.watchers += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.watchers -= 1
+                if self.watchers == 0:
+                    lease = threading.Timer(LEASE_S, self._lease_over)
+                    lease.daemon = True
+                    lease.start()
+
+    def _lease_over(self) -> None:
+        with self.lock:
+            if self.watchers == 0 and self.mode == "check":
+                self._end("stop", ("starting", "checking"))
 
     def discard(self) -> dict:
         """Start again: the take is thrown away."""
@@ -329,7 +378,8 @@ class Recorder:
         notice = None
         with self.lock:
             if t == "ready":
-                self.phase = "checking" if self.mode == "check" else "recording"
+                if not (self.mode == "check" and self.phase == "stopping"):     # (stopped while it started)
+                    self.phase = "checking" if self.mode == "check" else "recording"
                 self.device, self.rate, self.channels, self.file = msg["device"], msg["rate"], msg["channels"], msg["file"]
                 if self.mode == "record":
                     try:

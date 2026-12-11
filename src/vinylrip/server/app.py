@@ -719,7 +719,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                                  "channels": info["channels"], "default_rate": info["sample_rate"],
                                  "rates": [info["sample_rate"]], "default": True}],
                     "problem": None}
-        if listed and recorder.busy:
+        if listed and recorder.busy and recorder.mode == "record":
             return listed[-1]
         try:
             r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
@@ -741,17 +741,18 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
         """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
-        `job`'s, waiting for its take. The input and rate are remembered in Settings; auto-stop, left out, is as
-        Settings says."""
+        `job`'s, waiting for its take. Record remembers the input and rate in Settings (a check doesn't: it only
+        listens); auto-stop, left out, is as Settings says."""
         if body.job:
             job_or_404(body.job)
         d = defaults().model_dump()
         stop_at_end = d["record_stop_at_end"] if body.stop_at_end is None else body.stop_at_end
         stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
-        d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
-                 record_rate=body.rate)
-        home.mkdir(parents=True, exist_ok=True)
-        defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
+        if body.mode == "record":                # (a check, listening, saves nothing)
+            d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
+                     record_rate=body.rate)
+            home.mkdir(parents=True, exist_ok=True)
+            defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
                               stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
                               job=body.job)
@@ -795,22 +796,23 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
         async def gen():
-            snap = recorder.snapshot()
-            seq = snap["seq"]
-            yield sse("snapshot", snap)
-            while True:
-                if stopping.is_set() or await request.is_disconnected():
-                    return
-                new = recorder.since(seq)
-                if new is None:
-                    snap = recorder.snapshot()
-                    seq = snap["seq"]
-                    yield sse("snapshot", snap)
-                else:
-                    for n, name, data in new:
-                        seq = n
-                        yield sse(name, {k: v for k, v in data.items() if k != "t"})
-                await asyncio.sleep(0.1)
+            with recorder.watched():             # (a check stops once no page watches: see Recorder.watched)
+                snap = recorder.snapshot()
+                seq = snap["seq"]
+                yield sse("snapshot", snap)
+                while True:
+                    if stopping.is_set() or await request.is_disconnected():
+                        return
+                    new = recorder.since(seq)
+                    if new is None:
+                        snap = recorder.snapshot()
+                        seq = snap["seq"]
+                        yield sse("snapshot", snap)
+                    else:
+                        for n, name, data in new:
+                            seq = n
+                            yield sse(name, {k: v for k, v in data.items() if k != "t"})
+                    await asyncio.sleep(0.1)
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

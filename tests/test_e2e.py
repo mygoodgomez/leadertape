@@ -1424,14 +1424,29 @@ def test_theme_in_the_browser(server, new_context):
     assert page.evaluate("localStorage.getItem('vinylrip-theme')") is None   # System is no choice kept
 
 
+def record_phase(page, url) -> str:
+    return page.request.get(url + "api/record").json()["phase"]
+
+
+def until_idle(page, url, timeout: float) -> None:
+    """Until the recorder is idle: nothing listening, nothing recording."""
+    deadline = time.monotonic() + timeout
+    while (phase := record_phase(page, url)) != "idle":
+        assert time.monotonic() < deadline, f"the recorder is still {phase}"
+        time.sleep(0.1)
+
+
 def test_record_in_the_browser(record_server, page):
-    """New rip's meter is live, record (on the rip's own page at once), see the meters, what's happening and the
-    advice, stop: the rip asks what it was. Start again keeps the rip, waiting for another take."""
+    """New rip's meter, record (on the rip's own page at once), see the meters, what's happening and the advice,
+    stop: the rip asks what it was. Start again keeps the rip, waiting for another take, and its Check level."""
     from playwright.sync_api import expect
     page.goto(record_server)                                          # New rip: recording starts here
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     expect(page.get_by_role("combobox", name="Sample rate")).to_have_text("48 kHz")
-    # The interface is listened to as soon as New rip is open: the level, and what to do about it.
+    # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens when asked.
+    expect(page.get_by_text("Not listening.")).to_be_visible()
+    assert record_phase(page, record_server) == "idle"
+    page.get_by_role("button", name="Listen", exact=True).click()
     expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     shoot(page, "7b-record-check")
@@ -1442,6 +1457,11 @@ def test_record_in_the_browser(record_server, page):
     page.keyboard.press("Escape")
     expect(page.get_by_role("listbox", name="Interface")).to_be_hidden()
     expect(page.get_by_role("combobox", name="Interface")).to_be_focused()
+    page.get_by_role("button", name="Stop listening").click()
+    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+    until_idle(page, record_server, 5)
+    page.get_by_role("button", name="Listen", exact=True).click()
+    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))                  # the rip exists from Record
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
@@ -1474,6 +1494,40 @@ def test_record_in_the_browser(record_server, page):
     expect(page.get_by_text("Waiting for its recording")).to_be_visible()
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     expect(stages.locator("[aria-current=step]")).to_have_text("Record")
+    # Waiting for its take, the rip has its own Check level, which listens until it's stopped.
+    page.get_by_role("button", name="Check level").click()
+    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    page.get_by_role("button", name="Stop checking").click()
+    expect(page.get_by_role("button", name="Check level")).to_be_visible()
+    until_idle(page, record_server, 5)
+
+
+def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):
+    """With the interface Settings keeps plugged in, New rip listens without being asked, and stops when it's
+    left."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    expect(page.get_by_text("Not listening.")).to_be_visible()
+    token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
+    r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                         data={"record_device": "Test input", "record_hostapi": "Test"})
+    assert r.ok, r.text()
+    page.reload()
+    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    assert record_phase(page, record_server) == "checking"
+    # Left, it stops listening.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    until_idle(page, record_server, 4)
+    # Back, it listens again; a second window on New rip shares the check, and neither says anything's wrong.
+    page.go_back()
+    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    other = page.context.new_page()
+    other.goto(record_server)
+    expect(other.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    for p in (page, other):
+        expect(p.get_by_text("vinylrip is already checking the level")).to_have_count(0)
+    other.close()
 
 
 def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server, page):

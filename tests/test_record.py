@@ -3,9 +3,11 @@ into it faster than real time), writes the take to the to-process folder, keeps 
 rip, which starts as Record is pressed: Find tracks starts at Stop if the rip has a tracklist. And the file it
 writes: readable while it's written, given to its rip after a crash, RF64 past 4 GB."""
 
+import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -253,6 +255,99 @@ def test_leaving_new_rip_stops_a_check_and_never_a_take(server, tmp_path):
     server.post("/api/record/stop")
     status = server.recorder.wait(30)
     assert status["result"]["file"] and not list(server.inbox.glob(".*"))
+
+
+def test_a_check_saves_nothing_and_listens_at_the_interfaces_own_rate(server, tmp_path):
+    """Listening isn't choosing: a check leaves Settings' interface as it was (Record keeps it). And it doesn't
+    ask for a rate, which would set the interface to it for every app using it."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    before = server.get("/api/settings").json()
+    choice = {"device": "Test input", "hostapi": "Test", "first": 1, "rate": 96000}
+    assert server.post("/api/record", json={"mode": "check", **choice}).json()["phase"] == "checking"
+    assert server.recorder.order["rate"] is None
+    assert server.get("/api/settings").json() == before
+    server.post("/api/record/stop-check")
+    server.recorder.wait(30)
+    server.post("/api/record", json={"mode": "record", **choice})
+    assert server.recorder.order["rate"] == 96000
+    kept = server.get("/api/settings").json()
+    assert (kept["record_device"], kept["record_hostapi"], kept["record_rate"]) == ("Test input", "Test", 96000)
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+
+
+def test_a_check_stopped_while_it_starts(server, tmp_path):
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    started = threading.Thread(target=server.recorder.start, args=("check",),
+                               kwargs={"device": None, "hostapi": None, "first": 1, "rate": None})
+    started.start()
+    deadline = time.monotonic() + 10
+    while server.recorder.phase != "starting":
+        assert time.monotonic() < deadline
+        time.sleep(0.002)
+    assert server.post("/api/record/stop-check").json()["phase"] == "stopping"
+    started.join(30)
+    status = server.recorder.wait(30)
+    assert status["phase"] == "idle" and status["result"] is None and status["error"] is None
+
+
+def test_checks_join_and_record_waits_for_one_stopping(server, tmp_path):
+    """Two pages listening share one check; Record while a check is stopping (a select just changed) waits for
+    it, and no check starts while Record waits."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    first = server.post("/api/record", json={"mode": "check"}).json()
+    proc = server.recorder.proc
+    second = server.post("/api/record", json={"mode": "check"})
+    assert second.status_code == 200 and second.json()["phase"] == "checking" and server.recorder.proc is proc
+    assert first["phase"] == "checking"
+    server.post("/api/record/stop-check")
+    assert server.get("/api/record").json()["phase"] in ("stopping", "idle")
+    status = server.post("/api/record", json={"mode": "record"})
+    assert status.status_code == 200 and status.json()["phase"] == "recording", status.text
+    assert server.post("/api/record", json={"mode": "check"}).json()["mode"] == "record"    # a check joins nothing
+    server.post("/api/record/stop")
+    assert server.recorder.wait(30)["result"]["file"]
+
+
+def test_a_check_stops_once_no_page_watches(server, tmp_path, monkeypatch):
+    """A check's lease: once the last page on the event stream has gone (a tab closed, the Mac asleep), it stops
+    by itself. A take recording doesn't."""
+    monkeypatch.setattr("vinylrip.server.recorder.LEASE_S", 0.3)
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(30, peak=0.05)))), speed=2)
+    with server.recorder.watched():
+        with server.recorder.watched():
+            server.post("/api/record", json={"mode": "check"})
+        time.sleep(0.6)
+        assert server.get("/api/record").json()["phase"] == "checking"       # one page still watches
+    assert server.recorder.wait(10)["phase"] == "idle"
+    with server.recorder.watched():
+        server.post("/api/record", json={"mode": "record"})
+    time.sleep(0.6)
+    assert server.get("/api/record").json()["phase"] == "recording"
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+
+
+def test_the_interfaces_are_listed_afresh_while_a_check_listens(tmp_path, monkeypatch):
+    """While a take records, the list is the last one (the interface is busy); while a check only listens, New
+    rip's refresh asks again, so an interface just plugged in shows."""
+    def device(name):
+        return {"name": name, "hostapi": "Core Audio", "channels": 2, "default_rate": 48000, "rates": [48000],
+                "default": True}
+    answers = iter([[device("TEST A")], [device("TEST B")]])
+    monkeypatch.setattr("vinylrip.server.app.subprocess.run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(answers)), ""))
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), watch_folder=False)
+    names = lambda: [d["name"] for d in c.get("/api/record/inputs").json()["devices"]]   # noqa: E731
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        rec = app.state.recorder
+        assert names() == ["TEST A"]
+        rec.phase, rec.mode = "checking", "check"
+        assert names() == ["TEST B"]                                           # asked again
+        rec.phase, rec.mode = "recording", "record"
+        assert names() == ["TEST B"]                                           # the last list: not asked
+        rec.phase, rec.mode = "idle", None
 
 
 def test_only_one_take_at_a_time(server, tmp_path):

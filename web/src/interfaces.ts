@@ -62,6 +62,13 @@ export function savedChoice(s: AppSettings): InputChoice {
   return { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
 }
 
+/** Whether the interface Settings keeps (`kept`) is plugged in now: only then may a page listen to it without being
+ * asked (New rip's meter; see listening.ts). Not when none was ever chosen, nor the Mac's default chosen for want
+ * of it. */
+export function keptIsHere(devices: InputDevice[], kept: InputChoice): boolean {
+  return kept.device !== null && devices.some((d) => d.name === kept.device && (!kept.hostapi || d.hostapi === kept.hostapi));
+}
+
 /** What "Record" will record from, as New rip picks it: the saved interface if it's plugged in, else the Mac's
  * default (or the first), from its first pair of inputs at its own rate. */
 export function willRecordFrom(devices: InputDevice[], saved: InputChoice): { dev: InputDevice; choice: InputChoice } | null {

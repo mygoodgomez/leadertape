@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { refreshActivity, useActivity } from "./activity";
 import { ActionBar } from "./frame";
+import { useLiveCheck, type Listening } from "./listening";
 import { choiceKept, findDevice, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import {
   api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
@@ -320,15 +321,25 @@ const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
 function useInputChoice() {
   const { devices, why, reload } = useInputs();
   const [choice, setChoice] = useState<InputChoice | null>(null);
+  const [kept, setKept] = useState<InputChoice | null>(null);       // as Settings keeps it
   useEffect(() => {
-    api.settings().then((s) => setChoice((c) => c ?? savedChoice(s)))
-      .catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
+    api.settings().then((s) => {
+      setKept(savedChoice(s));
+      setChoice((c) => c ?? savedChoice(s));
+    }).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
   }, []);
   const dev = devices && choice ? findDevice(devices, choice) : undefined;
   useEffect(() => {
     if (devices?.length && choice && !dev) setChoice(willRecordFrom(devices, choice)!.choice);
   }, [devices, choice, dev]);
-  return { devices, why, reload, choice, setChoice, dev };
+  /** Chosen, and kept in Settings at once (as Settings' own picker does). */
+  const choose = (c: InputChoice) => {
+    setChoice(c);
+    setKept(c);
+    api.saveSettings({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })
+      .then(choiceKept).catch(() => {});
+  };
+  return { devices, why, reload, choice, setChoice, choose, kept, dev };
 }
 
 /** "Scarlett 2i2 · inputs 1–2 · 48 kHz" */
@@ -425,7 +436,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
                   {status.gain_advice ?? "Play the loudest part of the record…"}
                 </p>
                 <button type="button" className={cx(LINK, "text-xs")} onClick={() => { resetClips(); act("hold", async () => { await api.resetHold(); return api.recordStatus(); }); }}>Measure again</button>
-                <button type="button" className={cx(LINK, "text-xs")} onClick={() => act("stop", api.stopRecording)}>Stop checking</button>
+                <button type="button" className={cx(LINK, "text-xs")} onClick={() => act("stop", api.stopCheck)}>Stop checking</button>
               </>
             ) : (
               <p className="text-xs text-mute">
@@ -461,121 +472,24 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
 
 // --- New rip: the live meter and Record -------------------------------------------------------------
 
-/** New rip's meter is live: a level check (nothing is saved) runs while the page is in front and an interface is
- * chosen, and starts again for another choice. It stops when the page is left or hidden; "Record" turns it into
- * the recording (`recordPressed`: the page leaves it alone from then on). A check that ends by itself (the
- * interface unplugged, say) isn't started again until `again`. A check found running (another window's, or one
- * left by a tab that closed before it could stop it) is taken over: this page stops it when it goes. */
-function useLiveCheck(status: RecordStatus | null, choice: InputChoice | null, setStatus: (s: RecordStatus) => void,
-  recordPressed: React.RefObject<boolean>) {
-  const [shown, setShown] = useState(() => document.visibilityState === "visible");
-  const [error, setError] = useState<string | null>(null);
-  const [, rerun] = useState(0);
-  const [pending, setPending] = useState(false);      // a check asked for, and not started yet: Record waits
-  const startedFor = useRef<string | null>(null);    // the choice this page last started a check for
-  const mine = useRef(false);                        // whether this page stops the check when it goes
-  const starting = useRef<Promise<void> | null>(null);
-  const stopping = useRef(false);                    // asked to stop, and not yet heard to be stopping
-  const latest = useRef(status);
-  latest.current = status;
-  const key = choice && JSON.stringify([choice.device, choice.hostapi, choice.first, choice.rate]);
-  const phase = status?.phase, mode = status?.mode;
-
-  useEffect(() => {
-    const on = () => setShown(document.visibilityState === "visible");
-    // The tab closed, or another page loaded in it: no render comes after, so it's stopped here.
-    const gone = () => {
-      if (mine.current && !recordPressed.current) api.stopCheck().catch(() => {});
-      mine.current = false;
-      startedFor.current = null;                       // (kept for Back, it listens again when it's shown)
-    };
-    document.addEventListener("visibilitychange", on);
-    window.addEventListener("pagehide", gone);
-    return () => {
-      document.removeEventListener("visibilitychange", on);
-      window.removeEventListener("pagehide", gone);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const stop = () => {
-    mine.current = false;
-    stopping.current = true;
-    api.stopCheck().then(setStatus).catch(() => { stopping.current = false; });
-  };
-
-  useEffect(() => {
-    if (phase !== "checking") stopping.current = false;
-    if (!phase || !choice || recordPressed.current || starting.current || stopping.current) return;
-    const checking = mode === "check" && phase !== "idle";
-    if (!shown) {
-      if (checking && mine.current && phase === "checking") stop();
-      startedFor.current = null;                       // back in front: listening again
-      return;
-    }
-    if (checking) {
-      if (!mine.current && phase === "checking") {      // found running: taken over, as it is
-        mine.current = true;
-        startedFor.current = key;
-      } else if (mine.current && phase === "checking" && startedFor.current !== key) {
-        stop();                                        // another choice: it starts again for that
-      }
-      return;
-    }
-    if (phase !== "idle" || startedFor.current === key) return;
-    startedFor.current = key;
-    mine.current = true;
-    setError(null);
-    setPending(true);
-    starting.current = api.record({
-      mode: "check", device: choice.device, hostapi: choice.hostapi, first: choice.first, rate: choice.rate,
-      job: null, tracklist_text: null,
-    }).then((s) => {
-      setStatus(s);
-      choiceKept();                                    // (a check keeps the choice, as Record does)
-    }).catch((e) => {
-      mine.current = false;
-      setError(problem(e));
-    }).finally(() => {
-      starting.current = null;
-      setPending(false);                               // (and the choice may have changed meanwhile)
-    });
-  }); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Leaving the page: the check stops (once it's started, if it's starting).
-  useEffect(() => () => {
-    if (!mine.current || recordPressed.current) return;
-    const stopIt = () => {
-      if (!recordPressed.current) api.stopCheck().catch(() => {});
-    };
-    if (starting.current) starting.current.then(stopIt);
-    else if (latest.current?.mode === "check" && latest.current.phase === "checking") stopIt();
-    // React may mount it again (in development): that waits for this stop, then listens afresh.
-    mine.current = false;
-    stopping.current = true;
-    startedFor.current = null;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Listen again: after the check ended by itself, or Record didn't start. */
-  const again = () => {
-    recordPressed.current = false;
-    startedFor.current = null;
-    setError(null);
-    rerun((n) => n + 1);
-  };
-  return { error, pending, again, dismiss: () => setError(null) };
-}
-
 /** What the live meter says under it: the advice for the loudest peak held, or why it isn't listening. */
-function CheckLine({ status, checking, onAgain, onMeasureAgain }: {
-  status: RecordStatus; checking: boolean; onAgain: () => void; onMeasureAgain: () => void;
+function CheckLine({ status, live, kept, onMeasureAgain }: {
+  status: RecordStatus; live: Listening; kept: InputChoice | null; onMeasureAgain: () => void;
 }) {
   const quiet = "text-mute";
-  if (!checking) {
+  const button = cx(LINK, "text-xs");
+  if (!live.ours) {
+    const asked = status.mode === "check" && status.phase === "starting" || live.pending;
     return (
       <p className={cx("text-sm", quiet)}>
-        {status.phase === "starting" ? <>Listening to the interface<Spinner /></>
-          : status.mode === "record" && status.phase !== "idle" ? "The interface is recording."
-          : <>Not listening. <button type="button" className={cx(LINK, "text-xs")} onClick={onAgain}>Listen again</button></>}
+        {status.mode === "record" && status.phase !== "idle" ? "The interface is recording."
+          : !live.listen ? <>
+              {kept?.device ? `“${kept.device}” isn't plugged in now. ` : ""}Not listening.{" "}
+              <button type="button" className={button} onClick={live.start}>Listen</button>
+            </>
+          : asked ? <>Listening to the interface<Spinner /></>
+          : live.elsewhere ? `Another window is listening to “${live.elsewhere}”.`
+          : <>Not listening. <button type="button" className={button} onClick={live.start}>Listen again</button></>}
       </p>
     );
   }
@@ -588,23 +502,25 @@ function CheckLine({ status, checking, onAgain, onMeasureAgain }: {
       <span className="min-w-0 flex-1">
         <span className="font-medium">{advice ?? "Play the loudest part of the record…"}</span>{" "}
         <span className={quiet}>The meter holds the peak; clicks don't count.</span>{" "}
-        <button type="button" className={cx(LINK, "text-xs text-mute")} onClick={onMeasureAgain}>Measure again</button>
+        <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>{" "}
+        <button type="button" className={cx(button, "text-mute")} onClick={live.stop}>Stop listening</button>
       </span>
     </p>
   );
 }
 
-/** New rip's "Record it now": the interface, its inputs and rate, and the live meter, with "Record" (and what
- * happens at "Stop") in the action bar. The release info typed below goes with Record (`tracklistText`, unless
- * it can't be read: `tracklistProblem`). Record waits while a rip's files are made, or another rip records. */
+/** New rip's "Record it now": the interface, its inputs and rate (a change is kept in Settings at once), and the
+ * live meter (see listening.ts), with "Record" (and what happens at "Stop") in the action bar. The release info
+ * typed below goes with Record (`tracklistText`, unless it can't be read: `tracklistProblem`). Record waits while a
+ * rip's files are made, or another rip records. */
 export function RecordItNow({ tracklistText, tracklistProblem, onRecording, className }: {
   tracklistText: string | null; tracklistProblem: string | null; onRecording: (job: string) => void; className?: string;
 }) {
   const { status, meters, setStatus, resetClips } = useTake();
-  const { devices, why, reload, choice, setChoice, dev } = useInputChoice();
+  const { devices, why, reload, choice, choose, kept, dev } = useInputChoice();
   const activity = useActivity();
   const recordPressed = useRef(false);
-  const live = useLiveCheck(status, dev ? choice : null, setStatus, recordPressed);
+  const live = useLiveCheck({ status, setStatus, devices, kept, choice, dev, recordPressed });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -620,18 +536,18 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
       setStatus(s);
       if (s.job) {
         refreshActivity();
+        choiceKept();                                  // (Record keeps the choice)
         onRecording(s.job);
       }
     } catch (e) {
       setError(problem(e));
-      live.again();
+      recordPressed.current = false;
     } finally {
       setBusy(false);
     }
   };
 
   const phase = status?.phase;
-  const checking = status?.mode === "check" && phase === "checking";
   const elsewhere = status?.mode === "record" && phase !== "idle" ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
@@ -641,6 +557,10 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
   const rate = choice?.rate ?? dev?.default_rate ?? 48000;
   const diskLeft = status ? status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE) : null;
   const problemNow = error ?? live.error;
+  const reloadAll = () => {
+    reload();
+    if (live.listen) live.start();
+  };
 
   return (
     <>
@@ -658,8 +578,8 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               {why && <p className="mb-2 text-mute">{why}</p>}
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
-                <Button variant="ghost" className="h-6" onClick={() => { reload(); live.again(); }}
-                  aria-label="Refresh the list" title="List the interfaces again">
+                <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
+                  title="List the interfaces again">
                   <Icon name="reset" className="size-3.5" />
                 </Button>
               </p>
@@ -668,18 +588,18 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
             <>
               <div className="mb-2 flex items-center justify-between">
                 <Label>Interface</Label>
-                <button type="button" onClick={() => { reload(); live.again(); }} aria-label="Refresh the list"
+                <button type="button" onClick={reloadAll} aria-label="Refresh the list"
                   title="List the interfaces again (one just plugged in)"
                   className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
                   <Icon name="reset" className="size-3.5" />
                 </button>
               </div>
-              <InputPicker devices={devices} value={choice} onChange={setChoice} disabled={busy} />
+              <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy} />
               <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
-              <Meters channels={checking ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={checking ? meters : []}
+              <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />
               <div className="mt-3">
-                <CheckLine status={status} checking={checking} onAgain={live.again} onMeasureAgain={() => {
+                <CheckLine status={status} live={live} kept={kept} onMeasureAgain={() => {
                   resetClips();
                   api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
                 }} />
