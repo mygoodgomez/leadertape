@@ -19,7 +19,17 @@ WEBP_LOSSY = base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA
 WEBP_LOSSLESS = base64.b64decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
 
 
-def make_recording(path, parts=((1, 0.0005, 0), (60, 0.3, 220), (3, 0.0005, 0), (45, 0.3, 330), (2, 0.0005, 0))):
+# The synthetic recording's pieces: tracks of 0:35 and 0:20, as short as they can usefully be, since most of a
+# rip's time goes in proportion to the audio. The last track can't be much shorter: the split after a track is
+# looked for up to 20 s past where it should end, and with less after it than that, the noise after the last
+# track can be taken for the split. Nor the first: the cleanup's listening spots want 20 s of music 5 s inside a
+# track. (Measured 10 December 2026 on 4 cores: the tests add up to about 120 s less than with 1:00 and 0:45.)
+TRACKS = ((1, 0.0005, 0), (35, 0.3, 220), (3, 0.0005, 0), (20, 0.3, 330), (2, 0.0005, 0))
+# The same with tracks of 1:00 and 0:45, as it was, for the few tests that need longer tracks (each says why).
+LONGER = ((1, 0.0005, 0), (60, 0.3, 220), (3, 0.0005, 0), (45, 0.3, 330), (2, 0.0005, 0))
+
+
+def make_recording(path, parts=TRACKS):
     """A TEST recording: (seconds, level, tone Hz) pieces; a tone of 0 Hz is surface noise."""
     rng = np.random.default_rng(0)
     out = []
@@ -122,7 +132,7 @@ def recording_scanned_once(recording_made_once, tmp_path_factory):
     and its cache starts empty. A session fixture is set up before `private_places`, so it keeps its own."""
     root = tmp_path_factory.mktemp("scanned")
     tl = root / "tracklist.txt"
-    tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
+    tl.write_text("First | TEST Artist | TEST EP | 0:35\nSecond | TEST Artist | TEST EP | 0:20\n")
     with pytest.MonkeyPatch.context() as mp:
         for name in ("HOME", "CACHE"):
             mp.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
@@ -142,8 +152,14 @@ def offline_rip(tmp_path, recording_made_once, request):
         shutil.copytree(request.getfixturevalue("recording_scanned_once"), paths.cache(), dirs_exist_ok=True)
     rec = Path(shutil.copy(recording_made_once, tmp_path / "TEST recording.aif"))
     tl = tmp_path / "tracklist.txt"
-    tl.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
+    tl.write_text("First | TEST Artist | TEST EP | 0:35\nSecond | TEST Artist | TEST EP | 0:20\n")
     return rec, tl
+
+
+def longer(job):
+    """Make the job's recording the one with longer tracks (LONGER), and its tracklist say so."""
+    make_recording(job.audio, LONGER)
+    job.tracklist_file.write_text("First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n")
 
 
 @pytest.fixture

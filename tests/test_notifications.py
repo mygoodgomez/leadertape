@@ -16,7 +16,7 @@ from conftest import REAL_MACOS, offline, recorded, stop_jobs
 from test_record import write
 
 TOKEN = "TEST-token"
-TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\nA2  Second  0:45\n"
+TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\nA2  Second  0:20\n"
 TITLE = "TEST Artist – TEST EP"
 
 

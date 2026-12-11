@@ -33,10 +33,10 @@ TEST Label – TEST001
 Style:
 Tech House
 Tracklist
-A1\t\tFirst\t1:00
+A1\t\tFirst\t0:35
 Written-By – TEST Person
 A2\t\tLonger One\t2:40
-B1\t\tSecond\t0:45
+B1\t\tSecond\t0:20
 """
 
 
@@ -807,8 +807,8 @@ def test_cover_in_the_browser(server, tmp_path, page):
     token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
     r = page.request.post(server + "api/jobs", headers={"x-vinylrip-token": token}, data={
         "recording": "TEST 1-Audio 0001 [2026-12-03 121950].aif",
-        "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\n\n"
-                          "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:45\n"})
+        "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\n\n"
+                          "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:20\n"})
     assert r.ok, r.text()
     page.goto(f"{server}#/rip/{r.json()['id']}")
     expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
