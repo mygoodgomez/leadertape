@@ -27,7 +27,7 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import VinylripError, inputs, tracklist, wavfile
+from .. import VinylripError, inputs, live, tracklist, wavfile
 from ..inputs import format_length
 from ..record_worker import free_name, partial
 from .jobs import JobManager, Settings, given_text
@@ -96,6 +96,7 @@ class Recorder:
         self.peak_hold: float | None = None
         self.gain_advice: str | None = None
         self.stop_at_end = False
+        self.stop_after_s = live.STOP_AFTER_S
         self.job: str | None = None          # the rip the take is for (None until it starts, for a new rip)
         self.text: str | None = None         # a new rip's tracklist
         self.name: str | None = None         # the take's file name, asked for
@@ -109,7 +110,8 @@ class Recorder:
                     "channels": self.channels, "file": self.file, "seconds": self.seconds, "state": self.state,
                     "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
                     "free_bytes": free_bytes(self.inbox), "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
-                    "stop_at_end": self.stop_at_end, "job": self.job, "error": self.error, "result": self.result}
+                    "stop_at_end": self.stop_at_end, "stop_after_s": self.stop_after_s, "job": self.job,
+                    "error": self.error, "result": self.result}
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -136,8 +138,8 @@ class Recorder:
         return self.phase != "idle"
 
     def start(self, mode: str, *, device: str | None, hostapi: str | None, first: int, rate: int | None,
-              stop_at_end: bool = False, tracklist_text: str | None = None, job: str | None = None,
-              name: str | None = None) -> dict:
+              stop_at_end: bool = False, stop_after_s: float = live.STOP_AFTER_S, tracklist_text: str | None = None,
+              job: str | None = None, name: str | None = None) -> dict:
         """Check the level, or record a take: for the rip `job` (one waiting for its take), or a new rip with the
         tracklist `tracklist_text`, if given."""
         text = given_text(tracklist_text) if mode == "record" and not job else None
@@ -158,12 +160,14 @@ class Recorder:
                                         "recording could make the recording drop out.")
                 self._reset()
                 self.phase, self.mode, self.stop_at_end = "starting", mode, stop_at_end
+                self.stop_after_s = stop_after_s
             self.job, self.text = (job, text) if mode == "record" else (None, None)
             self.result, self.error = None, None
             self.ready.clear()
             self.name = name = name or f"vinylrip [{time.strftime('%Y-%m-%d %H%M%S')}].wav"
             order = {"mode": mode, "device": device, "hostapi": hostapi, "first": first, "channels": 2, "rate": rate,
-                     "folder": str(self.inbox), "name": name, "stop_at_end": stop_at_end, "fake": self.fake}
+                     "folder": str(self.inbox), "name": name, "stop_at_end": stop_at_end, "stop_after_s": stop_after_s,
+                     "fake": self.fake}
             self.proc = subprocess.Popen([sys.executable, "-m", "vinylrip.record_worker"], stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
             self.proc.stdin.write(json.dumps(order) + "\n")

@@ -273,7 +273,7 @@ While it records, the page shows the time recorded, the disk time left, L/R mete
 - **To fix before the next record**: too quiet, hum, a channel wired the wrong way round, unbalanced channels.
 - Notes, with no heading: the side has finished, the needle's been up a while, the disk is getting full.
 
-**Stop** saves the recording and gives it to the rip: **ID tracks** starts, with release info, and otherwise the rip asks for it. **Start again** (while it records, or after, until the tracks are ID'd) throws the recording away, to the Trash (Put Back in Finder brings it back to `to-process/`), and keeps the rip, waiting for you to press Record again. **Stop when the record ends** stops by itself once the needle's been up for 2 minutes after the music. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
+**Stop** saves the recording and gives it to the rip: **ID tracks** starts, with release info, and otherwise the rip asks for it. **Start again** (while it records, or after, until the tracks are ID'd) throws the recording away, to the Trash (Put Back in Finder brings it back to `to-process/`), and keeps the rip, waiting for you to press Record again. With **Auto-stop recording when the record ends** switched on in **Settings** (it's off to start with), it stops by itself once the needle has sat in the run-out groove, or been lifted, for the time chosen there after the music: 10 seconds to 5 minutes, a minute to start with. Flipping the record within that time carries the recording on. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
 
 One recording is made at a time, and recording and making a rip's files never run at once (both are heavy on the disk): **Record** waits, saying why, while files are made, and rips waiting to ID tracks or make files wait while something records.
 
@@ -288,7 +288,7 @@ The recording runs in its own process, through PortAudio, with a large buffer, s
 
 The first time, macOS asks whether the app that started `vinylrip serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.
 
-**Settings** sets what new rips start with (cleanup, volume, and what they make, with an example of the names; each rip's review can change them for that rip), the interface to record from and which notifications are sent, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
+**Settings** sets what new rips start with (cleanup, volume, and what they make, with an example of the names; each rip's review can change them for that rip), the interface to record from and auto-stop, which notifications are sent, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
 
 ### Notifications
 
@@ -298,7 +298,7 @@ The Mac running `vinylrip serve` shows a notification when something happens tha
 - **Files made**: making the files finished.
 - **Something failed**: ID'ing tracks or making the files stopped with an error (not when you stopped it).
 - **A recording stopped by itself**: the interface went away, the disk is almost full, or the recorder stopped, while the record is still playing.
-- **A recording reached the end of the record**: with **Stop by itself when the record ends**, the needle's been up 2 minutes after the music.
+- **A recording reached the end of the record**: with **Auto-stop recording when the record ends**, the run-out groove has played, or the needle's been up, for the time chosen after the music.
 
 Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`), so with `--lan` the phone and the Mac share it. **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings → Notifications they're listed under Script Editor. `--no-notify` turns them all off until vinylrip starts again, whatever Settings says.
 

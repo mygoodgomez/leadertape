@@ -6,7 +6,7 @@ import { api, problem, type AppSettings, type NotifySettings, type Settings } fr
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { InputPicker, useInputs } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Icon, Section, Segmented, Spinner, Switch } from "./ui";
+import { Button, Icon, Section, Segmented, Spinner, Switch, cx } from "./ui";
 
 export function SettingsPage() {
   const [s, setS] = useState<AppSettings | null>(null);
@@ -70,7 +70,8 @@ export function SettingsPage() {
             <p className="mt-4 text-xs text-mute">Each rip can be changed in its review, under Output format. Changing these doesn&apos;t change rips already started.</p>
           </Section>
 
-          <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />
+          <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })}
+            onSave={save} />
 
           <Notifications s={s} onChange={(notify) => save({ notify })} />
 
@@ -120,8 +121,17 @@ function Appearance() {
   );
 }
 
-/** The interface the Record page starts with (it remembers the last one recorded from). */
-function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: string | null; hostapi: string | null; first: number; rate: number | null }) => void }) {
+/** How long after the music auto-stop waits: the choices (the server takes 10 s to 5 minutes). */
+const STOP_AFTER = [
+  { value: "10", label: "10 s" }, { value: "20", label: "20 s" }, { value: "30", label: "30 s" },
+  { value: "60", label: "1 min" }, { value: "120", label: "2 min" }, { value: "300", label: "5 min" },
+];
+
+/** The interface the Record page starts with (it remembers the last one recorded from), and auto-stop. */
+function Recording({ s, onChange, onSave }: {
+  s: AppSettings; onChange: (c: { device: string | null; hostapi: string | null; first: number; rate: number | null }) => void;
+  onSave: (change: Partial<AppSettings>) => void;
+}) {
   const { devices, why, reload } = useInputs();
   const value = { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
   return (
@@ -138,6 +148,23 @@ function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: st
           </>
         )}
       </Row>
+      <div className="mt-6 space-y-6">
+        <Row label="Auto-stop" hint="Off unless you turn it on. When it's off, the recording runs until you press “Stop”.">
+          <label className="flex min-h-8 items-center gap-2 text-sm">
+            <Switch label="Auto-stop recording when the record ends" checked={s.record_stop_at_end}
+              onChange={(v) => onSave({ record_stop_at_end: v })} />
+            Auto-stop recording when the record ends
+          </label>
+        </Row>
+        <Row label="After" hint="How long the needle sits in the run-out groove before the recording stops. From 10 seconds to 5 minutes. Flipping the record within that time carries the recording on.">
+          <div className={cx("flex flex-wrap items-center gap-3", !s.record_stop_at_end && "opacity-40")}>
+            <Segmented label="Auto-stop after" value={String(s.record_stop_after_s)}
+              onChange={(v) => onSave({ record_stop_after_s: Number(v) })}
+              options={STOP_AFTER.map((o) => s.record_stop_at_end ? o : { ...o, disabled: "Turn auto-stop on first" })} />
+            <span className="text-sm text-ink-2">of run-out groove</span>
+          </div>
+        </Row>
+      </div>
     </Section>
   );
 }
@@ -147,7 +174,7 @@ const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; examp
   { kind: "made", label: "Files made", example: "When making the files finishes: “Files made: Artist – Album”" },
   { kind: "failed", label: "Something failed", example: "When “ID tracks” or making the files stops with an error: “ID'ing tracks failed: Artist – Album”" },
   { kind: "take_stopped", label: "A recording stopped by itself", example: "When the interface goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the interface went away.”" },
-  { kind: "take_end", label: "A recording reached the end of the record", example: "With “Stop by itself when the record ends”: “Needle's up: Artist – Album, 21:40 recorded”" },
+  { kind: "take_end", label: "A recording reached the end of the record", example: "With “Auto-stop recording when the record ends”: “Needle's up: Artist – Album, 21:40 recorded”" },
 ];
 
 /** Which macOS notifications the server sends: none, or (with Show system notifications on) those switched on.

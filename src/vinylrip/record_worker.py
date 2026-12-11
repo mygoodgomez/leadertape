@@ -10,7 +10,7 @@ Otherwise the first line on stdin is the job, as JSON:
 
     {"mode": "record" | "check", "device": "name" | null, "hostapi": "Core Audio" | null,
      "first": 1, "channels": 2, "rate": 96000 | null, "folder": "...", "name": "vinylrip [...].wav",
-     "stop_at_end": false,
+     "stop_at_end": false, "stop_after_s": 60,
      "fake": {"file": "...", "overflows": [12.5], "speed": 0} | null}
 
 and the lines after it are commands: {"cmd": "stop" | "discard" | "dismiss" | "reset_hold", "id": "..."}.
@@ -267,7 +267,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
     q: queue.Queue = queue.Queue(maxsize=64 if job.get("fake") else 0)
     source = FakeInput(job["fake"], q) if job.get("fake") else DeviceInput(job, q)
     check = job.get("mode") == "check"
-    take = live.Take(source.rate, source.channels, check=check, stop_at_end=bool(job.get("stop_at_end")))
+    take = live.Take(source.rate, source.channels, check=check, stop_at_end=bool(job.get("stop_at_end")),
+                     stop_after_s=float(job.get("stop_after_s") or live.STOP_AFTER_S))
     folder = Path(job["folder"])
     writer = None
     if not check:

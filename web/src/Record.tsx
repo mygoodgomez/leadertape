@@ -375,7 +375,6 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const { devices, why, reload, choice, setChoice, dev } = useInputChoice();
   const activity = useActivity();
   const [changing, setChanging] = useState(false);
-  const [stopAtEnd, setStopAtEnd] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -397,7 +396,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const start = async (mode: "check" | "record") => {
     const s = await act(mode, () => api.record({
       mode, device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-      rate: choice?.rate ?? null, stop_at_end: stopAtEnd, job: rip?.id ?? null,
+      rate: choice?.rate ?? null, job: rip?.id ?? null,     // auto-stop: as Settings says
       tracklist_text: mode === "record" && !rip ? tracklistText : null,
     }));
     if (s?.job && mode === "record") {
@@ -470,11 +469,6 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
           <Label className="mb-2">Release info <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), “ID tracks” starts at “Stop”</span></Label>
           {tracklist}
         </div>
-
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="check" checked={stopAtEnd} onChange={(e) => setStopAtEnd(e.target.checked)} />
-          Stop by itself when the record ends <span className="text-xs text-mute">(the needle up for 2 minutes after the music)</span>
-        </label>
       </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dotted border-line-strong pt-4">
@@ -553,11 +547,17 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
           onClick={() => act("discard", api.discardTake)}>Start again</Button>
         <p className="ml-auto text-xs text-mute">
           {hasTracklist ? "At “Stop”, “ID tracks” starts." : "At “Stop”, the rip asks for its release info."}
-          {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
+          {status.stop_at_end && ` It stops by itself after ${inWords(status.stop_after_s)} of run-out groove.`}
         </p>
       </div>
     </Section>
   );
+}
+
+/** Auto-stop's time, in words: "10 seconds", "1 minute", "5 minutes". */
+function inWords(seconds: number) {
+  const [n, unit] = seconds % 60 ? [seconds, "second"] : [seconds / 60, "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 function DiskLeft({ seconds }: { seconds: number }) {

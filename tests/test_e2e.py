@@ -843,9 +843,25 @@ def test_settings_and_offline(server, page):
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings")
 
-    # New rips start with the saved default.
+    # Auto-stop: off to start with, its time greyed out until it's on.
+    auto = page.get_by_role("switch", name="Auto-stop recording when the record ends")
+    after = page.get_by_role("radiogroup", name="Auto-stop after")
+    expect(auto).to_have_attribute("aria-checked", "false")
+    expect(after.get_by_role("radio", name="1 min")).to_have_attribute("aria-checked", "true")
+    expect(after.get_by_role("radio", name="10 s")).to_be_disabled()
+    after.scroll_into_view_if_needed()
+    shoot(page, "5-settings-auto-stop-off")
+    auto.click()
+    expect(auto).to_have_attribute("aria-checked", "true")
+    after.get_by_role("radio", name="10 s").click()
+    expect(after.get_by_role("radio", name="10 s")).to_have_attribute("aria-checked", "true")
+    after.scroll_into_view_if_needed()
+    shoot(page, "5-settings-recording")
+
+    # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
     page.get_by_role("banner").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
+    expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
     page.route("**/api/**", lambda route: route.abort())

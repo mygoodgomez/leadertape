@@ -196,7 +196,25 @@ def test_it_stops_by_itself_when_the_record_ends_if_asked(server, tmp_path):
     server.post("/api/record", json={"stop_at_end": True})
     status = server.recorder.wait(120)
     assert status["result"]["reason"] == "end"
-    assert status["result"]["seconds"] < len(take) / T.SR - 60      # 2 minutes after the music, not the file's end
+    assert status["result"]["seconds"] < len(take) / T.SR - 60      # a minute after the music, not the file's end
+
+
+def test_auto_stop_is_as_settings_say_when_the_page_leaves_it_out(server, tmp_path):
+    """So the page (or, later, the Mac app's menu bar) needn't know it. What the page gives is for that take only."""
+    take = T.take(T.up(3), *T.side(music_secs=10, tracks=1), T.groove(60))      # the music ends at 17.4 s
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)))
+    assert server.put("/api/settings", json={"record_stop_after_s": 5}).status_code == 422   # 10 s to 5 minutes
+    saved = server.put("/api/settings", json={"record_stop_at_end": True, "record_stop_after_s": 10}).json()
+    assert saved["record_stop_at_end"] is True and saved["record_stop_after_s"] == 10
+    status = server.post("/api/record", json={}).json()
+    assert status["stop_at_end"] is True and status["stop_after_s"] == 10
+    result = server.recorder.wait(60)["result"]
+    assert result["reason"] == "end" and 27 < result["seconds"] < 30     # 10 s after the music, not 77 s
+    status = server.post("/api/record", json={"stop_at_end": False}).json()
+    assert status["stop_at_end"] is False
+    result = server.recorder.wait(60)["result"]
+    assert result["seconds"] == pytest.approx(len(take) / T.SR, abs=0.1)        # the fake input's end
+    assert server.get("/api/settings").json()["record_stop_at_end"] is True     # still on for the next
 
 
 def test_check_level_saves_nothing_and_record_takes_over(server, tmp_path):
