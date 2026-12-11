@@ -80,7 +80,7 @@ A button named in a sentence goes in curly quotation marks: At “Stop”, “ID
 
 Don't name the to-process folder in anything new that a person reads: it is being retired (F2). Say "the
 recording", or name the folder the person chose. A folder is always written the same way: from the home folder
-down, with " › " between the parts ("Music › vinylrip › Recordings"), never as `/Users/…`; the whole path is
+down, with " › " between the parts ("Music › vinylrip › Raw Recordings"), never as `/Users/…`; the whole path is
 in its help balloon (F3).
 
 The statuses, as chips. Three chips share the server's one `recorded` status, as `StatusChip` in `ui.tsx`
@@ -723,17 +723,19 @@ file), but this package sets up what M1 needs to stop copying.
 **Change:**
 
 - **Two folders become settings** (`server/schemas.py` `Defaults` and `AppSettings`): `recordings_folder`,
-  where recordings go, and `files_folder`, where the made files go (today's `--out`). Before M1 each is set by
+  where recordings go (the "Recordings folder" in this plan, Raw Recordings by default), and `files_folder`, where the made files go (today's `--out`). Before M1 each is set by
   typing its path in the Files pane (F3; decided 11 December); M1 adds "Change…" with the Mac's folder panel.
   A path is checked as it's saved: `~` is understood, a folder that isn't there is made (its parent must be),
   and one that can't be written to is refused, with why. If it stops being writable later (a drive
-  unplugged), "Record" and "Make files" say so before starting, not halfway. Their defaults are still open
-  (section 7). `vinylrip serve --folder` and `--out` stay, for development and the tests: given, they win for
+  unplugged), "Record" and "Make files" say so before starting, not halfway. Their defaults, installed
+  (decided 11 December): `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips`. With F1's
+  move, those two are all an installed copy keeps in `~/Music/vinylrip`. A checkout keeps git-ignored folders
+  in the repo, as today. `vinylrip serve --folder` and `--out` stay, for development and the tests: given, they win for
   that run, and the pane shows the folder with "set by `vinylrip serve`" and doesn't let it be typed over.
 - **The recorder records there** (`Recorder`): the take as it records (`.name.recording`), the free disk space,
   and takes left unfinished, settled at start (look in the old to-process folder too, for one left from before).
 - **A dropped or chosen file is copied there** (the upload; the `same_file` check now against that folder). The
-  page says so: "The file is copied into Music › vinylrip › Recordings and opens as a rip." (with the folder
+  page says so: "The file is copied into Music › vinylrip › Raw Recordings and opens as a rip." (with the folder
   the person chose).
 - **A rip keeps its recording as a path**, not a name in the folder: `Job.recording` becomes the full path (job
   format v5; a v4 rip's name becomes the path in the old to-process folder, so old rips keep working where
@@ -743,6 +745,8 @@ file), but this package sets up what M1 needs to stop copying.
   here and for an upload's copy (and for a v4 rip, whose recording sits in vinylrip's folder). "Delete rip" and
   "Start again" trash the recording only when it is (S5's update).
 - **Changing a folder moves nothing:** rips keep their paths; the next recording goes to the new folder.
+  Files already made stay where they were made (an installed copy's `~/Music/vinylrip/output` included); say in
+  the pull request what "Make files again" does for a rip made before a change of folder, and test it.
 - **"Keep the recording too" makes no copy** (decided 11 December): it writes the cue sheet and the exact splits
   beside the recording itself, named after it (`<recording>.cue`, `<recording> - splits.json`), the cue
   sheet's `FILE` line naming the recording as it is. No FLAC is made (`archive.write` loses its encode, and
@@ -791,7 +795,7 @@ date folder, the Done page shows the last two parts of the path ("output › Vin
     under it if it's refused. M1 adds "Change…" beside it.
   - "Made files": the made files' folder, the same way.
   - The file name and folder templates, moved here from Output (the review's inspector keeps them, per rip:
-    L6), with the example as the whole path from the folder: "Music › Vinyl Rips › Artist - Album EP ›
+    L6), with the example as the whole path from the folder: "Music › vinylrip › Processed Rips › Artist - Album EP ›
     Artist - Title (Original Mix).aiff". `/api/names/example` returns it from the folder down. The
     inspector's example does the same.
 - The **Output** pane keeps the format, its quality, bit depth and sample rate, and the cue sheet switch (F2).
@@ -799,7 +803,7 @@ date folder, the Done page shows the last two parts of the path ("output › Vin
   `Vinyl Rips {date}` (`output.DEFAULT_FOLDER`, and the CLI's `--folder-name`), so a rip's folder holds only
   that record. A rip with neither falls back to the date (a second template, or a rule in `output.render`; say
   which). Settings saved already keep the template they have. The report keeps its name after the release.
-- **New rip's line** saying what will be made ends with where: "… in Music › Vinyl Rips."
+- **New rip's line** saying what will be made ends with where: "… in Music › vinylrip › Processed Rips."
 - **Every path the page shows** is written one way (section 2), by one helper in `ui.tsx`, with the whole
   path in its help balloon (`help()`). `folderName` in `Files.tsx` (the last two parts) goes.
 
@@ -869,9 +873,10 @@ marked "decided 11 December") are newer, and win where the two differ. That plan
 - **A3** sets the app's places for rips, settings and the cache through the environment variables; F1 makes
   those the default for any installed copy, so A3 only has to pass on the two folders. A3's "Recordings:
   not named anywhere, not movable from the page" is replaced: the person chooses the Recordings folder and
-  the page names it (F2, F3). "Files made" moves from Settings › Output to the Files pane (F3), and its default
-  is still open (section 7). A3's `POST /api/inbox/local` no longer copies the file (as a clone or otherwise):
-  it makes a rip of the file where it is.
+  the page names it (F2, F3). "Files made" moves from Settings › Output to the Files pane (F3). The defaults
+  are `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips`, in place of A3's
+  `~/Music/vinylrip/Recordings/` and `~/Music/`. A3's `POST /api/inbox/local` no longer copies the file (as a
+  clone or otherwise): it makes a rip of the file where it is.
 - **B6:** a recording dropped on the Dock icon, opened with File › Open Recording… or with "Open With" is used
   where it is, through that same call.
 - **B8:** the folder panel serves both of the Files pane's folders, not only the one rips are saved in.
@@ -932,12 +937,9 @@ Settled on 11 December 2026, and written into the packages above:
 | Setting the two folders before M1 | A path typed in the Files pane, checked as it's saved; M1 adds "Change…" | F2, F3 |
 | "Keep the recording too" | No copy: the cue sheet and splits go beside the original recording | F2 |
 | Watching a folder | None: the folder watcher goes. Rips start from "Record" or a dropped or chosen file | S5, F2 |
+| The two folders' defaults | `~/Music/vinylrip/Raw Recordings` for recordings; `~/Music/vinylrip/Processed Rips` for the files made (each release's folder is made in it) | F2, F3 |
 
-**Still open** (11 December): **the two folders' defaults**, before anyone types one: where recordings go
-(takes, and until M1 the copies of dropped files) and where the made files go (the folder each release's
-folder is made in). Suggested: `~/Music/vinylrip/Recordings` and `~/Music/Vinyl Rips`. `docs/mac-app-plan.md`
-proposed `~/Music/` for the made files, which suited `Vinyl Rips {date}` but would put each release's folder
-straight into Music now (F3). A checkout keeps its own git-ignored folders in the repo, as today.
+Nothing is open as of 11 December.
 
 
 ## 8. Not part of this
