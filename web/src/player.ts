@@ -72,6 +72,35 @@ class Player {
     return this.ctx;
   }
 
+  private metered = new WeakMap<HTMLMediaElement, AnalyserNode>();
+
+  /** An analyser on another element's sound (a made file's, which plays on its own element, not through the
+   * EQ: it has its EQ already), so its play button can show its levels. The element is sent through this page's
+   * audio context to do it, and then sounds only while the context runs: so it's called as the file is played,
+   * after the click or key press that lets the context start. Null if the browser won't. */
+  meter(el: HTMLMediaElement): AnalyserNode | null {
+    try {
+      const ctx = this.graph();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      let an = this.metered.get(el);
+      if (!an) {
+        an = ctx.createAnalyser();
+        an.fftSize = 2048;
+        an.smoothingTimeConstant = 0.3;
+        ctx.createMediaElementSource(el).connect(an).connect(ctx.destination);
+        this.metered.set(el, an);
+      }
+      return an;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The analyser `meter` gave `el`, if it has one. */
+  meterOf(el: HTMLMediaElement | null): AnalyserNode | null {
+    return (el && this.metered.get(el)) ?? null;
+  }
+
   /** The EQ to hear (null: flat). Takes effect at once, even mid-play. */
   setEq(eq: EqSettings | null) {
     this.eq = eq ?? FLAT;
