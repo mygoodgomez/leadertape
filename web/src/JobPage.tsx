@@ -12,7 +12,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -238,13 +238,13 @@ export function JobPage({ id }: { id: string }) {
         {/* ID'ing, or waiting to: Cancel puts the rip back as it was before “ID tracks”. */}
         {active && job.stage === "analyse" && (
           <Button variant="danger" className="mr-auto -ml-1.5" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
-            title="Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.">
+            {...help("Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.")}>
             Cancel
           </Button>
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            title={`The rip and its recording go to the Trash; any files made stay where they are.`}
+            {...help(`The rip and its recording go to the Trash; any files made stay where they are.`)}
             onClick={remove}>
             Delete rip
           </Button>
@@ -288,10 +288,10 @@ function Header({ job, plan, rendering, several, release, saving }: {
       {several ? <Covers plan={several} className="size-24" />
         : <Cover url={release?.art_url ?? job.art_url} className="size-24" turning={turning} />}
       <div className="min-w-0 flex-1">
-        <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {when(job.created, true)}</span></Label>
+        <Label className="truncate"><span {...help(job.id)}>Rip <span className="text-faint">//</span> {when(job.created, true)}</span></Label>
         <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
         <p className="mt-1 truncate text-sm text-mute"
-          title={rendering && plan ? plan.out_dir : job.recording ?? undefined}>
+          {...help(rendering && plan ? plan.out_dir : job.recording ?? undefined)}>
           {job.status === "recording" ? <>{job.artist && `${job.artist} // `}<RecordedSoFar job={job} /></> : line}
         </p>
       </div>
@@ -441,7 +441,7 @@ function Check({ state, label, title, aside }: {
         {state === "done" ? <Icon name="check" className="size-3.5 text-ink" /> : state === "current" ? <Spinner /> : <span aria-hidden>·</span>}
       </span>
       <span className={cx("min-w-0 flex-1 truncate", state === "pending" ? "text-mute" : state === "current" && "font-medium")}>{label}</span>
-      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute" title={title}>{aside}</span>}
+      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute" {...help(title, true)}>{aside}</span>}
     </li>
   );
 }
@@ -515,18 +515,18 @@ function Made({ job, plan, busy, onRevert, onReveal, onBack }: {
       <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
         <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
       </span>
-      <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`}>
+      <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} {...help(fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`)}>
         {fresh
           ? <>{made} made in <span className="font-medium">{folder}</span></>
           : <>Files out of date: settings changed since they were made</>}
       </span>
       {!fresh && plan.revertible && (
         <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
-          title={`Go back to the settings, splits and tags the files were made with, so they're up to date again. The changes since are dropped.`}>
+          {...help(`Go back to the settings, splits and tags the files were made with, so they're up to date again. The changes since are dropped.`)}>
           <Brackets>Undo changes since</Brackets>
         </button>
       )}
-      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${plan.out_dir}`}>
+      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} {...help(`Open ${plan.out_dir}`)}>
         <Brackets>Show in Finder</Brackets>
       </button>
       <ReportButton jobId={job.id} onReveal={onReveal} />

@@ -8,7 +8,7 @@ import { ACTIVE, api, problem, type Job } from "./api";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { player, usePlayer } from "./player";
-import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, useConfirmDelete, when, yourTurn } from "./ui";
+import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, useConfirmDelete, when, yourTurn, help } from "./ui";
 
 export function RipsPage({ only }: { only: "review" | null }) {
   const [all, setJobs] = useState<Job[] | null>(null);
@@ -88,7 +88,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
           <>
             <span className="mr-auto text-sm text-mute">{total}</span>
             <Button onClick={() => api.openFolder("output").catch((e) => setError(problem(e)))}
-              title="Open the folder the files are made in">
+              {...help("Open the folder the files are made in")}>
               <Icon name="folder" /> Show in Finder
             </Button>
           </>
@@ -149,7 +149,7 @@ function YourTurn({ job: j, onNext }: { job: Job; onNext: () => void }) {
       <Cover url={j.art_url} className="size-[7.5rem]" />
       <div className="min-w-0 flex-1">
         <Label className="truncate">Rip <span className="text-faint">//</span> {when(j.created)}</Label>
-        <h2 className="mt-2 truncate text-2xl font-bold tracking-tight" title={name}>{name}</h2>
+        <h2 className="mt-2 truncate text-2xl font-bold tracking-tight" {...help(name)}>{name}</h2>
         {j.album && <p className="mt-1.5 truncate text-sm">{by}</p>}
         <p className="mt-1.5 truncate text-sm text-mute"><Slashed parts={known(j)} /></p>
       </div>
@@ -183,7 +183,7 @@ function Listen({ job }: { job: Job }) {
     }
   }
   return (
-    <Button onClick={click} title={error ?? (mine.current ? state.error : null) ?? "Play the start of the first track"}>
+    <Button onClick={click} {...help(error ?? (mine.current ? state.error : null) ?? "Play the start of the first track")}>
       {on ? <><Icon name="pause" className="size-3" /> Pause</> : <><Icon name="play" className="size-3" /> Listen</>}
     </Button>
   );
@@ -196,7 +196,7 @@ function Delete({ job, name, onDelete, className }: { job: Job; name: string; on
   return (
     <span className={cx("hidden shrink-0 group-focus-within:block group-hover:block", className)}>
       <Button variant="danger" onClick={onDelete} aria-label={`Delete ${name}`} className="bg-panel"
-        title="Delete this rip. The rip and its recording go to the Trash; any files made stay where they are.">
+        {...help("Delete this rip. The rip and its recording go to the Trash; any files made stay where they are.")}>
         Delete
       </Button>
     </span>
@@ -209,7 +209,7 @@ function RipTile({ job: j, onDelete }: { job: Job; onDelete: () => void }) {
   const turning = useTurning(j.id);
   return (
     <li className="group relative min-w-0">
-      <a href={`#/rip/${j.id}`} className="block" title={ripName(j)}>
+      <a href={`#/rip/${j.id}`} className="block" {...help(ripName(j))}>
         <Cover url={j.art_url} className="aspect-square w-full" turning={turning} />
         <div className="mt-2.5 truncate text-sm font-medium">{name}</div>
         <div className="mt-0.5 truncate text-xs text-mute">{by ?? when(j.created)}</div>
@@ -230,7 +230,7 @@ function RipRow({ job: j, onNext, onDelete }: { job: Job; onNext: () => void; on
   const details = j.album ? [by, lower, ...known(j)] : j.title ? [lower, ...known(j)] : known(j);
   return (
     <li className="group flex items-center gap-3 border-t border-dashed border-line-strong py-3 first:border-t-0">
-      <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4" title={ripName(j)}>
+      <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4" {...help(ripName(j))}>
         <Cover url={j.art_url} className="size-12" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{name}</span>
