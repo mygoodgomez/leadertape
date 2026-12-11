@@ -723,7 +723,8 @@ file), but this package sets up what M1 needs to stop copying.
 **Change:**
 
 - **Two folders become settings** (`server/schemas.py` `Defaults` and `AppSettings`): `recordings_folder`,
-  where recordings go (the "Recordings folder" in this plan, Raw Recordings by default), and `files_folder`, where the made files go (today's `--out`). Before M1 each is set by
+  where recordings go (the "Recordings folder" in this plan, Raw Recordings by default), and `files_folder`,
+  where the made files go (today's `--out`; "Processed files" in the Files pane). Before M1 each is set by
   typing its path in the Files pane (F3; decided 11 December); M1 adds "Change…" with the Mac's folder panel.
   A path is checked as it's saved: `~` is understood, a folder that isn't there is made (its parent must be),
   and one that can't be written to is refused, with why. If it stops being writable later (a drive
@@ -793,7 +794,8 @@ date folder, the Done page shows the last two parts of the path ("output › Vin
   - "Recordings": the Recordings folder (F2), as a path field: shown as section 2 says, typed into as a path
     (`~/Music/…`), saved and checked when you leave the field, as the name templates are, with the reason
     under it if it's refused. M1 adds "Change…" beside it.
-  - "Made files": the made files' folder, the same way.
+  - "Processed files": the made files' folder, the same way. (Named so on 11 December, to sit beside
+    Processed Rips, the folder's default name. "Made files" in this plan means the same thing.)
   - The file name and folder templates, moved here from Output (the review's inspector keeps them, per rip:
     L6), with the example as the whole path from the folder: "Music › vinylrip › Processed Rips › Artist - Album EP ›
     Artist - Title (Original Mix).aiff". `/api/names/example` returns it from the folder down. The
