@@ -380,7 +380,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
             <div className="flex h-[267px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
           )}
         </div>
-        {/* Playing it, under the waveform: play, where the playhead is, the zoom, and what to hear. */}
+        {/* Playing it, under the waveform: play, where the playhead is and what to hear; the zoom at the right. */}
         <div className="flex flex-wrap items-center gap-2 border-t border-ink px-3 py-2.5">
           <button type="button" aria-label={playerState.playing ? "Pause" : "Play"} {...help(`${playerState.playing ? "Pause" : "Play"} (Space)`)}
             onClick={playOrPause}
@@ -389,8 +389,12 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
             <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
           </button>
           <Timecode tracks={plan.tracks} />
+          <Segmented label="What to hear" value={variant} onChange={setVariant}
+            options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
+              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
+              { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
           {view && (
-            <div className="flex h-8 items-stretch border border-ink text-sm">
+            <div className="ml-auto flex h-8 items-stretch border border-ink text-sm">
               <Tag>Zoom</Tag>
               <button type="button" aria-label="Zoom out" {...help("Zoom out (⌘ scroll)")} className="w-8 hover:bg-ink hover:text-paper"
                 onClick={() => zoom(2)}>−</button>
@@ -401,10 +405,6 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
                 onClick={() => zoom(0.5)}>+</button>
             </div>
           )}
-          <Segmented label="What to hear" value={variant} onChange={setVariant}
-            options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
-              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
-              { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
         </div>
       </section>
       {error && peaks && <p role="alert" className="mt-2 text-sm text-accent-ink">{error}</p>}
