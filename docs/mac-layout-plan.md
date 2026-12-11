@@ -11,8 +11,8 @@ Two things shape the order:
 - **The app stays a web page served by `vinylrip serve` until the very end.** Every package below ends with
   something Nik can open in a browser at `http://127.0.0.1:8765/` and try. Wrapping the page and the Python
   engine up as a Mac app is the last package (M1), and nothing before it may depend on it.
-- **Almost all of it is the page.** The server already does nearly everything the screens show. Four small
-  server changes are needed (S1 to S4).
+- **Almost all of it is the page.** The server already does nearly everything the screens show. Five small
+  server changes are needed (S1 to S5).
 
 Contents: [the screens](#1-the-screens), [words](#2-words), [rules for every package](#3-rules-for-every-package),
 [how the page is built](#4-how-the-page-is-built), [order](#5-order), [the packages](#6-the-packages),
@@ -172,7 +172,7 @@ Work lands on a long-lived branch, `feature/mac-layout`, package by package, and
 
 ```
 W1 words ──┐
-           ├─► L1 frame ─┬─► L2 Rips
+           ├─► L1 frame ─┬─► L2 Rips (S5 lands with it)
 D0 fake    │             ├─► L3 New rip ──► L4 Recording ──► (S1 auto-stop)
 input ─────┘             ├─► L5 before ID (S4 lands with it)
                          ├─► L6 Review
@@ -188,11 +188,11 @@ input ─────┘             ├─► L5 before ID (S4 lands with it)
 - **L1 before every other L.** After L1 the old pages sit inside the new frame and still work; L2 to L9 then
   replace them one at a time, in any order, and can be done side by side by different people. L4 needs L3 (they
   share a file), L8 needs L7.
-- **S1 to S4 are small and independent of the layout.** They can be done at any point; each names the L
+- **S1 to S5 are small and independent of the layout.** They can be done at any point; each names the L
   package that shows it.
 
 Rough sizes, for planning: W1 medium, D0 small, L1 medium, L2 small, L3 medium, L4 medium, L5 medium,
-L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, Q1 small, M1 large.
+L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, S5 small, Q1 small, M1 large.
 
 
 ## 6. The packages
@@ -284,12 +284,8 @@ counts follow a rip from "Needs release info" to "Done".
 - 5.3: no rips yet. One panel: "Put a record on and press “Record”. vinylrip records the side, works out
   where each track starts and ends, and makes a tagged file for each." and "New rip →".
 
-- **Recordings that aren't rips yet** (decided 11 December; not in the mocks). Today New rip lists
-  recordings sitting in the folder that no rip uses (`Waiting` in `Home.tsx`, from `/api/inbox`). That list
-  moves here: at the foot of 5.1, under the rips, a section "Recordings not yet ripped", shown only when
-  there are any: a row per file (name, length, sample rate, when it was saved) with "Make a rip →" and a
-  bracketed "Move to the Trash". Making a rip opens it, as `ripOf` does. The sidebar's "Rips" count doesn't
-  include them. Don't name the folder.
+**Goes:** any list of recordings that aren't rips. After S5 there are none: every recording is a rip, in the
+one list.
 
 **Not built:** file counts and sizes in the action bar (the server doesn't report them; decided 11 December).
 
@@ -331,7 +327,8 @@ counts follow a rip from "Needs release info" to "Done".
 **Stays though not drawn:** the line saying what will be made, with its link to Settings.
 
 **Goes:** the "Stop by itself when the record ends" checkbox (it becomes a setting: S1). The "Check level"
-link (the meter is live). The list of recordings waiting in the folder (it moves to Rips: L2).
+link (the meter is live). The list of recordings waiting in the folder (`Waiting` in `Home.tsx`): after S5
+every recording is a rip, so there is nothing to list.
 
 **Tests:** `test_the_tracklist_box_on_new_rip_in_the_browser`, `test_record_in_the_browser`.
 
@@ -621,6 +618,43 @@ ask, for a rip with a file and no plan: `GET /api/jobs/{id}/peaks` answers from 
 L5 can be built before S4 lands: until then its box shows the play button and a plain position bar.
 
 
+### S5. Every recording is a rip
+
+**Shown in:** L2 (one list), L3 (no list of waiting files), L6 and L7 ("Delete rip").
+
+**Why:** decided 11 December. A recording file with no rip can come about in two ways today: a rip is
+deleted and its recording stays in the folder, or a file is copied into the folder by hand. Showing those
+means showing the folder, which is to stay out of sight. So neither is allowed to last.
+
+**Change 1: "Delete rip" takes the recording with it.** `Jobs.delete` (in `server/jobs.py`) moves the rip's
+folder to the Trash today and leaves `job.recording` where it is. It should also move the recording to the
+Trash (`inputs.trash`), whether it was recorded here or brought in, unless another rip uses the same file
+(`Jobs.uses`). If the recording has already gone, the delete still succeeds. The confirmation on the page
+says so: "Delete this rip? The rip and its recording go to the Trash." Files already made are left where they
+are, as today. ("Start again" is unchanged: it bins only a recording made here.)
+
+**Change 2: a recording found in the folder becomes a rip.** When the server starts, and each time the list
+of rips is asked for (or on a timer of a few seconds; say which), any audio file in the folder that no rip
+uses (`/api/inbox`'s `used_by` is null) gets a rip made for it with `Jobs.create`, with no release info, so it
+shows as "Needs release info". Take care with:
+
+- a file still being copied in: leave it until its size has stayed the same for a few seconds;
+- the file the recorder is writing, and unfinished takes that settle at startup: they have their rip already;
+- dot-files and anything `audio.probe` can't read: left alone, and not tried again on every pass;
+- a file put back from the Trash after its rip was deleted: it becomes a new rip, which is right;
+- the first start after this lands: every file sitting in the folder becomes a rip at once. Say so in the
+  pull request, and in the README.
+
+Text files in the folder are no longer offered anywhere on the page (the API's `NewJob.tracklist` stays).
+
+**Tests** (`tests/test_server.py`, with `inputs.trash` stubbed as elsewhere): deleting a rip trashes its
+recording; not when another rip uses it; a file copied into the folder becomes a "Needs release info" rip,
+once only; a file that's still growing doesn't yet; the recorder's own file isn't picked up twice.
+
+**In the browser:** copy a WAV into the folder in Finder and watch it appear under Rips; delete it and see
+both the rip and the file in the Trash.
+
+
 ### Q1. The whole journey
 
 Needs everything above.
@@ -662,7 +696,7 @@ Settled on 11 December 2026, and written into the packages above:
 |---|---|---|
 | Where the work lands | `feature/mac-layout`, merged to `main` after Q1 | section 5 |
 | The level meter on New rip | Live while the page is in front, as the mock shows (this replaces the 8 December decision not to listen until "Record" or "Check level") | L3, L9 |
-| Recordings in the folder that aren't rips | Off New rip; a section at the foot of Rips | L2, L3 |
+| Recordings in the folder that aren't rips | There are to be none: "Delete rip" trashes the recording too, and a file found in the folder becomes a rip by itself. No list of them anywhere | S5, L2, L3 |
 | Output formats | One format per rip from the page | L6, L9 |
 | Editing a track | Under its row in the Tracks table, as the release is; the inspector holds only rip-wide settings | L6 |
 | The waveform before ID'ing | Do it | S4, L5 |
@@ -670,10 +704,7 @@ Settled on 11 December 2026, and written into the packages above:
 | Phone layout | Dropped: desktop only | section 4 |
 | The third volume choice | Stays "Loudness" (it is the one that targets LUFS) | L6, L9 |
 
-Still open, with the default the packages assume:
-
-1. **Where "Recordings not yet ripped" sits.** Default: the foot of the Rips page, as L2 says. The other
-   place talked about was the sidebar; it has no mock in either place yet. (L2.)
+Nothing is open as of 11 December.
 
 
 ## 8. Not part of this
