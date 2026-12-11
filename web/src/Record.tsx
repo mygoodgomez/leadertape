@@ -332,9 +332,8 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
 
 /** Auto-stop, said: "It stops by itself 1 minute after the music ended." (as live.Take counts it: from when the
  * music ended, not from now). */
-function autoStop(status: RecordStatus, ended: boolean) {
-  return status.stop_at_end
-    ? ` It stops by itself ${inWords(status.stop_after_s)} after the music ${ended ? "ended" : "ends"}.` : "";
+function autoStop(status: RecordStatus) {
+  return status.stop_at_end ? ` The recording will stop by itself ${inWords(status.stop_after_s)} after the music ends.` : "";
 }
 
 function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => void }) {
@@ -356,7 +355,7 @@ function Alerts({ status, onDismiss, onStop }: {
     <div aria-live="polite" className="space-y-3 px-5 pt-4">
       {runOut && (
         <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)}>
-          <p>{runOut.text}{autoStop(status, true)}</p>
+          <p>{runOut.text}</p>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
             <Button variant="ghost" className="-ml-1.5 h-6" onClick={onStop}>Stop now</Button>
             <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
@@ -412,7 +411,7 @@ function Notes({ status, recording, onDismiss, onStop }: {
           <li className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Nothing to put right so far</li>
         )}
       </ul>
-      {recording && <p className="text-sm text-mute">Flip the record whenever you like. The recording carries on.{autoStop(status, false)}</p>}
+      {recording && <p className="text-sm text-mute">Flip the record when this side ends.{autoStop(status)}</p>}
     </div>
   );
 }
@@ -712,19 +711,20 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               </div>
             </>
           )}
+        {/* Record, in its box: what happens at Stop beside it. */}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-dashed border-line-strong pt-4">
+          <p className="mr-auto min-w-0 text-sm text-ink-2">
+            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+              : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
+          </p>
+          <span title={waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}>
+            <Button variant="accent" onClick={record} busy={busy}
+              disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
+              {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+            </Button>
+          </span>
+        </div>
       </Section>
-      <ActionBar>
-        <p className="mr-auto min-w-0 text-sm text-ink-2">
-          {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-            : waitFor ?? (tracklistText ? "At “Stop”, “ID tracks” starts." : "At “Stop”, the rip asks for its release info.")}
-        </p>
-        <span title={waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}>
-          <Button variant="accent" onClick={record} busy={busy}
-            disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
-            {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
-          </Button>
-        </span>
-      </ActionBar>
     </>
   );
 }
@@ -812,16 +812,13 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           </div>
         </div>
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
-        <p className="border-t border-dotted border-line-strong px-5 py-2 text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          <span className="text-ink-2">The last 6 minutes</span> <span className="text-faint">//</span> new audio is drawn at Now and slides left <span aria-hidden>←</span>
-        </p>
       </Section>
 
       <div className="mt-6 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
           <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded}
-            empty={<p className="text-sm text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
-            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "At “Stop”, “ID tracks” starts."} />
+            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."} />
+          {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
           {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
         </Section>
@@ -839,7 +836,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           title="The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again"
           onClick={() => act("discard", api.discardTake)}>Start again</Button>
         <Button variant="accent" onClick={stop} busy={busy === "stop"} disabled={!recording}
-          title={given ? "At “Stop”, “ID tracks” starts." : "At “Stop”, the rip asks for its release info."}>
+          title={given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info."}>
           {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
         </Button>
       </ActionBar>

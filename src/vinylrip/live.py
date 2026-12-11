@@ -401,10 +401,12 @@ class Take:
             if mid != state:
                 self.messages.pop(mid, None)
                 self.dismissed.discard(mid)
-        if state == "run_out" and not self.check_only:
-            what = ("The needle's going round the locked groove at the end of the side." if self.locked else
-                    f"Nothing but run-out groove for {RUN_OUT_S:.0f} seconds.")
-            self._say("run_out", INFO, f"{what} Flip it and the recording carries on, or press “Stop”.")
+        # Said only when there's something to do: the needle going round a locked groove, with auto-stop off. Groove
+        # noise alone says nothing (a quiet passage can be taken for it), nor does anything with auto-stop on: it's
+        # only waiting to stop by itself.
+        if state == "run_out" and self.locked and not self.check_only and not self.stop_at_end:
+            self._say("run_out", INFO, "The needle's going round the locked groove at the end of the side. Flip it "
+                                       "and the recording carries on, or press “Stop”.")
 
     def _locked_groove(self) -> bool:
         """A click repeating once a revolution, at either speed, in the groove noise since the music ended."""
