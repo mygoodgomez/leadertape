@@ -8,7 +8,7 @@ import { api, type Job, type Peaks, type Plan, type ProgressEvent } from "./api"
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
-import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, colours, cx, num, size } from "./ui";
+import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, colours, cx, num, size, help } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
 export function useWaitingFor(): string {
@@ -393,7 +393,7 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
                   {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} />
                     : <span aria-hidden className="size-7 shrink-0" />}
                   <span className="tabular w-8 shrink-0 font-normal text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
-                  <span className="min-w-0 flex-1 truncate" title={names}>{names}</span>
+                  <span className="min-w-0 flex-1 truncate" {...help(names)}>{names}</span>
                   <span className={cx("tabular w-16 shrink-0 text-right", !opened && "text-ink-2")}>{t.length_text}</span>
                   <span className={cx("tabular w-28 shrink-0 text-right", !opened && "text-ink-2")}>
                     {!t.file ? <span className="text-accent-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
@@ -407,7 +407,7 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
             );
           })}
         </ol>
-        <p className="mt-3 flex min-w-0 items-center gap-2 text-sm" title={plan.out_dir}>
+        <p className="mt-3 flex min-w-0 items-center gap-2 text-sm" {...help(plan.out_dir)}>
           <Icon name="folder" className="size-4 shrink-0" />
           <span className="shrink-0">{folderName(plan.out_dir)}</span>
           <span className="min-w-0 truncate text-mute">

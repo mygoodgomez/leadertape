@@ -10,7 +10,7 @@ import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx } from "./ui";
+import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help } from "./ui";
 
 const PANES = [
   { id: "general", label: "General" },
@@ -120,10 +120,11 @@ function AppSwitchRow({ name, label }: { name: AppSwitch; label: string }) {
 
 // --- Recording ----------------------------------------------------------------------------------------
 
-/** How long after the music auto-stop waits: the choices (the server takes 10 s to 5 minutes). */
+/** How long after the music auto-stop waits: the choices (the server takes 30 s to 5 minutes). Not under 30 s:
+ * a quiet passage can be taken for the run-out, and a shorter wait would stop a side partway through. */
 const STOP_AFTER = [
-  { value: 10, label: "10 seconds" }, { value: 20, label: "20 seconds" }, { value: 30, label: "30 seconds" },
-  { value: 60, label: "1 minute" }, { value: 120, label: "2 minutes" }, { value: 300, label: "5 minutes" },
+  { value: 30, label: "30 seconds" }, { value: 60, label: "1 minute" }, { value: 120, label: "2 minutes" },
+  { value: 300, label: "5 minutes" },
 ];
 
 /** What "Record" records from (as New rip picks it: the interface kept here if it's plugged in, else the Mac's
@@ -160,7 +161,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
                 <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
-                  title="List the interfaces again">
+                  {...help("List the interfaces again")}>
                   <Icon name="reset" className="size-3.5" />
                 </Button>
               </p>
@@ -172,7 +173,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
                   <button type="button" onClick={reloadAll} aria-label="Refresh the list"
-                    title="List the interfaces again (one just plugged in)"
+                    {...help("List the interfaces again (one just plugged in)")}
                     className="grid size-8 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
                     <Icon name="reset" className="size-3.5" />
                   </button>
@@ -382,9 +383,10 @@ function SwitchLine({ label, checked, onChange, disabled, title, tight = false }
 }) {
   return (
     <label className={cx("flex items-center gap-2.5 text-sm", tight ? "min-h-6" : "min-h-8", disabled && "text-mute")}
-      title={title}>
+      {...help(title, true)}>
       <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
-      {label}
+      {/* Dotted, as a label with an explanation is everywhere. */}
+      <span className={cx(title && "cursor-help underline decoration-line-strong decoration-dotted underline-offset-4")}>{label}</span>
     </label>
   );
 }

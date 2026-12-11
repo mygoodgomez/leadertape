@@ -4,7 +4,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed, help } from "./ui";
 
 /** View report, and the report it opens. */
 export function ReportButton({ jobId, onReveal }: { jobId: string; onReveal?: () => void }) {
@@ -26,7 +26,7 @@ export function ReportModal({ jobId, open, onClose, onReveal }: {
   return (
     <Modal open={open} onClose={onClose} title="Report" width="wide" footer={
       <>
-        <a href={api.reportUrl(jobId)} download className={BRACKETED} title="The report as a Markdown file, as it is in the output folder">
+        <a href={api.reportUrl(jobId)} download className={BRACKETED} {...help("The report as a Markdown file, as it is in the output folder")}>
           <Brackets>Download Markdown</Brackets>
         </a>
         <Button onClick={onClose}>Close</Button>
@@ -63,7 +63,7 @@ function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => 
           <span className="min-w-0 break-all">{r.out_dir}</span>
           {onReveal && (
             <span className="hidden md:contents">
-              <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${r.out_dir}`}>
+              <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} {...help(`Open ${r.out_dir}`)}>
                 <Brackets>Show in Finder</Brackets>
               </button>
             </span>
@@ -152,7 +152,7 @@ function Th({ children, right = false, tip, className }: { children: ReactNode; 
 function FileName({ t, bare = false }: { t: ReportTrack; bare?: boolean }) {
   const name = t.files[0] ? t.files[0].replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
   return (
-    <span className="flex min-w-0 items-center gap-2" title={[t.folder, ...t.files].filter(Boolean).join("\n")}>
+    <span className="flex min-w-0 items-center gap-2" {...help([t.folder, ...t.files].filter(Boolean).join("\n"))}>
       {t.folder && <span className="shrink-0 text-mute">{t.folder}/</span>}
       <span className="truncate">{name}</span>
       {!bare && t.formats.map((f) => <Chip key={f}>{f}</Chip>)}

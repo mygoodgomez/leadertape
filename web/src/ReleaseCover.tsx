@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api, problem, type PlanRelease } from "./api";
-import { BRACKETED, Brackets, Disc, Spinner, cx } from "./ui";
+import { BRACKETED, Brackets, Disc, Spinner, cx, help } from "./ui";
 
 /** Choose release `release`'s cover: one kept with `api.keepCover` (its name), or null for the release's own. */
 export type OnCover = (release: string, cover: string | null, before: string | null) => void;
@@ -63,12 +63,12 @@ export function ReleaseCover({ jobId, release, onCover }: { jobId: string; relea
         <span className="tabular truncate">{!url ? "None yet" : size?.url === url ? `${size.w} × ${size.h}` : ""}</span>
         {release.cover && (
           <button type="button" className={cx(BRACKETED, "shrink-0")} disabled={busy}
-            title="Go back to the cover the release came with (from where its release info came from, or none)"
+            {...help("Go back to the cover the release came with (from where its release info came from, or none)")}
             onClick={() => onCover(release.id, null, release.cover)}><Brackets>Revert</Brackets></button>
         )}
       </div>
       <button type="button" className={cx(BRACKETED, "mt-1 text-sm")} disabled={busy} onClick={() => input.current?.click()}
-        title="Choose an image, or drop one on the cover: a JPEG or PNG is used as it is; another image is made into one">
+        {...help("Choose an image, or drop one on the cover: a JPEG or PNG is used as it is; another image is made into one")}>
         <Brackets>Change cover</Brackets>
       </button>
       <input ref={input} type="file" accept="image/*,.heic,.heif,.avif,.webp" hidden aria-label="Choose a cover image"
