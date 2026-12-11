@@ -1205,7 +1205,9 @@ def test_a_take_recorded_here_isnt_made_a_rip_again(quick_looks, offline_rip, tm
         with recorder.lock:
             recorder.phase = "idle"
         assert found.look(t + 101) == []
-        assert [j.recording for j in found.look(t + 101 + SETTLED)] == [Path(saved).name]
+        # Then it's a rip, once: made by this look, or by the server's own looks (running all the while) first.
+        found.look(t + 101 + SETTLED)
+        assert [j.recording for j in app.state.jobs.list() if j.id != rip] == [Path(saved).name]
     stop_jobs(app.state.jobs)
 
 
