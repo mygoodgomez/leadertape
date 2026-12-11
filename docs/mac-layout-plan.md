@@ -702,6 +702,8 @@ something to browse, and the Mac has places for those.
 - **Moving what's there:** at the first start that finds `~/Music/vinylrip/data` (or `.env`) and no
   Application Support folder, vinylrip moves them across and says so once in its log. Recordings and made
   files are not touched.
+- `docs/mac-app-plan.md`'s A3 sets these same places for the Mac app through the environment variables; after
+  F1 they are what an installed copy uses anyway (see M1).
 
 **Tests:** the paths installed and in a checkout (patch `in_checkout`); the move, once, and not when both
 places exist; the slices' limit across two rips.
@@ -837,7 +839,25 @@ Then: update the README's screenshots and its "Web app" section; merge `feature/
 
 ### M1. The Mac app
 
-Last. Nothing above depends on it. To be planned in detail when Q1 has passed; what's known now:
+Last. Nothing above depends on it. Planned in detail in `docs/mac-app-plan.md` (written 11 December, merged
+to `main` in PR 82). The decisions about files made here afterwards (the F packages, and the bullets below
+marked "decided 11 December") are newer, and win where the two differ. That plan is to be brought in line:
+
+- **A3** sets the app's places for rips, settings and the cache through the environment variables; F1 makes
+  those the default for any installed copy, so A3 only has to pass on the two folders. A3's "Recordings:
+  not named anywhere, not movable from the page" is replaced: the person chooses the Recordings folder and
+  the page names it (F2, F3). "Files made" moves from Settings › Output to the Files pane (F3), and its default
+  is still open (section 7). A3's `POST /api/inbox/local` no longer copies the file (as a clone or otherwise):
+  it makes a rip of the file where it is.
+- **B6:** a recording dropped on the Dock icon, opened with File › Open Recording… or with "Open With" is used
+  where it is, through that same call.
+- **B8:** the folder panel serves both of the Files pane's folders, not only the one rips are saved in.
+- **Its rule "Don't name the folder recordings are kept in"** goes: the folder is the person's and is named
+  as section 2 says.
+- **A3b** (bringing a checkout's rips over) overlaps F1's move of `~/Music/vinylrip/data`; F2 has rips keep
+  whole paths to their recordings, which A3b has to rewrite if it moves them.
+
+What's known here, besides that plan:
 
 - **Shape:** a small native window that shows the page from a bundled `vinylrip serve`, started with the app
   and stopped with it. The page and the engine don't change; `host.ts` is the only seam.
