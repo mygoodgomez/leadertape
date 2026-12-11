@@ -67,7 +67,7 @@ class Recorder:
     def __init__(self, inbox: Path, jobs: JobManager, settings: Callable[[], Settings],
                  fake: dict | None = None) -> None:
         """`settings`: what a rip started by Record is started with. `fake`: a file to play in instead of the
-        interface (the tests')."""
+        interface (the tests', and `vinylrip serve --fake-input`'s)."""
         self.inbox, self.jobs, self.settings, self.fake = inbox, jobs, settings, fake
         self.lock = threading.RLock()
         self.log: deque[tuple[int, str, dict]] = deque(maxlen=LOG)

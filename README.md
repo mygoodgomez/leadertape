@@ -305,6 +305,7 @@ Switching them all off keeps which ones were on, for when they're switched back 
 Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify` (no notifications), and:
 
 - `--lan` also listens on the home network, for a phone. It prints a link and a QR code that sign the phone in. The key in it is kept in `data/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
+- `--fake-input FILE`, for trying recording without a turntable, records a recording you already have, played in real time, from a pretend interface (`--fake-input none`: no interface at all). It isn't listed in `--help`.
 
 Without `--lan` it listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. With `--lan`, another device also needs the key, as a cookie. Rips are kept in `data/jobs/` in the repo.
 
