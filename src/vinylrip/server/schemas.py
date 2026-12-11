@@ -351,14 +351,39 @@ class ListedTrack(Out):
     time: str                        # "5:41", or ""
 
 
+class ReleaseRead(Out):
+    """A release as the release info gives it, before anything is looked up."""
+    artist: str                      # "" when not given (a compilation, or a link on its own)
+    album: str
+    label: str
+    catno: str
+    year: str
+    read: str                        # what vinylrip will do with it: "read as 4 tracks", "Discogs release 123: …"
+
+
+class Answer(Out):
+    label: str                       # as its button says it: "The artist"
+    text: str                        # the release info, rewritten with this answer
+
+
+class TracklistQuestion(Out):
+    """What the release info leaves open, when choosing an answer settles it."""
+    ask: str                         # "Is “Mojo Rhythm” the artist or the album?"
+    why: str
+    answers: list[Answer]
+
+
 class TracklistCheck(Out):
     """What vinylrip makes of a tracklist, or what it needs."""
     readable: bool
     tracks: int                      # tracks listed (not counting those a link will give)
     releases: list[str]              # one line per release: "Artist – Album: 4 tracks", in order
+    read: list[ReleaseRead]          # the same releases, in parts
     notes: list[str]                 # what it assumed or left out
     problem: str                     # what's missing, if it can't be read
-    listed: list[ListedTrack]        # the tracks listed, in order, every release's
+    question: TracklistQuestion | None    # when it can't be read, but an answer would settle it
+    listed: list[ListedTrack]        # the tracks listed, in order, every release's; with a question, as the
+                                     # first answer that reads would have them
 
 
 class CoverKept(Out):
@@ -423,6 +448,14 @@ class Job(Out):
                                      # null: a take made here (named by `created`), or a rip from before
     updated: str
     version: int
+
+
+class RecordingInfo(Out):
+    """A rip's recording, once it's in."""
+    duration: float                  # (s)
+    sample_rate: int
+    bits: int | None                 # none for a lossy file
+    channels: int
 
 
 class TakeNow(Out):

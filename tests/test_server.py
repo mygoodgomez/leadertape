@@ -155,16 +155,56 @@ def test_a_file_with_no_tracklist_waits_for_one(client):
 def test_tracklist_check(client):
     r = client.post("/api/tracklist/check", json={"text": TRACKLIST}).json()
     assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [],
-                 "problem": "",
+                 "read": [{"artist": "TEST Artist", "album": "TEST EP", "label": "", "catno": "", "year": "",
+                           "read": "read as 2 tracks"}],
+                 "problem": "", "question": None,
                  "listed": [{"position": "A1", "title": "First", "artist": "", "time": "0:35"},
                             {"position": "A2", "title": "Second", "artist": "", "time": "0:20"}]}
     r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
     assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
+    assert r["read"][0]["read"] == r["releases"][0] and not r["read"][0]["artist"]    # a link on its own: no name yet
     assert r["listed"] == []                                       # a link's tracks aren't known until it's looked up
     r = client.post("/api/tracklist/check", json={"text": "Artsit: TEST Artist\nAlbum: X\nA1 Y"}).json()
     assert r["notes"] == ["Read “Artsit” as Artist."]
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
-    assert not r["readable"] and "no artist" in r["problem"]
+    assert not r["readable"] and "no artist" in r["problem"] and r["question"] is None
+
+
+def test_tracklist_check_asks_when_an_answer_would_do(client):
+    """A name on its own before the tracks: the check asks whether it's the artist or the album, offering each
+    answer that gets past the question as the release info it makes, and lists the tracks as it reads them."""
+    def check(text):
+        return client.post("/api/tracklist/check", json={"text": text}).json()
+
+    tracks = "A1 Mojo Rhythm 6:24\nA2 I Wanna Dance 6:11\n"
+    r = check(f"Mojo Rhythm\n{tracks}")
+    assert not r["readable"] and r["problem"].startswith("Is “Mojo Rhythm” the artist or the album?")
+    q = r["question"]
+    assert q["ask"] == "Is “Mojo Rhythm” the artist or the album?" and "“Artist – Mojo Rhythm”" in q["why"]
+    # The tracks don't name their artists, so it can't be the album alone: only “The artist” is offered.
+    assert q["answers"] == [{"label": "The artist", "text": f"Artist: Mojo Rhythm\n{tracks}"}]
+    assert [t["title"] for t in r["listed"]] == ["Mojo Rhythm", "I Wanna Dance"]
+    assert check(q["answers"][0]["text"])["releases"] == ["Mojo Rhythm: 2 tracks"]
+    # A line before the name stays the release's: the year here.
+    r = check(f"Electronic · 2019\nMojo Rhythm\n{tracks}")
+    answer = check(r["question"]["answers"][0]["text"])
+    assert answer["readable"] and answer["releases"] == ["Mojo Rhythm: 2 tracks"]
+    assert answer["read"][0]["year"] == "2019"
+
+    # Two names: which is the artist? The answer is one line, “Artist – Album”, in their place.
+    r = check("Headhunters\nMojo Rhythm\nA1 One\nA2 Two")
+    q = r["question"]
+    assert q["ask"] == "Which is the artist: “Headhunters” or “Mojo Rhythm”?"
+    assert q["answers"] == [{"label": "“Headhunters”", "text": "Headhunters – Mojo Rhythm\nA1 One\nA2 Two"},
+                            {"label": "“Mojo Rhythm”", "text": "Mojo Rhythm – Headhunters\nA1 One\nA2 Two"}]
+    assert check(q["answers"][1]["text"])["releases"] == ["Mojo Rhythm – Headhunters: 2 tracks"]
+    # Three lines or more before the tracks: the last two are asked about; the others are left out, as before.
+    for lead in ("Vinyl LP", "Label: Strange Cargo", "Vinyl LP\nReissue"):
+        r = check(f"{lead}\nHeadhunters\nMojo Rhythm\nA1 One 1:00\nA2 Two 2:00\n")
+        assert [a["label"] for a in r["question"]["answers"]] == ["“Headhunters”", "“Mojo Rhythm”"], lead
+        for a, name in zip(r["question"]["answers"], ("Headhunters – Mojo Rhythm", "Mojo Rhythm – Headhunters")):
+            answer = check(a["text"])
+            assert answer["readable"] and answer["releases"] == [f"{name}: 2 tracks"], (lead, answer)
 
 
 def test_inbox_lists_files(client):
@@ -337,10 +377,57 @@ def test_cancel_and_retry(client, catalogs):
     job_id = start(client)
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
-    assert wait(client, job_id, ("cancelled", "failed", "review"))["status"] == "cancelled"
+    # ID'ing stopped puts the rip back as it was before “ID tracks”, its release info kept, to start again.
+    job = wait(client, job_id, ("recorded", "cancelled", "failed", "review"))
+    assert job["status"] == "recorded" and job["tracklist"] and job["step"] is None
     catalogs.clear()
-    client.post(f"/api/jobs/{job_id}/retry")
+    client.post(f"/api/jobs/{job_id}/find")
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+
+
+def test_cancel_while_waiting_to_id(client):
+    """Waiting its turn (here, as while a take records), Cancel puts the rip back to recorded at once, and it
+    doesn't run when its turn would have come."""
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        job_id = start(client)
+        assert client.get(f"/api/jobs/{job_id}").json()["status"] == "queued"
+        assert client.post(f"/api/jobs/{job_id}/cancel").json()["status"] == "recorded"
+    finally:
+        jobs.hold = lambda: False
+    # The queue goes in order: once a rip started after it is done, the cancelled one's turn has been and gone.
+    later = start(client)
+    assert wait(client, later, ("review", "failed"))["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "recorded"
+
+
+def test_retry_after_a_failure(client, monkeypatch):
+    """ID'ing that failed is tried again by Retry, and gets to review once what failed doesn't; a make stopped
+    is made again by Retry."""
+    from vinylrip import VinylripError, pipeline
+    real = pipeline.analyse
+
+    def broken(*a, **k):
+        raise VinylripError("TEST broken")
+    monkeypatch.setattr("vinylrip.pipeline.analyse", broken)
+    job_id = start(client)
+    job = wait(client, job_id, ("failed", "review"))
+    assert (job["status"], job["stage"], job["error"]) == ("failed", "analyse", "TEST broken")
+    monkeypatch.setattr("vinylrip.pipeline.analyse", real)
+    assert client.post(f"/api/jobs/{job_id}/retry").json()["status"] == "queued"
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/retry").status_code == 400          # only a rip that stopped
+
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        client.post(f"/api/jobs/{job_id}/render")
+        assert client.post(f"/api/jobs/{job_id}/cancel").json()["status"] == "cancelled"     # a make stays stopped
+    finally:
+        jobs.hold = lambda: False
+    assert client.post(f"/api/jobs/{job_id}/retry").json()["status"] == "queued"
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
 
 
 def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
@@ -437,6 +524,31 @@ def test_a_recordings_waveform_before_its_tracks_are_found_is_the_reviews(client
     later = client.post("/api/jobs", json={"recording": "TEST recording.aif", "start": "0:10"}).json()["id"]
     peaks = client.get(f"/api/jobs/{later}/peaks")
     assert len(peaks.content) == 2 * 5100 and peaks.headers["x-peaks-offset"] == "10.0"
+
+
+def test_a_recording_can_be_heard_before_its_tracks_are_found(client):
+    """Before the tracks are ID'd, the rip's recording: how long it is and its format, and any stretch of it as
+    it is (a minute at most), as a WAV."""
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"]
+    info = client.get(f"/api/jobs/{job_id}/recording").json()
+    assert info["duration"] == pytest.approx(61, abs=0.1) and info["sample_rate"] > 0 and info["channels"] == 2
+    r = client.get(f"/api/jobs/{job_id}/audio", params={"start": 10, "end": 12})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    import io
+    import wave
+    with wave.open(io.BytesIO(r.content)) as w:
+        assert w.getframerate() == info["sample_rate"] and w.getsampwidth() == 2
+        assert w.getnframes() == pytest.approx(2 * w.getframerate(), rel=0.01)
+    folder = client.app.state.jobs.folder(job_id) / "previews"
+    assert len(list((folder / "recording").glob("*.wav"))) == 1 and not list(folder.glob("*.wav"))   # kept apart
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 61}).status_code == 400   # too long
+    r = client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2, "variant": "cleaned"})
+    assert r.status_code == 400 and "as it is" in r.json()["detail"]
+    # A rip still waiting for its recording has none.
+    jobs = client.app.state.jobs
+    jobs.update(job_id, status="new", recording=None)
+    assert client.get(f"/api/jobs/{job_id}/recording").status_code == 404
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2}).status_code == 404
 
 
 @pytest.mark.cold_cache

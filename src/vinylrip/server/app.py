@@ -46,7 +46,8 @@ MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF 
 
 
 class PreviewCache:
-    """Listening slices, kept in each rip's folder (the newest 40), keyed by everything that shapes them."""
+    """Listening slices, kept in each rip's folder (the newest 40; before the tracks are ID'd, the recording's,
+    apart), keyed by everything that shapes them."""
 
     def __init__(self, jobs: JobManager):
         self.jobs = jobs
@@ -68,8 +69,27 @@ class PreviewCache:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
                                              plan.gap, gain, clean.clicks.VERSION]))
-        folder = self.jobs.folder(job_id) / "previews"
-        folder.mkdir(exist_ok=True)
+        return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
+
+    def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
+        """start..end (s) of a recording whose tracks aren't ID'd yet, as it is, as a 16-bit WAV."""
+        from .. import preview
+        start, end = round(max(0.0, start), 3), round(end, 3)
+        if not 0 < end - start <= preview.MAX_SECONDS:
+            raise VinylripError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")
+        stat = src.stat()
+        key = inputs.sha256_text(json.dumps(["recording", src.name, stat.st_size, stat.st_mtime_ns, start, end]))
+        # Kept apart from the review's slices, and fewer: playing on asks for one after another.
+        return self._kept(job_id, key, lambda tmp: audio.run_ffmpeg(
+            ["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-map", "0:a:0",
+             "-c:a", "pcm_s16le", str(tmp)]), where="previews/recording", keep=6)
+
+    def _kept(self, job_id: str, key: str, write: Callable[[Path], object], where: str = "previews",
+              keep: int = 40) -> Path:
+        """The slice named `key` in the rip's folder `where`, written by `write` (to the path it's given) if it
+        isn't there yet. The newest `keep` there are kept."""
+        folder = self.jobs.folder(job_id) / where
+        folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{key}.wav"
         # Switching back and forth between Original, Cleaned and Removed can ask for a slice again while
         # it's still being made: the second request waits for the first instead of writing the same file.
@@ -80,12 +100,12 @@ class PreviewCache:
                 if not dest.exists():
                     tmp = folder / f".{key}.{secrets.token_hex(4)}.tmp.wav"
                     try:
-                        preview.preview(plan, start, end, variant, tmp, gain=gain)
+                        write(tmp)
                         tmp.replace(dest)
                     finally:
                         tmp.unlink(missing_ok=True)
                     kept = [p for p in folder.glob("*.wav") if not p.name.startswith(".")]
-                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-40]:
+                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-keep]:
                         old.unlink(missing_ok=True)
         finally:
             with self.lock:
@@ -344,17 +364,41 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "Not in the to-process folder.")
         return FileResponse(p, media_type="text/plain; charset=utf-8")
 
+    def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
+        return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
+                for b in t.blocks for r in b.rows]
+
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
-        """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added."""
+        """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added. When an
+        answer would settle it, the question, each answer that gets past it as the text it makes, and the tracks
+        as read so far."""
         try:
             t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
-            return {"readable": False, "tracks": 0, "releases": [], "notes": [], "problem": str(e), "listed": []}
-        listed = [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
-                  for b in t.blocks for r in b.rows]
-        return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "notes": t.notes,
-                "problem": "", "listed": listed}
+            question, tracks = None, []
+            if q := e.question:
+                answers = []
+                for a in q.answers:
+                    text = tracklist.answered(body.text, a)
+                    try:
+                        read = tracklist.parse(text)
+                    except tracklist.Unreadable as then:
+                        # Offered only if it settles this question: what it leads to is another question, at most.
+                        if then.question and then.question.ask != q.ask:
+                            answers.append({"label": a.label, "text": text})
+                        continue
+                    answers.append({"label": a.label, "text": text})
+                    tracks = tracks or tracks_listed(read)
+                if answers:
+                    question = {"ask": q.ask, "why": q.why, "answers": answers}
+            return {"readable": False, "tracks": 0, "releases": [], "read": [], "notes": [], "problem": str(e),
+                    "question": question, "listed": tracks}
+        read = [{"artist": b.artist, "album": b.album, "label": b.label, "catno": b.catno, "year": b.year,
+                 "read": tracklist.what(b) if b.link and not b.rows else f"read as {tracklist.what(b)}"}
+                for b in t.blocks]
+        return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "read": read,
+                "notes": t.notes, "problem": "", "question": None, "listed": tracks_listed(t)}
 
     # --- jobs -------------------------------------------------------------------------------------
 
@@ -662,6 +706,20 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "The tracks haven't been found yet.")
         return listening_spots(plan)
 
+    @app.get("/api/jobs/{job_id}/recording")
+    def recording_info(job_id: str) -> schemas.RecordingInfo:
+        """How long the rip's recording is, and its sample rate and bit depth, once it's in."""
+        job = job_or_404(job_id)
+        src = inbox / job.recording if job.recording else None
+        if job.status in ("new", "recording") or src is None or not src.is_file():
+            raise HTTPException(404, "The recording isn't in yet.")
+        try:
+            info = audio.probe(src)
+        except Exception as e:  # noqa: BLE001  (an unreadable file: ID tracks says why)
+            raise HTTPException(404, "The recording can't be read.") from e
+        return {"duration": info["duration"], "sample_rate": info["sample_rate"], "bits": info["bits"],
+                "channels": info["channels"]}
+
     @app.get("/api/jobs/{job_id}/peaks")
     def peaks(job_id: str):
         """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
@@ -690,11 +748,18 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/jobs/{job_id}/audio")
     def listen(job_id: str, start: float, end: float, variant: schemas.Variant = "original"):
-        """A stretch of the recording as a WAV, at the gain its track's files will get."""
-        job_or_404(job_id)
+        """A stretch of the recording as a WAV, at the gain its track's files will get. Before the tracks are
+        ID'd, once the recording is in, the recording as it is."""
+        job = job_or_404(job_id)
         plan = jobs.plan(job_id)
         if plan is None:
-            raise HTTPException(404, "The tracks haven't been found yet.")
+            src = inbox / job.recording if job.recording else None
+            if job.status in ("new", "recording") or src is None or not src.is_file():
+                raise HTTPException(404, "The recording isn't in yet.")
+            if variant != "original":
+                raise VinylripError("Until the tracks are ID'd, the recording can only be heard as it is.")
+            return FileResponse(previews.recording(job_id, src, start, end), media_type="audio/wav",
+                                headers={"Cache-Control": "no-store"})
         return FileResponse(previews.get(job_id, plan, start, end, variant), media_type="audio/wav",
                             headers={"Cache-Control": "no-store"})
 

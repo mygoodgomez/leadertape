@@ -2,28 +2,11 @@
 // as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, problem, type TracklistCheck } from "./api";
-import { Button, Icon, Label, Modal, Part, cx } from "./ui";
+import { api, problem, type Job, type ReleaseRead, type TracklistCheck } from "./api";
+import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
 
-const EXAMPLE = `A link to the release, or one per line for several:
-  https://….bandcamp.com/album/…      (or /track/…)
-  https://music.apple.com/…/album/…
-  https://www.discogs.com/release/…   (or /master/…)
-
-Or the tracklist, copied from a Bandcamp, Apple Music or Discogs page,
-or typed. Positions, lengths and lines like Label: are optional;
-Link: (with Tracks: A1, B2), Genre:, Style: and Art: work too.
-
-DJ Chupacabra – Modem
-Label: Haws
-Cat: HAWS009
-Year: 2019
-A1  Modem            5:41
-A2  Second Track     6:02
-B1  Another One      4:30`;
-
-/** "What vinylrip reads": the release info's forms, in a modal, for anyone who'd rather read than guess. */
-function FormatHelp({ label = "what vinylrip reads" }: { label?: string }) {
+/** "How to type it": the release info's forms, in a modal, for anyone who'd rather read than guess. */
+function FormatHelp({ label = "How to type it" }: { label?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -94,16 +77,19 @@ B1  Another One      4:30`}</div>
 }
 
 /** What vinylrip makes of `text`, asked a moment after typing stops; null while there's nothing to ask about. */
-export function useCheck(text: string): TracklistCheck | null {
-  const [check, setCheck] = useState<TracklistCheck | null>(null);
+export function useCheck(text: string): Checked | null {
+  const [check, setCheck] = useState<Checked | null>(null);
   useEffect(() => {
     if (!text.trim()) { setCheck(null); return; }
     let live = true;
-    const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck(c)).catch(() => {}), 250);
+    const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck({ ...c, text })).catch(() => {}), 250);
     return () => { live = false; clearTimeout(t); };
   }, [text]);
   return check;
 }
+
+/** What vinylrip makes of `text`: the text it was asked about, which typing since may have changed. */
+export type Checked = TracklistCheck & { text: string };
 
 /** Whether the text can go to the rip: nothing (none), or something vinylrip reads. */
 export function sendable(text: string, check: TracklistCheck | null): boolean {
@@ -117,27 +103,34 @@ const HINTS: [string, string][] = [
   ["Typed", "Artist – Album, then one track a line. As loose as you like."],
 ];
 
-/** The box as New rip lays it out: a label (with the guide by it), the field at full width, a line for a link
- * and growing with typed lines; under it, empty, the three ways to give it; filled, what was read at the left and
- * the tracks listed at the right, then `note`. */
-export function ReleaseInfoField({ text, onText, check, note }: {
-  text: string; onText: (t: string) => void; check: TracklistCheck | null; note?: ReactNode;
+/** The release info box, the same on New rip, while recording, and on a rip before its tracks are ID'd: a label
+ * (with the guide by it), the field at full width, a line for a link and growing with typed lines; under it, what
+ * vinylrip made of it. Empty: the three ways to give it (or `empty`, instead). A question (is this line the
+ * artist or the album?): the question at the left, with a button for each answer, and the tracks as read so far
+ * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
+ * at the right, then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
+export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false }: {
+  text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
+  cover?: string | null; disabled?: boolean;
 }) {
   const link = /^\s*\S+:\/\/\S+\s*$/.test(text);
   const rows = link ? 1 : Math.min(Math.max(text.split("\n").length + 1, 3), 14);
-  const read = text.trim() && check?.readable ? check : null;
+  const now = text.trim() ? check : null;
+  const read = now?.readable ? now : null;
+  // An answer is the whole text rewritten: asked only while the text is still the one the question is about.
+  const question = now && !now.readable && now.text === text ? now.question : null;
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between gap-4">
         <Label>A release link, a copied Discogs page, or the tracks typed</Label>
-        <span className="shrink-0 text-xs text-mute"><FormatHelp label="How to type it" /></span>
+        <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
       </div>
-      <textarea value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false}
+      <textarea value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
         aria-label="Release info" placeholder="Paste or type here"
         className={cx("block w-full resize-y border border-ink bg-panel px-3 py-2 font-mono text-[13px] leading-relaxed",
-          "placeholder:text-faint focus:border-accent focus:outline-none")} />
+          "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
       <div className="mt-4 text-xs" aria-live="polite">
-        {!text.trim() ? (
+        {!text.trim() ? (empty ?? (
           <div className="grid grid-cols-3 gap-6">
             {HINTS.map(([title, what]) => (
               <div key={title}>
@@ -146,29 +139,27 @@ export function ReleaseInfoField({ text, onText, check, note }: {
               </div>
             ))}
           </div>
-        ) : check && !check.readable ? <p className="text-accent-ink">{check.problem}</p>
+        )) : question ? (
+          <div className="grid grid-cols-2 gap-6">
+            <Callout title={question.ask}>
+              <p>{question.why}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {question.answers.map((a) => (
+                  <Button key={a.label} disabled={disabled} onClick={() => onText(a.text)}>{a.label}</Button>
+                ))}
+              </div>
+            </Callout>
+            <Tracks check={now!} />
+          </div>
+        ) : now && !now.readable ? <p className="text-accent-ink">{now.problem}</p>
         : read ? (
           <>
             <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6">
-              <div className="space-y-1">
-                {read.releases.map((r) => (
-                  <p key={r} className="flex items-baseline gap-1.5 text-sm">
-                    <Icon name="check" className="size-3.5 shrink-0 translate-y-0.5" /><span>{r}</span>
-                  </p>
-                ))}
-                {read.notes.map((n) => <p key={n} className="pl-5 text-mute">{n}</p>)}
+              <div className="space-y-4">
+                {read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
+                {read.notes.map((n) => <p key={n} className="text-mute">{n}</p>)}
               </div>
-              {read.listed.length > 0 && (
-                <ol aria-label="Tracks" className="border-y border-dashed border-line-strong text-sm">
-                  {read.listed.map((t, i) => (
-                    <li key={i} className="flex items-baseline gap-4 border-dashed border-line-strong py-1.5 [&+&]:border-t">
-                      <span className="tabular w-8 shrink-0 text-mute">{t.position}</span>
-                      <span className="min-w-0 flex-1 truncate">{t.artist ? `${t.artist} – ${t.title}` : t.title}</span>
-                      <span className="tabular shrink-0 text-mute">{t.time}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
+              <Tracks check={read} />
             </div>
             {note && <p className="mt-4 text-mute">{note}</p>}
           </>
@@ -178,44 +169,50 @@ export function ReleaseInfoField({ text, onText, check, note }: {
   );
 }
 
-/** The box, and under it what's read from it (or what's missing, or how to write one). A link is a line: the box
- * opens out to a tracklist's height once there's more than one line in it (or the placeholder's example). */
-export function TracklistField({ text, onText, check, compact = false, disabled = false }: {
-  text: string; onText: (t: string) => void; check: TracklistCheck | null; compact?: boolean; disabled?: boolean;
-}) {
-  const lines = text.split("\n").length;
-  const rows = compact ? Math.min(Math.max(lines + 1, 3), 14) : 14;
+/** A release as the release info gives it: its cover (or the disc), album, artist, label // cat // year, and
+ * what vinylrip will do with it. A link on its own has only the last. */
+function Release({ release: r, cover }: { release: ReleaseRead; cover: string | null }) {
+  const named = r.artist || r.album;
+  const details = [r.label, r.catno, r.year].filter(Boolean).join(" // ");
+  const read = (
+    <p className="flex items-baseline gap-1.5 text-ink-2">
+      <Icon name="check" className="size-3 shrink-0 translate-y-0.5" /><span>{r.read}</span>
+    </p>
+  );
+  if (!named) return read;
   return (
-    <div>
-      <textarea value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
-        aria-label="Release info" placeholder={compact ? "A link to the release, or the tracklist" : EXAMPLE}
-        className={cx("block w-full resize-y border border-line-strong bg-paper px-3 py-2 font-mono text-[13px] leading-relaxed",
-          "placeholder:text-faint focus:border-ink focus:outline-none disabled:opacity-60")} />
-      <div className="mt-1.5 space-y-1 text-xs text-mute" aria-live="polite">
-        {text.trim() && check ? (check.readable ? (
-          <>
-            {check.releases.map((r) => (
-              <p key={r} className="flex items-baseline gap-1.5 text-ink">
-                <Icon name="check" className="size-3.5 shrink-0 translate-y-0.5" /><span>{r}</span>
-              </p>
-            ))}
-            {check.notes.map((n) => <p key={n} className="pl-5">{n}</p>)}
-          </>
-        ) : <p className="text-accent-ink">{check.problem}</p>) : (
-          <p>
-            A Bandcamp, Apple Music or Discogs link, a tracklist copied from one of their pages, or one you
-            type: <FormatHelp />.
-          </p>
-        )}
+    <div className="flex min-w-0 gap-4">
+      <Cover url={cover} className="size-16" />
+      <div className="min-w-0 space-y-1">
+        <p className="truncate text-sm font-bold">{r.album || r.artist}</p>
+        {r.album && r.artist && <p className="truncate text-sm">{r.artist}</p>}
+        {details && <p className="truncate text-mute">{details}</p>}
+        {read}
       </div>
     </div>
   );
 }
 
+/** The tracks the release info lists, at the right of what was read (none for a link on its own). */
+function Tracks({ check }: { check: TracklistCheck }) {
+  if (!check.listed.length) return <div />;
+  return (
+    <ol aria-label="Tracks" className="self-start border-y border-dashed border-line-strong text-sm">
+      {check.listed.map((t, i) => (
+        <li key={i} className="flex items-baseline gap-4 border-dashed border-line-strong py-1.5 [&+&]:border-t">
+          <span className="tabular w-8 shrink-0 text-mute">{t.position}</span>
+          <span className="min-w-0 flex-1 truncate">{t.artist ? `${t.artist} – ${t.title}` : t.title}</span>
+          <span className="tabular shrink-0 text-mute">{t.time}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** A rip's tracklist, as typed here, kept on the rip a moment after typing stops (once it reads, or is emptied).
- * `flush` sends what's waiting at once (before Stop or Find tracks). Another page's change (a phone at the
- * turntable) shows here, unless something's being typed. */
-export function useRipTracklist(id: string) {
+ * `flush` sends what's waiting at once (before Stop or ID tracks); `onSaved` gets the rip as it is then. Another
+ * page's change (a phone at the turntable) shows here, unless something's being typed. */
+export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
   const [text, setText] = useState<string | null>(null);         // null until it's loaded
   const [error, setError] = useState<string | null>(null);
   const saved = useRef<string | null>(null);
@@ -241,7 +238,8 @@ export function useRipTracklist(id: string) {
     saved.current = waiting;
     setError(null);
     try {
-      await api.setTracklist(id, waiting.trim() ? waiting : null);
+      const job = await api.setTracklist(id, waiting.trim() ? waiting : null);
+      onSaved?.(job);
     } catch (e) {
       setError(problem(e));                      // not sent again until it's changed
     }

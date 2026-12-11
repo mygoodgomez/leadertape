@@ -421,7 +421,11 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
     box = page.get_by_label("Release info")
     expect(box).to_have_value(PAGE)
-    expect(page.get_by_text("TEST Artist – TEST EP: 3 tracks (the whole release; the recording shows which are on it)")).to_be_visible()
+    expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()                  # the release, in parts
+    expect(page.get_by_text("TEST Artist", exact=True)).to_be_visible()
+    expect(page.get_by_text("TEST Label // TEST001", exact=True)).to_be_visible()
+    whole = "read as 3 tracks (the whole release; the recording shows which are on it)"
+    expect(page.get_by_text(whole)).to_be_visible()
     expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
         [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
     expect(page.get_by_text("A copied page", exact=True)).to_be_hidden()
@@ -433,7 +437,9 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     box.fill("https://www.discogs.com/release/123-TEST")
     expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
     box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
-    expect(page.get_by_text("TEST Artist – TEST EP: 2 tracks")).to_be_visible()
+    expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
+    expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
+    expect(page.get_by_text("TEST Artist", exact=True)).to_be_visible()
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
@@ -463,12 +469,39 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     stages = page.get_by_role("list", name="Stages")
     expect(stages.locator("[aria-current=step]")).to_have_text("Release info")
     expect(stages).not_to_contain_text("Record")                 # not recorded here
+    # The recording, whole, in its own box: how long and what it is, and its waveform, which plays.
+    recording = page.locator("section", has=page.get_by_role("heading", name="Recording", exact=True))
+    expect(recording.get_by_role("heading")).to_have_text("Recording")
+    expect(recording).to_contain_text(re.compile(r"1:01 // [\d.]+ kHz"))
+    page.wait_for_function(f"(inks) => ({INKS})(inks).some((c) => c.light)", arg=[LIGHT_INK, DARK_INK], polling=100,
+                           timeout=15_000)
+    with page.expect_response(lambda r: "/audio?" in r.url and r.ok):
+        recording.get_by_role("button", name="Play").click()
+    expect(recording.get_by_role("button", name="Pause")).to_be_visible(timeout=15_000)
+    recording.get_by_role("button", name="Pause").click()
     find = page.get_by_role("button", name="ID tracks", exact=True)
     expect(find).to_be_disabled()
+    expect(page.get_by_text("Paste a link to the release, or its tracklist, first.")).to_be_visible()
+    expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
+    expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
+    shoot(page, "1c-needs-release-info")
     box = page.get_by_label("Release info")
     box.fill("1. First\n2. Second")
     expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
+    expect(page.get_by_text("Nothing starts until the release info reads cleanly.")).to_be_visible()
     expect(find).to_be_disabled()
+    # A name on its own: it asks whether it's the artist or the album, showing the tracks as read so far.
+    box.fill("TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    question = page.get_by_text("Is “TEST Name” the artist or the album?")
+    expect(question).to_be_visible()
+    expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_count(2)
+    expect(find).to_be_disabled()
+    expect(page.get_by_role("button", name="The album")).to_have_count(0)      # the tracks name no artist
+    shoot(page, "1c2-release-info-asks")
+    page.get_by_role("button", name="The artist").click()
+    expect(box).to_have_value("Artist: TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    expect(question).to_be_hidden()
+    expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
         box.fill(PAGE)                                            # saved a moment after it's typed
     expect(find).to_be_enabled()
@@ -481,6 +514,41 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(in_review(page)).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
     shoot(page, "2-review")
+
+
+def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page):
+    """While a record plays, a rip with its release info waits its turn: its page shows its recording and what
+    it's waiting for. Cancel puts it back as it was before “ID tracks”, its release info kept, ready to start
+    again."""
+    from playwright.sync_api import expect
+    html = page.request.get(record_server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(record_server + "api/record", headers=headers,
+                          data={"device": "Test input", "hostapi": "Test"})
+    assert r.ok, r.text()
+    try:
+        shutil.copy(tmp_path / "take.wav", tmp_path / "inbox" / "TEST other.wav")
+        r = page.request.post(record_server + "api/jobs", headers=headers,
+                              data={"recording": "TEST other.wav", "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        job = r.json()["id"]
+        assert r.json()["status"] == "queued"
+        page.goto(f"{record_server}#/rip/{job}")
+        expect(page.get_by_role("main").get_by_text("Waiting", exact=True).first).to_be_visible()
+        expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
+        waiting = "Waiting for the recording to stop: nothing else runs while a record plays."
+        expect(page.get_by_text(waiting)).to_be_visible()
+        expect(page.get_by_text("“ID tracks” starts by itself when the recording stops.")).to_be_visible()
+        shoot(page, "1d-waiting")
+        page.get_by_role("button", name="Cancel").click()
+        expect(page.get_by_role("main").get_by_text("Recorded", exact=True)).to_be_visible()
+        assert page.request.get(f"{record_server}api/jobs/{job}").json()["status"] == "recorded"
+        expect(page.get_by_label("Release info")).to_have_value(PAGE)
+        expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_enabled()
+        shoot(page, "1e-recorded")
+    finally:
+        page.request.post(record_server + "api/record/discard", headers=headers)
+        until_idle(page, record_server, 10)
 
 
 def test_review_by_keyboard_in_the_browser(server, page):
@@ -1760,5 +1828,5 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
     expect(page.get_by_text("What was recorded is kept.")).to_be_visible(timeout=30_000)
     expect(page.get_by_role("main").get_by_text("Check the recording")).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
-    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_enabled()   # not started: look first
+    expect(page.get_by_role("button", name="ID tracks anyway", exact=True)).to_be_enabled()   # not started: look first
     shoot(page, "8b-record-unplugged")

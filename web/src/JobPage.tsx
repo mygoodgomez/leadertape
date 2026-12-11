@@ -9,8 +9,9 @@ import { Review, started, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
+import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -181,15 +182,12 @@ export function JobPage({ id }: { id: string }) {
 
       {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
 
-      {active && !(job.stage === "render" && plan) && <Progress job={job} events={events} />}
-
-      {/* ID'ing that didn't finish: what happened, then the release info to try again with (BeforeTracks). */}
-      {stopped && !madeStop && (
-        <div className="mt-8">
-          <StoppedNote job={job} made={0} total={0} />
-          <Log events={events} startOpen={job.status === "failed"} />
-        </div>
+      {/* Before the tracks are ID'd, once the recording's in: the same box, so what it plays carries on as
+          ID'ing starts, or is cancelled. */}
+      {((before && job.status !== "new" && job.status !== "recording") || (active && job.stage === "analyse")) && (
+        <div className="mt-6 [&>section]:mt-0"><RecordingBox job={job} /></div>
       )}
+      {active && !(job.stage === "render" && plan) && <Progress job={job} events={events} />}
 
       {rendering && plan && rows && !reviewing && (
         <>
@@ -203,7 +201,13 @@ export function JobPage({ id }: { id: string }) {
       )}
       {job.status === "done" && <ReportModal jobId={id} open={report} onClose={() => setReport(false)} onReveal={reveal} />}
 
-      {before && <BeforeTracks job={job} onChanged={reconnect} />}
+      {/* ID'ing that didn't finish says what happened, over the release info to try again with. */}
+      {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} notice={stopped && (
+        <div>
+          <StoppedNote job={job} made={0} total={0} />
+          <Log events={events} startOpen={job.status === "failed"} />
+        </div>
+      )} />}
 
       {/* Over the review of a rip whose files are made: where they are, or that they're out of date. */}
       {reviewing && plan.made && !madeStop && (
@@ -222,11 +226,17 @@ export function JobPage({ id }: { id: string }) {
             : undefined,
         }} />}
 
-      {job.status !== "recording" && !reviewing && <ActionBar>
+      {/* Before the tracks are ID'd, once the recording's in, BeforeTracks has the bar; the review has its own. */}
+      {job.status !== "recording" && !reviewing && !(before && job.status !== "new") && <ActionBar>
         {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
-        {active && (
-          <Button variant={job.stage === "render" ? "danger" : "secondary"} onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
-            {job.stage !== "render" && <span aria-hidden className="size-2.5 bg-current" />} Stop
+        {active && job.stage === "render" && (
+          <Button variant="danger" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
+        )}
+        {/* ID'ing, or waiting to: Cancel puts the rip back as it was before “ID tracks”. */}
+        {active && job.stage === "analyse" && (
+          <Button variant="danger" className="mr-auto -ml-1.5" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
+            title="Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.">
+            Cancel
           </Button>
         )}
         {!active && (
@@ -276,7 +286,8 @@ function Header({ job, plan, rendering, several, release }: {
       <div className="min-w-0 flex-1">
         <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {started(job.created)}</span></Label>
         <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
-        <p className="mt-1 truncate text-sm text-mute" title={rendering && plan ? plan.out_dir : undefined}>{line}</p>
+        <p className="mt-1 truncate text-sm text-mute"
+          title={rendering && plan ? plan.out_dir : job.recording ?? undefined}>{line}</p>
       </div>
       <StatusChip job={job} />
     </div>
@@ -288,11 +299,11 @@ function streaming(job: Job) {
   return ACTIVE.includes(job.status) || job.status === "recording";
 }
 
-/** Before the tracks are ID'd: the recording, as far as there is one. */
+/** Before the tracks are ID'd: the recording, as far as there is one ("Headhunters // 21:40 recorded"). */
 function takeLine(job: Job) {
   if (job.status === "new") return "Waiting for its recording";
   if (job.status === "recording") return `Recording · ${job.recording}`;
-  return [job.length && duration(job.length), job.recording].filter(Boolean).join(" · ");
+  return [job.artist, job.length ? `${duration(job.length)} recorded` : job.recording].filter(Boolean).join(" // ");
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
@@ -374,58 +385,57 @@ function plainDetail(step: string, text: string, count: number): string {
   return text.replace(/^! /, "");
 }
 
+/** ID'ing (or, until its rows can show, making the files) as it goes. Waiting its turn: what for, and that it
+ * starts by itself. Then the steps as a checklist, under a bar for how far it's got. */
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
   const waitingFor = useWaitingFor();
+  const take = !!useActivity()?.take;
+  if (job.status === "queued") {
+    return (
+      <Section title="Waiting" className="mt-5">
+        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{waitingFor}</p>
+        <p className="mt-2 text-xs text-mute">
+          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself
+          {take ? " when the recording stops." : " once it's done."}
+        </p>
+      </Section>
+    );
+  }
+  const at = list.findIndex((s) => s.state === "current");
+  const fraction = at < 0 ? 0 : (at + Math.min(1, Math.max(0, job.fraction ?? 0))) / list.length;
   return (
-    <Section title={job.status === "queued" ? "Waiting" : "Progress"}>
-      {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
-      <ol>
-        {list.map((s, i) => (
-          <Check key={s.key} n={i + 1} state={s.state} last={i === list.length - 1} label={s.label}>
-            {s.detail && s.state !== "pending" && (
-              <div className="truncate pl-8 text-xs text-mute">
-                {s.url ? (
-                  <a href={s.url} target="_blank" rel="noreferrer noopener"
-                    className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
-                    {s.detail} <Icon name="external" className="size-3" />
-                  </a>
-                ) : s.detail}
-              </div>
-            )}
-          </Check>
+    <Section title="Progress" className="mt-5">
+      <ProgressBar fraction={fraction} label="How far it's got" />
+      <ol className="mt-4 border-b border-dashed border-line-strong">
+        {list.map((s) => (
+          <Check key={s.key} state={s.state} label={s.label} title={s.detail} aside={s.detail && s.state !== "pending" && (
+            s.url ? (
+              <a href={s.url} target="_blank" rel="noreferrer noopener"
+                className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
+                {s.detail} <Icon name="external" className="size-3" />
+              </a>
+            ) : s.detail
+          )} />
         ))}
       </ol>
-      <StillGoing events={events} />
+      <div className="mt-4"><StillGoing events={events} /></div>
     </Section>
   );
 }
 
-/** One line of a checklist: ticked when done, a spinner while it's being done, dashed until then. */
-function Check({ n, state, last, label, aside, children }: {
-  n: number; state: StepState["state"]; last: boolean; label: string; aside?: React.ReactNode; children?: React.ReactNode;
+/** One line of a checklist: ticked when done, a spinner while it's being done, a dot until then; what it found
+ * at the right. */
+function Check({ state, label, title, aside }: {
+  state: StepState["state"]; label: string; title?: string; aside?: React.ReactNode;
 }) {
   return (
-    <li className="flex gap-3">
-      <div className="flex flex-col items-center">
-        <span className={cx("grid size-5 shrink-0 place-items-center text-xs",
-          state === "done" && "bg-ink text-paper",
-          state === "current" && "border border-accent text-accent-ink",
-          state === "pending" && "border border-dashed border-line-strong")}>
-          {state === "done" && <Icon name="check" className="size-3" />}
-          {state === "current" && <Spinner />}
-        </span>
-        {!last && <span className="my-1 w-0 flex-1 border-l border-dotted border-line-strong" />}
-      </div>
-      <div className="min-w-0 flex-1 pb-5">
-        <div className="flex items-center gap-3 text-sm leading-5">
-          <span className="tabular text-xs text-faint">{String(n).padStart(2, "0")}</span>
-          <span className={cx("min-w-0 flex-1 truncate",
-            state === "pending" ? "text-faint" : state === "current" ? "font-medium text-accent-ink" : "font-medium")}>{label}</span>
-          {aside}
-        </div>
-        {children}
-      </div>
+    <li className="flex min-h-9 items-center gap-3 border-t border-dashed border-line-strong py-1.5 text-sm">
+      <span className={cx("grid w-4 shrink-0 place-items-center", state === "current" ? "text-accent-ink" : "text-faint")}>
+        {state === "done" ? <Icon name="check" className="size-3.5 text-ink" /> : state === "current" ? <Spinner /> : <span aria-hidden>·</span>}
+      </span>
+      <span className={cx("min-w-0 flex-1 truncate", state === "pending" ? "text-mute" : state === "current" && "font-medium")}>{label}</span>
+      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute" title={title}>{aside}</span>}
     </li>
   );
 }
@@ -433,7 +443,7 @@ function Check({ n, state, last, label, aside, children }: {
 function StillGoing({ events }: { events: ProgressEvent[] }) {
   return (
     <>
-      <p className="border-t border-dashed border-line-strong pt-3 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
+      <p className="text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
       <Log events={events} />
     </>
   );
