@@ -140,7 +140,7 @@ A4 a pretend app for the browser ─┐  │                   ├──► B4 n
                                                          │    B6 the Dock, and files from Finder
 B0 the spike ──► B1 the bundle ──────┘                   │    B7 the app's switches
                                                          │    B8 choosing the folder
-                                                         └──► B9 icon and About ──► C1 signing ──► Q2
+                                                         └──► B9 icon and About ──► C1 signing ──► C2 updates ──► Q2
 ```
 
 - **Before any of it:** Q1 of the layout plan is finished and `feature/mac-layout` is merged to `main`. This
@@ -149,10 +149,10 @@ B0 the spike ──► B1 the bundle ──────┘                   │
   hand-started server) and its answers can change B1 and B2.
 - **Stage A in any order**, side by side, except A5 after A4.
 - **B2 needs A2, A5 and B1.** B3 to B9 need B2 and are independent of each other.
-- **C1 last before Q2**, since it signs whatever B built.
+- **C1 then C2, last before Q2.** C1 signs whatever B built; C2 publishes what C1 signed.
 
 Rough sizes: A1 medium, A2 medium, A3 medium, A4 small, A5 small, B0 medium, B1 large, B2 large, B3 small,
-B4 small, B5 medium, B6 small, B7 small, B8 small, B9 small, C1 medium, Q2 small.
+B4 small, B5 medium, B6 small, B7 small, B8 small, B9 small, C1 medium, C2 medium, Q2 small.
 
 
 ## 5. The packages
@@ -346,6 +346,8 @@ in; the engine started by the app; all of it signed (ad hoc is enough) with the 
 7. Trash ("Delete rip") and "Show in Finder" from inside the app, and whether either makes macOS ask anything.
 8. A notification from the app when it's only ad-hoc signed.
 9. How long from double-click to the page, and how big the bundle is.
+10. Sparkle (C2) added as a Swift package and copied into the bundle by a script, with no Xcode project:
+    does "Check for Updates…" find, install and relaunch a second build served from a folder on the Mac?
 
 **If 2 or 3 can't be made to work** with a child Python, stop and say so before B1: the fallbacks (the shell
 opening the input itself, or broader entitlements) change the plan and are Nik's call.
@@ -505,7 +507,8 @@ On the Mac. Needs B2, A3.
 On the Mac. Needs B2.
 
 **What:** `setAppSwitch` and the values in `window.vinylripHost` become real. "Menu bar" and "Dock progress"
-are kept in the app's own preferences and obeyed by B5 and B6. "Open vinylrip at login" registers the app as a
+are kept in the app's own preferences and obeyed by B5 and B6. A fourth switch, "Check for updates automatically", is added to the page's list
+(`AppSwitch` in `host.ts`) for C2 to obey. "Open vinylrip at login" registers the app as a
 login item (`SMAppService`), and shows what macOS says is so, not what was last clicked: a person can switch
 it off in System Settings.
 
@@ -537,24 +540,68 @@ what it is, and "Acknowledgements", which opens the bundled licences.
 
 ### C1. Signing and handing it over
 
-On the Mac. Needs everything in B. What it has to do depends on question 1.
+On the Mac. Needs everything in B. The app is for other people too (decided 11 December), so this is the full
+road.
 
-**For this Mac only:** sign with one lasting identity (a certificate from a free Apple account, or one made
-in Keychain Access), not ad hoc. An ad-hoc signature changes with every build, and macOS then forgets the
-microphone permission each time. `mac/install.sh` builds, signs and copies to `/Applications`.
+**Needs from Nik first:** membership of the Apple Developer Program (99 US dollars a year, and Apple can take a
+day or two to approve it), a "Developer ID Application" certificate in the keychain, and a notarisation
+profile stored with `notarytool store-credentials`. Start this early: nothing else in the plan waits on it,
+but C1 can't finish without it.
 
-**For other people as well:** membership of the Apple Developer Program (99 US dollars a year), a "Developer
-ID Application" certificate, and `mac/release.sh`: build, sign with the hardened runtime, make a disk image
-with the app and a shortcut to Applications, send it to Apple to be notarised (`notarytool`, with a keychain
-profile), staple the answer on, and check the result as a downloaded copy would be checked (`spctl`). Before
-the first copy leaves: a LICENSE in the repo (`docs/before-launch.md`: the GPL is the simple choice, given
-mutagen), and the README's setup section rewritten around the app, with the command line as the second way in.
+**What:** `mac/release.sh`: build (B1), sign inside out with the Developer ID and the hardened runtime, make a
+disk image with the app and a shortcut to Applications, send it to Apple to be notarised, staple the answer
+on, and check the result the way a downloaded copy is checked (`spctl`, and opening it on a second user
+account). The version comes from `pyproject.toml`; the script refuses a version that has been released before.
 
-**Either way, in the README:** where the app keeps things (A3), what it asks permission for and why, what
-closing the window and the lid do (B3), and how to bring rips over (A3b).
+**While developing:** `mac/install.sh` builds, signs with the same identity and copies to `/Applications`. Not
+ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the microphone permission.
 
-**Tests:** on a second user account on the Mac (a clean one, no Homebrew, no Python): install, first launch,
-the microphone question, one whole rip.
+**Before the first copy leaves:**
+- A LICENSE in the repo (`docs/before-launch.md`: the GPL is the simple choice, given mutagen), and the
+  bundled licences of B1 complete.
+- `docs/before-launch.md`'s other items.
+- The README's setup rewritten around the app, with the command line as the second way in: where the app
+  keeps things (A3), what it asks permission for and why, what closing the window and the lid do (B3), how to
+  bring rips over (A3b).
+
+**Tests:** on a second user account on the Mac (a clean one, no Homebrew, no Python): download the disk image
+through a browser, install, first launch with no warning from macOS beyond "downloaded from the internet", the
+microphone question, one whole rip.
+
+
+### C2. Updates
+
+On the Mac. Needs C1, and B0's tenth answer.
+
+**What a person sees:** vinylrip checks once a day and at launch. When there's a newer version: a window with
+what's new and "Install Update"; it downloads, checks the download, replaces the app and reopens it. "Check for
+Updates…" in the vinylrip menu, and in Settings › General › The app a switch, "Check for updates
+automatically" (on). It asks once, early on, whether to check automatically, as Mac apps do.
+
+**How:** Sparkle 2, the library most Mac apps outside the App Store use for this.
+- An update is trusted only if it carries two signatures: Apple's (the Developer ID, C1) and Sparkle's own
+  (an EdDSA key; the private half lives in Nik's keychain and is never in the repo, the public half in
+  `Info.plist`). Losing the private key means no installed copy can be updated again: back it up.
+- `mac/release.sh` grows: after notarising, sign the disk image for Sparkle, add an entry to the feed (the
+  "appcast": version, date, the oldest macOS, what's new, the download's address and signature), and publish
+  both.
+- **Where they're published** is question 1 below. The feed and the downloads must be reachable by anyone,
+  without signing in, at an address that stays the same for good: it is written into every copy.
+- What's new comes from a `CHANGELOG.md` kept in the repo, the newest entry shown in the update window.
+
+**Never update in the middle of something.** While a record is being recorded, tracks are being ID'd or files
+are being made, an update that's ready waits, and "Install Update" says why. The shell asks the engine
+(`/api/activity`), as B3 does before quitting. A check that finds one mid-recording shows nothing until the
+recording has stopped.
+
+**The engine's data across versions.** A newer app opens an older version's rips and settings (`migrate.py`
+is where that's handled today); an older app that meets newer data says so and stops, instead of guessing.
+Add a test for each direction.
+
+**Tests:** by `mac/check.sh`: build version N and N+1, serve N+1's feed from a folder on the Mac, launch N
+with the feed's address overridden, let it update, see N+1 running with N's rips intact. A feed entry with a
+bad signature is refused. An update offered during a pretend recording waits. By eye: the update window's
+words and looks.
 
 
 ### Q2. The whole journey, in the app
@@ -578,7 +625,7 @@ Proposed here; a word from Nik changes any of them.
 
 | | Proposed | Where |
 |---|---|---|
-| The wrapper | A small Swift shell with a web view | section 1 |
+| The wrapper | A small Swift shell with a web view (Tauri weighed on 11 December: its updater and Sparkle do the same job, and the menu bar meters are easier in Swift) | section 1 |
 | How Python is bundled | A whole relocatable Python, not a frozen one | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
 | Where the work is done | Stage A anywhere; B, C and Q2 in Claude Code on Nik's Mac | section 3 |
@@ -593,13 +640,15 @@ Proposed here; a word from Nik changes any of them.
 | Dock | Progress only, no badge | B6 |
 | Oldest macOS | 13 (Ventura): the login item and the web inspector need it | B1 |
 | Sandbox, Mac App Store | Neither: the app starts Python and ffmpeg and writes where it's told | C1 |
-| Updates | None built in for now: a new copy replaces the old | section 8 |
+| Who it's for | Other people too (decided 11 December): Developer ID, notarised, a LICENSE first | C1 |
+| Updates | Built in (decided 11 December): checked daily, installed from inside the app, never mid-rip | C2 |
 
 
 ## 7. Questions for Nik
 
-1. **Who is the app for?** Only you, or other people too? It decides C1 (a lasting local signature, or the
-   Developer Program, notarising and a LICENSE), and whether updates matter soon.
+1. **Where are updates published?** The repo is private, so its releases can't be downloaded by other
+   people's copies. Either the repo goes public (releases hold the downloads, GitHub Pages holds the feed), or
+   a second, public repo or a small site holds just the downloads and the feed. The address can't change later.
 2. **Apple silicon only?** One build for M-series Macs is simplest. Intel as well means building and testing
    everything twice.
 3. **Should your existing rips come over** from the checkout (A3b), or does the app start empty?
@@ -612,7 +661,7 @@ Proposed here; a word from Nik changes any of them.
 
 ## 8. Not part of this
 
-- Updates from inside the app (Sparkle is the usual way; it needs somewhere public to publish from).
+- Beta or early-access update channels; updates that install without asking.
 - The phone link (`--lan`) from the app. The command line keeps it.
 - Asking the key of a browser on this Mac for plain `vinylrip serve` (A2 does it for the app only).
 - Moving the recordings to another folder or drive from the page.
