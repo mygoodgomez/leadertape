@@ -359,7 +359,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               </span>
             )}
             <span className="min-w-0 truncate" title={about}>
-              {saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · ⌘Z undoes"
+              {saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · Undo with ⌘Z"
                 : <span className="tabular">{duration(plan.duration)} <span className="text-faint">//</span> {khz(plan.sample_rate)}</span>}
             </span>
             {view && (

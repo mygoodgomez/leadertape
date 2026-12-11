@@ -29,8 +29,8 @@ def test_a_side_is_told_apart():
     take, states, said = record(T.take(T.up(5), *T.side(music_secs=40), T.groove(25), T.up(10)))
     assert states == ["waiting", "lead_in", "playing", "between", "playing", "between", "run_out", "needle_up"]
     assert [a for span in take.spans for a in span] == pytest.approx([9.4, 49.4, 53.4, 93.4], abs=0.3)
-    assert set(said) == {"run_out"}
-    assert "run_out" not in take.messages            # only while it's so
+    assert not said                                  # groove noise alone says nothing (only a locked groove does)
+    assert "run_out" not in take.messages
 
 
 def test_steady_music_isnt_taken_for_the_groove():
@@ -107,16 +107,20 @@ def test_the_run_out_and_the_needle_up_a_long_time():
 
 
 def test_the_run_out_says_how_it_was_told():
-    """After RUN_OUT_S of only groove noise, it says how long; a locked groove tells it sooner, and it says that
-    instead, with no time that would be wrong."""
+    """After RUN_OUT_S of only groove noise it's the run-out, but nothing is said (a quiet passage can be taken for
+    groove noise). A locked groove tells it sooner, and that's said, with what to do. With auto-stop on, neither
+    is said: it's only waiting to stop by itself."""
     _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(25)))
     assert states[-1] == "run_out"
-    assert said["run_out"] == ("Nothing but run-out groove for 20 seconds. Flip it and the recording carries on, "
-                               "or press “Stop”.")
+    assert "run_out" not in said
     take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(10)))
     assert states[-1] == "run_out" and take.seconds - take.music_ended < live.RUN_OUT_S
     assert said["run_out"] == ("The needle's going round the locked groove at the end of the side. Flip it and the "
                                "recording carries on, or press “Stop”.")
+    for end in (T.groove(25), T.locked(10)):
+        _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), end), stop_at_end=True)
+        assert states[-1] == "run_out"
+        assert "run_out" not in said
 
 
 def until_stopped(*parts, chunk: int = 1024, **kw) -> tuple[live.Take, float | None, list[str]]:

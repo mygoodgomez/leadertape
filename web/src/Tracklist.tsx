@@ -122,7 +122,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
   // An answer is the whole text rewritten: asked only while the text is still the one the question is about.
   const question = now && !now.readable && now.text === text ? now.question : null;
   return (
-    <div>
+    <div className="@container">
       <div className="mb-2 flex items-baseline justify-between gap-4">
         <Label>A release link, a copied Discogs page, or the tracks typed</Label>
         <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
@@ -133,7 +133,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
           "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
       <div className="mt-4 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
-          <div className="grid grid-cols-3 gap-6">
+          <div className="grid gap-4 @xl:grid-cols-3 @xl:gap-6">
             {HINTS.map(([title, what, example]) => (
               <div key={title}>
                 <div className="mb-1 text-[0.68rem] font-medium tracking-[0.15em] uppercase">{title}</div>
