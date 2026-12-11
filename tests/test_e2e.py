@@ -431,7 +431,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
         [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
     expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_hidden()
-    expect(page.get_by_text("At “Stop”, “ID tracks” starts.")).to_be_visible()
+    expect(page.get_by_text("When recording stops, the app will ID the tracks.")).to_be_visible()
     shoot(page, "1-home")
     # What it can't read, it says what to add.
     box.fill("1. First\n2. Second")
@@ -588,10 +588,10 @@ def test_review_by_keyboard_in_the_browser(server, page):
     page.keyboard.press("Space")
     page.keyboard.press("Shift+ArrowLeft")
     # After ⌘Z, wait for the undo's answer, then for the title bar to show there's nothing left to undo (the
-    # recording's length and rate again, in place of "Saved · ⌘Z undoes"). (The title bar alone can't say the
-    # undo is done: "Saved · ⌘Z undoes" goes while a slow save says "Saving", and the page can redraw the bar
+    # recording's length and rate again, in place of "Saved · Undo with ⌘Z"). (The title bar alone can't say the
+    # undo is done: "Saved · Undo with ⌘Z" goes while a slow save says "Saving", and the page can redraw the bar
     # with the history empty while the undo is still on its way.)
-    saved = page.get_by_text("Saved · ⌘Z undoes")
+    saved = page.get_by_text("Saved · Undo with ⌘Z")
     idle = page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
 

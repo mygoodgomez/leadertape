@@ -260,16 +260,14 @@ export function Waveform(props: Props) {
       ctx.fillRect(x, 0, 1, OVER_H);
       ctx.fillRect(x - 2, 0, 5, 3);
     }
-    // The zoomed window: the rest veiled, the window outlined.
-    const x0 = Math.round((view.t0 / duration) * width), x1 = Math.max(x0 + 3, Math.round((view.t1 / duration) * width));
-    ctx.fillStyle = c.veil;
-    ctx.globalAlpha = 0.4;
-    ctx.fillRect(0, 0, x0, OVER_H);
-    ctx.fillRect(x1, 0, width - x1, OVER_H);
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = c.windowEdge;
+    // The zoomed window, outlined: the waveform drawn as the zoomed view draws it either side (not veiled), so the
+    // outline is ink inside a line of the panel's colour, which keeps it seen over the waveform.
+    const x0 = Math.round((view.t0 / duration) * width), x1 = Math.max(x0 + 5, Math.round((view.t1 / duration) * width));
     ctx.lineWidth = 1;
+    ctx.strokeStyle = c.veil;
     ctx.strokeRect(x0 + 0.5, 0.5, x1 - x0 - 1, OVER_H - 1);
+    ctx.strokeStyle = c.windowEdge;
+    ctx.strokeRect(x0 + 1.5, 1.5, x1 - x0 - 3, OVER_H - 3);
   });
 
   // The zoomed view: waveform, time axis, and each track's in and out points.
