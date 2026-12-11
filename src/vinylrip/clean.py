@@ -37,6 +37,7 @@ LEVELS = ("gentle", "normal", "strong")
 # Declick levels (how far a spike must stand above its surroundings) are in clicks.LEVELS, decrackle's
 # (how far above the music's unpredictable part) in crackle.LEVELS.
 DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 20 Hz, 48 dB/octave below
+MONO_BASS_HZ = (40.0, 300.0)                                       # where mono bass can start
 
 PRESETS = {
     "light": {"derumble": True, "declick": "gentle"},
@@ -57,6 +58,12 @@ class CleanSpec:
     @property
     def any(self) -> bool:
         return bool(self.derumble or self.declick or self.decrackle or self.dehiss or self.mono_bass)
+
+
+def check_mono_bass(hz: float | None) -> None:
+    lo, hi = MONO_BASS_HZ
+    if hz is not None and not lo <= hz <= hi:
+        raise VinylripError(f"Mono bass takes {lo:g} to {hi:g} Hz.")
 
 
 @dataclass

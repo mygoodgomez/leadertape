@@ -117,8 +117,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     def rip_settings() -> Settings:
         d = defaults()
-        return Settings(clean=d.clean, loud=d.loud, loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db,
-                        output=d.output.spec())
+        return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
+                        loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
 
     recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)
     app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
@@ -211,6 +211,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         d = schemas.Defaults(**{**now, **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise VinylripError("Unknown cleanup preset.")
+        clean.check_mono_bass(d.mono_bass)
         if not -20 <= d.loud_target <= -5:
             raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
         if not 0 <= d.loud_max_gr_db <= 12:
@@ -352,7 +353,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         inbox_file(body.recording, inputs.AUDIO_EXTS)
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
-        given = body.model_dump(include=body.model_fields_set & {"clean", "loud", "loud_target", "loud_max_gr_db"})
+        given = body.model_dump(include=body.model_fields_set & {"clean", "derumble", "mono_bass", "loud",
+                                                                 "loud_target", "loud_max_gr_db"})
         if "output" in body.model_fields_set:
             given["output"] = body.output.spec()
         settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)

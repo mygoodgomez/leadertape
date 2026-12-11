@@ -45,8 +45,7 @@ class CleanupEdit(BaseModel):
     def spec(self) -> clean.CleanSpec | None:
         if self.dehiss is not None and not 3 <= self.dehiss <= 12:
             raise VinylripError("Hiss reduction takes 3 to 12 dB.")
-        if self.mono_bass is not None and not 40 <= self.mono_bass <= 300:
-            raise VinylripError("Mono bass takes 40 to 300 Hz.")
+        clean.check_mono_bass(self.mono_bass)
         spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
                                dehiss=self.dehiss, mono_bass=self.mono_bass,
                                tracks=set(self.tracks) if self.tracks else None)
@@ -137,6 +136,8 @@ class NotifyEdit(BaseModel):
 class Defaults(BaseModel):
     """The web app's own defaults for new rips (the CLI keeps its flags), and the input to record from."""
     clean: Preset = "none"
+    derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None               # Hz, 40–300; None: off
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
@@ -158,6 +159,8 @@ class NewJob(BaseModel):
     tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted; neither: it waits
     start: str = "0"
     clean: Preset = "none"
+    derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None               # Hz, 40–300; None: off
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
@@ -299,6 +302,8 @@ class NotifySettings(Out):
 
 class AppSettings(Out):
     clean: Preset
+    derumble: bool | None
+    mono_bass: float | None
     loud: bool
     loud_target: float
     loud_max_gr_db: float
@@ -366,6 +371,8 @@ class JobSettings(Out):
     """What the page asked for when starting a rip."""
     start: str
     clean: Preset
+    derumble: bool | None
+    mono_bass: float | None
     loud: bool
     loud_target: float
     loud_max_gr_db: float

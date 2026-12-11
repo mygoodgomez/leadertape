@@ -63,17 +63,21 @@ class Settings:
     """What the page asks for when starting a rip."""
     start: str = "0"                 # skip everything before this (m:ss.mmm or seconds)
     clean: str = "none"              # none | light | standard | heavy
+    derumble: bool | None = None     # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None   # Hz; None: off
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0      # at most this much limiting
     output: OutputSpec = field(default_factory=OutputSpec)     # the formats, level and names
 
     def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:   # (`clean` here would be the field)
-        spec = None
-        if self.clean != "none":
-            if self.clean not in clean.PRESETS:
-                raise VinylripError(f"Unknown cleanup preset {self.clean!r}.")
-            spec = clean.CleanSpec(**clean.PRESETS[self.clean])
+        if self.clean != "none" and self.clean not in clean.PRESETS:
+            raise VinylripError(f"Unknown cleanup preset {self.clean!r}.")
+        spec = clean.CleanSpec(**clean.PRESETS.get(self.clean, {}))
+        if self.derumble is not None:            # the rumble filter and mono bass, laid over the preset
+            spec.derumble = self.derumble
+        clean.check_mono_bass(self.mono_bass)
+        spec.mono_bass = self.mono_bass
         loud = None
         if self.loud:
             if not -20 <= self.loud_target <= -5:
@@ -81,7 +85,7 @@ class Settings:
             if not 0 <= self.loud_max_gr_db <= 12:
                 raise VinylripError("The most limiting must be between 0 and 12 dB.")
             loud = clean.LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
-        return spec, loud
+        return spec if spec.any else None, loud
 
 
 @dataclass
