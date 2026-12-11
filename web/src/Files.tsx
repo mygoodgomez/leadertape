@@ -8,7 +8,7 @@ import { api, type Job, type Peaks, type Plan, type ProgressEvent } from "./api"
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
-import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, cx, num, size } from "./ui";
+import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, colours, cx, num, size } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
 export function useWaitingFor(): string {
@@ -337,6 +337,7 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const playedCanvas = useRef<HTMLCanvasElement>(null);
   const played = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const [peaks, setPeaks] = useState<Peaks | null>(null);
@@ -350,11 +351,15 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
     return () => { live = false; };
   }, [jobId, file]);
 
-  // The waveform, the whole file across the box.
+  // The waveform, the whole file across the box: in grey, easier on the eye than the ink a loud master fills the
+  // box with; and again darker, shown as far as it's played.
   useEffect(() => {
-    if (!canvas.current || !width) return;
-    const ctx = setup(canvas.current, width, WAVE_H);
-    if (peaks) drawWave(ctx, peaks, null, 0, duration, width, 2, WAVE_H - 4);
+    if (!canvas.current || !playedCanvas.current || !width) return;
+    const c = colours();
+    for (const [el, tone] of [[canvas.current, c.mute], [playedCanvas.current, c.ink2]] as const) {
+      const ctx = setup(el, width, WAVE_H);
+      if (peaks) drawWave(ctx, peaks, null, 0, duration, width, 2, WAVE_H - 4, tone);
+    }
   }, [peaks, width, duration, scheme]);
 
   // Where it's got to, every frame: the tint and the line moved directly; the time shown once a second.
@@ -414,8 +419,10 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
           e.preventDefault();
           move(Math.min(Math.max(0, to), duration));
         }}>
-        <div ref={played} aria-hidden className="absolute inset-y-0 left-0 bg-accent-soft" style={{ width: 0 }} />
         <canvas ref={canvas} className="absolute inset-0" />
+        <div ref={played} aria-hidden className="absolute inset-y-0 left-0 overflow-hidden bg-accent-soft" style={{ width: 0 }}>
+          <canvas ref={playedCanvas} className="absolute inset-y-0 left-0" />
+        </div>
         <div ref={line} aria-hidden data-playhead className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: -1 }} />
       </div>
       <span className="tabular w-24 shrink-0 text-right font-normal text-mute">
