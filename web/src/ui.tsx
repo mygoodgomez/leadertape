@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
+import { ditherCover } from "./dither";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -142,12 +143,94 @@ export function Disc({ className = "size-12", bare = false }: { className?: stri
   );
 }
 
-/** A release's cover, or a drawn record where there's none. `bare`: without its border, as in a grid of them. */
+/** A release's cover, or a drawn record where there's none. `bare`: without its border, as in a grid of them.
+ * Shown as a dither of itself (DitheredCover); art that arrives where there was none develops into it. */
 export function Cover({ url, className = "size-12", bare = false }: { url: string | null; className?: string; bare?: boolean }) {
   const [failed, setFailed] = useState<string | null>(null);
+  // Only art that appears while you look develops: not a cover that was there when the page drew it, nor one
+  // changed for another.
+  const [was, setWas] = useState(url);
+  const [arrived, setArrived] = useState<string | null>(null);
+  if (url !== was) {
+    setWas(url);
+    if (!was && url) setArrived(url);
+  }
   if (!url || failed === url) return <Disc className={className} bare={bare} />;
-  return <img src={url} alt="" onError={() => setFailed(url)}
-    className={cx("shrink-0 bg-panel object-cover", !bare && "border border-ink", className)} />;
+  return <DitheredCover key={url} url={url} develop={arrived === url} onError={() => setFailed(url)}
+    className={cx(!bare && "border border-ink", className)} />;
+}
+
+// How a cover comes up: loading (nothing, or the drawn record if it's developing); placeholder, coarse and finer,
+// the steps of developing; done, its dither; plain, the image itself, if its pixels couldn't be read.
+type CoverStage = "loading" | "placeholder" | "coarse" | "finer" | "done" | "plain";
+const DEVELOP: Partial<Record<CoverStage, CoverStage>> = { placeholder: "coarse", coarse: "finer", finer: "done" };
+const COARSENESS: Partial<Record<CoverStage, number>> = { coarse: 4, finer: 2, done: 1 };
+
+/** The cover as a dither of itself (dither.ts) on a canvas over the image, made at the size it's shown: a cell to
+ * each CSS pixel, or two for a big cover (96 px and up), so its pixels read; scaled up square, so it's crisp on a
+ * Retina screen. Pointed at, or focused with the keyboard in the link or button around it, the image itself
+ * shows instead, at once (index.css). The image stays in the page under the canvas, ready for that. */
+function DitheredCover({ url, develop, onError, className }: {
+  url: string; develop: boolean; onError: () => void; className?: string;
+}) {
+  const box = useRef<HTMLSpanElement>(null);
+  const img = useRef<HTMLImageElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [cells, setCells] = useState<{ w: number; h: number; cell: number } | null>(null);
+  const [stage, setStage] = useState<CoverStage>("loading");
+
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;     // inside its border
+      if (!width || !height) return;
+      const cell = Math.min(width, height) >= 96 ? 2 : 1;
+      const next = { w: Math.ceil(width / cell), h: Math.ceil(height / cell), cell };
+      setCells((c) => (c && c.w === next.w && c.h === next.h && c.cell === next.cell ? c : next));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const loaded = () => setStage((s) => s !== "loading" ? s
+    : develop && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "placeholder" : "done");
+  useLayoutEffect(() => {
+    if (img.current?.complete && img.current.naturalWidth) loaded();       // already loaded, from the cache
+  }, []);
+
+  // Developing: the drawn record, a coarse dither, a finer one, then the cover's, in hard steps over 300 ms.
+  useEffect(() => {
+    const next = DEVELOP[stage];
+    if (!next) return;
+    const t = setTimeout(() => setStage(next), 100);
+    return () => clearTimeout(t);
+  }, [stage]);
+
+  useLayoutEffect(() => {
+    const coarse = COARSENESS[stage];
+    if (!coarse || !cells || !img.current || !canvas.current) return;
+    const w = Math.ceil(cells.w / coarse), h = Math.ceil(cells.h / coarse);
+    try {
+      const dither = ditherCover(img.current, url, w, h);
+      canvas.current.width = w;
+      canvas.current.height = h;
+      canvas.current.getContext("2d")!.putImageData(dither, 0, 0);
+    } catch {
+      setStage("plain");        // its pixels couldn't be read: the image as it is
+    }
+  }, [stage, cells, url]);
+
+  return (
+    <span ref={box} data-dither={stage}
+      className={cx("cover relative block shrink-0 overflow-hidden bg-panel", className)}>
+      <img ref={img} src={url} alt="" onLoad={loaded} onError={onError} className="block size-full object-cover" />
+      {stage !== "plain" && cells && (
+        <canvas ref={canvas} aria-hidden className="cover-dither absolute top-0 left-0"
+          style={{ width: cells.w * cells.cell, height: cells.h * cells.cell }} />
+      )}
+      {(stage === "placeholder" || (develop && stage === "loading")) && <Disc bare className="absolute inset-0 size-full" />}
+    </span>
+  );
 }
 
 const WAITING = "border-dashed border-line-strong text-mute";
