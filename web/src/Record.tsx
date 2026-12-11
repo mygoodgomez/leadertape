@@ -17,7 +17,7 @@ import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, sendable, type useRipTracklist } from "./Tracklist";
 import {
   BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
-  colours, cx, duration, num, size, when, help,
+  colours, cx, duration, num, size, when, help, Tip,
 } from "./ui";
 
 const STATES: Record<LiveState, string> = {
@@ -600,11 +600,12 @@ export function CheckLine({ status, live, kept, onMeasureAgain }: {
   const advice = status.gain_advice;
   const right = advice?.startsWith("The level's right");
   return (
-    <p className="flex items-baseline gap-2 text-sm" aria-live="polite"
-      {...help("vinylrip can't change the interface's gain: turn its knob by about that much.", true)}>
+    <p className="flex items-baseline gap-2 text-sm" aria-live="polite">
       {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
       <span className="min-w-0 flex-1">
-        <span className="font-medium">{advice ?? "Play the loudest part of the record…"}</span>{" "}
+        {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
+        <Tip tip={advice && !right ? "vinylrip can't change the interface's gain: turn its knob by about that much." : undefined}
+          className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
         <span className={quiet}>The meter holds the peak; clicks don't count.</span>{" "}
         <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>{" "}
         <button type="button" className={cx(button, "text-mute")} onClick={live.stop}>Stop listening</button>

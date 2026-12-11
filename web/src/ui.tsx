@@ -364,16 +364,17 @@ const QUICK_MS = 300, SLOW_MS = 900, WARM_MS = 500;
  * with one, or by the keyboard's focus coming to it. It goes on leaving, pressing, Escape, the element scrolling or
  * the window changing size. Escape puts one the keyboard brought up away on its own, so a modal it's in stays. */
 export function Balloons() {
-  const [shown, setShown] = useState<{ el: HTMLElement; text: string; n: number } | null>(null);
+  const [shown, setShown] = useState<{ el: HTMLElement; text: string; n: number; at: Point | null } | null>(null);
   useEffect(() => {
     let current: HTMLElement | null = null, pending: HTMLElement | null = null, pressed: HTMLElement | null = null;
-    let pressedAt: { x: number; y: number } | null = null, downAt = -Infinity;
+    let pressedAt: Point | null = null, pointer: Point | null = null, downAt = -Infinity;
     let byKeyboard = false, timer = 0, closedAt = -Infinity, opened = 0;
     const tipped = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>("[data-tip]") : null);
     const open = (el: HTMLElement) => {
       pending = null;
       current = el;
-      setShown({ el, text: el.dataset.tip!, n: ++opened });       // a balloon of its own, not the last one moved
+      // A balloon of its own, not the last one moved; pointing where the pointer is, if it brought it up.
+      setShown({ el, text: el.dataset.tip!, n: ++opened, at: byKeyboard ? null : pointer });
     };
     const close = () => {
       clearTimeout(timer);
@@ -392,6 +393,7 @@ export function Balloons() {
     };
     const quick = (el: HTMLElement) => "tipQuick" in el.dataset;
     const over = (e: PointerEvent) => {
+      pointer = { x: e.clientX, y: e.clientY };
       const el = tipped(e.target);
       if (e.pointerType === "touch" || !el || el === current || el === pending || el === pressed || pressedAt) return;
       if (current) close();
@@ -415,6 +417,7 @@ export function Balloons() {
       if (el === current || el === pending) close();
     };
     const move = (e: PointerEvent) => {
+      pointer = { x: e.clientX, y: e.clientY };
       if (!pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) <= 3) return;
       pressedAt = null;
       over(e);                                                // what it's on now, as if just come to
@@ -463,23 +466,29 @@ export function Balloons() {
     };
   }, []);
   // In the modal it's for, if it's in one: outside it, the page is inert.
-  return shown && createPortal(<Balloon key={shown.n} anchor={shown.el}>{shown.text}</Balloon>, shown.el.closest("dialog") ?? document.body);
+  return shown && createPortal(<Balloon key={shown.n} anchor={shown.el} at={shown.at}>{shown.text}</Balloon>, shown.el.closest("dialog") ?? document.body);
 }
 
+type Point = { x: number; y: number };
+
 /** A help balloon: shown below what it's for (above it, where there's no room below), with its tail's point just
- * under the start of it, shifted along to stay in the window. It's a popover, in the top layer, so no box's
- * overflow clips it and it shows over a modal. Placed once it's showing, as its size is only known then. */
-function Balloon({ anchor, children }: { anchor: HTMLElement; children: ReactNode }) {
+ * under the start of it, or, on something wide or wrapped over lines, under where the pointer is (`at`), on the
+ * line it's on. Shifted along to stay in the window, the tail still pointing there. It's a popover, in the top
+ * layer, so no box's overflow clips it and it shows over a modal. Placed once it's showing, as its size is only
+ * known then. */
+function Balloon({ anchor, at: pointer, children }: { anchor: HTMLElement; at: Point | null; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const tail = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
     if (!el.showPopover) return;
     if (!el.matches(":popover-open")) el.showPopover();
-    const at = anchor.getBoundingClientRect();
+    const lines = [...anchor.getClientRects()];
+    const at = (pointer && lines.find((r) => pointer.y >= r.top - 1 && pointer.y <= r.bottom + 1)) || anchor.getBoundingClientRect();
     const { width, height } = el.getBoundingClientRect();
     const margin = 6, gap = 2, inset = 14;                    // the tail's point is `inset` in from the balloon's left
-    const point = at.left + Math.min(at.width / 2, 10);
+    const point = pointer && (at.width > 48 || lines.length > 1)
+      ? Math.max(at.left + 4, Math.min(pointer.x, at.right - 4)) : at.left + Math.min(at.width / 2, 10);
     const left = Math.max(margin, Math.min(point - inset, window.innerWidth - margin - width));
     const below = at.bottom + gap + height <= window.innerHeight - margin || at.top - gap - height < margin;
     el.dataset.side = below ? "below" : "above";

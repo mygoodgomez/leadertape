@@ -396,6 +396,12 @@ def test_rip_in_the_browser(server, tmp_path, page):
     missing = page.locator('[data-tip="Not on the recording"]')
     expect(missing).to_have_count(1)
     expect(missing).to_contain_text(re.compile(r"Longer One.*2:40.*No"))
+    box = missing.bounding_box()
+    x = box["x"] + box["width"] * 0.6
+    page.mouse.move(x, box["y"] + box["height"] / 2)
+    expect(page.get_by_role("tooltip")).to_have_text("Not on the recording")
+    assert abs(tail_at(page) - x) <= 2                          # under the pointer, not at the row's start
+    page.mouse.move(*AWAY)
     page.get_by_role("button", name="Make MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
     expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible()
@@ -1286,6 +1292,45 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     expect(balloon).to_have_text(re.compile(r"^Cuts everything below 20 Hz: the turntable's rumble"))
     page.wait_for_function("() => window.balloonTimes.opened")
     assert 290 <= page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") < 890
+
+
+def tail_at(page) -> float:
+    """Where the showing help balloon's tail points, across the window (px): its tip is the tail's left edge."""
+    return page.get_by_role("tooltip").locator("svg").bounding_box()["x"]
+
+
+def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page):
+    """On something wide, a balloon's tail points where the pointer is, not at its start, and a button in a line
+    of advice brings up no balloon of the line's: the advice explains itself, the buttons are only buttons."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(record_server)
+    balloon = page.get_by_role("tooltip")
+    page.get_by_role("button", name="Listen", exact=True).click()
+    advice = page.get_by_text("It clipped: turn the input gain down by about 9 dB")
+    expect(advice).to_be_visible(timeout=15_000)
+    for name in ("Measure again", "Stop listening"):
+        page.mouse.move(*AWAY)
+        page.get_by_role("button", name=name).hover()
+        page.wait_for_timeout(1200)
+        expect(balloon).to_have_count(0)
+    page.mouse.move(*AWAY)
+    page.wait_for_timeout(600)
+    # Its first line (it may wrap onto a second).
+    line = advice.evaluate("(el) => { const r = el.getClientRects()[0]; return { x: r.left, y: r.top, width: r.width, height: r.height }; }")
+    x = line["x"] + line["width"] * 0.7
+    page.mouse.move(x, line["y"] + line["height"] / 2)
+    expect(balloon).to_have_text("vinylrip can't change the interface's gain: turn its knob by about that much.")
+    assert abs(tail_at(page) - x) <= 2
+    assert balloon.bounding_box()["y"] >= line["y"] + line["height"]           # under that line
+    box = advice.bounding_box()
+    # From the keyboard, there's no pointer: it points at the start.
+    page.mouse.move(*AWAY)
+    expect(balloon).to_have_count(0)
+    advice.focus()
+    expect(balloon).to_have_count(1)
+    assert box["x"] <= tail_at(page) <= box["x"] + 12
+    page.get_by_role("button", name="Stop listening").click()
 
 
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
