@@ -5,13 +5,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
 import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
 import { ReportButton, ReportModal } from "./Report";
-import { Review, started, usePlanEdits } from "./Review";
+import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
+import { RecordedSoFar } from "./Record";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, when } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -177,8 +178,9 @@ export function JobPage({ id }: { id: string }) {
   return (
     <>
       {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
-      {!reviewing && <Header job={job} plan={plan} rendering={rendering} several={several} release={release} />}
-      {!rendering && !reviewing && <StageStrip job={job} />}
+      {!reviewing && <Header job={job} plan={plan} rendering={rendering} several={several} release={release}
+        saving={activity?.take?.job === id && (activity.take.phase === "stopping" || activity.take.phase === "saving")} />}
+      {!rendering && !reviewing && job.status !== "recording" && <StageStrip job={job} />}
 
       {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
 
@@ -272,9 +274,10 @@ export function JobPage({ id }: { id: string }) {
 }
 
 /** The rip's cover, name and status, and a line under the name: once the files are being made, by whom, where
- * they go and what they are; before, the recording as far as there is one. (The review has no header.) */
-function Header({ job, plan, rendering, several, release }: {
-  job: Job; plan: Plan | null; rendering: boolean; several?: Plan; release?: PlanRelease;
+ * they go and what they are; before, the recording as far as there is one (counting up while it records). The
+ * chip says Saving while the recording saves. (The review has no header.) */
+function Header({ job, plan, rendering, several, release, saving }: {
+  job: Job; plan: Plan | null; rendering: boolean; several?: Plan; release?: PlanRelease; saving: boolean;
 }) {
   const line = rendering && plan ? [plan.releases.length > 1 ? "Various" : release?.artist, folderName(plan.out_dir), plan.making]
     .filter(Boolean).join(" // ")
@@ -284,12 +287,14 @@ function Header({ job, plan, rendering, several, release }: {
       {several ? <Covers plan={several} className="size-24" />
         : <Cover url={release?.art_url ?? job.art_url} className="size-24" />}
       <div className="min-w-0 flex-1">
-        <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {started(job.created)}</span></Label>
+        <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {when(job.created, true)}</span></Label>
         <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
         <p className="mt-1 truncate text-sm text-mute"
-          title={rendering && plan ? plan.out_dir : job.recording ?? undefined}>{line}</p>
+          title={rendering && plan ? plan.out_dir : job.recording ?? undefined}>
+          {job.status === "recording" ? <>{job.artist && `${job.artist} // `}<RecordedSoFar job={job} /></> : line}
+        </p>
       </div>
-      <StatusChip job={job} />
+      <StatusChip job={job} saving={saving} />
     </div>
   );
 }

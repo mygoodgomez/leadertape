@@ -643,6 +643,16 @@ export function when(iso: string): string {
   return d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
+/** When, by day and time: "Today, 21:06", "Yesterday, 21:06", "7 Dec, 21:06" ("7 Dec 2025, 21:06" in another
+ * year). */
+export function dayAndTime(iso: string): string {
+  const d = new Date(iso);
+  const days = daysAgo(d);
+  const day = days === 0 ? "Today" : days === 1 ? "Yesterday"
+    : d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return `${day}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}
+
 /** How many calendar days ago `d` was, by the clock here: 0 today, 1 yesterday. */
 export function daysAgo(d: Date): number {
   return Math.round((new Date(new Date().toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);

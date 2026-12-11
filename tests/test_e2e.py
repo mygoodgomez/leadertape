@@ -1772,9 +1772,10 @@ def test_record_in_the_browser(record_server, page):
     page.get_by_role("link", name="open it").click()
     page.get_by_role("button", name="Stop", exact=True).click()
 
-    expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible(timeout=20_000)
+    # (The recording has its own Release info box, so the rip asking for it is told by the stage it's at.)
     stages = page.get_by_role("list", name="Stages")
-    expect(stages.locator("[aria-current=step]")).to_have_text("Release info")
+    expect(stages.locator("[aria-current=step]")).to_have_text("Release info", timeout=20_000)
+    expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_disabled()
     shoot(page, "9-rip-after-recording")
 
@@ -1788,6 +1789,41 @@ def test_record_in_the_browser(record_server, page):
     page.get_by_role("button", name="Stop checking").click()
     expect(page.get_by_role("button", name="Check level")).to_be_visible()
     until_idle(page, record_server, 5)
+
+
+# Where the waveform's audio is drawn, in light mode's ink: the rightmost column with any (-1: none), and the
+# canvas's width and its Now line's x, in the canvas's pixels.
+DRAWN_TO = """([c, [r, g, b]]) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const dpr = c.width / c.clientWidth;
+    let right = -1;
+    for (let x = 0; x < c.width; x++)
+      for (let y = 0; y < c.height; y++) {
+        const i = 4 * (y * c.width + x);
+        if (d[i + 3] === 255 && d[i] === r && d[i + 1] === g && d[i + 2] === b) { right = x; break; }
+      }
+    return { right, width: c.width, now: Math.round(Number(c.dataset.now) * dpr) };
+}"""
+
+
+def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
+    """While it records, the waveform shows the last six minutes: the newest audio is drawn just left of the Now line,
+    84% of the way across, and nothing right of it. Until six minutes have passed, it starts at Record pressed."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("Record pressed", exact=True)).to_be_visible()
+    expect(page.get_by_text("Now", exact=True)).to_be_visible()
+    wave = page.get_by_label("The recording's waveform")
+    for _ in range(3):                                   # as it slides left, a few times over
+        page.wait_for_timeout(500)
+        drawn = page.evaluate(DRAWN_TO, [wave.element_handle(), list(LIGHT_INK)])
+        assert abs(drawn["now"] - round(0.84 * drawn["width"])) <= 2, drawn
+        assert drawn["now"] - 4 <= drawn["right"] < drawn["now"], drawn   # up to Now, and none of it past
+    page.get_by_role("button", name="Stop", exact=True).click()
+    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
 
 
 def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):

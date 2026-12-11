@@ -89,9 +89,7 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
   if (job.status === "recording") {
     return (
       <div className="mt-8">
-        <RecordingStage rip={job} beforeStop={tracklist.flush}
-          tracklist={field(<p className="text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>)}
-          hasTracklist={tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check)} />
+        <RecordingStage rip={job} tracklist={tracklist} />
       </div>
     );
   }
