@@ -393,7 +393,7 @@ def test_rip_in_the_browser(server, tmp_path, page):
     page.get_by_role("button", name="ID tracks", exact=True).click()
     expect(in_review(page)).to_be_visible(timeout=60_000)
     # The release's track that isn't on the recording is listed under it too, as not recorded.
-    missing = page.get_by_title("Not on the recording")
+    missing = page.locator('[data-tip="Not on the recording"]')
     expect(missing).to_have_count(1)
     expect(missing).to_contain_text(re.compile(r"Longer One.*2:40.*No"))
     page.get_by_role("button", name="Make MP3s").click()
@@ -582,7 +582,7 @@ def test_review_by_keyboard_in_the_browser(server, page):
 
     # With no track change to check, it opens on the first track's in point, 20 seconds around it and
     # selected: play there, nudge it with the keyboard, then undo the nudge.
-    expect(page.get_by_title("Seconds in view")).to_have_text("20s")
+    expect(page.locator('[data-tip="Seconds in view"]')).to_have_text("20s")
     page.get_by_role("button", name="Play", exact=True).click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
     page.keyboard.press("Space")
@@ -1147,10 +1147,13 @@ def test_the_report_in_the_browser(server, page):
     expect(page.get_by_text("Previous or next start or end")).to_be_visible()
 
 
+# Where the pointer can rest on no help balloon: the hairlines in the title bar, left of the name.
+AWAY = (300, 18)
+
 # Times, by the page's clock, when the pointer came onto a label with a help balloon and when a balloon opened.
 BALLOON_TIMES = """() => { window.balloonTimes = {};
     document.addEventListener('pointerenter', (e) => {
-      if (e.target.hasAttribute?.('aria-describedby')) window.balloonTimes.entered = performance.now(); }, true);
+      if (e.target.hasAttribute?.('data-tip')) window.balloonTimes.entered = performance.now(); }, true);
     document.addEventListener('toggle', (e) => {
       if (e.newState === 'open') window.balloonTimes.opened = performance.now(); }, true); }"""
 
@@ -1167,6 +1170,7 @@ def test_help_balloons_in_the_browser(server, page):
     assert rumble.get_attribute("title") is None
     expect(rumble).to_have_accessible_description(re.compile(r"^Cuts everything below 20 Hz: the low rumble"))
     expect(balloon).to_have_count(0)
+    expect(page.locator("[title]")).to_have_count(0)            # no browser tooltip anywhere on the page
     # Pointed at, after a moment (by the page's clock, so a busy machine can't make it look early).
     page.evaluate(BALLOON_TIMES)
     rumble.hover()
@@ -1177,7 +1181,7 @@ def test_help_balloons_in_the_browser(server, page):
     at, box = rumble.bounding_box(), balloon.bounding_box()
     assert box["y"] >= at["y"] + at["height"]
     assert box["x"] >= 0 and box["x"] + box["width"] <= 1200
-    page.mouse.move(1, 1)
+    page.mouse.move(*AWAY)
     expect(balloon).to_have_count(0)
     # By the keyboard: at once, one at a time, and Escape puts it away, leaving the focus where it was.
     clicks = page.get_by_text("Clicks", exact=True)
@@ -1215,14 +1219,16 @@ def test_help_balloons_in_a_modal_in_the_browser(server, page):
     before the modal, when it came up from the keyboard."""
     from playwright.sync_api import expect
     made(page, server)
+    expect(page.locator("[title]")).to_have_count(0)            # the Done page: no browser tooltip anywhere
     page.get_by_role("button", name="View report").first.click()
     report = page.get_by_role("dialog", name="Report")
+    expect(page.locator("[title]")).to_have_count(0)
     balloon = page.get_by_role("tooltip")
     starts = report.get_by_text("Starts at", exact=True)
     starts.hover()
     expect(balloon).to_have_text("Where the track starts in the recording")
     assert balloon.evaluate("(el) => el.matches(':popover-open') && !!el.closest('dialog')")
-    page.mouse.move(1, 1)
+    page.mouse.move(*AWAY)
     expect(balloon).to_have_count(0)
     expect(report).to_be_visible()
     starts.focus()
@@ -1232,6 +1238,54 @@ def test_help_balloons_in_a_modal_in_the_browser(server, page):
     expect(report).to_be_visible()
     page.keyboard.press("Escape")
     expect(report).to_be_hidden()
+
+
+def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
+    """What was the browser's tooltip is a help balloon everywhere, not only a label's. A button's comes up later
+    than a label's, so moving to a button to press it doesn't bring one up on the way; just after one has gone the
+    next comes up at once, so a row of them can be read along; a press puts it away; and a greyed-out button's says
+    why, though the button itself can't be pointed at in every browser."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(server)
+    balloon = page.get_by_role("tooltip")
+    record = page.get_by_role("button", name="Record", exact=True)
+    expect(record).to_be_enabled()
+    expect(page.locator("[title]")).to_have_count(0)
+    # Greyed out by release info that can't be read: its wrapper says why, after a button's wait.
+    page.get_by_label("Release info").fill("1. First 1:00")
+    expect(record).to_be_disabled()
+    page.evaluate(BALLOON_TIMES)
+    page.locator("[data-tip]", has=record).hover()
+    expect(balloon).to_have_text("The release info can't be read: fix it, or empty the box.")
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") >= 890
+    # Straight on to another: at once, as one has only just gone.
+    page.evaluate("() => { window.balloonTimes = {}; }")
+    refresh = page.get_by_role("button", name="Refresh the list")
+    refresh.hover()
+    expect(balloon).to_have_text("List the interfaces again (one just plugged in)")
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") < 890
+    # Pressed, it goes, and stays gone while the pointer's still on it.
+    refresh.click()
+    expect(balloon).to_have_count(0)
+    page.wait_for_timeout(1200)
+    expect(balloon).to_have_count(0)
+    # Settings too: a switch's explanation comes up as a label's does, sooner than a button's.
+    page.goto(server + "#/settings/output")
+    expect(page.get_by_role("heading", name="Settings")).to_be_visible()
+    expect(page.locator("[title]")).to_have_count(0)
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
+    expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
+    expect(page.locator("[title]")).to_have_count(0)
+    page.mouse.move(*AWAY)
+    page.wait_for_timeout(600)                                  # long after the last balloon went: no hurry
+    page.evaluate("() => { window.balloonTimes = {}; }")
+    page.get_by_text("Rumble filter", exact=True).hover()
+    expect(balloon).to_have_text(re.compile(r"^Cuts everything below 20 Hz: the turntable's rumble"))
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert 290 <= page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") < 890
 
 
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):

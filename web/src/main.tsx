@@ -9,6 +9,7 @@ import { useRoute } from "./nav";
 import { RipsPage } from "./Rips";
 import { SettingsPage } from "./Settings";
 import { Shell } from "./Shell";
+import { Balloons } from "./ui";
 
 /** Counts reconnections, so the page loads afresh once the server is back. Edits are saved as they're
  * made, so nothing is lost but the zoom. */
@@ -27,13 +28,16 @@ function App() {
   const route = useRoute();
   const reconnects = useReconnects();
   return (
-    <Shell route={route}>
-      <div key={reconnects} className="px-6 pt-6 pb-10 [&>:first-child]:mt-0">
-        {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
-          : route.page === "rips" ? <RipsPage only={route.only} />
-          : route.page === "settings" ? <SettingsPage pane={route.pane} /> : <NewRipPage />}
-      </div>
-    </Shell>
+    <>
+      <Shell route={route}>
+        <div key={reconnects} className="px-6 pt-6 pb-10 [&>:first-child]:mt-0">
+          {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
+            : route.page === "rips" ? <RipsPage only={route.only} />
+            : route.page === "settings" ? <SettingsPage pane={route.pane} /> : <NewRipPage />}
+        </div>
+      </Shell>
+      <Balloons />
+    </>
   );
 }
 

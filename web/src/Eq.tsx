@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
 import { FLAT, player } from "./player";
-import { BRACKETED, Brackets, CANVAS_FONT, Group, Switch, Tip, colours, cx } from "./ui";
+import { BRACKETED, Brackets, CANVAS_FONT, Group, Switch, Tip, colours, cx, help } from "./ui";
 
 const F_LO = 20, F_HI = 20000;          // the graph's frequency range (logarithmic)
 const DB = [-6, 4] as const;            // how far each band can cut or boost (as the server allows)
@@ -376,10 +376,10 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
       </div>
       {/* What it does, under the curve: the band under the pointer, or all three. Reset goes back to where it starts. */}
       <p className={cx("tabular mt-2 min-h-10 text-xs leading-5", on ? "text-mute" : "text-faint")}
-        title={on && !active ? fullSummary(draft) : undefined}>
+        {...help(on && !active ? fullSummary(draft) : undefined, true)}>
         {!on ? "Off: the recording as it is." : active ? describe(active, draft) : <Bands eq={draft} />}
         {eq && changed && !active && (
-          <button type="button" className={cx(BRACKETED, "ml-2 align-baseline")} title="Back to where it starts: a 4 dB cut above 11 kHz"
+          <button type="button" className={cx(BRACKETED, "ml-2 align-baseline")} {...help("Back to where it starts: a 4 dB cut above 11 kHz")}
             onClick={() => {
               setDraft(START);
               save(START);

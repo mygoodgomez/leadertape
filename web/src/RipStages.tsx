@@ -8,7 +8,7 @@ import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
 import { ReleaseInfoField, sendable, useRipTracklist } from "./Tracklist";
-import { Button, Callout, Icon, Section, cx, useConfirmDelete } from "./ui";
+import { Button, Callout, Icon, Section, cx, useConfirmDelete, help } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
 
@@ -148,17 +148,17 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
         <div className="mr-auto -ml-1.5 flex min-w-0 items-center gap-2">
           {job.recorded_here && (
             <Button variant="danger" onClick={again} busy={busy === "again"} disabled={busy !== null}
-              title="The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again">
+              {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}>
               Start again
             </Button>
           )}
           <Button variant="danger" onClick={remove} busy={busy === "delete"} disabled={busy !== null}
-            title="The rip and its recording go to the Trash; any files made stay where they are.">
+            {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
             Delete rip
           </Button>
           {hint && <p className="ml-2 min-w-0 truncate text-sm text-mute">{hint}</p>}
         </div>
-        <span title={why ?? undefined}>
+        <span {...help(why ?? undefined)}>
           <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || busy !== null}>
             {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")
               : <>{job.take_problem ? "ID tracks anyway" : "ID tracks"} <span aria-hidden>→</span></>}

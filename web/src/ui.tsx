@@ -1,6 +1,6 @@
 // Small building blocks shared by the screens.
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
 
@@ -233,7 +233,7 @@ export function Note({ children, className }: { children: ReactNode; className?:
 /** A small × that removes something (a file, a rip). */
 export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={title}
+    <button type="button" onClick={onClick} aria-label={label} {...help(title)}
       className="grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
       <Icon name="close" className="size-3.5" />
     </button>
@@ -281,7 +281,7 @@ export function Segmented<T extends string>({
       {tag && <Tag>{tag}</Tag>}
       {options.map((o, i) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value}
-          disabled={!!o.disabled} title={o.disabled ?? o.hint}
+          disabled={!!o.disabled} {...help(o.disabled ?? o.hint)}
           onClick={() => onChange(o.value)}
           className={cx(
             "whitespace-nowrap transition-colors", small ? "h-6 px-2 text-xs" : "h-[calc(2rem-2px)] px-3 text-sm",   // as tall as a Button, border and all
@@ -331,63 +331,152 @@ export function Switch({ checked, onChange, label, disabled }: {
   );
 }
 
-/** A label with a dotted underline whose explanation comes up in a help balloon, as System 7's did: a box with a
- * hard shadow and a stepped tail pointing at the label. It comes up a moment after the pointer stops on the
- * label (so sweeping down a column of settings doesn't flash one after another), or at once when the label is
- * tabbed to, and goes on leaving, Escape, or a scroll.
+/** What an element is for, or why it can't be used now, in a help balloon, as System 7's were: a box with a hard
+ * shadow and a stepped tail pointing at it. Spread it on the element in place of `title`, which would show the
+ * browser's own tooltip: `<button {...help("Open the folder")}>`. Nothing for no text, so `help(why)` can be given
+ * a reason that's only sometimes there. The text is the element's description for screen readers too.
  *
- * The label takes focus, so the explanation is there from the keyboard too, at the cost of a tab stop each;
- * the balloon is its `aria-describedby`, which screen readers read whether or not it's showing. It's a popover,
- * in the top layer, so no panel's overflow clips it and it shows over a modal; it lives at the end of the
- * modal it's in (else the body), out of the label's text, so a heading or a row reads only its own words. */
+ * It comes up when the pointer has rested on the element for a moment: `quick` (a label that's there to explain
+ * itself) after 300 ms, anything else (a button, a name cut short) after 900 ms, so moving to a button to press it
+ * doesn't bring one up on the way. Just after one has gone, the next comes up at once, so a row of them can be
+ * read along. From the keyboard, it comes up with the focus. A disabled control can't give a reason itself in
+ * every browser: put `help` on a wrapper round it. `Balloons`, once on the page, shows them. */
+export function help(text: string | null | undefined, quick = false): Record<string, string> {
+  if (!text) return {};
+  return { "data-tip": text, "aria-description": text, ...(quick && { "data-tip-quick": "" }) };
+}
+
+/** A label with a dotted underline whose explanation comes up in a help balloon, sooner than a button's. It takes
+ * the focus, so the explanation is there from the keyboard too, at the cost of a tab stop each. */
 export function Tip({ tip, children, className }: { tip?: string; children: ReactNode; className?: string }) {
-  const id = useId();
-  const ref = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<Element | null>(null);
-  const [open, setOpen] = useState<"hover" | "focus" | null>(null);
-  const timer = useRef(0);
-  const pressed = useRef(false);
-  useLayoutEffect(() => { if (tip) setHost(ref.current!.closest("dialog") ?? document.body); }, [tip]);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const close = useCallback(() => { clearTimeout(timer.current); setOpen(null); }, []);
   if (!tip) return <span className={className}>{children}</span>;
   return (
-    <span ref={ref} tabIndex={0} aria-describedby={id}
-      className={cx("cursor-help underline decoration-line-strong decoration-dotted underline-offset-4", className)}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "touch" || open) return;
-        clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setOpen("hover"), 300);
-      }}
-      onPointerLeave={() => { if (open !== "focus") close(); }}
-      // Only focus from the keyboard: a click focuses it too, and the pointer's balloon is on its way then.
-      onPointerDown={() => { pressed.current = true; }}
-      onFocus={() => { if (!pressed.current) { clearTimeout(timer.current); setOpen("focus"); } }}
-      onBlur={() => { pressed.current = false; close(); }}>
+    <span tabIndex={0} {...help(tip, true)}
+      className={cx("cursor-help underline decoration-line-strong decoration-dotted underline-offset-4", className)}>
       {children}
-      {host && createPortal(<Balloon id={id} anchor={ref} open={!!open} byKeyboard={open === "focus"} onClose={close}>{tip}</Balloon>, host)}
     </span>
   );
 }
 
-/** One balloon at a time: the one showing, closed when another opens. */
-let shownBalloon: (() => void) | null = null;
+const QUICK_MS = 300, SLOW_MS = 900, WARM_MS = 500;
 
-/** Tip's balloon: there all along for screen readers, shown below the label (above it, where there's no room
- * below), with its tail's point just under the label's start. Placed once it's showing, as its size is only
- * known then. */
-function Balloon({ id, anchor, open, byKeyboard, onClose, children }: {
-  id: string; anchor: RefObject<HTMLElement | null>; open: boolean; byKeyboard: boolean; onClose: () => void; children: ReactNode;
-}) {
+/** Shows the help balloons (see `help`), one at a time, for the whole page: by the pointer resting on an element
+ * with one, or by the keyboard's focus coming to it. It goes on leaving, pressing, Escape, the element scrolling or
+ * the window changing size. Escape puts one the keyboard brought up away on its own, so a modal it's in stays. */
+export function Balloons() {
+  const [shown, setShown] = useState<{ el: HTMLElement; text: string; n: number } | null>(null);
+  useEffect(() => {
+    let current: HTMLElement | null = null, pending: HTMLElement | null = null, pressed: HTMLElement | null = null;
+    let pressedAt: { x: number; y: number } | null = null, downAt = -Infinity;
+    let byKeyboard = false, timer = 0, closedAt = -Infinity, opened = 0;
+    const tipped = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>("[data-tip]") : null);
+    const open = (el: HTMLElement) => {
+      pending = null;
+      current = el;
+      setShown({ el, text: el.dataset.tip!, n: ++opened });       // a balloon of its own, not the last one moved
+    };
+    const close = () => {
+      clearTimeout(timer);
+      pending = null;
+      if (!current) return;
+      current = null;
+      closedAt = performance.now();
+      setShown(null);
+    };
+    const later = (el: HTMLElement, wait: number, keyboard: boolean) => {
+      clearTimeout(timer);
+      pending = el;
+      byKeyboard = keyboard;
+      if (wait <= 0) open(el);
+      else timer = window.setTimeout(() => open(el), wait);
+    };
+    const quick = (el: HTMLElement) => "tipQuick" in el.dataset;
+    const over = (e: PointerEvent) => {
+      const el = tipped(e.target);
+      if (e.pointerType === "touch" || !el || el === current || el === pending || el === pressed || pressedAt) return;
+      if (current) close();
+      later(el, performance.now() - closedAt < WARM_MS ? 0 : quick(el) ? QUICK_MS : SLOW_MS, false);
+    };
+    const out = (e: PointerEvent) => {
+      const el = tipped(e.target);
+      if (!el || (e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) return;
+      if (el === pressed) pressed = null;
+      if (el === pending && !byKeyboard) { clearTimeout(timer); pending = null; }
+      if (el === current && !byKeyboard) close();
+    };
+    // A press puts it away, and none comes up (nor by the click's focus) until the pointer moves on: what was
+    // pressed may be drawn afresh under it.
+    const down = (e: PointerEvent) => {
+      pressedAt = { x: e.clientX, y: e.clientY };
+      downAt = performance.now();
+      const el = tipped(e.target);
+      if (!el) return;
+      pressed = el;
+      if (el === current || el === pending) close();
+    };
+    const move = (e: PointerEvent) => {
+      if (!pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) <= 3) return;
+      pressedAt = null;
+      over(e);                                                // what it's on now, as if just come to
+    };
+    // The keyboard's focus: not a click's, nor one a click brings about (a modal focusing its first button).
+    const focusIn = (e: FocusEvent) => {
+      const el = tipped(e.target);
+      if (!el || el === pressed || performance.now() - downAt < 300) return;
+      if (el === current) { byKeyboard = true; return; }
+      if (current) close();
+      later(el, quick(el) ? 0 : SLOW_MS, true);
+    };
+    const focusOut = (e: FocusEvent) => {
+      const el = tipped(e.target);
+      if (el && el === pressed) pressed = null;
+      if (el && byKeyboard && (el === current || el === pending)) close();
+    };
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || !(current || pending)) return;
+      if (current && byKeyboard) { e.preventDefault(); e.stopPropagation(); }
+      close();
+    };
+    // Only a scroll that moves it: a name scrolling inside something else's box leaves it be.
+    const scroll = (e: Event) => {
+      const el = current ?? pending;
+      if (el && (e.target === document || (e.target instanceof Node && e.target.contains(el)))) close();
+    };
+    // Gone from the page (a re-render, another page), or its text changed or taken away while it showed.
+    const watch = window.setInterval(() => {
+      if (!current) return;
+      if (!current.isConnected || !current.dataset.tip) close();
+      else setShown((s) => (s && s.el === current && s.text !== current.dataset.tip ? { ...s, text: current.dataset.tip! } : s));
+    }, 250);
+    const on = [
+      ["pointerover", over], ["pointerout", out], ["pointerdown", down], ["pointermove", move], ["focusin", focusIn],
+      ["focusout", focusOut],
+      ["keydown", key], ["scroll", scroll],
+    ] as const;
+    for (const [type, f] of on) document.addEventListener(type, f as EventListener, { capture: true, passive: type !== "keydown" });
+    window.addEventListener("resize", close);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(watch);
+      for (const [type, f] of on) document.removeEventListener(type, f as EventListener, { capture: true });
+      window.removeEventListener("resize", close);
+    };
+  }, []);
+  // In the modal it's for, if it's in one: outside it, the page is inert.
+  return shown && createPortal(<Balloon key={shown.n} anchor={shown.el}>{shown.text}</Balloon>, shown.el.closest("dialog") ?? document.body);
+}
+
+/** A help balloon: shown below what it's for (above it, where there's no room below), with its tail's point just
+ * under the start of it, shifted along to stay in the window. It's a popover, in the top layer, so no box's
+ * overflow clips it and it shows over a modal. Placed once it's showing, as its size is only known then. */
+function Balloon({ anchor, children }: { anchor: HTMLElement; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const tail = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
-    if (!open || !el.showPopover) return;
-    if (shownBalloon) shownBalloon();
-    shownBalloon = onClose;
-    el.showPopover();
-    const at = anchor.current!.getBoundingClientRect();
+    if (!el.showPopover) return;
+    if (!el.matches(":popover-open")) el.showPopover();
+    const at = anchor.getBoundingClientRect();
     const { width, height } = el.getBoundingClientRect();
     const margin = 6, gap = 2, inset = 14;                    // the tail's point is `inset` in from the balloon's left
     const point = at.left + Math.min(at.width / 2, 10);
@@ -396,36 +485,17 @@ function Balloon({ id, anchor, open, byKeyboard, onClose, children }: {
     el.dataset.side = below ? "below" : "above";
     el.style.left = `${Math.round(left)}px`;
     el.style.top = `${Math.round(below ? at.bottom + gap : at.top - gap - height)}px`;
-    // Shifted along to stay in the window, the tail still points at the label, as far as the box reaches.
     tail.current!.style.marginLeft = `${Math.round(Math.max(2, Math.min(point - left, width - 18)))}px`;
-    // Anything scrolling moves the label from under it; Escape puts it away (and, if it came up from the
-    // keyboard, only it: the modal it's in stays).
-    const onScroll = () => onClose();
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (byKeyboard) { e.preventDefault(); e.stopPropagation(); }
-      onClose();
-    };
-    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    window.addEventListener("resize", onScroll);
-    document.addEventListener("keydown", onKey, { capture: true });
-    return () => {
-      if (shownBalloon === onClose) shownBalloon = null;
-      if (el.matches(":popover-open")) el.hidePopover();
-      window.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("resize", onScroll);
-      document.removeEventListener("keydown", onKey, { capture: true });
-    };
-  }, [open, byKeyboard, anchor, onClose]);
+  });
   return (
-    <div ref={ref} id={id} role="tooltip" popover="manual"
-      className="group pointer-events-none fixed inset-auto m-0 hidden flex-col overflow-visible border-0 bg-transparent p-0 text-xs text-ink data-[side=above]:flex-col-reverse [&:popover-open]:flex">
+    <div ref={ref} role="tooltip" popover="manual"
+      className="group pointer-events-none fixed inset-auto m-0 hidden flex-col overflow-visible border-0 bg-transparent p-0 text-left text-xs font-normal tracking-normal whitespace-pre-line text-ink normal-case data-[side=above]:flex-col-reverse [&:popover-open]:flex">
       {/* The tail, in whole steps: a staircase from the box up to a point, upside down above the label. */}
       <svg ref={tail} aria-hidden width="22" height="14" viewBox="0 0 11 7" shapeRendering="crispEdges"
         className="relative -mb-px block shrink-0 fill-ink group-data-[side=above]:mt-[-1px] group-data-[side=above]:mb-0 group-data-[side=above]:-scale-y-100">
-        <path d="M0 0h1v1h1v1h1v1h1v1h1v1h1v1h1v1H4V6H3V4H2V3H1V1H0z" />
+        <path d="M0 0h1v1h1v1h1v1h1v1h1v1h1v1H4V6H3V4H2V3H1V1H0z" />
       </svg>
-      <div className="w-max max-w-[30ch] border border-ink bg-panel px-2.5 py-2 leading-snug shadow-[2px_2px_0_var(--ink)]">{children}</div>
+      <div className="w-max max-w-[30ch] border border-ink bg-panel px-2.5 py-2 leading-snug [overflow-wrap:anywhere] shadow-[2px_2px_0_var(--ink)]">{children}</div>
     </div>
   );
 }
@@ -614,7 +684,7 @@ export function Callout({ tone = "amber", title, children, onDismiss }: {
         {tone !== "zinc" && <Icon name="alert" className="mt-0.5 size-4 shrink-0" />}
         <div className="min-w-0 flex-1 font-medium">{title}</div>
         {onDismiss && (
-          <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss"
+          <button type="button" onClick={onDismiss} aria-label="Dismiss" {...help("Dismiss")}
             className="-my-0.5 grid size-5 shrink-0 place-items-center opacity-70 hover:opacity-100">
             <Icon name="close" className="size-3" />
           </button>
@@ -674,7 +744,7 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
           : "w-[min(38rem,calc(100vw-3rem))]",
         "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0")}>
       <TitleBar title={title} className="shrink-0" aside={
-        <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)"
+        <button type="button" onClick={onClose} aria-label="Close" {...help("Close (Esc)")}
           className="-mr-1 grid size-7 place-items-center text-mute transition-colors hover:text-accent-ink">
           <Icon name="close" className="size-3.5" />
         </button>
