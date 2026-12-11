@@ -1,6 +1,7 @@
 # The Mac layout: implementation plan
 
-Written 11 December 2026, against `main` at 9a5ab40.
+Written 11 December 2026, against `main` at 9a5ab40. The packages about files (F1 to F4) were added the same
+day, on `feature/mac-layout` at 2ccfabe, after a look at how the app takes in, keeps and makes files.
 
 vinylrip is getting the layout of a Mac app: a sidebar on the left, one window-sized page per state of a rip,
 an action bar along the foot, an inspector on the right of Review. The design was worked out as 37 mock
@@ -13,6 +14,9 @@ Two things shape the order:
   engine up as a Mac app is the last package (M1), and nothing before it may depend on it.
 - **Almost all of it is the page.** The server already does nearly everything the screens show. Five small
   server changes are needed (S1 to S5).
+- **Files stay where people put them.** vinylrip shouldn't make copies of recordings people already have, and
+  should say plainly where its files go. F1 to F4 change where things are kept and how the page shows it; using
+  a file where it is, with no copy at all, needs the Mac app (M1).
 
 Contents: [the screens](#1-the-screens), [words](#2-words), [rules for every package](#3-rules-for-every-package),
 [how the page is built](#4-how-the-page-is-built), [order](#5-order), [the packages](#6-the-packages),
@@ -70,11 +74,14 @@ says where the line is.
 | in point / out point | **start** / **end** | "A2's start", "End // A1" |
 | Making (status) | **Making files** | the button stays "Make AIFFs →" (from `files_word`) |
 | MP3s, when meaning the output | **files** | |
+| "Show in Finder" (a button) | **Show in Finder**, as a menu item only | the path itself is what opens the folder (F4) |
 
 A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
 
-Don't name the to-process folder in anything new that a person reads. Say "the recording", or
-"Music › Vinyl Rips" for where files go.
+Don't name the to-process folder in anything new that a person reads: it is being retired (F2). Say "the
+recording", or name the folder the person chose. A folder is always written the same way: from the home folder
+down, with " › " between the parts ("Music › vinylrip › Recordings"), never as `/Users/…`; the whole path is
+in its help balloon (F3).
 
 The statuses, as chips. Three chips share the server's one `recorded` status, as `StatusChip` in `ui.tsx`
 already works out:
@@ -178,7 +185,11 @@ input ─────┘             ├─► L5 before ID (S4 lands with it)
                          ├─► L6 Review
                          ├─► L7 making, done, stopped ──► L8 file player (needs S3)
                          └─► L9 Settings (S2 lands with it)
-                                      │
+
+F1 vinylrip's own folders (any time)
+F2 the Recordings folder ──► F3 the Files pane (also needs L9)
+F4 the path is the control (needs L7 and L8)
+
                  all of the above ──► Q1 the whole journey ──► M1 the Mac app
 ```
 
@@ -188,11 +199,15 @@ input ─────┘             ├─► L5 before ID (S4 lands with it)
 - **L1 before every other L.** After L1 the old pages sit inside the new frame and still work; L2 to L9 then
   replace them one at a time, in any order, and can be done side by side by different people. L4 needs L3 (they
   share a file), L8 needs L7.
+- **F1 to F4 came last** (11 December). F1 and F2 are mostly server work and can start any time. F3 needs F2
+  (it shows F2's folder) and L9 (it is a Settings pane). F4 needs L7 and L8 (it changes Done). F3 and F4 both
+  write paths as section 2 says: whichever comes first adds that to `ui.tsx`.
 - **S1 to S5 are small and independent of the layout.** They can be done at any point; each names the L
   package that shows it.
 
 Rough sizes, for planning: W1 medium, D0 small, L1 medium, L2 small, L3 medium, L4 medium, L5 medium,
-L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, S5 small, Q1 small, M1 large.
+L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, S5 small, F1 small,
+F2 large, F3 medium, F4 medium, Q1 small, M1 large.
 
 
 ## 6. The packages
@@ -277,8 +292,8 @@ counts follow a rip from "Needs release info" to "Done".
 - 5.1 `#/rips`: when a rip is waiting on you, a "Your turn" panel at the top for the newest such rip (cover,
   name, artist, what's known, "Listen" and "Review →", or "Add release info →" for one that needs it). Then
   the list: cover, name, artist or "21 minutes recorded", chip. Delete stays, as today (a bracket button at
-  the row's right on hover and focus). Action bar: "23 rips" at the left; "Show in Finder" and "New rip →" at
-  the right.
+  the row's right on hover and focus). Action bar: "23 rips" at the left; "New rip →" at the right. (The
+  mock's "Show in Finder" goes, with every other such button: F4.)
 - 5.2 `#/rips/review`: the same list, only rips whose chip is a "your turn" one, each with its one action as a
   button. Under it: "Everything else is done, or working by itself." Action bar: "2 of 23 rips need you".
 - 5.3: no rips yet. One panel: "Put a record on and press “Record”. vinylrip records the side, works out
@@ -316,7 +331,9 @@ one list.
     time: each is a rip of its own.", "Choose a file", and "The file opens as a rip. Release info filled in
     below goes with it; if it's empty, the rip asks for it." Dropping or choosing uploads it and opens the
     rip, as `ripOf` does today. MP3 is accepted today (`ACCEPT` in `Home.tsx`): keep accepting it and add it
-    to the sentence.
+    to the sentence. A browser can't tell the server where a dropped file is, only send it, so until the Mac
+    app the file is copied: into the Recordings folder once F2 is done, and the sentence says so. The Mac app
+    uses it where it is (M1).
 - **"2 Release info // the same for both. Give it now, while it records, or afterwards"**: the release info
   box (see L5, which owns the box; L3 uses it). Empty: the field and three hints in a row (A link, A copied
   page, Typed). Filled (1.3): the field, and under it what was read: release at the left, tracks at the right.
@@ -478,7 +495,8 @@ EQ off and on, change the output format, edit the release, hide the sidebar.
   "Cleaning"; "Waiting"). Action bar: "Recording waits while the files are made." and "Stop".
 - **Done** (4.2): "Files" box: a row per file (play, number, file name, length, LUFS), then the folder line
   and what was kept beside them. If the report has something, a dashed note: "1 thing in the report: …" with
-  "View report". Action bar: "Delete rip"; "Review again", "View report", "Show in Finder", "New rip →".
+  "View report". Action bar: "Delete rip"; "Review again", "View report", "New rip →". (The mock's "Show in
+  Finder" goes: F4 makes the folder line the way to the files.)
 - **The report** (4.3): today's modal (`Report.tsx`), unchanged but for the words.
 - **Failed** (4.4): what failed, in a callout; "Nothing was written. “Try again” uses whatever was already
   worked out, so it's quicker."; the log, open. Action bar: "Delete rip"; "Try again".
@@ -537,7 +555,8 @@ Notifications, Discogs) and a "Saved" mark at the right that shows after a chang
 - **Discogs:** today's token field.
 
 **Goes from the page:** the "Folders" section (decided 11 December: choosing the folder is a later, larger
-piece of work). The folders stay where they are and `vinylrip serve --folder/--out` still set them.
+piece of work). The folders stay where they are and `vinylrip serve --folder/--out` still set them. F3 adds a
+seventh pane, **Files**, which shows where recordings and files go and takes the name templates from Output.
 
 **Tests:** `test_settings_and_offline`, `test_notifications_in_the_browser`, `test_theme_in_the_browser`.
 
@@ -654,6 +673,152 @@ once only; a file that's still growing doesn't yet; the recorder's own file isn'
 **In the browser:** copy a WAV into the folder in Finder and watch it appear under Rips; delete it and see
 both the rip and the file in the Trash.
 
+**Update, 11 December.** Built (7848e60). Two parts of it change with the files packages:
+
+- **Change 1 is narrowed:** "Delete rip" (and "Start again") trash the recording only if vinylrip wrote it: a
+  recording made in vinylrip, or the copy a dropped file was saved as. A file that belongs to the person, used
+  where it is (M1), is never trashed. F2 adds what tells the two apart. The confirmation then says "The rip and
+  its recording go to the Trash." only when that is so, and "The rip goes to the Trash. Your recording stays
+  where it is." otherwise.
+- **Change 2, the folder watcher** (`server/found.py`, which makes a rip of any recording it finds in the
+  to-process folder), is to go with that folder in F2, if Nik agrees (section 7, still open).
+
+
+### F1. Where vinylrip keeps its own things
+
+**Why:** decided 11 December. Installed, vinylrip keeps its rips, settings, LAN key, Discogs token and cache
+in `~/Music/vinylrip/` (`paths.py`), beside the person's music. They are vinylrip's working files, not
+something to browse, and the Mac has places for those.
+
+**Change** (installed only; a checkout keeps everything in the repo, as now):
+
+- Rips, settings, the LAN key and the Discogs token: `~/Library/Application Support/vinylrip/`.
+- The analysis and lookup cache, and the listening slices: `~/Library/Caches/vinylrip/`.
+- The environment variables still move each of them (the tests rely on it).
+- The listening slices (`PreviewCache` in `server/app.py`) move out of each rip's folder into the cache, under
+  `previews/<rip id>/`, with one limit across all rips (by size, oldest first; say what was chosen) in place of
+  today's 40 + 6 per rip kept until the rip is deleted. Deleting a rip removes its slices. macOS may empty the
+  Caches folder: everything in it is made again when it's asked for.
+- **Moving what's there:** at the first start that finds `~/Music/vinylrip/data` (or `.env`) and no
+  Application Support folder, vinylrip moves them across and says so once in its log. Recordings and made
+  files are not touched.
+
+**Tests:** the paths installed and in a checkout (patch `in_checkout`); the move, once, and not when both
+places exist; the slices' limit across two rips.
+
+**In the browser:** nothing changes on screen. Update the table in `paths.py`'s docstring and the README.
+
+
+### F2. The Recordings folder, in place of to-process
+
+**Why:** decided 11 December. A recording made in vinylrip is an original, not a file waiting to be processed,
+so it goes in a folder the person chooses, where they can find it. The to-process folder is retired. And a
+file the person already has shouldn't be copied: before M1 that can't be helped (a browser can only send the
+file), but this package sets up what M1 needs to stop copying.
+
+**Change:**
+
+- **Two folders become settings** (`server/schemas.py` `Defaults` and `AppSettings`): `recordings_folder`,
+  where recordings go, and `files_folder`, where the made files go (today's `--out`). Their defaults, and how
+  they are set before M1, are still open (section 7). A folder that can't be written to is refused when it's
+  set; if it stops being writable, "Record" says so.
+- **The recorder records there** (`Recorder`): the take as it records (`.name.recording`), the free disk space,
+  and takes left unfinished, settled at start (look in the old to-process folder too, for one left from before).
+- **A dropped or chosen file is copied there** (the upload; the `same_file` check now against that folder). The
+  page says so: "The file is copied into Music › vinylrip › Recordings and opens as a rip." (with the folder
+  the person chose).
+- **A rip keeps its recording as a path**, not a name in the folder: `Job.recording` becomes the full path (job
+  format v5; a v4 rip's name becomes the path in the old to-process folder, so old rips keep working where
+  their files are). Everything that reads `inbox / job.recording` reads the path; `JobManager.uses` compares
+  paths. This is what lets M1 use a file where it is.
+- **A rip knows whether vinylrip wrote its recording**: a new `Job` field (say `ours`), true for a take made
+  here and for an upload's copy (and for a v4 rip, whose recording sits in vinylrip's folder). "Delete rip" and
+  "Start again" trash the recording only when it is (S5's update).
+- **Changing a folder moves nothing:** rips keep their paths; the next recording goes to the new folder.
+- **The CLI:** `--folder` (where to look for the newest recording) defaults to the Recordings folder, and
+  `--out` to the made files' folder, from the settings.
+
+**Goes:** the to-process folder as a place vinylrip looks in or writes to; `/api/inbox` (the list, the delete,
+the text preview) and `/api/open/inbox`; `NewJob.tracklist` (a .txt dropped on the page already goes into the
+release info box). The upload may keep its route (names in the API stay, as W1 says). The folder watcher
+(`server/found.py`), if Nik agrees (section 7). Recordings already in to-process stay there: their rips go on
+reading them, and nothing else does. Say so in the pull request and the README, and take every mention of
+to-process out of the README.
+
+**Tests:** a take lands in the folder set; after changing it, the next take lands in the new one and the old
+rip still plays; an upload's copy lands there; a v4 rip migrates and plays; "Delete rip" trashes a recording
+vinylrip wrote and not one it didn't (make that rip with a path outside the folder, as M1 will); the CLI's
+defaults. The tests that put a file in to-process and make a rip of it change to give a path.
+
+**In the browser:** with D0's flag, record and find the file in the Recordings folder in Finder; drop a file
+and find its copy there; delete both rips and see the take and the copy in the Trash.
+
+
+### F3. The Files pane: where things go, said once
+
+**Why:** decided 11 December. Nothing on the page says where files go. Settings' name example starts at the
+date folder, the Done page shows the last two parts of the path ("output › Vinyl Rips 2026-12-11"), and the
+"Folders" section left with L9.
+
+**What:**
+
+- **A seventh Settings pane, Files** (`#/settings/files`), after Output:
+  - "Recordings": the Recordings folder (F2), written as section 2 says, and how to change it (section 7).
+  - "Made files": the made files' folder, the same way.
+  - The file name and folder templates, moved here from Output (the review's inspector keeps them, per rip:
+    L6), with the example as the whole path from the folder: "Music › Vinyl Rips › Artist - Album EP ›
+    Artist - Title (Original Mix).aiff". `/api/names/example` returns it from the folder down. The
+    inspector's example does the same.
+- The **Output** pane keeps the format, its quality, bit depth and sample rate, and "Keep the recording too".
+- **The default folder template** becomes one folder per release, `{album_artist} - {album}`, in place of
+  `Vinyl Rips {date}` (`output.DEFAULT_FOLDER`, and the CLI's `--folder-name`), so a rip's folder holds only
+  that record. A rip with neither falls back to the date (a second template, or a rule in `output.render`; say
+  which). Settings saved already keep the template they have. The report keeps its name after the release.
+- **New rip's line** saying what will be made ends with where: "… in Music › Vinyl Rips."
+- **Every path the page shows** is written one way (section 2), by one helper in `ui.tsx`, with the whole
+  path in its help balloon (`help()`). `folderName` in `Files.tsx` (the last two parts) goes.
+
+**Tests:** `test_settings_and_offline`; the name example from the folder down; the new default and its
+fallback, in `tests/test_output.py`.
+
+**In the browser:** the Files pane; type a template and watch the whole path change; the inspector's example;
+New rip's line.
+
+
+### F4. The path is the control
+
+**Why:** decided 11 December. There are four "Show in Finder" buttons (Rips' action bar, which opens the
+folder above every rip; Done's action bar; the "made in" strip over Review; the report), they open a Finder
+window from a page, and they don't all open the same folder. Where the files are should be shown, and showing
+it should be the way there. In a Mac app, "Show in Finder" belongs in a menu.
+
+**What:**
+
+- **Goes:** the four buttons; `/api/open/{which}` and `api.openFolder`.
+- **The folder line is the control:** on Done (the "Files" box's folder line), on the "made in" strip over
+  Review, and in the report, the path (F3's way of writing it, with the folder icon before it) is a button.
+  Pressing it shows the files in Finder with the first one selected (`open -R`, in place of `inputs.reveal`'s
+  `open` of the folder). It reads as a path: no brackets or button border; underlined on hover; its help
+  balloon says "Show in Finder".
+- **Each file row** on Done gets a "More" button (⋯, `aria-haspopup="menu"`), shown on hover and focus as
+  Delete is on Rips, and the same menu opens on a right-click on the row. Its one item for now is "Show in
+  Finder", which selects that file in Finder. A menu is new to the kit: add `Menu` to `ui.tsx` once (arrow
+  keys, Enter, Escape; closes on a click outside).
+- `POST /api/jobs/{id}/reveal` takes an optional file name, one the plan lists (as `job_file` checks); with
+  none, the first file.
+- Revealing opens Finder on the Mac the server runs on, so a page opened from another device (`--lan`) doesn't
+  offer it: the server tells the page whether it is local, and refuses the call from elsewhere.
+
+**Tests:** the folder line reveals the first file and the menu a chosen one (`inputs.reveal` stubbed, as
+`inputs.trash` is); the menu by keyboard and by right-click; a name not in the plan is a 404; no button named
+"Show in Finder" anywhere; refused from another device. `test_rip_in_the_browser`,
+`test_making_the_files_in_the_browser` and `test_the_rips_pages_in_the_browser` look for or press a "Show in
+Finder" button today, and `test_settings` (in `tests/test_server.py`) asks `/api/open/…`: they change to
+follow this.
+
+**In the browser:** make a rip's files, press the folder line, then "Show in Finder" on the third row's menu
+and by right-clicking the second: Finder selects each.
+
 
 ### Q1. The whole journey
 
@@ -681,11 +846,21 @@ Last. Nothing above depends on it. To be planned in detail when Q1 has passed; w
   icon; open at login; ⌘, for Settings, ⌃⌘S for the sidebar, and a File menu; dropping a file on the Dock
   icon; native notifications in place of the `osascript` ones; the microphone permission asked for the app
   itself, not Terminal.
+- **Files used where they are** (decided 11 December): a file dropped on the window or the Dock icon, or
+  picked with "Choose a file…" (an `NSOpenPanel`), is used where it is. The rip keeps its path (F2) and a
+  security-scoped bookmark, so it still finds the file after it's moved or renamed. Nothing is copied, and
+  "Delete rip" never trashes it (S5's update). The upload stays for the browser only.
+- **A recording that has gone missing:** the rip says "Can't find “name”." with "Locate…", as Ableton asks
+  for a missing sample. The file picked must be the same recording (its sha256, which the analysis already
+  works out for its cache), or the rip says it's a different file.
+- **Showing files:** File › Show in Finder (⇧⌘R, as in Music) for the open rip's files, beside F4's folder line
+  and row menu; and a file's row can be dragged out of the window, into the Finder or a DJ app.
+- **Choosing the folders:** the Files pane's folders (F3) get "Change…", which opens the Mac's folder picker.
 - **What must be bundled:** Python and the package's dependencies, and ffmpeg (check its licence terms for
   shipping; see `docs/before-launch.md` on licences).
 - **To decide then:** the wrapper (a Swift app with a web view is the likeliest; pywebview and Tauri are the
-  alternatives), signing and notarising, how updates arrive, and where the app keeps its data and folders
-  (which is also the "choose the folder" feature left out of L9).
+  alternatives), signing and notarising, and how updates arrive. Where the app keeps its own data is
+  decided (F1); the folders for recordings and files are the person's (F2, F3).
 
 
 ## 7. Decisions
@@ -703,13 +878,35 @@ Settled on 11 December 2026, and written into the packages above:
 | "Cancel" on Waiting and ID'ing | Back to "Recorded" (2.3) | L5 |
 | Phone layout | Dropped: desktop only | section 4 |
 | The third volume choice | Stays "Loudness" (it is the one that targets LUFS) | L6, L9 |
+| The to-process folder | Retired. The person chooses where recordings go | F2 |
+| vinylrip's own files (rips, settings, caches) | Out of `~/Music`: into Application Support and Caches | F1 |
+| Copies of a file the person already has | None once the Mac app uses files where they are; until then a dropped file is copied into the Recordings folder | F2, M1 |
+| What "Delete rip" trashes | The recording only if vinylrip wrote it; never a file the person brought | S5, F2, M1 |
+| A recording that has gone missing | "Locate…", checked by its checksum | M1 |
+| Saying where files go | A Files pane in Settings: both folders, the name templates, and an example with the whole path | F3 |
+| The made files' default folder | One per release, `{album_artist} - {album}`, in place of `Vinyl Rips {date}` | F3 |
+| "Show in Finder" | No buttons. The path is the control; each file row has a "More" (⋯) menu, also on right-click, with "Show in Finder" | F4 |
 
-Nothing is open as of 11 December.
+**Still open** (11 December), each with what's suggested:
+
+1. **How the two folders are set before M1**, since the Mac's folder picker comes with M1. (a) A path typed in
+   the Files pane, checked as it's saved (it exists or can be made, and can be written to), which M1 turns
+   into "Change…"; or (b) shown in the pane but set only with `vinylrip serve --recordings DIR --out DIR`.
+   Suggested: (a), so the person chooses without the command line.
+2. **"Keep the recording too"**, now that the recording is kept anyway. (a) Write the cue sheet and the
+   splits beside the recording, in the Recordings folder, and offer to turn the WAV into FLAC where it is; or
+   (b) as now, a FLAC copy beside the made files. Suggested: (a), which makes no copy.
+3. **The default folders**: suggested `~/Music/vinylrip/Recordings` for recordings and
+   `~/Music/vinylrip/Vinyl Rips` for the files made.
+4. **The folder watcher** (`server/found.py`, S5's change 2): suggested it goes with to-process (F2). The
+   Recordings folder is the person's and may hold other audio, and the watcher would make a rip of every file
+   in it. Rips would then start only from "Record" and from a dropped or chosen file.
 
 
 ## 8. Not part of this
 
-- Choosing where rips are saved from the page (left out on 11 December; comes with M1's data folders).
+- Using a file where it is, with no copy, before M1: a browser can only send a dropped file, not say where it
+  is (F2 copies it into the Recordings folder until then).
 - Editing a release's label, catalogue number, style and link (left out on 11 December; it belongs with
   issue 12's "Tags" section).
 - File counts and sizes on the Rips page.
