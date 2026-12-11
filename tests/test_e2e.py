@@ -1520,15 +1520,30 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
         const strip = el.querySelector('.ticker');
         const x = new DOMMatrix(getComputedStyle(strip).transform).m41;
         return x < 0; }""", arg=ticker.element_handle())
-    lap, steps, x = ticker.evaluate("""el => {
-        const strip = el.querySelector('.ticker'), s = getComputedStyle(strip);
-        return [parseFloat(s.getPropertyValue('--ticker-lap')), parseInt(s.animationTimingFunction.match(/\\d+/)[0]),
-                new DOMMatrix(s.transform).m41]; }""")
+    lap, steps, move, hold, x = ticker.evaluate("""el => {
+        const strip = el.querySelector('.ticker'), [a] = strip.getAnimations(), k = a.effect.getKeyframes();
+        const duration = a.effect.getComputedTiming().duration, move = duration * k[1].offset;
+        return [-new DOMMatrix(k[1].transform).m41, parseInt(k[0].easing.match(/\\d+/)[0]), move, duration - move,
+                new DOMMatrix(getComputedStyle(strip).transform).m41]; }""")
     assert steps == len(title) + 4                                 # the name and " // "
+    assert abs(move - steps / 6.5 * 1000) < 1                      # 6.5 characters a second...
+    assert abs(hold - 1000) < 1                                    # ...then held a second back at the start
     cell = ticker.evaluate("el => el.querySelector('.ticker').firstChild.getBoundingClientRect().width") / len(title)
     assert abs(lap - steps * cell) < 0.5, (lap, steps, cell)      # a lap is that many characters
     step = lap / steps
     assert abs(-x / step - round(-x / step)) < 0.01, (x, step)      # a whole number of characters along
+    # Where a lap ends: one character short just before, then a lap along (which looks as it started) and held
+    # there through the second, then round again. By the animation's own clock, so a busy machine can't blur it.
+    held = ticker.evaluate("""(el, move) => {
+        const strip = el.querySelector('.ticker'), [a] = strip.getAnimations();
+        const x = (t) => { a.currentTime = t; return new DOMMatrix(getComputedStyle(strip).transform).m41; };
+        a.pause();
+        const at = [x(move - 1), x(move + 1), x(move + 990), x(move + 1000 + 1)];
+        a.play();
+        return at; }""", move)
+    assert abs(held[0] + lap - step) < 0.01, (held, lap, step)
+    assert abs(held[1] + lap) < 0.01 and abs(held[2] + lap) < 0.01, (held, lap)
+    assert abs(held[3]) < 0.01, held
     assert long.bounding_box() == row
     assert long.get_by_text("Needs release info").bounding_box() == chip
     expect(long).to_have_accessible_name(accessible)

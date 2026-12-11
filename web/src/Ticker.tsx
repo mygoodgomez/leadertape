@@ -7,6 +7,7 @@ import { cx } from "./ui";
 const GAP = " // ";        // no-break spaces: an ordinary space at the end of the line would be dropped
 const RATE = 6.5;                     // characters a second: a calm reading pace
 const PAUSE_MS = 600;                 // before it moves, so pointing past a row on the way elsewhere doesn't set it off
+const HOLD_MS = 1000;                 // back at the start after each lap, so the start can be read before it moves on
 
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const subscribe = (changed: () => void) => {
@@ -58,19 +59,28 @@ export function Ticker({ text, running, className }: { text: string; running: bo
 
   // One step is one character: the strip is the text and the gap twice over, so half its width is one lap, the
   // point at which it looks as it did at the start. Half its width rather than so many `ch`, so a character
-  // from outside the font (a Japanese title, say) still brings it round to exactly where it began.
+  // from outside the font (a Japanese title, say) still brings it round to exactly where it began. Each lap ends
+  // held there for HOLD_MS, then goes round again from the start, which looks the same: the first lap sets off
+  // after PAUSE_MS, each after it after the hold. Scripted, as a CSS animation can't hold for a set time when
+  // the lap's own length is the name's.
   const chars = Array.from(text.replace(/\s+/g, " ")).length + Array.from(GAP).length;
   useLayoutEffect(() => {
-    if (moving && strip.current)
-      strip.current.style.setProperty("--ticker-lap", `${strip.current.getBoundingClientRect().width / 2}px`);
-  }, [moving, text]);
+    const el = strip.current;
+    if (!moving || !el?.animate) return;
+    const lap = el.getBoundingClientRect().width / 2, move = (chars / RATE) * 1000;
+    const animation = el.animate([
+      { transform: "translateX(0)", easing: `steps(${chars})` },
+      { transform: `translateX(${-lap}px)`, offset: move / (move + HOLD_MS) },
+      { transform: `translateX(${-lap}px)` },
+    ], { duration: move + HOLD_MS, iterations: Infinity });
+    return () => animation.cancel();
+  }, [moving, text, chars]);
 
   return (
     <span ref={box} data-ticker={moving ? "moving" : over ? "cut" : "fits"}
       className={cx("block min-w-0 overflow-hidden whitespace-nowrap", !moving && "text-ellipsis", className)}>
       {moving ? (
-        <span ref={strip} className="ticker inline-block"
-          style={{ animationDuration: `${chars / RATE}s`, animationTimingFunction: `steps(${chars})` }}>
+        <span ref={strip} className="ticker inline-block">
           <span ref={shown}>{text}</span>
           <span aria-hidden>{GAP + text + GAP}</span>
         </span>
