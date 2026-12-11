@@ -1795,6 +1795,15 @@ COVER_CANVASES = """(covers) => covers.map((cover) => {
 })"""
 
 
+# Each step a cover takes on its way to its image when pointed at: the step, its canvas's width, and when (the page's
+# clock).
+REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disconnect();
+    window.revealWatch = new MutationObserver(() => { const step = cover.dataset.reveal;
+        if (step) window.revealSteps.push({ step, width: cover.querySelector('canvas')?.width, at: performance.now() });
+    });
+    window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
+
+
 def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     """A cover is shown as a dither of itself in four of its own colours, made at the size it's shown, over the
     image itself, which shows instead when the cover is pointed at or focused with the keyboard. One that was there
@@ -1828,20 +1837,39 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
     assert blue[2] > 150 and blue[0] < 90, small
 
-    # Pointed at: the image, at once; and the dither back when the pointer leaves.
+    # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
+    # all in well under a second (by the page's clock); and the dither back at once when the pointer leaves.
     visibility = "(el) => getComputedStyle(el).visibility"
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
     cover.hover()
+    expect(cover).to_have_attribute("data-reveal", "image")
     assert header.locator("img").evaluate(visibility) == "visible"
     assert header.locator("canvas").evaluate(visibility) == "hidden"
+    steps = page.evaluate("() => window.revealSteps")
+    assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
+    assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
     page.mouse.move(600, 10)
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
     assert header.locator("canvas").evaluate(visibility) == "visible"
+    # With reduced motion, straight to the image.
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    cover.hover()
+    expect(cover).to_have_attribute("data-reveal", "image")
+    assert [s["step"] for s in page.evaluate("() => window.revealSteps")] == ["image"]
+    page.mouse.move(600, 10)
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    page.emulate_media(reduced_motion="no-preference")
     # Focused with the keyboard: the image too.
     page.locator("#release-0").get_by_role("button", name="Edit release info").focus()
     page.keyboard.press("Shift+Tab")
     expect(header).to_be_focused()
     assert header.evaluate("(el) => el.matches(':focus-visible')")
+    expect(cover).to_have_attribute("data-reveal", "image")
     assert header.locator("canvas").evaluate(visibility) == "hidden"
     page.keyboard.press("Tab")
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
     assert header.locator("canvas").evaluate(visibility) == "visible"
 
     # In the grid of rips the cover is big: a cell is two CSS pixels. Every copy of it, at whatever size, has the same

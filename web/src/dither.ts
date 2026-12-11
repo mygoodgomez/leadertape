@@ -97,12 +97,14 @@ export function atkinson(pixels: Uint8ClampedArray, w: number, h: number, palett
   return out;
 }
 
-/** The dither of the cover at `url` (loaded in `img`), `w` by `h` cells, worked out once for each size. Throws if
- * its pixels can't be read. */
-export function ditherCover(img: HTMLImageElement, url: string, w: number, h: number): Dither {
-  const key = `${w}x${h} ${url}`;
+/** The dither of the cover at `url` (loaded in `img`), `w` by `h` cells in `colours` of its own colours (four, as
+ * it's shown; more on the way to the image itself, when it's pointed at), worked out once for each. Throws if its
+ * pixels can't be read. */
+export function ditherCover(img: HTMLImageElement, url: string, w: number, h: number, colours = COLOURS): Dither {
+  const key = `${w}x${h} ${colours} ${url}`;
   const known = dithers.get(key);
   if (known) return known;
-  const palette = palettes.get(url) ?? remember(palettes, url, pickColours(sample(img, PICK_FROM, PICK_FROM)));
+  const pick = `${colours} ${url}`;
+  const palette = palettes.get(pick) ?? remember(palettes, pick, pickColours(sample(img, PICK_FROM, PICK_FROM), colours));
   return remember(dithers, key, new ImageData(atkinson(sample(img, w, h), w, h, palette), w, h));
 }

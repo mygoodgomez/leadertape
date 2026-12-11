@@ -166,6 +166,11 @@ type CoverStage = "loading" | "placeholder" | "coarse" | "finer" | "done" | "pla
 const DEVELOP: Partial<Record<CoverStage, CoverStage>> = { placeholder: "coarse", coarse: "finer", finer: "done" };
 const COARSENESS: Partial<Record<CoverStage, number>> = { coarse: 4, finer: 2, done: 1 };
 
+// Pointed at, a cover comes up to the image itself through these, a step each REVEAL_MS: more colours, then finer
+// cells (two to a cell as shown), then the image; about 0.35 s in all. Back to its dither at once on leaving.
+const REVEAL: { colours: number; finer: number }[] = [{ colours: 8, finer: 1 }, { colours: 16, finer: 2 }, { colours: 64, finer: 2 }];
+const REVEAL_MS = 90;
+const IMAGE = REVEAL.length + 1;                 // the step that's the image itself
 /** The cover as a dither of itself (dither.ts) on a canvas over the image, made at the size it's shown: a cell to
  * each CSS pixel, or two for a big cover (96 px and up), so its pixels read; scaled up square, so it's crisp on a
  * Retina screen. Pointed at, or focused with the keyboard in the link or button around it, the image itself
@@ -178,6 +183,40 @@ function DitheredCover({ url, develop, onError, className }: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [cells, setCells] = useState<{ w: number; h: number; cell: number } | null>(null);
   const [stage, setStage] = useState<CoverStage>("loading");
+  // Pointed at, or the link or button it's in focused with the keyboard: on the way to the image (`reveal` 1 to
+  // REVEAL's length), then the image (IMAGE). 0: its dither.
+  const [wanted, setWanted] = useState(false);
+  const [reveal, setReveal] = useState(0);
+  useEffect(() => {
+    const el = box.current!, around = el.closest<HTMLElement>("a, button");
+    let pointed = false, focused = false;
+    const update = () => setWanted(pointed || focused);
+    const enter = () => { pointed = true; update(); };
+    const leave = () => { pointed = false; update(); };
+    const focus = () => { focused = !!around?.matches(":focus-visible"); update(); };
+    const blur = () => { focused = false; update(); };
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("pointerleave", leave);
+    around?.addEventListener("focus", focus);
+    around?.addEventListener("blur", blur);
+    if (around && document.activeElement === around) focus();
+    return () => {
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("pointerleave", leave);
+      around?.removeEventListener("focus", focus);
+      around?.removeEventListener("blur", blur);
+    };
+  }, []);
+  // A step at a time while it's wanted (at once to the image with reduced motion, or for an image that isn't
+  // dithered); back to the dither at once when it isn't.
+  useEffect(() => {
+    if (!wanted || stage !== "done") { setReveal(0); return; }
+    if (reveal === 0 && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setReveal(IMAGE); return; }
+    if (reveal >= IMAGE) return;
+    if (reveal === 0) { setReveal(1); return; }
+    const t = setTimeout(() => setReveal((r) => Math.min(IMAGE, r + 1)), REVEAL_MS);
+    return () => clearTimeout(t);
+  }, [wanted, stage, reveal]);
 
   useLayoutEffect(() => {
     const el = box.current!;
@@ -208,20 +247,21 @@ function DitheredCover({ url, develop, onError, className }: {
 
   useLayoutEffect(() => {
     const coarse = COARSENESS[stage];
-    if (!coarse || !cells || !img.current || !canvas.current) return;
-    const w = Math.ceil(cells.w / coarse), h = Math.ceil(cells.h / coarse);
+    const step = reveal >= 1 && reveal < IMAGE ? REVEAL[reveal - 1] : null;
+    if (!coarse || reveal >= IMAGE || !cells || !img.current || !canvas.current) return;
+    const w = step ? cells.w * step.finer : Math.ceil(cells.w / coarse), h = step ? cells.h * step.finer : Math.ceil(cells.h / coarse);
     try {
-      const dither = ditherCover(img.current, url, w, h);
+      const dither = ditherCover(img.current, url, w, h, step?.colours);
       canvas.current.width = w;
       canvas.current.height = h;
       canvas.current.getContext("2d")!.putImageData(dither, 0, 0);
     } catch {
       setStage("plain");        // its pixels couldn't be read: the image as it is
     }
-  }, [stage, cells, url]);
+  }, [stage, cells, url, reveal]);
 
   return (
-    <span ref={box} data-dither={stage}
+    <span ref={box} data-dither={stage} data-reveal={reveal === IMAGE ? "image" : reveal || undefined}
       className={cx("cover relative block shrink-0 overflow-hidden bg-panel", className)}>
       <img ref={img} src={url} alt="" onLoad={loaded} onError={onError} className="block size-full object-cover" />
       {stage !== "plain" && cells && (
