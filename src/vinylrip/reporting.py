@@ -104,7 +104,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             cleanup=it.clean_stats, lufs_before=it.lufs_before, lufs_after=it.out_lufs,
             gain=it.gain,
             limiting_db=it.limiting_db if it.limiter else None,
-            limiter=clean.LIMITER_NAMES[it.limiter] if it.limiter else None,
+            limiter=clean.limiter_name(it.limiter) if it.limiter else None,
             cap_hit=it.cap_hit, true_peak=it.out_peak))
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
