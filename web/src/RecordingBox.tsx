@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, type Job, type Peaks, type RecordingInfo } from "./api";
+import { MeterBars, useMeter } from "./Meter";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { Icon, Section, Spinner, cx, duration, help } from "./ui";
@@ -34,6 +35,8 @@ export function RecordingBox({ job }: { job: Job }) {
   const mine = useRef(false);
   const length = info?.duration ?? job.length ?? 0;
   const on = mine.current && (state.playing || state.loading);
+  // While it sounds (not while a stretch loads), the button is a meter of it; under the pointer, the pause.
+  const bars = useMeter(player.levels, mine.current && state.playing && !state.loading);
 
   useEffect(() => {
     let live = true;
@@ -117,9 +120,9 @@ export function RecordingBox({ job }: { job: Job }) {
     <Section title="Recording" aside={aside || undefined} bodyClassName="flex">
       <button type="button" onClick={toggle} disabled={!length} aria-label={on ? "Pause" : "Play"}
         {...help(state.error && mine.current ? state.error : on ? "Pause" : "Play the recording")}
-        className={cx("grid w-11 shrink-0 place-items-center border-r border-ink transition-colors disabled:opacity-50",
+        className={cx("group grid w-11 shrink-0 place-items-center border-r border-ink transition-colors disabled:opacity-50",
           on ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
-        <Icon name={on ? "pause" : "play"} className="size-3" />
+        {bars ? <MeterBars bars={bars} /> : <Icon name={on ? "pause" : "play"} className="size-3" />}
       </button>
       <div ref={box} onClick={seek} data-testid="recording-wave" className="relative min-w-0 flex-1 cursor-pointer"
         style={{ height: WAVE_H }}>
