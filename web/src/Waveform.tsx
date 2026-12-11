@@ -96,7 +96,7 @@ function hatch(ctx: CanvasRenderingContext2D, colour: string) {
   return pattern;
 }
 
-function useWidth(ref: React.RefObject<HTMLElement | null>) {
+export function useWidth(ref: React.RefObject<HTMLElement | null>) {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -109,7 +109,7 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
   return w;
 }
 
-function setup(canvas: HTMLCanvasElement, width: number, height: number) {
+export function setup(canvas: HTMLCanvasElement, width: number, height: number) {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
@@ -157,8 +157,9 @@ function heightTables(p: Peaks) {
   return tables;
 }
 
-/** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines. */
-function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], t0: number, t1: number,
+/** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines.
+ * `tracks` null: all of it is music (a made file's, as Done plays it). */
+export function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[] | null, t0: number, t1: number,
                   width: number, top: number, height: number) {
   const c = palette();
   const n = p.data.length / 2;
@@ -183,7 +184,7 @@ function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], 
       if (mn < lo) lo = mn;
       if (mx > hi) hi = mx;
     }
-    const region = regionAt(tracks, ta + perPx / 2);
+    const region = tracks ? regionAt(tracks, ta + perPx / 2) : "music";
     for (const [table, i] of [[db, 0], [linear, 1]] as const) {
       ctx.fillStyle = fills[region][i];
       const y0 = mid - Math.max(0, table[hi + 127]) * half;

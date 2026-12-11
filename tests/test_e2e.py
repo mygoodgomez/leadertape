@@ -689,6 +689,63 @@ def test_making_the_files_in_the_browser(server, page):
     expect(files.get_by_role("listitem")).to_have_count(2)
 
 
+AUDIO = "document.querySelector('audio[data-file]')"
+
+
+def test_playing_a_made_file_in_the_browser(server, page):
+    """Done: playing a file opens its row on the file's waveform, where a click or a drag moves it; Space pauses and
+    plays it; playing another file closes it; and it stops at the end of the file, not going on to the next."""
+    from playwright.sync_api import expect
+    made(page, server)
+    files = files_box(page)
+    expect(files.get_by_role("slider")).to_have_count(0)
+    files.get_by_role("button", name="Play “First”").click()
+    wave = files.get_by_role("slider", name="Position in “First”")
+    expect(wave).to_be_visible()
+    expect(files.get_by_text("drag in the waveform to move // Space to pause // 2 files")).to_be_visible()
+    page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
+    # The file's waveform, drawn from its peaks.
+    page.wait_for_function("""() => { const c = document.querySelector('[role=slider] canvas');
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; }""", timeout=10_000)
+    # A click three quarters of the way along plays from there.
+    box = wave.bounding_box()
+    y = box["y"] + box["height"] / 2
+    page.mouse.click(box["x"] + box["width"] * 0.75, y)
+    page.wait_for_function(f"() => {AUDIO}.currentTime > {AUDIO}.duration * 0.7", timeout=10_000)
+    expect(wave).to_have_attribute("aria-valuetext", re.compile(r"^0:(2[4-9]|3\d) of 0:3\d$"))
+    shoot(page, "3-done-a-file-playing")
+    # A drag back to near its start.
+    page.mouse.move(box["x"] + box["width"] * 0.5, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.25, y, steps=4)
+    page.mouse.move(box["x"] + 2, y, steps=4)
+    page.mouse.up()
+    page.wait_for_function(f"() => {AUDIO}.currentTime < {AUDIO}.duration * 0.2", timeout=10_000)
+    # Space pauses it, and plays it again from there.
+    page.keyboard.press("Space")
+    expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
+    expect(files.get_by_text("drag in the waveform to move // Space to play")).to_be_visible()
+    assert page.evaluate(f"{AUDIO}.paused")
+    expect(wave).to_be_visible()                     # the row stays open while paused
+    page.keyboard.press("Space")
+    expect(files.get_by_role("button", name="Pause “First”")).to_be_visible()
+    page.wait_for_function(f"() => !{AUDIO}.paused", timeout=10_000)
+    # Another file: its row opens, and the first one's closes.
+    files.get_by_role("button", name="Play “Second”").click()
+    expect(files.get_by_role("slider")).to_have_count(1)
+    second = files.get_by_role("slider", name="Position in “Second”")
+    expect(second).to_be_visible()
+    expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
+    # Moved to just before its end, it stops there.
+    page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
+    box = second.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.98, box["y"] + box["height"] / 2)
+    expect(files.get_by_role("button", name="Play “Second”")).to_be_visible(timeout=10_000)
+    assert page.evaluate(f"{AUDIO}.ended")
+    expect(files.get_by_role("button", name="Pause “First”")).to_have_count(0)
+
+
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     """Stopped while the second track is made: where it got to, the first track made with its loudness and
     clicks; then made again. And the same rip as if vinylrip had been quit there, or the make had failed."""

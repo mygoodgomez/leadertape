@@ -2,10 +2,12 @@
 // made or waiting), which stays as it was when a make stops (failed, stopped, or vinylrip quit), and Done's
 // "Files" box, with what the report has to say.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useActivity } from "./activity";
-import { api, type Job, type Plan, type ProgressEvent } from "./api";
+import { api, type Job, type Peaks, type Plan, type ProgressEvent } from "./api";
 import { player, usePlayer } from "./player";
+import { useTheme } from "./theme";
+import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, cx, num, size } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
@@ -73,10 +75,12 @@ function madeLine(length: string, e?: ProgressEvent) {
 }
 
 /** Plays a made file, one at a time (`key` says which), and one sound on the page at a time: a file stops the
- * page's player (the recording, in the review), and that stops the file. */
+ * page's player (the recording, in the review), and that stops the file. `open`: the file last played, which
+ * plays on from where it was paused (another starts from its beginning). */
 function useFilePlayer() {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const shared = usePlayer();
   useEffect(() => {
     if (shared.playing) {
@@ -92,12 +96,25 @@ function useFilePlayer() {
       return;
     }
     player.pause();
-    a.src = url;
+    if (open !== key || !a.src) a.src = url;
+    setOpen(key);
     a.play().catch(() => setPlaying(null));
     setPlaying(key);
   };
+  /** Move the open file to `t` seconds in, playing or not. */
+  const seek = (t: number) => {
+    const a = audio.current;
+    if (a && a.src) a.currentTime = Math.max(0, Math.min(t, Number.isFinite(a.duration) ? a.duration : t));
+  };
+  /** Close the open file: it no longer is one (made again under another name). */
+  const close = () => {
+    audio.current?.pause();
+    audio.current?.removeAttribute("src");
+    setPlaying(null);
+    setOpen(null);
+  };
   const element = <audio ref={audio} data-file onEnded={() => setPlaying(null)} />;
-  return { playing, toggle, element };
+  return { playing, open, toggle, seek, close, audio, element };
 }
 
 function PlayButton({ playing, title, onClick }: { playing: boolean; title: string; onClick: () => void }) {
@@ -110,7 +127,8 @@ function PlayButton({ playing, title, onClick }: { playing: boolean; title: stri
   );
 }
 
-const ROW = "flex min-h-10 items-center gap-3 border-b border-dashed border-line-strong py-1.5 text-sm";
+const LINE = "flex min-h-10 items-center gap-3 py-1.5";
+const ROW = cx(LINE, "border-b border-dashed border-line-strong text-sm");
 
 /** The make, a track at a time: while the files are made, and as it was left when it stopped. `title`: the
  * box's ("Making files", or "Where it got to" once stopped). Made tracks can be played while the rest are made. */
@@ -237,31 +255,58 @@ export function folderName(dir: string): string {
 const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".wav", flac: ".flac", alac: ".m4a" };
 
 /** Done: a row per file (play, its number, its name, how long and how loud), the folder they're in and what
- * was kept beside them; then what the report has to say, if anything. (Playing a file is L8's to grow.) */
+ * was kept beside them; then what the report has to say, if anything. Playing a file opens its row on the
+ * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one. */
 export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onReport: () => void }) {
   const player = useFilePlayer();
   const formats = plan.settings.output.formats;
   const n = plan.tracks.length;
   const bytes = plan.tracks.reduce((sum, t) => sum + t.size, 0);
   const count = formats.length === 1 ? `${n} file${n === 1 ? "" : "s"}` : `${n} tracks × ${formats.length} formats`;
+  const open = plan.tracks.find((t) => t.file && t.file === player.open);
+  const play = (file: string) => player.toggle(file, api.fileUrl(job.id, file));
+  // Made again under other names: the file that was open isn't one any more.
+  useEffect(() => {
+    if (player.open && !open) player.close();
+  });
+  // Space plays and pauses the open file, unless typing, on a button (whose own Space it is), or in the report.
+  useEffect(() => {
+    if (!open?.file) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== " " || e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, button, a, [contenteditable], dialog")) return;
+      e.preventDefault();
+      if (!e.repeat) play(open.file!);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const aside = [open && "drag in the waveform to move", open && `Space to ${player.playing ? "pause" : "play"}`, count,
+    bytes ? size(bytes) : null].filter(Boolean).join(" // ");
   return (
     <>
-      <Section title="Files" aside={<span className="tabular">{count}{bytes ? ` // ${size(bytes)}` : ""}</span>} className="mt-5">
+      <Section title="Files" aside={<span className="tabular">{aside}</span>} className="mt-5">
         <ol className="border-t border-dashed border-line-strong">
           {plan.tracks.map((t, i) => {
             const stem = t.file ? t.file.replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
             const names = formats.length === 1 && t.file ? t.file : `${stem} ${formats.map((f) => EXTENSIONS[f] ?? f).join(" ")}`;
+            const opened = t === open;
             return (
-              <li key={i} className={ROW}>
-                {t.file ? <PlayButton playing={player.playing === t.file} title={t.title}
-                  onClick={() => player.toggle(t.file!, api.fileUrl(job.id, t.file!))} />
-                  : <span aria-hidden className="size-7 shrink-0" />}
-                <span className="tabular w-8 shrink-0 text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
-                <span className="min-w-0 flex-1 truncate" title={names}>{names}</span>
-                <span className="tabular w-16 shrink-0 text-right text-ink-2">{t.length_text}</span>
-                <span className="tabular w-28 shrink-0 text-right text-ink-2">
-                  {!t.file ? <span className="text-accent-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
-                </span>
+              <li key={i} className={cx("border-b border-dashed border-line-strong text-sm", opened && "pb-3")}>
+                <div className={cx(LINE, opened && "font-bold")}>
+                  {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} />
+                    : <span aria-hidden className="size-7 shrink-0" />}
+                  <span className="tabular w-8 shrink-0 font-normal text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
+                  <span className="min-w-0 flex-1 truncate" title={names}>{names}</span>
+                  <span className={cx("tabular w-16 shrink-0 text-right", !opened && "text-ink-2")}>{t.length_text}</span>
+                  <span className={cx("tabular w-28 shrink-0 text-right", !opened && "text-ink-2")}>
+                    {!t.file ? <span className="text-accent-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
+                  </span>
+                </div>
+                {opened && (
+                  <FileWave key={t.file} jobId={job.id} file={t.file!} title={t.title} length={t.length}
+                    audio={player.audio} onSeek={player.seek} />
+                )}
               </li>
             );
           })}
@@ -277,6 +322,104 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
       </Section>
       <ReportNote job={job} onReport={onReport} />
     </>
+  );
+}
+
+const WAVE_H = 56;
+
+/** The open file's waveform (from S3's peaks, drawn as the review draws the recording's), the part played
+ * tinted and an accent line where it's got to, with "2:21 / 6:09" beside it. Click or drag in it to move; the
+ * arrow keys move 5 seconds. */
+function FileWave({ jobId, file, title, length, audio, onSeek }: {
+  jobId: string; file: string; title: string; length: number;
+  audio: React.RefObject<HTMLAudioElement | null>; onSeek: (t: number) => void;
+}) {
+  const { scheme } = useTheme();     // light or dark: the canvas draws in the page's colours
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const played = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLDivElement>(null);
+  const [peaks, setPeaks] = useState<Peaks | null>(null);
+  const [at, setAt] = useState(0);
+  const [duration, setDuration] = useState(length);
+  const dragging = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    api.filePeaks(jobId, file).then((p) => live && setPeaks(p)).catch(() => {});
+    return () => { live = false; };
+  }, [jobId, file]);
+
+  // The waveform, the whole file across the box.
+  useEffect(() => {
+    if (!canvas.current || !width) return;
+    const ctx = setup(canvas.current, width, WAVE_H);
+    if (peaks) drawWave(ctx, peaks, null, 0, duration, width, 2, WAVE_H - 4);
+  }, [peaks, width, duration, scheme]);
+
+  // Where it's got to, every frame: the tint and the line moved directly; the time shown once a second.
+  useEffect(() => {
+    let raf = 0, second = -1;
+    const draw = () => {
+      const a = audio.current;
+      if (a) {
+        const d = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : null;
+        if (d && Math.abs(d - duration) > 0.01) setDuration(d);
+        const total = d ?? duration;
+        const f = total > 0 ? Math.min(1, a.currentTime / total) : 0;
+        if (played.current) played.current.style.width = `${f * 100}%`;
+        if (line.current) line.current.style.left = `calc(${f * 100}% - 1px)`;
+        if (Math.floor(a.currentTime) !== second) {
+          second = Math.floor(a.currentTime);
+          setAt(a.currentTime);
+        }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [audio, duration]);
+
+  const timeAt = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return Math.min(Math.max(0, (e.clientX - r.left) / r.width), 1) * duration;
+  };
+  const move = (t: number) => {
+    onSeek(t);
+    setAt(t);
+  };
+
+  return (
+    <div className="flex items-center gap-3 pl-[5.25rem]">
+      <div ref={box} role="slider" tabIndex={0} aria-label={`Position in “${title}”`}
+        aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(at)}
+        aria-valuetext={`${clock(at)} of ${clock(duration)}`}
+        className="relative min-w-0 flex-1 cursor-pointer touch-none border border-ink bg-panel select-none"
+        style={{ height: WAVE_H + 2 }}
+        onPointerDown={(e) => {
+          dragging.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          move(timeAt(e));
+        }}
+        onPointerMove={(e) => dragging.current && move(timeAt(e))}
+        onPointerUp={() => { dragging.current = false; }}
+        onPointerCancel={() => { dragging.current = false; }}
+        onKeyDown={(e) => {
+          const to = e.key === "ArrowLeft" ? at - 5 : e.key === "ArrowRight" ? at + 5
+            : e.key === "Home" ? 0 : e.key === "End" ? duration : null;
+          if (to === null) return;
+          e.preventDefault();
+          move(Math.min(Math.max(0, to), duration));
+        }}>
+        <div ref={played} aria-hidden className="absolute inset-y-0 left-0 bg-accent-soft" style={{ width: 0 }} />
+        <canvas ref={canvas} className="absolute inset-0" />
+        <div ref={line} aria-hidden className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: -1 }} />
+      </div>
+      <span className="tabular w-24 shrink-0 text-right font-normal text-mute">
+        <span className="font-bold text-ink">{clock(at)}</span> / {clock(duration)}
+      </span>
+    </div>
   );
 }
 
