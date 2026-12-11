@@ -837,7 +837,8 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
           <span key={c.name} className={cx("truncate", c.right && "text-right", shownAt(c))}><Tip tip={c.help}>{c.name}</Tip></span>
         ))}
       </div>
-      <ul>
+      {/* Rows ruled dashed, as every list of tracks is, the last one closed under it too. */}
+      <ul className="border-b border-dashed border-line-strong">
         {plan.tracks.map((t, i) => {
           const rel = plan.releases.find((r) => r.id === t.release);
           const open = editing === t.index;
@@ -854,7 +855,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 onToggle={() => onEditRelease(editingRelease === rel.id ? null : rel.id)} onOpen={() => onEditRelease(rel.id)}
                 onSave={onSave} jobId={jobId} onCover={onCover} />
             )}
-            <li id={`track-${t.index}`} className={cx("scroll-mt-14 scroll-mb-20", !heading && "border-t border-dotted border-line-strong")}>
+            <li id={`track-${t.index}`} className={cx("scroll-mt-14 scroll-mb-20", !heading && "border-t border-dashed border-line-strong")}>
               <div role="button" tabIndex={0} onClick={toggle} aria-expanded={open} aria-label={`Track ${trackNumber(t)}: ${t.title}`}
                 onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
                 title={t.checks.length ? t.checks.join("\n") : undefined}
@@ -902,7 +903,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
             {/* After the release's last track on the recording, those it has that aren't. */}
             {rel && !plan.tracks.slice(i + 1).some((u) => u.release === t.release) && rel.missing.map((m) => (
               <li key={`${rel.id}-${m.position}-${m.number}-${m.title}`} {...grid} title="Not on the recording"
-                className={cx(grid.className, "border-t border-dotted border-line-strong py-2 text-sm text-faint")}>
+                className={cx(grid.className, "border-t border-dashed border-line-strong py-2 text-sm text-faint")}>
                 <span className="tabular">{m.position || m.number || ""}</span>
                 <span className="truncate">{m.title}</span>
                 <span className="truncate">{rel.artist}</span>
