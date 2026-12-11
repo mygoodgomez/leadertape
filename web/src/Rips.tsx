@@ -65,7 +65,7 @@ function RipRow({ job: j, n, onDelete }: { job: Job; n: number; onDelete: () => 
       {/* A running rip has to be stopped first; the others go to the Trash (Put Back restores them). */}
       {busy ? <span className="size-7 shrink-0" /> : (
         <RemoveButton label={`Delete ${name}`} onClick={onDelete}
-          title={`Delete this rip from the list (moves it to the Trash). The recording and any ${j.files_word} stay where they are.`} />
+          title={`Delete this rip. The rip and its recording go to the Trash; any files made stay where they are.`} />
       )}
     </li>
   );

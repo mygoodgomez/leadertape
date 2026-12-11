@@ -33,6 +33,7 @@ from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
+from .found import Found
 from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
@@ -94,9 +95,11 @@ class PreviewCache:
 def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
-               fake_input: dict | None = None) -> FastAPI:
+               fake_input: dict | None = None, watch_folder: bool = True) -> FastAPI:
     """`notify`: false under --no-notify, when no notification is sent, whatever Settings says.
-    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
+    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput).
+    `watch_folder`: false, a recording found in the to-process folder doesn't become a rip by itself (see
+    found.py): for the tests, most of which put a file there and make its rip themselves."""
     home = home or paths.home()
     inbox.mkdir(parents=True, exist_ok=True)
     defaults_file = home / "settings.json"
@@ -121,10 +124,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
                         loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
 
-    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)
+    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)     # (settles a take left over, first)
+    found = Found(jobs, recorder, rip_settings)
     app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
-                  on_shutdown=[recorder.close])
-    app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
+                  on_startup=[found.start] if watch_folder else [], on_shutdown=[found.stop, recorder.close])
+    app.state.jobs, app.state.token, app.state.recorder, app.state.found = jobs, token, recorder, found
     # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
     # request to finish before it stops, and a page left open would otherwise keep it running.
     stopping = app.state.stopping = threading.Event()
@@ -280,7 +284,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.post("/api/inbox")
     async def upload(files: list[UploadFile] = File(...)) -> schemas.Saved:
         """Save files to the to-process folder. A file that's already there (the same contents) isn't
-        copied again: its existing name is returned. Another file with a taken name gets ' (2)' etc."""
+        copied again: its existing name is returned. Another file with a taken name gets ' (2)' etc. A recording
+        saved isn't made a rip by itself for a while (see found.py): the page makes its rip."""
         saved, already = [], []
         for f in files:
             name = Path(f.filename or "").name
@@ -299,6 +304,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                         out.write(chunk)
                 same = inputs.same_file(part, inbox)
                 if same is not None:
+                    found.hold(same.name)
                     saved.append(same.name)
                     already.append(same.name)
                     continue
@@ -306,6 +312,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 while dest.exists():
                     dest = inbox / f"{Path(name).stem} ({n}){Path(name).suffix}"
                     n += 1
+                found.hold(dest.name)
                 part.replace(dest)
             finally:
                 part.unlink(missing_ok=True)
@@ -359,7 +366,9 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if "output" in body.model_fields_set:
             given["output"] = body.output.spec()
         settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
-        return dataclasses.asdict(jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text))
+        job = jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text)
+        found.let_go(body.recording)
+        return dataclasses.asdict(job)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> schemas.Job:

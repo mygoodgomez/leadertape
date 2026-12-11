@@ -186,7 +186,7 @@ export function JobPage({ id }: { id: string }) {
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            title={`Delete this rip from the list (moves it to the Trash). The recording and any files made stay where they are.`}
+            title={`Delete this rip. The rip and its recording go to the Trash; any files made stay where they are.`}
             onClick={() => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); })}>
             Delete
           </Button>

@@ -1,9 +1,10 @@
 """Rips run as jobs: one folder each, one at a time, in a background thread.
 
 A rip starts with its recording: as Record is pressed (status `recording`, see recorder.py), or with a file
-from the to-process folder. Once the take's in (`recorded`), Find tracks starts as soon as there's a tracklist.
-Start again puts a take recorded here in the Trash and the rip waits for another (`new`). Nothing starts while
-a take records (`hold`), so the recording can't drop out for want of the computer's attention.
+from the to-process folder, dropped on the page or found there (see found.py). Once the take's in (`recorded`),
+Find tracks starts as soon as there's a tracklist. Start again puts a take recorded here in the Trash and the rip
+waits for another (`new`). Nothing starts while a take records (`hold`), so the recording can't drop out for want
+of the computer's attention.
 
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
 opens later can replay them), `tracklist/` (the tracklist text it was given, moved out of the
@@ -258,12 +259,20 @@ class JobManager:
         return self.folder(job_id) / "events.jsonl"
 
     def delete(self, job_id: str) -> None:
-        job = self.get(job_id)
-        if job.status == "recording":
-            raise VinylripError("Stop recording before deleting the rip.")
-        if job.status in ACTIVE:
-            raise VinylripError("Cancel the rip before deleting it.")
-        inputs.trash(self.folder(job_id))               # Finder's Put Back brings it back
+        """The rip and its recording go to the Trash (Finder's Put Back brings them back), whether the recording
+        was made here or brought in, unless another rip uses it too. A recording that's gone already is no
+        matter. The files made stay where they are."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.status == "recording":
+                raise VinylripError("Stop recording before deleting the rip.")
+            if job.status in ACTIVE:
+                raise VinylripError("Cancel the rip before deleting it.")
+            # The recording first: if it can't go, the rip stays as it was, and the page says why.
+            if job.recording and (self.inbox / job.recording).is_file() and not any(
+                    j.id != job_id and self.uses(j, job.recording) for j in self.list()):
+                inputs.trash(self.inbox / job.recording)
+            inputs.trash(self.folder(job_id))
 
     # --- actions -----------------------------------------------------------------------------------
 

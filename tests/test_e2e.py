@@ -180,8 +180,9 @@ def server(offline_rip, tmp_path):
     inbox.mkdir()
     shutil.copy(rec, inbox / "TEST 1-Audio 0001 [2026-12-03 121950].aif")
     (inbox / "TEST tracklist.txt").write_text(PAGE)
+    # The tests make the recording's rip themselves, so it isn't made a rip by itself (watch_folder: see found.py).
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline())
+                     services=lambda opts: offline(), watch_folder=False)
     yield from serve(app)
 
 
@@ -216,7 +217,8 @@ def record_server(tmp_path, monkeypatch):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
                     "-c:a", "pcm_f32le", str(take)], input=x.astype("float32").tobytes(), check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6})
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6},
+                     watch_folder=False)
     yield from serve(app)
 
 
@@ -230,7 +232,8 @@ def unplugged_server(tmp_path):
                     "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), *T.side(music_secs=30)).astype("float32").tobytes(),
                    check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0})
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0},
+                     watch_folder=False)
     yield from serve(app)
 
 
@@ -880,7 +883,8 @@ def notifying_server(offline_rip, tmp_path, monkeypatch):
     sent: list[str] = []
     monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
-    app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline())
+    app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
+                     watch_folder=False)
     for url in serve(app):
         yield url, sent
 
