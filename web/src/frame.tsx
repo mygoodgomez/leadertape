@@ -33,17 +33,17 @@ export function Inspector({ children }: { children: ReactNode }) {
 const KEY = "vinylrip.sidebar";
 const WIDE = "(min-width: 1100px)";
 
-function storedHidden(): boolean {
+function storedCollapsed(): boolean {
   try {
-    return localStorage.getItem(KEY) === "hidden";
+    return ["collapsed", "hidden"].includes(localStorage.getItem(KEY) ?? "");   // ("hidden": as it was kept before)
   } catch {
-    return false;                                // private browsing: shown, and not remembered
+    return false;                                // private browsing: full, and not remembered
   }
 }
 
-// Wide, the sidebar is shown or hidden as last chosen (kept in this browser). Narrow, it's hidden, and the toggle
-// opens it over the page (`over`) until a link in it is followed or it's closed.
-let state = { hidden: storedHidden(), over: false };
+// Wide, the sidebar is full or collapsed to a strip of icons as last chosen (kept in this browser). Narrow, it's
+// the strip, and the toggle opens it full over the page (`over`) until a link in it is followed or it's closed.
+let state = { collapsed: storedCollapsed(), over: false };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<typeof state>) {
@@ -63,15 +63,15 @@ function subscribe(l: () => void) {
 
 const wide = () => window.matchMedia(WIDE).matches;
 
-/** Show or hide the sidebar: the toggle, ⌃⌘S, and the Mac app's View › Show Sidebar. */
+/** Make the sidebar full or collapse it: the toggle, ⌃⌘S, and the Mac app's View › Show Sidebar. */
 export function toggleSidebar() {
   if (!wide()) return set({ over: !state.over });
   try {
-    localStorage.setItem(KEY, state.hidden ? "shown" : "hidden");
+    localStorage.setItem(KEY, state.collapsed ? "full" : "collapsed");
   } catch {
     /* not kept */
   }
-  set({ hidden: !state.hidden });
+  set({ collapsed: !state.collapsed });
 }
 
 /** Close the sidebar opened over the page (narrow). */
@@ -79,9 +79,9 @@ export function closeOverlay() {
   if (state.over) set({ over: false });
 }
 
-/** Whether the sidebar shows, and whether it's over the page. */
-export function useSidebar(): { shown: boolean; overlay: boolean } {
+/** Whether the sidebar is full (or collapsed to its icons), and whether it's full over the page. */
+export function useSidebar(): { full: boolean; overlay: boolean } {
   const s = useSyncExternalStore(subscribe, () => state);
   const isWide = useSyncExternalStore(subscribe, wide);
-  return { shown: isWide ? !s.hidden : s.over, overlay: !isWide && s.over };
+  return { full: isWide ? !s.collapsed : s.over, overlay: !isWide && s.over };
 }

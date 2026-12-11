@@ -108,6 +108,25 @@ export function Mark({ className }: { className?: string }) {
   );
 }
 
+// Drawn in pixels on the mark's 16-unit grid, so at 16px each square is one pixel, as the mark is.
+const pixels = {
+  plus: "M7 3h2v10H7zM3 7h10v2H3z",
+  // The mark made whole: the record without its level bars, its label the one orange (`accent` below).
+  record: "M6 1h4v1H6zM4 2h2v1H4zM10 2h2v1h-2zM3 3h1v1H3zM12 3h1v1h-1zM2 4h1v2H2zM13 4h1v2h-1zM1 6h1v4H1zM14 6h1v4h-1zM2 10h1v2H2zM13 10h1v2h-1zM3 12h1v1H3zM12 12h1v1h-1zM4 13h2v1H4zM10 13h2v1h-2zM6 14h4v1H6z",
+  eye: "M5 4h6v1H5zM3 5h2v1H3zM11 5h2v1h-2zM2 6h1v1H2zM13 6h1v1h-1zM1 7h1v2H1zM14 7h1v2h-1zM2 9h1v1H2zM13 9h1v1h-1zM3 10h2v1H3zM11 10h2v1h-2zM5 11h6v1H5zM6 6h4v4H6z",
+  gear: "M6 4h4v1H6zM5 5h6v1H5zM4 6h2v4H4zM10 6h2v4h-2zM5 10h6v1H5zM6 11h4v1H6zM7 2h2v2H7zM7 12h2v2H7zM2 7h2v2H2zM12 7h2v2h-2zM3 3h2v2H3zM11 3h2v2h-2zM3 11h2v2H3zM11 11h2v2h-2z",
+} as const;
+
+/** An icon in pixels, in the ink around it (so it turns over with a selected row): the sidebar's, collapsed. */
+export function PixelIcon({ name, className = "size-4" }: { name: keyof typeof pixels; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
+      <path className="fill-current" d={pixels[name]} />
+      {name === "record" && <rect x="6" y="6" width="4" height="4" className="fill-accent" />}
+    </svg>
+  );
+}
+
 /** A record, in line, for a release without cover art. */
 export function Disc({ className = "size-12", bare = false }: { className?: string; bare?: boolean }) {
   return (
