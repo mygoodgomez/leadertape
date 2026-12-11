@@ -329,10 +329,10 @@ export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | 
 }
 
 const DECODE_STEPS = 5;
-const DECODE_STEP_MS = 40;
+const DECODE_STEP_MS = 80;
 
 /** A chip's words, which, when they change, resolve out of braille noise (the spinner's dots) left to right in a
- * few hard steps, about 200 ms in all. Only a change does it: not the first time the words are shown, nor the
+ * few hard steps, about 400 ms in all. Only a change does it: not the first time the words are shown, nor the
  * same words again. The real words stay in the page throughout, see-through while the noise is drawn over them,
  * so what's read out and what's matched on is always the words themselves; the noise is drawn by CSS (index.css's
  * .decode) and hidden from screen readers. Those who'd rather nothing moved just see the new words. */
