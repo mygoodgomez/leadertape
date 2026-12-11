@@ -435,8 +435,8 @@ land on the rip.
     to playhead" and "Revert" at the right; under a dotted rule, a "Clean this track" switch at the left and
     "Done" at the right. One track is open at a time. The release's fields open the same way under its
     heading, so both kinds of metadata are edited in the table.
-- **Inspector** (right, 300px), headed "This rip // every track". It holds only what applies to the whole
-  rip, and scrolls by itself:
+- **Inspector** (right, 300px), with no heading of its own. It holds only what applies to the whole rip,
+  and scrolls by itself:
   - "Cleanup" group (Clicks, Crackle, Hiss, Rumble filter, Mono bass below 100 Hz, Volume: today's
     `CleanupPanel` and the level control);
   - "EQ" group with its on/off switch sitting on the group's top border at the right, the curve with all
