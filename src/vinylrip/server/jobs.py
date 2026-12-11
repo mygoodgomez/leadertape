@@ -99,7 +99,8 @@ class Job:
     tracklist: str | None = None     # the tracklist (see vinylrip.tracklist), as a text file
     settings: Settings = field(default_factory=Settings)
     status: str = "queued"           # new | recording | recorded | queued | analysing | review | rendering | done |
-                                     # failed | cancelled | interrupted
+                                     # failed | cancelled | interrupted (ID'ing stopped goes back to recorded:
+                                     # a rip `cancelled` at the analyse stage was stopped before that was so)
     step: str | None = None
     fraction: float | None = None    # how far through its step, 0–1, when known: for a make, how far the track
                                      # is, cleaning and making it together (or the FLAC)
@@ -458,13 +459,22 @@ class JobManager:
         return self.get(job_id)
 
     def cancel(self, job_id: str) -> Job:
+        """Stop a rip that's waiting its turn or running. ID'ing stopped puts it back to `recorded`, its recording
+        and release info as they were, for “ID tracks” again; a make stopped is `cancelled`."""
         with self.lock:
             job = self.get(job_id)
             if job.status == "queued":
-                return self.update(job_id, status="cancelled", error=None)
+                if job_id in self.cancels:          # (should the worker be starting it this moment)
+                    self.cancels[job_id].set()
+                return self.update(job_id, status=self._stopped(job), error=None)
             if job.status in ACTIVE and job_id in self.cancels:
                 self.cancels[job_id].set()
             return job
+
+    @staticmethod
+    def _stopped(job: Job) -> str:
+        """The status of a rip stopped by `cancel`: ID'ing stopped is as if it hadn't started."""
+        return "recorded" if job.stage == "analyse" else "cancelled"
 
     def edit(self, job_id: str, change, stale: bool = True) -> Plan:
         """Apply `change(plan)` to a rip that isn't running, and save it. Editing a finished rip puts it
@@ -593,7 +603,8 @@ class JobManager:
                                 **self.summary_fields(job.id, plan))
                     self.notify("made", f"Files made: {self.name(job.id)}")
         except events.Cancelled:
-            self.update(job.id, status="cancelled", error=None)
+            cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
+            self.update(job.id, status=self._stopped(job), error=None, **cleared)
             sink(events.Event("log", "Stopped."))
         except VinylripError as e:
             self.update(job.id, status="failed", error=str(e))

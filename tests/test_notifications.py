@@ -125,7 +125,7 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
     job_id = start(client)
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
-    assert wait(client, job_id, ("cancelled", "failed"))["status"] == "cancelled"
+    assert wait(client, job_id, ("recorded", "cancelled", "failed"))["status"] == "recorded"    # (ID'ing stopped)
     assert len(heard(sent, 3, timeout=1)) == 2
 
 

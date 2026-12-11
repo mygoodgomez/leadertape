@@ -26,6 +26,11 @@ export interface Activity {
   open: Job | null;
 }
 
+export interface Answer {
+  label: string;
+  text: string;
+}
+
 export interface AppSettings {
   clean: "none" | "light" | "standard" | "heavy";
   derumble: boolean | null;
@@ -482,6 +487,24 @@ export interface RecordWave {
   frames: number;
 }
 
+/** A rip's recording, once it's in. */
+export interface RecordingInfo {
+  duration: number;
+  sample_rate: number;
+  bits: number | null;
+  channels: number;
+}
+
+/** A release as the release info gives it, before anything is looked up. */
+export interface ReleaseRead {
+  artist: string;
+  album: string;
+  label: string;
+  catno: string;
+  year: string;
+  read: string;
+}
+
 /** The report from the last time the files were made, as the Markdown file says it (see vinylrip.reporting). */
 export interface Report {
   name: string;
@@ -618,13 +641,22 @@ export interface TracklistCheck {
   readable: boolean;
   tracks: number;
   releases: string[];
+  read: ReleaseRead[];
   notes: string[];
   problem: string;
+  question: TracklistQuestion | null;
   listed: ListedTrack[];
 }
 
 export interface TracklistEdit {
   text?: string | null;
+}
+
+/** What the release info leaves open, when choosing an answer settles it. */
+export interface TracklistQuestion {
+  ask: string;
+  why: string;
+  answers: Answer[];
 }
 
 export interface TracklistText {

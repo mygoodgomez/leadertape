@@ -5,16 +5,16 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
   Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
-  NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Report, RipTracklist, SettingsEdit, Status,
-  SystemInfo,
+  NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
+  SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary, Split, Status, TracklistCheck,
-  Variant,
+  RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
+  Split, Status, TracklistCheck, TracklistQuestion, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -144,6 +144,8 @@ export const api = {
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
   peaks: (id: string) => readPeaks(`/api/jobs/${id}/peaks`, "No waveform for this rip."),
+  /** How long the rip's recording is, its sample rate and bit depth, once it's in. */
+  recording: (id: string) => call<RecordingInfo>("GET", `/api/jobs/${id}/recording`),
   /** A made file's waveform, from the file's start (offset 0). A track's formats share one. */
   filePeaks: (id: string, name: string) =>
     readPeaks(`/api/jobs/${id}/files/${encodeURIComponent(name)}/peaks`, `No waveform for ${name}.`),
