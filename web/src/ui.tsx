@@ -324,15 +324,19 @@ export function Stripes({ className }: { className?: string }) {
   );
 }
 
-/** A window's title bar: a box, hairlines either side of the spaced-out title, and anything else at the end. */
-export function TitleBar({ title, aside, className }: { title: ReactNode; aside?: ReactNode; className?: string }) {
+/** A window's title bar: a box, hairlines either side of the spaced-out title, and anything else at the end.
+ * `squeeze`: short of room, the aside narrows too (a part of it marked `truncate` gives way), rather than
+ * running out of the bar. */
+export function TitleBar({ title, aside, className, squeeze = false }: {
+  title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean;
+}) {
   return (
     <div className={cx("flex h-8 items-center gap-2 border-b border-ink px-2", className)}>
       <span aria-hidden className="grid size-3 shrink-0 place-items-center border border-ink"><span className="size-1 bg-ink" /></span>
       <Stripes className="max-w-24 sm:max-w-none" />
       <h2 className="shrink-0 px-1 text-xs font-medium tracking-[0.3em] uppercase">{title}</h2>
       <Stripes />
-      {aside && <div className="flex min-w-0 shrink-0 items-center gap-2 pl-1 text-xs text-mute">{aside}</div>}
+      {aside && <div className={cx("flex min-w-0 items-center gap-2 pl-1 text-xs text-mute", !squeeze && "shrink-0")}>{aside}</div>}
     </div>
   );
 }

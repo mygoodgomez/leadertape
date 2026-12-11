@@ -3,7 +3,7 @@
 // what applies to the whole rip: the cleanup, the EQ and the output; in the action bar, playing it. All editable
 // before (and after) the files are made. Every change is saved straight away and can be undone with ⌘Z.
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
@@ -13,7 +13,7 @@ import { OutputGroup, formatName } from "./Output";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { player, usePlayer } from "./player";
 import {
-  BRACKETED, Brackets, Callout, Cover, Icon, Label, Segmented, Spinner, Switch, Tag, TitleBar, Tip, duration, showAndFlash, cx, num, signed,
+  BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Segmented, Spinner, Switch, Tag, TitleBar, Tip, duration, showAndFlash, cx, num, signed,
 } from "./ui";
 import {
   Waveform, changeAt, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type View,
@@ -83,10 +83,18 @@ export type PlanEditor = ReturnType<typeof usePlanEdits>;
 /** `editingRelease` is whose details are open under its heading in the tracks; the rip page holds it, so a thing to
  * check about a release can open them too (`onShowRelease`, by the release's index). `actions`: the rip page's
  * buttons, at the right of the action bar (Delete rip, Make…), after the review's own (playing it). */
-export function Review({ job, plan, editor, editingRelease, onEditRelease, onShowRelease, actions }: {
+/** The buttons at the end of the review's action bar, after playing it: Delete rip and what's next. */
+export interface ReviewBar {
+  deleting: boolean;
+  onDelete: () => void;
+  onBack?: () => void;                                          // a make that stopped: back to where it got to
+  next?: { label: ReactNode; busy: boolean; run: () => void };  // make the files, carry on, or a new rip
+}
+
+export function Review({ job, plan, editor, editingRelease, onEditRelease, onShowRelease, bar }: {
   job: Job; plan: Plan; editor: PlanEditor;
   editingRelease: string | null; onEditRelease: (id: string | null) => void; onShowRelease: (n: number) => void;
-  actions: ReactNode;
+  bar: ReviewBar;
 }) {
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
@@ -333,18 +341,24 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const cleaning = !!plan.settings.clean;
   const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
   const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
+  const r = plan.releases.length, n = plan.tracks.length;
+  const counts = `${r} release${r === 1 ? "" : "s"} · ${n} track${n === 1 ? "" : "s"}`;
+  // The recording: its file, when the rip was started, and what's on it.
+  const about = [job.recording, `started ${started(job.created)}`, counts].filter(Boolean).join(" · ");
   return (
     <div data-fill className="flex flex-1 flex-col">
-      <section ref={waveformBox} className="scroll-mt-4 scroll-mb-4 border border-ink bg-panel">
-        <TitleBar title="Recording" aside={
+      <section ref={waveformBox} className="@container scroll-mt-4 scroll-mb-4 border border-ink bg-panel">
+        <TitleBar title={<span title={about}>Recording</span>} squeeze aside={
           <>
             {marks !== null && cleaning && (
               <span className="tabular shrink-0" title="Clicks the cleanup would repair in view, marked in orange">
-                <span className={cx(marks.length > 0 && "text-accent-ink")}>{marks.length} click{marks.length === 1 ? "" : "s"} in view</span>
+                <span className={cx(marks.length > 0 && "text-accent-ink")}>
+                  {marks.length} click{marks.length === 1 ? "" : "s"}<span className="hidden @2xl:inline"> in view</span>
+                </span>
                 <span className="text-faint"> //</span>
               </span>
             )}
-            <span className="truncate">
+            <span className="min-w-0 truncate" title={about}>
               {saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · ⌘Z undoes"
                 : <span className="tabular">{duration(plan.duration)} <span className="text-faint">//</span> {khz(plan.sample_rate)}</span>}
             </span>
@@ -387,8 +401,12 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       )}
 
       {/* Down to the action bar, whose top edge closes it. */}
-      <section className="mt-4 flex flex-1 flex-col border border-b-0 border-ink bg-panel">
-        <TitleBar title="Tracks" aside={<span className="truncate">click a track for its tags, start and end</span>} />
+      <section className="@container mt-4 flex flex-1 flex-col border border-b-0 border-ink bg-panel">
+        <TitleBar title="Tracks" squeeze aside={
+          <span className="min-w-0 truncate">
+            <span className="tabular">{counts}</span><span className="text-faint"> // </span>click a track for its tags, start and end
+          </span>
+        } />
         <TrackList plan={plan} editing={editing} current={current} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
           editingRelease={editingRelease} onEditRelease={onEditRelease} jobId={job.id} onCover={editor.saveCover}
           onPlay={(a, b) => {
@@ -403,6 +421,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
             else setError("At least one track has to be cleaned. To clean none, turn the cleanup steps off.");
           }}
           selected={selected} onSelectEdge={selectEdge} onRevert={revertTrims}
+          onAuto={(i, edge) => setTrim(i, edge, null)}
           loading={playerState.loading ? loadingText(variant) : null}
           onTrim={(i, edge, t) => (t === "playhead" ? trimAtPlayhead(edge, i) : setTrim(i, edge, t))} />
         <Notes plan={plan} className="m-3 mt-6" />
@@ -431,10 +450,25 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
               { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
         </div>
-        {actions}
+        <Button variant="danger" busy={bar.deleting} onClick={bar.onDelete}
+          title="The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.">
+          Delete rip
+        </Button>
+        {bar.onBack && (
+          <Button variant="ghost" onClick={bar.onBack}>
+            <Icon name="back" className="size-3.5" /> Back to where it got to
+          </Button>
+        )}
+        {bar.next && <Button variant="primary" onClick={bar.next.run} busy={bar.next.busy}>{bar.next.label}</Button>}
       </ActionBar>
     </div>
   );
+}
+
+/** When the rip was started, in full: "Dec 4, 2026, 11:08 AM". */
+export function started(iso: string) {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 /** Where the playhead is: in the whole recording, and in the track there, from its in point (as in its
@@ -656,7 +690,9 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
     );
   }
   return (
-    <div className="mt-4">
+    // Laid out by the room the callout has (a container query), not the window's: the sidebar and the inspector
+    // take much of it.
+    <div className="@container mt-4">
       <Callout title={`${n} things to check`}>
         <ul className="divide-y divide-dotted divide-line-strong">
           {groups.map(({ kind, checks }) => {
@@ -666,29 +702,29 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
             const details = !closed.includes(kind) || tracked <= 1;
             const shared = sharedAdvice(checks.map((c) => c.text));
             return (
-              <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto]">
-                <div className="flex flex-wrap items-baseline gap-x-2 sm:block">
+              <li key={kind} className="grid gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 @2xl:grid-cols-[8rem_1fr_auto]">
+                <div className="flex flex-wrap items-baseline gap-x-2 @2xl:block">
                   <Tip tip={tip} className="font-medium">{name}{checks.length > 1 && <span className="tabular font-normal text-mute"> ({checks.length})</span>}</Tip>
                   {tracked > 1 && (
-                    <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink sm:mt-1 sm:block"
+                    <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink @2xl:mt-1 @2xl:block"
                       onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
                 <div className="min-w-0">
                   {/* One grid for the group, so the texts start at one place however wide the tracks' tags are,
                       and the buttons line up after them. */}
-                  <ul className="space-y-1.5 sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3 sm:gap-y-1.5 sm:space-y-0">
+                  <ul className="space-y-1.5 @2xl:grid @2xl:grid-cols-[auto_minmax(0,1fr)_auto] @2xl:gap-x-3 @2xl:gap-y-1.5 @2xl:space-y-0">
                     {checks.map((c) => {
                       const d = destination(c);
                       const t = tag(c);
                       return (
-                        <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1 sm:col-span-3 sm:grid sm:grid-cols-subgrid">
+                        <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1 @2xl:col-span-3 @2xl:grid @2xl:grid-cols-subgrid">
                           {t}
                           {details || !t
-                            ? <p className={cx("min-w-0 flex-1 basis-60 text-ink-2", !t && "sm:col-span-2")}>{said(c, shared)}</p>
+                            ? <p className={cx("min-w-0 flex-1 basis-60 text-ink-2", !t && "@2xl:col-span-2")}>{said(c, shared)}</p>
                             : <span className="flex-1" />}
                           {d && (
-                            <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5 sm:col-start-3")}
+                            <button type="button" onClick={d.go} className={cx(BRACKETED, "shrink-0 text-sm leading-5 @2xl:col-start-3")}
                               title={c.text}>
                               <Brackets>{d.label}</Brackets>
                             </button>
@@ -699,7 +735,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
                   </ul>
                   {details && shared && <p className="mt-2 text-ink-2">{shared}</p>}
                 </div>
-                <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm sm:justify-self-end")}
+                <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm @2xl:justify-self-end")}
                   onClick={() => onDismiss(checks.map((c) => c.text))}
                   title={checks.length > 1 ? "Take all of these off the list" : "Take this off the list"}>
                   <Brackets>{kind === "split" ? "Looks right" : "Dismiss"}</Brackets>
@@ -742,45 +778,74 @@ function preview(t: PlanTrack) {
   return "None";
 }
 
-type Column = [name: string, width: string, help: string, align?: "right"];
+/** A column of the tracks: its heading, what it means, and its width in the tracks' box as it narrows: wide (from
+ * 720 px), middling (630 px) and narrow, where null leaves it out. */
+interface Column {
+  name: string;
+  help: string;
+  wide: string;
+  middling: string | null;
+  narrow: string | null;
+  right?: boolean;
+}
 
-function columns(made: string | null): Column[] {
+// Shown from the middling width, or only wide; the rest always.
+const MIDDLING = "hidden @2xl:block";
+const WIDE = "hidden @3xl:block";
+
+function columns(made: string | null, unrecorded: boolean): Column[] {
   return [
-    ["", "2.5rem", ""],
-    ["Title", "minmax(0,1.5fr)", ""],
-    ["Artist", "minmax(0,1fr)", ""],
-    ["Length", "3.75rem", "The track's length as it will be cut", "right"],
-    ["Release", "4rem", "The track's length on the release. Orange: the track as cut is more than 6 s longer or shorter, so a start or end may be in the wrong place.", "right"],
-    ["Preview", "5.5rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it."],
-    ["Rec'd", "3rem", "Whether the track is on the recording"],
-    ...(made ? [[made, "7rem", `Play the ${made === "File" ? "file" : made} as it was made, and its loudness (LUFS).`] as Column] : []),
+    { name: "", help: "", wide: "2.5rem", middling: "2.5rem", narrow: "2.5rem" },
+    { name: "Title", help: "", wide: "minmax(0,1.5fr)", middling: "minmax(0,1.5fr)", narrow: "minmax(0,1.5fr)" },
+    { name: "Artist", help: "", wide: "minmax(0,1fr)", middling: "minmax(0,1fr)", narrow: "minmax(0,1fr)" },
+    { name: "Length", help: "The track's length as it will be cut", wide: "3.75rem", middling: "3.75rem", narrow: "3.75rem", right: true },
+    { name: "Release", help: "The track's length on the release. Orange: the track as cut is more than 6 s longer or shorter, so a start or end may be in the wrong place.",
+      wide: "4rem", middling: "4rem", narrow: null, right: true },
+    { name: "Preview", help: "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it.",
+      wide: "5.5rem", middling: null, narrow: null },
+    // Only when some of a release's tracks aren't on the recording: they're listed too, greyed.
+    ...(unrecorded ? [{ name: "Rec'd", help: "Whether the track is on the recording. Those that aren't get no file.",
+      wide: "3rem", middling: "3rem", narrow: "3rem" }] : []),
+    // Narrow, the file's play button only (its loudness is in its row's details).
+    ...(made ? [{ name: made, help: `Play the ${made === "File" ? "file" : made} as it was made, and its loudness (LUFS).`,
+      wide: "7rem", middling: "7rem", narrow: "2.5rem" }] : []),
   ];
+}
+
+/** The class that shows a column's cells at the widths it has room. */
+function shownAt(c: Column) {
+  return c.narrow ? undefined : c.middling ? MIDDLING : WIDE;
 }
 
 type TrimTo = number | null | "playhead";
 
 function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelease, jobId, onCover, onSave, onPlay, onClean,
-  loading, onTrim, onRevert, selected, onSelectEdge, mp3 }: {
+  loading, onTrim, onRevert, onAuto, selected, onSelectEdge, mp3 }: {
   plan: Plan; editing: number | null; current: number | null; onEdit: (i: number | null) => void;
   editingRelease: string | null; onEditRelease: (id: string | null) => void; jobId: string; onCover: OnCover;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; onClean: (i: number) => void; loading: string | null;
-  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void;
+  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
   selected: EdgeRef | null; onSelectEdge: (track: number, edge: Edge) => void; mp3: Mp3;
 }) {
   const mp3s = plan.tracks.some((t) => t.file);
   const kinds = [...new Set(plan.tracks.flatMap((t) => (t.format ? [formatName(t.format)] : [])))];
-  const cols = columns(mp3s ? (kinds.length === 1 ? kinds[0] : "File") : null);
+  const unrecorded = plan.releases.some((r) => r.missing.length > 0);
+  const cols = columns(mp3s ? (kinds.length === 1 ? kinds[0] : "File") : null, unrecorded);
+  const widths = (w: (c: Column) => string | null) => cols.flatMap((c) => (w(c) ? [w(c)] : [])).join(" ");
+  // The columns as the box has room for them (a container query on the box: the page's width says little,
+  // with the sidebar and the inspector either side).
   const grid = {
-    className: "grid grid-cols-(--cols) items-center gap-x-3 px-3",
-    style: { "--cols": cols.map((c) => c[1]).join(" ") } as React.CSSProperties,
+    className: "grid grid-cols-(--narrow) items-center gap-x-3 px-3 @2xl:grid-cols-(--middling) @3xl:grid-cols-(--wide)",
+    style: { "--wide": widths((c) => c.wide), "--middling": widths((c) => c.middling), "--narrow": widths((c) => c.narrow) } as React.CSSProperties,
   };
+  const col = (name: string) => shownAt(cols.find((c) => c.name === name)!);
   return (
     <>
       {mp3.element}
       <div {...grid} className={cx(grid.className, "border-b border-ink py-2 text-[0.68rem] tracking-[0.12em] text-mute uppercase")}>
-        {cols.map(([name, , help, align]) => (
-          <span key={name} className={cx("truncate", align === "right" && "text-right")}><Tip tip={help}>{name}</Tip></span>
+        {cols.map((c) => (
+          <span key={c.name} className={cx("truncate", c.right && "text-right", shownAt(c))}><Tip tip={c.help}>{c.name}</Tip></span>
         ))}
       </div>
       <ul>
@@ -817,14 +882,14 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 </span>
                 <span className="truncate">{t.artist}</span>
                 <span className="tabular text-right">{t.length_text}</span>
-                <span className={cx("tabular text-right", off ? "font-medium text-accent-ink" : inverted ? "text-faint" : "text-mute")}
+                <span className={cx("tabular text-right", col("Release"), off ? "font-medium text-accent-ink" : inverted ? "text-faint" : "text-mute")}
                   title={t.vs_release === null ? "The release doesn't say how long it is" : `${signed(t.vs_release)} s against the release`}>
                   {t.vs_release === null ? "–" : clock(t.length - t.vs_release)}
                 </span>
-                <span className="truncate" title={t.found_by_preview ? "The release's preview was found here" : t.has_preview ? "The release's preview wasn't found here" : "The release has no preview for this track"}>
+                <span className={cx("truncate", col("Preview"))} title={t.found_by_preview ? "The release's preview was found here" : t.has_preview ? "The release's preview wasn't found here" : "The release has no preview for this track"}>
                   {preview(t)}
                 </span>
-                <span>Yes</span>
+                {unrecorded && <span>Yes</span>}
                 {mp3s && (
                   <span className="flex min-w-0 items-center gap-2">
                     {t.file && (
@@ -835,7 +900,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                             mp3.playing === t.file ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
                           <Icon name={mp3.playing === t.file ? "pause" : "play"} className="size-3" />
                         </button>
-                        <span className={cx("tabular min-w-0 truncate text-xs", !inverted && "text-mute")}
+                        <span className={cx("tabular min-w-0 truncate text-xs", MIDDLING, !inverted && "text-mute")}
                           title={t.lufs !== null ? `${num(t.lufs)} LUFS · ${num(t.true_peak ?? 0)} dBTP true peak` : undefined}>
                           {mp3.playing === t.file ? clock(mp3.at) : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                         </span>
@@ -845,8 +910,23 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 )}
               </div>
               {open && <TrackEditor plan={plan} track={t} onSave={onSave} onPlay={onPlay} loading={loading} onTrim={onTrim}
-                onRevert={onRevert} onClean={onClean} selected={selected} onSelectEdge={onSelectEdge} onClose={() => onEdit(null)} />}
+                onRevert={onRevert} onAuto={onAuto} onClean={onClean} selected={selected} onSelectEdge={onSelectEdge}
+                onClose={() => onEdit(null)} />}
             </li>
+            {/* After the release's last track on the recording, those it has that aren't. */}
+            {rel && !plan.tracks.slice(i + 1).some((u) => u.release === t.release) && rel.missing.map((m) => (
+              <li key={`${rel.id}-${m.position}-${m.number}-${m.title}`} {...grid} title="Not on the recording"
+                className={cx(grid.className, "border-t border-dotted border-line-strong py-2 text-sm text-faint")}>
+                <span className="tabular">{m.position || m.number || ""}</span>
+                <span className="truncate">{m.title}</span>
+                <span className="truncate">{rel.artist}</span>
+                <span className="tabular text-right">–</span>
+                <span className={cx("tabular text-right", col("Release"))}>{m.length === null ? "–" : clock(m.length)}</span>
+                <span className={col("Preview")} />
+                <span>No</span>
+                {mp3s && <span />}
+              </li>
+            ))}
             </Fragment>
           );
         })}
@@ -877,13 +957,15 @@ export function Field({ label, value, onCommit, className }: {
 }
 
 /** A track's start or end, typed as m:ss.mmm (or seconds), set when the field is left. Focused, it's the one
- * selected on the waveform, which "Set … to playhead" and the arrow keys move. */
-function TimeField({ label, at, set, onFocus, onCommit }: {
-  label: string; at: number; set: boolean; onFocus: () => void; onCommit: (t: number) => void;
+ * selected on the waveform, which "Set … to playhead" and the arrow keys move. Under it, whether it was set by
+ * hand or auto-detected; set by hand, "Auto" puts it back where vinylrip had it. */
+function TimeField({ label, at, set, onFocus, onCommit, onAuto }: {
+  label: string; at: number; set: boolean; onFocus: () => void; onCommit: (t: number) => void; onAuto: () => void;
 }) {
   const shown = clock(at, 3);
   const [v, setV] = useState(shown);
   useEffect(() => setV(shown), [shown]);
+  const id = useId();
   const commit = () => {
     const m = v.trim().match(/^(?:(\d+):)?(\d+(?:\.\d*)?)$/);
     const t = m ? Number(m[1] ?? 0) * 60 + Number(m[2]) : NaN;
@@ -891,16 +973,24 @@ function TimeField({ label, at, set, onFocus, onCommit }: {
     else setV(shown);
   };
   return (
-    <label className="block">
-      <Label>{label}</Label>
-      <input value={v} onChange={(e) => setV(e.target.value)} onFocus={onFocus} onBlur={commit} spellCheck={false}
-        title={set ? "Set by hand" : "Where vinylrip put it"}
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor={id}><Label>{label}</Label></label>
+        {set && (
+          <button type="button" className={cx(BRACKETED, "text-xs")} onClick={onAuto}
+            aria-label={`${label}: back to auto-detected`} title={`Back to where vinylrip put the ${label.toLowerCase()}`}>
+            <Brackets>Auto</Brackets>
+          </button>
+        )}
+      </div>
+      <input id={id} value={v} onChange={(e) => setV(e.target.value)} onFocus={onFocus} onBlur={commit} spellCheck={false}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "Escape") { setV(shown); (e.target as HTMLInputElement).blur(); }
         }}
         className={cx(INPUT, "tabular", !set && "text-ink-2")} />
-    </label>
+      <p className="mt-0.5 text-xs text-mute">{set ? "Set by hand" : "Auto-detected"}</p>
+    </div>
   );
 }
 
@@ -913,10 +1003,11 @@ function againstRelease(t: PlanTrack) {
   return `${d} s ${t.vs_release < 0 ? "shorter" : "longer"} than the release's ${release}`;
 }
 
-function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, onClean, selected, onSelectEdge, onClose }: {
+function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, onAuto, onClean, selected, onSelectEdge, onClose }: {
   plan: Plan; track: PlanTrack; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; loading: string | null;
-  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void; onClean: (i: number) => void;
+  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
+  onClean: (i: number) => void;
   selected: EdgeRef | null; onSelectEdge: (track: number, edge: Edge) => void; onClose: () => void;
 }) {
   const s = track.clean_stats;
@@ -938,11 +1029,14 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
           ))}
         </ul>
       )}
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1.1fr)] gap-3">
+      {/* Short of room (in the tracks' box), the start and end go on a line of their own. */}
+      <div className="grid grid-cols-2 items-start gap-3 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8.5rem_8.5rem]">
         <Field label="Title" value={track.title} onCommit={(v) => onSave(i, { title: v }, { title: track.edited.includes("title") ? track.title : "" })} />
         <Field label="Artist" value={track.artist} onCommit={(v) => onSave(i, { artist: v }, { artist: track.edited.includes("artist") ? track.artist : "" })} />
-        <TimeField label="Start" at={track.starts_at} set={track.start_set} onFocus={() => onSelectEdge(i, "start")} onCommit={typed("start")} />
-        <TimeField label="End" at={track.ends_at} set={track.end_set} onFocus={() => onSelectEdge(i, "end")} onCommit={typed("end")} />
+        <TimeField label="Start" at={track.starts_at} set={track.start_set} onFocus={() => onSelectEdge(i, "start")} onCommit={typed("start")}
+          onAuto={() => onAuto(i, "start")} />
+        <TimeField label="End" at={track.ends_at} set={track.end_set} onFocus={() => onSelectEdge(i, "end")} onCommit={typed("end")}
+          onAuto={() => onAuto(i, "end")} />
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
         <p className="mr-auto min-w-0">
@@ -959,7 +1053,7 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
           <Brackets>Set {edge} to playhead</Brackets>
         </button>
         {(track.start_set || track.end_set) && (
-          <button type="button" className={BRACKETED} onClick={() => onRevert(i)} title="Back to where vinylrip put the start and end">
+          <button type="button" className={BRACKETED} onClick={() => onRevert(i)} title="Back to where vinylrip put the start and end (both auto-detected)">
             <Brackets>Revert</Brackets>
           </button>
         )}
@@ -1025,9 +1119,10 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, 
 }) {
   const n = plan.releases.indexOf(release);
   const recorded = plan.tracks.filter((t) => t.release === release.id).length;
-  const count = release.total > recorded ? `${recorded} of ${release.total} tracks recorded`
+  const total = Math.max(release.total, recorded + release.missing.length);
+  const count = total > recorded ? `${recorded} of ${total} tracks recorded`
     : recorded === 1 ? "1 track, recorded" : `${recorded} tracks, all recorded`;
-  const facts = [labelName(release.label), release.year, release.genre, count].filter(Boolean);
+  const facts = [labelName(release.label), release.catno, release.year, release.genre, count].filter(Boolean);
   return (
     <li id={`release-${n}`} className={cx("scroll-mt-14 scroll-mb-20 border-b border-dashed border-line-strong",
       !first && "border-t border-t-ink", open && "bg-accent-soft")}>

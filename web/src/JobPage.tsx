@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
 import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
 import { ReportButton, ReportModal } from "./Report";
-import { Review, usePlanEdits } from "./Review";
+import { Review, started, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
@@ -173,52 +173,6 @@ export function JobPage({ id }: { id: string }) {
   const files = plan?.files_word ?? job.files_word;
   const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
 
-  // The bar's buttons for this rip. In the review they follow its own (playing it), so Delete rip is on the right.
-  const actions = <>
-    {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
-    {active && (
-      <Button variant={job.stage === "render" ? "danger" : "secondary"} onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
-        {job.stage !== "render" && <span aria-hidden className="size-2.5 bg-current" />} Stop
-      </Button>
-    )}
-    {!active && (
-      <Button variant="danger" className={reviewing ? undefined : "mr-auto -ml-3"} busy={busy === "delete"}
-        title={`The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.`}
-        onClick={remove}>
-        Delete rip
-      </Button>
-    )}
-    {/* A make that stopped, and back from the review to where it got to (Done's way back is with its files, over the review). */}
-    {madeStop && plan && view === "review" && (
-      <Button variant="ghost" onClick={() => setView("files")}>
-        <Icon name="back" className="size-3.5" /> Back to where it got to
-      </Button>
-    )}
-    {madeStop && plan && view === "files" && (
-      <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
-        {job.status === "cancelled" ? "Review" : "Back to review"}
-      </Button>
-    )}
-    {stopped && !before && (
-      <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
-    )}
-    {job.status === "review" && (
-      <Button variant="primary" onClick={make} busy={busy === "render"}>
-        {`Make ${files}${plan?.made ? " again" : ""}`} <span aria-hidden>→</span>
-      </Button>
-    )}
-    {job.status === "done" && view === "files" && <>
-      <Button variant="ghost" onClick={() => setView("review")}>Review again</Button>
-      <Button onClick={() => setReport(true)}>View report</Button>
-    </>}
-    {job.status === "done" && !reviewing && (
-      <Button onClick={reveal} busy={busy === "reveal"}>
-        <Icon name="folder" /> Show in Finder
-      </Button>
-    )}
-    {job.status === "done" && <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>}
-  </>;
-
   return (
     <>
       {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
@@ -256,10 +210,53 @@ export function JobPage({ id }: { id: string }) {
         <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal}
           onBack={job.status === "done" ? () => setView("files") : undefined} />
       )}
+      {/* The review has its own bar: playing it, then Delete rip and what's next. */}
       {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
-        onEditRelease={setEditingRelease} onShowRelease={showRelease} actions={actions} />}
+        onEditRelease={setEditingRelease} onShowRelease={showRelease} bar={{
+          deleting: busy === "delete", onDelete: remove,
+          // A make that stopped: back to where it got to, and on with it (Done's way back is with its files, over the review).
+          onBack: madeStop ? () => setView("files") : undefined,
+          next: job.status === "review" ? { label: <>{`Make ${files}${plan.made ? " again" : ""}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
+            : madeStop ? { label: again, busy: busy === "retry", run: retry }
+            : job.status === "done" ? { label: <>New rip <span aria-hidden>→</span></>, busy: false, run: () => go("/") }
+            : undefined,
+        }} />}
 
-      {job.status !== "recording" && !reviewing && <ActionBar>{actions}</ActionBar>}
+      {job.status !== "recording" && !reviewing && <ActionBar>
+        {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
+        {active && (
+          <Button variant={job.stage === "render" ? "danger" : "secondary"} onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
+            {job.stage !== "render" && <span aria-hidden className="size-2.5 bg-current" />} Stop
+          </Button>
+        )}
+        {!active && (
+          <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
+            title={`The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.`}
+            onClick={remove}>
+            Delete rip
+          </Button>
+        )}
+        {/* A make that stopped: where it got to, and its review. */}
+        {madeStop && plan && (
+          <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
+            {job.status === "cancelled" ? "Review" : "Back to review"}
+          </Button>
+        )}
+        {stopped && !before && (
+          <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
+        )}
+        {job.status === "review" && (
+          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}${plan?.made ? " again" : ""}`}</Button>
+        )}
+        {job.status === "done" && <>
+          <Button variant="ghost" onClick={() => setView("review")}>Review again</Button>
+          <Button onClick={() => setReport(true)}>View report</Button>
+          <Button onClick={reveal} busy={busy === "reveal"}>
+            <Icon name="folder" /> Show in Finder
+          </Button>
+          <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>
+        </>}
+      </ActionBar>}
     </>
   );
 }
@@ -289,12 +286,6 @@ function Header({ job, plan, rendering, several, release }: {
 /** Whether the rip's events are streaming in: while it runs, or records. */
 function streaming(job: Job) {
   return ACTIVE.includes(job.status) || job.status === "recording";
-}
-
-/** When the rip was started, in full: "Dec 4, 2026, 11:08 AM". */
-function started(iso: string) {
-  const d = new Date(iso);
-  return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 /** Before the tracks are ID'd: the recording, as far as there is one. */

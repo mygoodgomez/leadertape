@@ -91,15 +91,16 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             onChange={(v) => onEdit(v === "loudness" ? { loud: start }
               : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
         </div>
-        {/* Loudness's target and limit, together on a line under the choice. */}
-        {loud && (
+        {/* Loudness's target and limit, together on a line under the choice. The line keeps its room when
+            they're hidden, so choosing Loudness doesn't move what's under the box. */}
+        {loud ? (
           <div className="flex justify-end gap-2">
             <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
               onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
             <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
               onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
           </div>
-        )}
+        ) : <div aria-hidden className="h-8" />}
       </div>
     </Group>
   );

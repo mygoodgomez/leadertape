@@ -863,6 +863,13 @@ def made_size(files) -> int:
     return total
 
 
+def missing_tracks(plan: Plan, key: str, rel) -> list[dict]:
+    """Release `key`'s tracks that aren't on the recording, in the release's order."""
+    on = {id(it.track) for it in plan.items if it.release_id == key and it.track}
+    return [{"position": t.position, "number": t.number, "title": t.title, "length": t.duration}
+            for t in rel.tracks if id(t) not in on]
+
+
 def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
@@ -873,6 +880,9 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "art_full_url": cover_url(job_id, n, rel, full=True),
             "cover": rel.art_file.name if rel.art_file else None, "source": rel.source, "source_url": rel.source_url,
             "total": rel.total,
+            "catno": next((output.label_and_catno(rel.label, it.catno)[1] or None for it in plan.items
+                           if it.release_id == key), None),
+            "missing": missing_tracks(plan, key, rel),
         })
     checks = plan.to_check()
     tracks = []

@@ -332,7 +332,7 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
   const changed = ORDER.some((b) => draft[BANDS[b].hz] !== START[BANDS[b].hz] || draft[BANDS[b].db] !== START[BANDS[b].db])
     || draft.bell_q !== START.bell_q;
   return (
-    <Group legend={<Tip tip={TIP}>EQ</Tip>} aside={
+    <Group id="eq" legend={<Tip tip={TIP}>EQ</Tip>} aside={
       <Switch label="EQ" checked={eq !== null} onChange={(v) => {
         if (v) onListen();
         save(v ? draft : null);
