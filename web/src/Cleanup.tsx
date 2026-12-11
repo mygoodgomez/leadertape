@@ -1,10 +1,10 @@
-// The cleanup panel: what to clean and how loud, one row each. What to hear (Original / Cleaned / Removed)
-// is with the waveform's controls, and which tracks get cleaned is a column in the track list.
+// The cleanup group, in the review's inspector: what to clean and how loud, one row each. What to hear (Original /
+// Cleaned / Removed) is in the action bar, and whether a track is cleaned is in the track, opened in the table.
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
-import { Group, Row, Segmented, Switch, Tip } from "./ui";
+import { Group, Select, Switch, Tip } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
@@ -54,55 +54,53 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
     api.settings().then((s) => setStart({ target_lufs: s.loud_target, max_gr_db: s.loud_max_gr_db })).catch(() => {});
   }, []);
 
+  const row = "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-3";
   return (
-    <Group legend="Cleanup" id="cleanup" className="flex flex-col">
-      {/* The rows spread over the box's height, which the EQ beside it sets; on a phone, each label is above its row. */}
-      <div className="mt-1 grid flex-1 content-between gap-y-2 sm:grid-cols-[6.5rem_1fr] sm:items-center sm:gap-x-3">
-        <Row label="Clicks" tip="Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you zoom in to 2 minutes or less.">
-          <Segmented label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
+    <Group legend="Cleanup" id="cleanup">
+      <div className="mt-1 space-y-2.5 text-sm">
+        <div className={row}>
+          <Tip tip="Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you zoom in to 2 minutes or less.">Clicks</Tip>
+          <Select label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
-        </Row>
-        <Row label="Crackle" tip="Repairs the many small ticks of crackle, leaving the music in between alone. Strong catches quieter ticks.">
-          <Segmented label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
+        </div>
+        <div className={row}>
+          <Tip tip="Repairs the many small ticks of crackle, leaving the music in between alone. Strong catches quieter ticks.">Crackle</Tip>
+          <Select label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
             onChange={(v) => set({ decrackle: v === "off" ? null : v })} />
-        </Row>
-        <Row label="Hiss" tip="Learned from the quiet groove between tracks. More than 8 dB can dull hats.">
-          <Segmented label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
+        </div>
+        <div className={row}>
+          <Tip tip="Learned from the quiet groove between tracks. More than 8 dB can dull hats.">Hiss</Tip>
+          <Select label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
-        </Row>
-        <Row label="Low end" tip="Hover over each for what it does.">
-          <div className="flex min-h-[calc(2rem-2px)] flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-            <label className="flex items-center gap-2">
-              <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
-              <Tip tip={"Cuts everything below 20 Hz: the low rumble of the turntable's motor and bearings and of warped "
-                + "records, which you feel more than hear and which makes speaker cones pump. The kick and bass are left "
-                + "as they were, in shape as well as level (25 Hz and up are untouched), so it doesn't raise the peaks."}>Rumble</Tip>
-            </label>
-            <label className="flex items-center gap-2">
-              <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
-              <Tip tip={"Makes the bass below 100 Hz mono. A warped record moves the stylus up and down, which comes out as "
-                + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass</Tip>
-            </label>
+        </div>
+        <label className="flex min-h-7 items-center justify-between gap-3">
+          <Tip tip={"Cuts everything below 20 Hz: the low rumble of the turntable's motor and bearings and of warped "
+            + "records, which you feel more than hear and which makes speaker cones pump. The kick and bass are left "
+            + "as they were, in shape as well as level (25 Hz and up are untouched), so it doesn't raise the peaks."}>Rumble filter</Tip>
+          <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
+        </label>
+        <label className="flex min-h-7 items-center justify-between gap-3">
+          <Tip tip={"Makes the bass below 100 Hz mono. A warped record moves the stylus up and down, which comes out as "
+            + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass below 100 Hz</Tip>
+          <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
+        </label>
+        <div className={row}>
+          <Tip tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>Volume</Tip>
+          <Select label="Volume" value={level} options={LEVEL_OPTIONS}
+            onChange={(v) => onEdit(v === "loudness" ? { loud: start }
+              : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
+        </div>
+        {/* Loudness's target and limit, together on a line under the choice. The line keeps its room when
+            they're hidden, so choosing Loudness doesn't move what's under the box. */}
+        {loud ? (
+          <div className="flex justify-end gap-2">
+            <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
+              onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
+            <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
+              onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
           </div>
-        </Row>
-        <Row label="Volume" tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>
-          {/* Loudness's target and limit go together on a line under the choice. The EQ beside the box sets its
-              height, so that line doesn't move the page. */}
-          <div className="flex flex-col items-start gap-2 whitespace-nowrap">
-            <Segmented label="Volume" value={level} options={LEVEL_OPTIONS}
-              onChange={(v) => onEdit(v === "loudness" ? { loud: start }
-                : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
-            {loud && (
-              <div className="flex flex-wrap gap-3">
-                <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
-                  onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
-                <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
-                  onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
-              </div>
-            )}
-          </div>
-        </Row>
+        ) : <div aria-hidden className="h-8" />}
       </div>
     </Group>
   );
@@ -119,8 +117,8 @@ function NumberField({ label, value, step, min, max, onCommit }: {
           if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="tabular w-14 bg-panel px-2 text-right text-sm focus:bg-paper focus:outline-none" />
-      <span className="grid place-items-center border-l border-ink px-2 text-mute">{label}</span>
+        className="tabular w-12 bg-panel px-1.5 text-right text-sm focus:bg-paper focus:outline-none" />
+      <span className="grid place-items-center border-l border-ink px-1.5 text-mute">{label}</span>
     </label>
   );
 }

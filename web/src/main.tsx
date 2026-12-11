@@ -28,7 +28,10 @@ function App() {
   const reconnects = useReconnects();
   return (
     <Shell route={route}>
-      <div key={reconnects} className="px-6 pt-6 pb-10 [&>:first-child]:mt-0">
+      {/* A page that runs down to the action bar (Review's Tracks box) marks its root `data-fill`: then it fills
+          the height, with no padding under it. */}
+      <div key={reconnects} className={"px-6 pt-6 pb-10 [&>:first-child]:mt-0"
+        + " has-[>[data-fill]]:flex has-[>[data-fill]]:min-h-full has-[>[data-fill]]:flex-col has-[>[data-fill]]:pb-0"}>
         {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
           : route.page === "rips" ? <RipsPage only={route.only} />
           : route.page === "settings" ? <SettingsPage pane={route.pane} /> : <NewRipPage />}

@@ -195,6 +195,14 @@ export interface LoudSettings {
   max_gr_db: number;
 }
 
+/** A track on a release that isn't on the recording. */
+export interface MissingTrack {
+  position: string;
+  number: number;
+  title: string;
+  length: number | null;
+}
+
 /** Where a made-up track's first file would go (from the output folder), or what's wrong with the settings. */
 export interface NameExampleResult {
   path: string;
@@ -321,6 +329,8 @@ export interface PlanRelease {
   source: string;
   source_url: string | null;
   total: number;
+  catno: string | null;
+  missing: MissingTrack[];
 }
 
 export interface PlanSettings {

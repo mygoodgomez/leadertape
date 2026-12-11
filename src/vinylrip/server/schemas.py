@@ -532,6 +532,14 @@ class PlanCheck(Out):
     at: float | None                 # where in the recording it is (s), for something at a moment in a track
 
 
+class MissingTrack(Out):
+    """A track on a release that isn't on the recording."""
+    position: str                    # as the release numbers it ("A2"), or ""
+    number: int                      # its number on the release, or 0
+    title: str
+    length: float | None             # on the release (seconds), if it says
+
+
 class PlanRelease(Out):
     id: str
     artist: str
@@ -545,6 +553,8 @@ class PlanRelease(Out):
     source: str
     source_url: str | None
     total: int
+    catno: str | None                # its catalogue number, if known
+    missing: list[MissingTrack]      # its tracks that aren't on the recording, in its order
 
 
 class CleanSettings(Out):
