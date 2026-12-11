@@ -10,7 +10,6 @@ requests (an IP, a .local name, a Tailscale name), because a rebinding site can'
 """
 
 import asyncio
-import contextlib
 import dataclasses
 import json
 import os
@@ -527,23 +526,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         i, p = allowed.get(name, (None, None))
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
-        import numpy as np
-        # What the track's files are now: a file made again has a new time, so its old peaks aren't used.
-        made = sorted((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in plan.items[i].files.values() if f.exists())
-        stamp = inputs.sha256_text(json.dumps(made))
-        kept = plan.cache / f"made-peaks-{job_id}-{i:03d}.npz"
-        peaks = None
-        if kept.exists():
-            with contextlib.suppress(OSError, ValueError, KeyError), np.load(kept) as saved:
-                if str(saved["stamp"]) == stamp:
-                    peaks = saved["peaks"]
-        if peaks is None:
-            peaks = pipeline.waveform_peaks(audio.decode_mono(p))
-            plan.cache.mkdir(parents=True, exist_ok=True)
-            part = kept.with_name(f"{kept.name}.{secrets.token_hex(4)}.part")
-            with part.open("wb") as f:
-                np.savez(f, peaks=peaks, stamp=np.array(stamp))
-            os.replace(part, kept)
+        track = [f for f in plan.items[i].files.values() if f.exists()]
+        peaks = pipeline.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
         data, noise = pipeline.waveform_for_page(peaks, [])
         return Response(data, media_type="application/octet-stream", headers={
             "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": "0",

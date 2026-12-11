@@ -8,6 +8,7 @@ the web app shows the plan for review in between.
 import contextlib
 import copy
 import hashlib
+import json
 import subprocess
 import tempfile
 import threading
@@ -307,16 +308,21 @@ def recording_checksum(src: Path) -> str:
         return _checksums[key]
 
 
-def save_array(path: Path, x: np.ndarray) -> None:
-    """np.save, all at once: a reader never finds half a file."""
+def save_whole(path: Path, write) -> None:
+    """`write(f)` into a file that becomes `path` only once it's all written: a reader never finds half a file."""
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as f:
         tmp = Path(f.name)
         try:
-            np.save(f, x)
+            write(f)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
     tmp.replace(path)
+
+
+def save_array(path: Path, x: np.ndarray) -> None:
+    """np.save, all at once (see save_whole)."""
+    save_whole(path, lambda f: np.save(f, x))
 
 
 def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
@@ -347,6 +353,22 @@ def recording_peaks(src: Path, start: float = 0.0) -> Path:
     cache = paths.cache() / recording_checksum(src)[:16]
     cache.mkdir(parents=True, exist_ok=True)
     return analysis_copy(src.resolve(), cache, start, peaks_only=True)[2]
+
+
+def made_peaks(src: Path, track: list[Path], kept: Path) -> np.ndarray:
+    """The waveform's peaks of `src`, a made file, kept in `kept` with a stamp of every file of its track (`track`)
+    as they are now: a track's formats share them, and a file made again (a new time) has them worked out again.
+    The stamp is taken before the file is read, so a file read while it was still being written is read again."""
+    stamp = inputs.sha256_text(json.dumps(sorted((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in track)))
+    with one_at_a_time(kept):
+        if kept.exists():
+            with contextlib.suppress(OSError, ValueError, KeyError), np.load(kept) as saved:
+                if str(saved["stamp"]) == stamp:
+                    return saved["peaks"]
+        peaks = waveform_peaks(audio.decode_mono(src))
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        save_whole(kept, lambda f: np.savez(f, peaks=peaks, stamp=np.array(stamp)))
+        return peaks
 
 
 def waveform_peaks(x: np.ndarray, sr: int = audio.ANALYSIS_SR) -> np.ndarray:
