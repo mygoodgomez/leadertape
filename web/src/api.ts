@@ -89,6 +89,19 @@ async function handle<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Peaks as /peaks and a file's /peaks send them: the pairs in the body, the rest in headers. */
+async function readPeaks(url: string, missing: string): Promise<Peaks> {
+  const res = await fetch(url);
+  if (!res.ok) throw new ApiError(missing);
+  return {
+    data: new Int8Array(await res.arrayBuffer()),
+    perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
+    offset: Number(res.headers.get("x-peaks-offset") ?? 0),
+    rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
+    noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
+  };
+}
+
 export const api = {
   system: () => call<System>("GET", "/api/system"),
   /** What's happening anywhere, and the open rip (`rip`), for the menu bar. */
@@ -128,17 +141,10 @@ export const api = {
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
-  async peaks(id: string): Promise<Peaks> {
-    const res = await fetch(`/api/jobs/${id}/peaks`);
-    if (!res.ok) throw new ApiError("No waveform for this rip.");
-    return {
-      data: new Int8Array(await res.arrayBuffer()),
-      perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
-      offset: Number(res.headers.get("x-peaks-offset") ?? 0),
-      rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
-      noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
-    };
-  },
+  peaks: (id: string) => readPeaks(`/api/jobs/${id}/peaks`, "No waveform for this rip."),
+  /** A made file's waveform, from the file's start (offset 0). A track's formats share one. */
+  filePeaks: (id: string, name: string) =>
+    readPeaks(`/api/jobs/${id}/files/${encodeURIComponent(name)}/peaks`, `No waveform for ${name}.`),
   /** `version` changes whenever the settings that shape the audio do, so the player fetches it again. */
   audioUrl: (id: string, start: number, end: number, variant: Variant = "original", version = "") =>
     `/api/jobs/${id}/audio?start=${start.toFixed(3)}&end=${end.toFixed(3)}&variant=${variant}&v=${encodeURIComponent(version)}`,

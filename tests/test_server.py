@@ -11,7 +11,7 @@ import mutagen
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import art
+from vinylrip import art, audio
 from vinylrip.server.app import create_app
 
 from conftest import offline, stop_jobs
@@ -554,6 +554,64 @@ def test_output_edits_and_files_left_behind(client):
     # The MP3s made first, outside the formats' folders, are left as they were.
     out = Path(plan["out_dir"])
     assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
+
+
+def count_reads(monkeypatch) -> list[str]:
+    """The names of the files decoded from now on."""
+    read = []
+    decode = audio.decode_mono
+    monkeypatch.setattr(audio, "decode_mono", lambda p, *a, **k: (read.append(Path(p).name), decode(p, *a, **k))[1])
+    return read
+
+
+def test_a_made_files_waveform_is_kept_until_its_made_again(client, monkeypatch):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    name = "TEST Artist - First.mp3"
+    url = f"/api/jobs/{job_id}/files/{name}/peaks"
+    assert client.get(url).status_code == 404                # not made yet
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    read = count_reads(monkeypatch)
+
+    # As the recording's peaks are sent, from the file's start.
+    peaks = client.get(url)
+    assert peaks.status_code == 200 and peaks.headers["x-peaks-offset"] == "0"
+    assert peaks.headers["x-peaks-per-second"] == "100" and peaks.headers["x-peaks-range-db"] == "96.0"
+    assert -96 <= float(peaks.headers["x-peaks-noise-db"]) < -40
+    # A pair every 1/100 s of the file.
+    path = client.app.state.jobs.plan(job_id).items[0].files["mp3"]
+    assert len(peaks.content) / 2 == pytest.approx(audio.probe(path)["duration"] * 100, abs=1)
+    # Only for a file the plan lists.
+    for other in ("TEST Artist - Third.mp3", "..%2Fjob.json", "plan.json"):
+        assert client.get(f"/api/jobs/{job_id}/files/{other}/peaks").status_code == 404, other
+    # Asked again, they come from the cache: the file isn't read again.
+    assert client.get(url).content == peaks.content and read == [name]
+
+    # Made again after an edit, the file's peaks are worked out again.
+    client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    again = client.get(url)
+    assert [n for n in read if n == name] == [name, name]
+    assert len(again.content) / 2 == pytest.approx(audio.probe(path)["duration"] * 100, abs=1)
+    assert len(again.content) / 2 == pytest.approx(1500, abs=5)      # 5 s to 20 s
+
+
+def test_a_tracks_formats_share_one_waveform(client, monkeypatch):
+    output = {**client.get("/api/settings").json()["output"], "formats": ["flac", "mp3"]}
+    job_id = start(client, tracklist_text=TRACKLIST, output=output)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    read = count_reads(monkeypatch)
+    flac = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac/peaks")
+    mp3 = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.mp3/peaks")
+    assert flac.status_code == mp3.status_code == 200
+    assert mp3.content == flac.content and read == ["TEST Artist - First.flac"]
+    # Each track has its own.
+    second = client.get(f"/api/jobs/{job_id}/files/TEST Artist - Second.mp3/peaks")
+    assert len(second.content) < len(flac.content) and read == ["TEST Artist - First.flac", "TEST Artist - Second.mp3"]
 
 
 def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):

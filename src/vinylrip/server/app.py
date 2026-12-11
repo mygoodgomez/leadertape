@@ -514,6 +514,26 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "No such file.")
         return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"))
 
+    @app.get("/api/jobs/{job_id}/files/{name}/peaks")
+    def job_file_peaks(job_id: str, name: str):
+        """A made file's waveform, in the form /peaks gives the recording's, from the file's start. A track's
+        formats share one, kept in the plan's cache until any of the track's files is made again."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "Nothing made yet.")
+        allowed = {f.name: (i, f) for i, it in enumerate(plan.items) for f in it.files.values()}
+        i, p = allowed.get(name, (None, None))
+        if p is None or not p.exists():
+            raise HTTPException(404, "No such file.")
+        track = [f for f in plan.items[i].files.values() if f.exists()]
+        peaks = pipeline.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
+        data, noise = pipeline.waveform_for_page(peaks, [])
+        return Response(data, media_type="application/octet-stream", headers={
+            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": "0",
+            "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
+            "Cache-Control": "no-cache"})
+
     @app.get("/api/jobs/{job_id}/made/{index}")
     def made_now(job_id: str, index: int):
         """Track `index`'s file (the one a browser is likeliest to play), as soon as it's made, while the rest are
