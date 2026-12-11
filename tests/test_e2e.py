@@ -745,7 +745,8 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     page.reload()
     expect(page.get_by_text("Making the files failed: the disk filled up")).to_be_visible()
     expect(page.get_by_role("button", name="Hide details")).to_be_visible()          # the log, open
-    expect(page.locator("section", has=page.get_by_role("heading", name="Making files")).get_by_text("stopped at 1 of 2")).to_be_visible()
+    box = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
     shoot(page, "3f-failed")
 
     # Made again, this time to the end.
@@ -770,7 +771,8 @@ def test_stopped_while_iding_in_the_browser(server, page):
     expect(page.get_by_role("button", name="Try again")).to_be_visible()
     jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
     page.reload()
-    expect(page.get_by_text("vinylrip was quit while the tracks were being ID'd. “Carry on” starts that again.")).to_be_visible()
+    quit_ = "vinylrip was quit while the tracks were being ID'd. “Carry on” starts that again."
+    expect(page.get_by_text(quit_)).to_be_visible()
     expect(page.get_by_role("button", name="Carry on")).to_be_visible()
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
 
