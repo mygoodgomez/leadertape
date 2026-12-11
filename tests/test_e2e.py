@@ -2405,6 +2405,58 @@ def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
 
 
+# How a turning record turns: each running animation's name, length (ms), steps (a CSS animation's timing function
+# is its keyframes') and how many times it goes round.
+TURNS = """els => els.map((el) => el.getAnimations().map((a) => {
+    const t = a.effect.getComputedTiming();
+    return [a.animationName, a.playState, t.duration, a.effect.getKeyframes()[0].easing, t.iterations];
+}))"""
+
+
+# Each record's turn: whether it's running, how far it's got (ms), and the angle it's drawn at.
+WHERE = """els => els.map((el) => { const [a] = el.getAnimations();
+    return [a.playState, a.currentTime, getComputedStyle(el).transform]; })"""
+
+
+def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
+    """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar,
+    in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
+    stays at the angle it reached, not jumping back to the start."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    rip_page = page.url
+    turning = page.locator(".disc-turn")
+    recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
+    expect(recent.get_by_role("link").first.locator(".disc-turn")).to_have_count(1)     # the sidebar's
+    expect(turning).to_have_count(2)                                                       # and the header's
+    one_turn = [["disc-turn", "running", 1800, "steps(12)", float("inf")]]
+    assert turning.evaluate_all(TURNS) == [one_turn, one_turn]
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    expect(page.get_by_role("main").get_by_role("listitem").locator(".disc-turn")).to_have_count(1)  # its tile on Rips
+    expect(turning).to_have_count(2)
+    assert turning.evaluate_all(TURNS) == [one_turn, one_turn]
+    page.emulate_media(reduced_motion="reduce")
+    assert turning.evaluate_all(TURNS) == [[], []]                                         # still
+    page.emulate_media(reduced_motion="no-preference")
+
+    page.goto(rip_page)
+    expect(turning).to_have_count(2)
+    page.wait_for_timeout(400)                           # a few steps round
+    page.get_by_role("button", name="Stop", exact=True).click()
+    # Dead still at Stop, while it saves and after, where it got to: its turn paused, not gone (which would put it
+    # back at the start), and not moving on.
+    stopped = turning.and_(page.locator(".disc-stopped"))
+    expect(stopped).to_have_count(2)
+    where = stopped.evaluate_all(WHERE)
+    assert all(state == "paused" and at > 0 for state, at, _ in where), where
+    page.wait_for_timeout(400)
+    assert stopped.evaluate_all(WHERE) == where
+    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
+    assert all(state == "paused" for state, _, _ in turning.evaluate_all(WHERE))
+
+
 def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):
     """With the interface Settings keeps plugged in, New rip listens without being asked, and stops when it's
     left."""

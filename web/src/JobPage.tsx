@@ -6,7 +6,7 @@ import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type Pla
 import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
 import { ReportButton, ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
-import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
+import { refreshActivity, ripName, useActivity, useTurning, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
@@ -275,17 +275,18 @@ export function JobPage({ id }: { id: string }) {
 
 /** The rip's cover, name and status, and a line under the name: once the files are being made, by whom, where
  * they go and what they are; before, the recording as far as there is one (counting up while it records). The
- * chip says Saving while the recording saves. (The review has no header.) */
+ * chip says Saving while the recording saves; a drawn record turns while it records. (The review has no header.) */
 function Header({ job, plan, rendering, several, release, saving }: {
   job: Job; plan: Plan | null; rendering: boolean; several?: Plan; release?: PlanRelease; saving: boolean;
 }) {
   const line = rendering && plan ? [plan.releases.length > 1 ? "Various" : release?.artist, folderName(plan.out_dir), plan.making]
     .filter(Boolean).join(" // ")
     : takeLine(job);
+  const turning = useTurning(job.id);
   return (
     <div className="flex min-w-0 items-center gap-4">
       {several ? <Covers plan={several} className="size-24" />
-        : <Cover url={release?.art_url ?? job.art_url} className="size-24" />}
+        : <Cover url={release?.art_url ?? job.art_url} className="size-24" turning={turning} />}
       <div className="min-w-0 flex-1">
         <Label className="truncate"><span {...help(job.id)}>Rip <span className="text-faint">//</span> {when(job.created, true)}</span></Label>
         <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
