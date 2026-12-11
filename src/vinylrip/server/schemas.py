@@ -146,6 +146,8 @@ class Defaults(BaseModel):
     record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
     record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
     record_rate: int | None = None               # Hz; None: the rate the interface is set to
+    record_stop_at_end: bool = False             # auto-stop: a recording stops by itself when the record ends...
+    record_stop_after_s: float = Field(60, ge=10, le=300)   # ...once the music's been over this long (s)
     notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
 
 
@@ -173,7 +175,8 @@ class RecordStart(BaseModel):
     hostapi: str | None = None
     first: int = Field(1, ge=1, le=64)
     rate: int | None = Field(None, ge=8000, le=384000)
-    stop_at_end: bool = False                    # stop by itself when the needle's been up a long time after music
+    stop_at_end: bool | None = None              # stop by itself when the record ends; None: as Settings says...
+    stop_after_s: float | None = Field(None, ge=10, le=300)   # ...once the music's been over this long (s)
     job: str | None = None                       # the rip to record into (one waiting for its take); None: a new one
     tracklist_text: str | None = Field(None, max_length=100_000)   # a new rip's: given, Find tracks starts at Stop
 
@@ -252,6 +255,7 @@ class RecordStatus(Out):
     peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
     gain_advice: str | None
     stop_at_end: bool
+    stop_after_s: float              # (s) with stop_at_end, how long after the music it stops
     job: str | None                  # the rip the take is for
     error: str | None
     result: RecordResult | None      # how the last take ended
@@ -313,6 +317,8 @@ class AppSettings(Out):
     record_hostapi: str | None
     record_first: int
     record_rate: int | None
+    record_stop_at_end: bool
+    record_stop_after_s: float
     notify: NotifySettings
     notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
     discogs_token_set: bool

@@ -36,6 +36,8 @@ export interface AppSettings {
   record_hostapi: string | null;
   record_first: number;
   record_rate: number | null;
+  record_stop_at_end: boolean;
+  record_stop_after_s: number;
   notify: NotifySettings;
   notify_off_by_flag: boolean;
   discogs_token_set: boolean;
@@ -405,6 +407,7 @@ export interface RecordSnapshot {
   peak_hold: number | null;
   gain_advice: string | null;
   stop_at_end: boolean;
+  stop_after_s: number;
   job: string | null;
   error: string | null;
   result: RecordResult | null;
@@ -418,7 +421,8 @@ export interface RecordStart {
   hostapi?: string | null;
   first?: number;
   rate?: number | null;
-  stop_at_end?: boolean;
+  stop_at_end?: boolean | null;
+  stop_after_s?: number | null;
   job?: string | null;
   tracklist_text?: string | null;
 }
@@ -439,6 +443,7 @@ export interface RecordStatus {
   peak_hold: number | null;
   gain_advice: string | null;
   stop_at_end: boolean;
+  stop_after_s: number;
   job: string | null;
   error: string | null;
   result: RecordResult | null;
@@ -532,6 +537,8 @@ export interface SettingsEdit {
   record_hostapi?: string | null;
   record_first?: number;
   record_rate?: number | null;
+  record_stop_at_end?: boolean;
+  record_stop_after_s?: number;
   notify?: NotifyEdit;
   discogs_token?: string | null;
 }

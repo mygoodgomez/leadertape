@@ -714,16 +714,20 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
         """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
-        `job`'s, waiting for its take. The input and rate are remembered in Settings."""
+        `job`'s, waiting for its take. The input and rate are remembered in Settings; auto-stop, left out, is as
+        Settings says."""
         if body.job:
             job_or_404(body.job)
         d = defaults().model_dump()
+        stop_at_end = d["record_stop_at_end"] if body.stop_at_end is None else body.stop_at_end
+        stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
         d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
                  record_rate=body.rate)
         home.mkdir(parents=True, exist_ok=True)
         defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
-                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text, job=body.job)
+                              stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
+                              job=body.job)
 
     @app.post("/api/record/stop")
     def record_stop() -> schemas.RecordStatus:

@@ -23,6 +23,10 @@ Advice only comes once the take so far shows the problem clearly (see `Take.chec
 updated in place. It stays until it's dismissed, except what's about the recording overall (too quiet, no
 signal), which goes away if the take later shows otherwise, and what's only about now (the run-out, the needle
 up a long time), which goes once that's over.
+
+**Auto-stop** (`stop_at_end`): the take stops by itself once there's been no music for `stop_after_s` since the
+music ended, with the needle left in the run-out groove or lifted. Music starting again (the record flipped)
+carries it on; a locked groove's click isn't music, as a click doesn't count.
 """
 
 from collections import deque
@@ -66,7 +70,8 @@ BASS_PRESENT_DB = 40.0      # a 100 ms bin has bass when its bass is no more tha
 AIM_DB = -9.0               # the middle of levels.TARGET, what gain advice aims the loudest parts at
 TARGET_TOP_DB = -6.0        # the top of levels.TARGET: where music should peak, for hum before there's music
 RUN_OUT_S = 20.0            # (s) of only groove noise after music: the side has finished
-NEEDLE_UP_LONG_S = 120.0    # (s) of only the interface's noise after music: the record's done
+NEEDLE_UP_SAY_S = 120.0     # (s) of only the interface's noise after music: said, in case the record's done
+STOP_AFTER_S = 60.0         # (s) auto-stop's wait after the music, unless it's given (Settings: 10 s to 5 minutes)
 REVOLUTIONS = {"33⅓": 60 / (100 / 3), "45": 60 / 45}   # (s) a revolution: a locked groove clicks once a turn
 LOCKED_TURNS = 4            # a click repeating this many turns is a locked groove...
 LOCKED_CORRELATION = 0.5    # ...when the clicks' envelope correlates this well a turn apart
@@ -91,10 +96,13 @@ class Message:
 
 
 class Take:
-    def __init__(self, rate: int, channels: int, *, check: bool = False, stop_at_end: bool = False) -> None:
+    def __init__(self, rate: int, channels: int, *, check: bool = False, stop_at_end: bool = False,
+                 stop_after_s: float = STOP_AFTER_S) -> None:
         """`check`: checking the level before recording (nothing is said but how to set the gain).
-        `stop_at_end`: stop by itself once the needle's been up a long time after music."""
+        `stop_at_end`: stop by itself once the music's been over `stop_after_s`, the needle in the run-out groove
+        or up (see `_ended`)."""
         self.rate, self.channels, self.check_only, self.stop_at_end = rate, channels, check, stop_at_end
+        self.stop_after_s = stop_after_s
         self.scanner = levels.Scanner(rate, channels)
         self.samples = 0
         self.signal = False                   # any sample not exactly 0
@@ -320,6 +328,10 @@ class Take:
                 self._keep_run()
 
         self._set_state(self._state(t))
+        if self.stop_at_end and not self.check_only and not self.should_stop:
+            ended = self._ended()
+            if ended is not None and t + self.dt - ended >= self.stop_after_s:
+                self.should_stop = True
 
     def _up_threshold(self) -> float:
         if self.floor is None:
@@ -363,6 +375,17 @@ class Take:
         if t - self.music_ended >= RUN_OUT_S or self._locked_groove():
             return "run_out"
         return "between"
+
+    def _ended(self) -> float | None:
+        """When the record ended, as far as auto-stop goes (s, take time): when the music did, while the needle
+        sits in the groove after it or has been lifted since. None while there's music, before any, and from a
+        needle drop on (the record flipped) until music has played and ended again. A needle dropped and lifted
+        again with no music in between: from the lift."""
+        if not self.spans or self.state not in ("between", "run_out", "needle_up"):
+            return None
+        if self.music_ended is not None:
+            return self.music_ended
+        return self.up_since if self.state == "needle_up" else None
 
     def _set_state(self, state: str) -> None:
         if state == self.state:
@@ -477,11 +500,9 @@ class Take:
         if t >= self.next_hum:
             self.next_hum += HUM_EVERY_S
             self._hum(loudest, playing)
-        if self.state == "needle_up" and spans and t - self.up_since >= NEEDLE_UP_LONG_S:
+        if self.state == "needle_up" and spans and t - self.up_since >= NEEDLE_UP_SAY_S:
             self._say("needle_up", INFO, f"The needle's been up for {format_length(t - self.up_since)} since the "
                                          "music. Press Stop if the record's done.")
-            if self.stop_at_end:
-                self.should_stop = True
 
     def _dropouts(self) -> None:
         n = len(self.overflows)
