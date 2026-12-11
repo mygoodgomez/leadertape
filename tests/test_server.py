@@ -116,7 +116,8 @@ def test_activity_counts_the_rips_and_lists_the_newest_eight(client):
     assert now["rips"] == 9 and now["to_review"] == 9                       # each needs its release info
     listed = [j["id"] for j in client.get("/api/jobs").json()]
     assert [r["id"] for r in now["recent"]] == listed[:8] and set(listed) == set(ids)
-    assert set(now["recent"][0]) == {"id", "created", "title", "art_url", "status", "tracklist", "take_problem"}
+    assert set(now["recent"][0]) == {"id", "created", "title", "art_url", "status", "tracklist", "take_problem",
+                                     "recorded"}
     jobs = client.app.state.jobs
     jobs.update(ids[0], status="done")
     jobs.update(ids[1], status="review")
@@ -226,6 +227,7 @@ def test_full_rip(client):
     job = wait(client, job_id, ("review", "failed"))
     assert job["status"] == "review", job["error"]
     assert job["title"] == "TEST Artist – TEST EP" and job["tracks"] == 2
+    assert job["artist"] == "TEST Artist" and job["album"] == "TEST EP"            # apart, for the Rips page
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
     assert plan["tracks"][1]["starts_at"] == pytest.approx(38.8, abs=0.05)
@@ -964,6 +966,50 @@ def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_pa
 # server's own looks: what's decided at each look is then the same however busy the machine is.
 
 SETTLED = found_py.SETTLE_S + 0.01        # (s) long enough, after a file's first seen, for it to be all there
+
+
+def test_a_recording_brought_in_is_named_by_when_it_was_made(client, tmp_path):
+    """A rip with no release yet is named by when its recording was made, not when the rip was, so recordings
+    found in the folder together are told apart: by the time in the file's name, as vinylrip names its takes (and
+    some recorders their files), or else by the file's own time."""
+    import datetime as dt
+    inbox = tmp_path / "inbox"
+    stamped = "TEST 1-Audio 0002 [2026-12-03 121950].aif"
+    shutil.copy(inbox / "TEST recording.aif", inbox / stamped)
+    made = dt.datetime(2025, 3, 7, 22, 10, 30).timestamp()
+    os.utime(inbox / "TEST recording.aif", (made, made))
+    a, b = rip_of(client, stamped), rip_of(client, "TEST recording.aif")
+    assert [j["id"] for j in client.get("/api/jobs").json()] == [b, a]      # newest first, even in one second
+    jobs = client.app.state.jobs
+    assert jobs.get(a).recorded == "2026-12-03T12:19:50" and jobs.name(a) == "Recording, 3 Dec at 12:19"
+    assert jobs.get(b).recorded == "2025-03-07T22:10:30" and jobs.name(b) == "Recording, 7 Mar at 22:10"
+    recent = {r["id"]: r["recorded"] for r in client.get("/api/activity").json()["recent"]}
+    assert recent == {a: "2026-12-03T12:19:50", b: "2025-03-07T22:10:30"}
+    # A name with a date and no time, or a time that isn't one: the file's own time.
+    for name in ("TEST [2026-12-03].aif", "TEST [2026-12-03 256199].aif"):
+        shutil.copy(inbox / "TEST recording.aif", inbox / name)
+        os.utime(inbox / name, (made, made))
+        assert jobs.get(rip_of(client, name)).recorded == "2025-03-07T22:10:30"
+
+
+def test_a_rips_artist_and_release_are_kept_apart():
+    """The Rips page names a rip by its release, with the artist under it: the first release's, as the title."""
+    from types import SimpleNamespace as NS
+    from vinylrip.server.jobs import JobManager
+
+    def plan(*releases):
+        return NS(releases={str(i): NS(artist=artist, album=album, art_file=None, art_url=None)
+                            for i, (artist, album) in enumerate(releases)},
+                  items=[], to_check=lambda: [], options=NS(output=NS(words="MP3s")), recording=NS(name="TEST.aif"))
+
+    def named(*releases):
+        got = JobManager.summary_fields("TEST", plan(*releases))
+        return got["title"], got["artist"], got["album"]
+    assert named(("TEST Artist", "TEST EP")) == ("TEST Artist – TEST EP", "TEST Artist", "TEST EP")
+    assert named(("TEST Artist", "TEST EP"), ("TEST Other", "TEST LP")) == (
+        "TEST Artist – TEST EP + 1 more", "TEST Artist", "TEST EP + 1 more")
+    assert named(("TEST Artist", "")) == ("TEST Artist", "TEST Artist", None)
+    assert named() == ("TEST.aif", None, None)
 
 
 def rip_of(client, name, **given):

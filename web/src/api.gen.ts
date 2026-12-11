@@ -149,6 +149,8 @@ export interface Job {
   stage: "analyse" | "render";
   error: string | null;
   title: string | null;
+  artist: string | null;
+  album: string | null;
   art_url: string | null;
   tracks: number;
   to_check: number;
@@ -157,6 +159,7 @@ export interface Job {
   recorded_here: boolean;
   length: number | null;
   take_problem: string | null;
+  recorded: string | null;
   updated: string;
   version: number;
 }
@@ -528,6 +531,7 @@ export interface RipSummary {
   status: "new" | "recording" | "recorded" | "queued" | "analysing" | "review" | "rendering" | "done" | "failed" | "cancelled" | "interrupted";
   tracklist: string | null;
   take_problem: string | null;
+  recorded: string | null;
 }
 
 export interface RipTracklist {

@@ -55,7 +55,8 @@ def send(text: str) -> None:
 
 def rip_name(title: str | None, created: str) -> str:
     """A rip's name, as the page gives it (`ripName` in activity.ts): "Artist – Album" once known, else when it
-    was started: "Recording, Today at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06"."""
+    was recorded (`created`: the rip's `recorded`, or when it was started for a take made here): "Recording, Today
+    at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06"."""
     if title:
         return title
     try:

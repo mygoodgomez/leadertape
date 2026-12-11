@@ -578,7 +578,9 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     analysed(page, server)
     # Loudness's two fields stay inside the Cleanup box, so clear of the EQ beside it, at every width.
     cleanup = page.locator("#cleanup")
-    # A quick save doesn't blink the waveform's title bar to "Saving" and back.
+    # A quick save doesn't blink the waveform's title bar to "Saving" and back. (The chip `analysed` waits for can
+    # come before the waveform's box, so the box is waited for too: the script needs its heading.)
+    expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
     page.evaluate("""() => { window.barSaw = [];
       const bar = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Recording').parentElement;
       new MutationObserver(() => window.barSaw.push(bar.textContent)).observe(bar, { subtree: true, childList: true, characterData: true }); }""")
@@ -823,7 +825,8 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     expect(rips).to_have_text(re.compile(r"Rips\s*1$"))
     expect(to_review).to_have_text(re.compile(r"To review\s*1$"))
     sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
-    expect(page.get_by_role("main").get_by_role("link", name=re.compile(r"Recording, Today at "))).to_be_visible()
+    # Named by when it was recorded (the time in its file's name), not when its rip was made.
+    expect(page.get_by_role("main").get_by_role("link", name=re.compile(r"Recording, .* at 12:19"))).to_be_visible()
     r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": PAGE})
     assert r.ok, r.text()
     r = page.request.post(f"{server}api/jobs/{job}/find", headers=headers)
@@ -837,6 +840,88 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     expect(recent).to_contain_text("Done")
     expect(to_review).to_have_text(re.compile(r"To review\s*0$"))
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
+
+
+def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
+    """Rips before the first one; then every rip, the newest waiting on you at the top; To review, each with its
+    next step; deleting from either, which puts the rip and its recording in the Trash."""
+    from playwright.sync_api import expect
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
+    opened = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: opened.append(Path(p).name))
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server + "#/rips")
+    main = page.get_by_role("main")
+    expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
+    expect(main.get_by_text("Put a record on and press “Record”.")).to_be_visible()
+    shoot(page, "5.3-rips-before-the-first-one")
+    main.get_by_role("button", name="New rip").click()
+    expect(page).to_have_url(re.compile(r"#/$"))
+
+    # One rip ready to review, then a recording with no release info: the newer, so it's the one at the top.
+    reviewed, headers = found(page, server)
+    other = "TEST 1-Audio 0002 [2026-12-03 124400].aif"
+    shutil.copy(tmp_path / "inbox" / RECORDING, tmp_path / "inbox" / other)
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": other})
+    assert r.ok, r.text()
+    unnamed = r.json()["id"]
+    page.goto(server + "#/rips")
+    turn = page.locator("section", has=page.get_by_role("heading", name="Your turn", exact=True))
+    expect(turn.get_by_role("heading", name=re.compile(r"^Recording, .* at 12:44"))).to_be_visible()
+    expect(turn.get_by_text("Needs release info")).to_be_visible()
+    expect(turn.get_by_text(re.compile(r"\d+ (seconds|minutes?) recorded"))).to_be_visible()
+    expect(turn.get_by_role("button", name="Listen")).to_be_hidden()         # nothing ID'd to listen to yet
+    rips = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
+    expect(rips).to_have_count(2)
+    expect(rips.nth(0)).to_contain_text("Needs release info")
+    expect(rips.nth(1).get_by_role("link")).to_contain_text("TEST EP")
+    expect(rips.nth(1).get_by_role("link")).to_contain_text("TEST Artist")
+    expect(rips.nth(1).get_by_role("link")).to_contain_text("Ready to review")
+    bar = page.locator("main + div")                                         # the action bar, under the page
+    expect(bar.get_by_text("2 rips", exact=True)).to_be_visible()
+    shoot(page, "5.1-rips")
+    bar.get_by_role("button", name="Show in Finder").click()
+    deadline = time.monotonic() + 10
+    while opened != ["out"]:
+        assert time.monotonic() < deadline, opened
+        page.wait_for_timeout(100)
+
+    # To review: both, each with its next step.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).click()
+    expect(page.get_by_role("heading", name="To review")).to_be_visible()
+    review = page.locator("section", has=page.get_by_role("heading", name="To review", exact=True))
+    rows = review.get_by_role("listitem")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0).get_by_role("button", name="Add release info")).to_be_visible()
+    expect(rows.nth(1).get_by_role("button", name="Review")).to_be_visible()
+    expect(rows.nth(1)).to_contain_text("2 tracks ID'd")
+    expect(main.get_by_text("Everything else is done, or working by itself.")).to_be_visible()
+    expect(bar.get_by_text("2 of 2 rips need you")).to_be_visible()
+    shoot(page, "5.2-rips-to-review")
+
+    # Deleted from the list: the rip and its recording go to the Trash, and the other is at the top now.
+    rows.nth(0).hover()
+    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    expect(rows).to_have_count(1)
+    assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other])
+    expect(turn.get_by_role("heading", name="TEST EP")).to_be_visible()
+    expect(turn.get_by_text("TEST Artist", exact=True)).to_be_visible()
+    turn.get_by_role("button", name="Listen").click()
+    expect(turn.get_by_role("button", name="Pause")).to_be_visible()
+    turn.get_by_role("button", name="Pause").click()
+    expect(turn.get_by_role("button", name="Listen")).to_be_visible()
+    turn.get_by_role("button", name="Review").click()
+    expect(page).to_have_url(re.compile(rf"#/rip/{reviewed}$"))
+
+    # Deleted from the grid: no rips again.
+    page.goto(server + "#/rips")
+    tile = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
+    tile.hover()
+    tile.get_by_role("button", name="Delete TEST Artist – TEST EP").click()
+    expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
+    assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other, reviewed, RECORDING])
 
 
 @pytest.mark.cold_cache

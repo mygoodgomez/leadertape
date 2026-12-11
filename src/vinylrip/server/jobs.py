@@ -108,6 +108,8 @@ class Job:
     stage: str = "analyse"           # what the job is doing or last did: analyse | render
     error: str | None = None
     title: str | None = None         # "Artist – Album" once known
+    artist: str | None = None        # the first release's artist, once known...
+    album: str | None = None         # ...and its title ("+ 1 more" with several releases), if it has one
     art_url: str | None = None
     tracks: int = 0
     to_check: int = 0
@@ -116,6 +118,8 @@ class Job:
     recorded_here: bool = False      # its recording is a take made in vinylrip (so Start again can bin it)
     length: float | None = None      # (s) the recording's, once it's in
     take_problem: str | None = None  # why the take stopped before Stop, or what was lost of it
+    recorded: str | None = None      # when a recording brought in was made (inputs.recording_time); None: a take
+                                     # made here, its rip started as it was (`created`), or a rip from before
     updated: str = ""
 
     version: int = migrate.JOB_VERSION
@@ -131,7 +135,9 @@ class Job:
 
 
 def now() -> str:
-    return dt.datetime.now().isoformat(timespec="seconds")
+    """To the millisecond: rips made in the same second (several recordings found in the folder at once) still
+    have an order, newest first. (Older rips' times are to the second; the two still sort together.)"""
+    return dt.datetime.now().isoformat(timespec="milliseconds")
 
 
 def given_text(text: str | None) -> str | None:
@@ -290,7 +296,8 @@ class JobManager:
         if text or tracklist:
             vinylrip_tracklist.parse(text or (self.inbox / tracklist).read_text())   # says what's missing, now
         job = self._new(settings, recording=recording, status="recorded", recorded_here=recorded_here,
-                        length=self._length(recording), take_problem=problem)
+                        length=self._length(recording), take_problem=problem,
+                        recorded=inputs.recording_time(self.inbox / recording))
         if text:
             self._keep_text(job, text)
         elif tracklist:
@@ -598,9 +605,9 @@ class JobManager:
         self.notify("failed", f"{what} failed: {self.name(job.id)}")
 
     def name(self, job_id: str) -> str:
-        """The rip's name, as the page gives it: "Artist – Album" once known, else when it was started."""
+        """The rip's name, as the page gives it: "Artist – Album" once known, else when it was recorded."""
         job = self.get(job_id)
-        return rip_name(job.title, job.created)
+        return rip_name(job.title, job.recorded or job.created)
 
     def options(self, job: Job) -> Options:
         s = job.settings
@@ -621,7 +628,10 @@ class JobManager:
         first = rels[0] if rels else None
         title = (f"{first.artist} – {first.album}" if first and first.album else
                  first.artist if first else plan.recording.name)
+        album = first.album if first and first.album else None
         if len(rels) > 1:
             title += f" + {len(rels) - 1} more"
-        return {"title": title, "art_url": cover_url(job_id, 0, first) if first else None,
+            album = album and f"{album} + {len(rels) - 1} more"
+        return {"title": title, "artist": first.artist if first else None, "album": album,
+                "art_url": cover_url(job_id, 0, first) if first else None,
                 "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}

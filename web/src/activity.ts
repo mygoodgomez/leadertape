@@ -81,11 +81,12 @@ export function doing(job: Job): string {
   return job.step === "clean" ? `Cleaning${of}` : `Making files${of}`;
 }
 
-/** A rip's name: "Artist – Album" once known, else when it was started: "Recording, Today at 21:06",
- * "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06". */
-export function ripName(job: Pick<Job, "title" | "created">): string {
+/** A rip's name: "Artist – Album" once known, else when it was recorded: "Recording, Today at 21:06",
+ * "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06". (A recording brought in says when it was made;
+ * a take made here, when its rip was started.) As `rip_name` in the server's notices.py. */
+export function ripName(job: Pick<Job, "title" | "created" | "recorded">): string {
   if (job.title) return job.title;
-  const d = new Date(job.created);
+  const d = new Date(job.recorded ?? job.created);
   const days = daysAgo(d);
   const day = days === 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString([], { day: "numeric", month: "short" });
   return `Recording, ${day} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;

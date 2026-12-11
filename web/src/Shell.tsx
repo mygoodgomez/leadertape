@@ -22,7 +22,7 @@ import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
 import { go, type Route } from "./nav";
-import { Brackets, BRACKETED, Cover, Icon, Label, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
+import { Brackets, BRACKETED, Cover, Icon, Label, Mark, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
 
 /** ⌃⌘S shows or hides the sidebar; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
 function useKeys() {
@@ -45,17 +45,6 @@ function useKeys() {
 }
 
 // --- the title bar -------------------------------------------------------------------------------------
-
-/** vinylrip's mark: half a record, in pixels, turning into level bars; the one orange for its label.
- *  On a 16-unit grid, so at its title-bar size each square is one pixel. index.html's favicon is the same drawing. */
-function Mark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
-      <path className="fill-ink" d="M6 1h2v1H6zM4 2h2v1H4zM3 3h1v1H3zM2 4h1v2H2zM1 6h1v4H1zM2 10h1v2H2zM3 12h1v1H3zM4 13h2v1H4zM6 14h2v1H6zM9 1h1v14H9zM11 2h1v12h-1zM13 4h1v8h-1z" />
-      <rect x="6" y="6" width="2" height="4" className="fill-accent" />
-    </svg>
-  );
-}
 
 /** What's running anywhere, at the right of the title bar, each a link to its rip. */
 function Running() {
@@ -248,6 +237,9 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
         To review <Count n={activity?.to_review} />
       </a>
       <Label className="shrink-0 border-b border-line px-3 pt-4 pb-2">Recent</Label>
+      {activity && !activity.recent.length && (
+        <p className="shrink-0 px-3 py-3 text-xs text-mute">Nothing yet. Rips show up here as you make them.</p>
+      )}
       <ul aria-label="Recent" className="min-h-0 flex-1 overflow-y-auto">
         {activity?.recent.map((r) => (
           <RecentRip key={r.id} rip={r} saving={r.id === savingRip} current={route.page === "rip" && route.id === r.id} />
