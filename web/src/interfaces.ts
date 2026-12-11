@@ -3,7 +3,8 @@
 // plugged in shows; the sidebar shows the same list. Asks that come while one is under way share it.
 
 import { useEffect, useSyncExternalStore } from "react";
-import { api, problem, type InputDevice } from "./api";
+import { api, problem, type AppSettings, type InputDevice } from "./api";
+import { num } from "./ui";
 
 interface Known { devices: InputDevice[] | null; why: string | null }
 
@@ -41,4 +42,31 @@ export function useInterfaces({ fresh = false }: { fresh?: boolean } = {}) {
     if (fresh || known.devices === null) askInterfaces(fresh);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return { devices: k.devices, why: k.why, reload: () => askInterfaces(true) };
+}
+
+// --- which one ----------------------------------------------------------------------------------------
+
+export interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
+
+export function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
+  return devices.find((d) => d.name === c.device && (!c.hostapi || d.hostapi === c.hostapi))
+    ?? (c.device === null ? devices.find((d) => d.default) : undefined);
+}
+
+export function khz(rate: number) {
+  return `${num(rate / 1000, rate % 1000 ? 1 : 0)} kHz`;
+}
+
+/** The choice Settings keeps (the last one recorded with). */
+export function savedChoice(s: AppSettings): InputChoice {
+  return { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
+}
+
+/** What "Record" will record from, as New rip picks it: the saved interface if it's plugged in, else the Mac's
+ * default (or the first), from its first pair of inputs at its own rate. */
+export function willRecordFrom(devices: InputDevice[], saved: InputChoice): { dev: InputDevice; choice: InputChoice } | null {
+  const dev = findDevice(devices, saved);
+  if (dev) return { dev, choice: saved };
+  const d = devices.find((x) => x.default) ?? devices[0];
+  return d ? { dev: d, choice: { device: d.name, hostapi: d.hostapi, first: 1, rate: null } } : null;
 }

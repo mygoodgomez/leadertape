@@ -236,11 +236,10 @@ class JobManager:
     def list(self) -> list[Job]:
         jobs = []
         for d in self.root.iterdir() if self.root.exists() else []:
-            if (d / "job.json").exists():
-                try:
-                    jobs.append(Job.from_dict(json.loads((d / "job.json").read_text())))
-                except (ValueError, TypeError):
-                    continue
+            try:
+                jobs.append(Job.from_dict(json.loads((d / "job.json").read_text())))
+            except (OSError, ValueError, TypeError):     # not a rip's folder, or one just put in the Trash
+                continue
         return sorted(jobs, key=lambda j: j.created, reverse=True)
 
     def plan(self, job_id: str) -> Plan | None:

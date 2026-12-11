@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { Job, Status } from "./api";
+import { YOUR_TURN, type Job, type Status } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -114,14 +114,14 @@ export function Cover({ url, className = "size-12", bare = false }: { url: strin
 
 const WAITING = "border-dashed border-line-strong text-mute";
 const WORKING = "border-accent text-accent-ink";
-const YOUR_TURN = "border-ink bg-ink text-paper";
+const YOUR_TURN_LOOK = "border-ink bg-ink text-paper";
 // A new rip (no recording yet) has no chip: it's New rip with its release info filled in.
 const statusLook: Record<Exclude<Status, "new">, [string, string]> = {
   recording: ["Recording", "border-accent bg-accent text-white"],
-  recorded: ["Recorded", YOUR_TURN],
+  recorded: ["Recorded", YOUR_TURN_LOOK],
   queued: ["Waiting", WAITING],
   analysing: ["ID'ing tracks", WORKING],
-  review: ["Ready to review", YOUR_TURN],
+  review: ["Ready to review", YOUR_TURN_LOOK],
   rendering: ["Making files", WORKING],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
@@ -132,7 +132,7 @@ const statusLook: Record<Exclude<Status, "new">, [string, string]> = {
 /** Whether a rip waits on you (its chip is a "your turn" one): it needs release info or a look, or it's ready to
  * review. The sidebar's "To review" count is these (the server's YOUR_TURN). */
 export function yourTurn(job: Pick<Job, "status">): boolean {
-  return job.status === "recorded" || job.status === "review";
+  return YOUR_TURN.includes(job.status);
 }
 
 /** A rip's status, as the list and its page show it: what it's doing, or what it's waiting for. `saving`: it's

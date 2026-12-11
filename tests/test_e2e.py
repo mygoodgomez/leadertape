@@ -761,6 +761,10 @@ def test_the_sidebar_toggle_in_the_browser(server, page):
     toggle = page.get_by_role("banner").get_by_role("button", name="Sidebar")
     expect(sidebar).to_be_visible()
     expect(toggle).to_have_attribute("aria-pressed", "true")
+    assert toggle.bounding_box()["x"] == 0                    # in a browser, no room kept for a window's buttons
+    # The mark is in the middle of the window.
+    mark = page.get_by_role("banner").get_by_role("link", name="vinylrip").bounding_box()
+    assert abs(mark["x"] + mark["width"] / 2 - 660) <= 1
     toggle.click()
     expect(sidebar).to_be_hidden()
     expect(toggle).to_have_attribute("aria-pressed", "false")
@@ -779,6 +783,20 @@ def test_the_sidebar_toggle_in_the_browser(server, page):
     sidebar.get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Recording")).to_be_visible()
     expect(sidebar).to_be_hidden()
+    # The keyboard is on the page, not left in the sidebar.
+    expect(page.get_by_role("main")).to_be_focused()
+    # A click beside it closes it; so does a link to the page already open, and Escape, back to the toggle.
+    toggle.click()
+    page.mouse.click(900, 400)
+    expect(sidebar).to_be_hidden()
+    toggle.click()
+    sidebar.get_by_role("link", name="Settings").click()
+    expect(sidebar).to_be_hidden()
+    toggle.click()
+    sidebar.get_by_role("link", name="New rip").focus()
+    page.keyboard.press("Escape")
+    expect(sidebar).to_be_hidden()
+    expect(toggle).to_be_focused()
     # ⌘, opens Settings from anywhere.
     page.set_viewport_size({"width": 1320, "height": 840})
     page.goto(server + "#/rips")

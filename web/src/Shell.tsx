@@ -15,101 +15,33 @@
 // Laid out for a window 1100px wide or more. Narrower, the sidebar hides itself, and the toggle opens it over
 // the page.
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { doing, refreshActivity, ripName, useActivity, useTakeSeconds } from "./activity";
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
-import { askInterfaces, useInterfaces } from "./interfaces";
+import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
+import { askInterfaces, khz, savedChoice, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
 import { go, type Route } from "./nav";
-import { findDevice, khz } from "./Record";
 import { Brackets, BRACKETED, Cover, Icon, Label, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
 
-// --- the sidebar's state -------------------------------------------------------------------------------
-
-const KEY = "vinylrip.sidebar";
-const WIDE = "(min-width: 1100px)";
-
-function storedHidden(): boolean {
-  try {
-    return localStorage.getItem(KEY) === "hidden";
-  } catch {
-    return false;                                // private browsing: shown, and not remembered
-  }
-}
-
-function useWide(): boolean {
-  return useSyncExternalStore(
-    (on) => {
-      const m = window.matchMedia(WIDE);
-      m.addEventListener("change", on);
-      return () => m.removeEventListener("change", on);
-    },
-    () => window.matchMedia(WIDE).matches,
-  );
-}
-
-/** Whether the sidebar shows, and the toggle. Wide, it's shown or hidden as last chosen (kept in this browser).
- * Narrow, it's hidden, and the toggle opens it over the page until a link in it is followed or it's closed. */
-function useSidebar(routeKey: string) {
-  const wide = useWide();
-  const [hidden, setHidden] = useState(storedHidden);
-  const [over, setOver] = useState(false);
-  useEffect(() => setOver(false), [routeKey, wide]);
-  const shown = wide ? !hidden : over;
-  const toggle = () => {
-    if (!wide) return setOver((o) => !o);
-    setHidden((h) => {
-      try {
-        localStorage.setItem(KEY, h ? "shown" : "hidden");
-      } catch {
-        /* not kept */
-      }
-      return !h;
-    });
-  };
-  return { shown, overlay: !wide && over, toggle, close: () => setOver(false) };
-}
-
 /** ⌃⌘S shows or hides the sidebar; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
-function useKeys(toggle: () => void) {
-  const latest = useRef(toggle);
-  latest.current = toggle;
+function useKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey && e.ctrlKey && !e.altKey && e.code === "KeyS") {
         e.preventDefault();
-        latest.current();
+        toggleSidebar();
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && e.key === ",") {
         e.preventDefault();
+        // A field that saves as it's left is left first: going to Settings takes it off the page, and a field
+        // taken away is never left.
+        (document.activeElement as HTMLElement | null)?.blur();
         go("/settings");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-}
-
-// --- the action bar ------------------------------------------------------------------------------------
-
-const Slot = createContext<{ bar: HTMLElement | null; inspector: HTMLElement | null }>({ bar: null, inspector: null });
-
-/** The page's action bar, at the foot of the frame. Quiet text or a danger link go first, on the left
- * (`mr-auto` on the last of them); then buttons, on the right, the main one last. A page without one has none. */
-export function ActionBar({ children }: { children: ReactNode }) {
-  const slot = useContext(Slot).bar;
-  if (!slot) return null;
-  return createPortal(
-    <div className="flex min-h-[52px] flex-wrap items-center justify-end gap-x-3 gap-y-2 px-5 py-2">{children}</div>,
-    slot,
-  );
-}
-
-/** The page's inspector, a 300px column at the right of the frame that scrolls by itself (Review's: what applies
- * to the whole rip). A page without one has none. */
-export function Inspector({ children }: { children: ReactNode }) {
-  const slot = useContext(Slot).inspector;
-  return slot ? createPortal(children, slot) : null;
 }
 
 // --- the title bar -------------------------------------------------------------------------------------
@@ -137,7 +69,7 @@ function Running() {
       {take && (
         <a href={take.job ? `#/rip/${take.job}` : "#/"} title="The recording: open its rip"
           className="flex shrink-0 items-center gap-2 border-l border-ink px-3 text-xs font-medium tracking-[0.14em] whitespace-nowrap hover:bg-ink/[0.07]">
-          {take.phase === "recording" ? (
+          {take.phase === "starting" || take.phase === "recording" ? (
             <><span aria-hidden className="rec-light size-2 rounded-full bg-accent" /><span>REC</span> <span className="tabular tracking-normal">{duration(seconds ?? 0)}</span></>
           ) : <><Spinner /><span>SAVING</span></>}
         </a>
@@ -165,23 +97,29 @@ function MadeBar({ fraction }: { fraction: number }) {
   );
 }
 
-function TitleBar({ sidebar, onToggle }: { sidebar: boolean; onToggle: () => void }) {
+const TOGGLE = "sidebar-toggle";
+
+/** The mark sits in the middle of the window, whatever's running at the right. */
+function TitleBar({ sidebar }: { sidebar: boolean }) {
   return (
-    <header className="flex h-[38px] shrink-0 items-stretch border-b border-ink bg-panel">
-      {/* In the Mac app, the window's own buttons sit here. */}
-      {host.native && <div className="w-[78px] shrink-0" />}
-      <button type="button" onClick={onToggle} aria-pressed={sidebar} aria-label="Sidebar"
-        title={`${sidebar ? "Hide" : "Show"} the sidebar (⌃⌘S)`} className={cx(BRACKETED, "shrink-0 px-3")}>
-        <Brackets><Icon name="sidebar" className="size-4" /></Brackets>
-      </button>
-      <div className="flex min-w-0 flex-1 items-center gap-3 pr-3">
-        <Stripes />
-        <a href="#/" className="flex shrink-0 items-center gap-2 text-sm font-bold tracking-tight">
-          <Mark className="size-4" /> vinylrip
-        </a>
-        <Stripes />
+    <header className="grid h-[38px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] border-b border-ink bg-panel">
+      <div className="flex min-w-0 items-stretch">
+        {/* In the Mac app, the window's own buttons sit here. */}
+        {host.native && <div className="w-[78px] shrink-0" />}
+        <button type="button" id={TOGGLE} onClick={toggleSidebar} aria-pressed={sidebar} aria-controls="sidebar"
+          aria-label="Sidebar" title={`${sidebar ? "Hide" : "Show"} the sidebar (⌃⌘S)`}
+          className={cx(BRACKETED, "shrink-0 px-3")}>
+          <Brackets><Icon name="sidebar" className="size-4" /></Brackets>
+        </button>
+        <span className="flex min-w-0 flex-1 items-center pr-3"><Stripes /></span>
       </div>
-      <Running />
+      <a href="#/" className="flex items-center gap-2 text-sm font-bold tracking-tight">
+        <Mark className="size-4" /> vinylrip
+      </a>
+      <div className="flex min-w-0 items-stretch">
+        <span className="flex min-w-6 flex-1 items-center pl-3 pr-3"><Stripes /></span>
+        <Running />
+      </div>
     </header>
   );
 }
@@ -245,44 +183,57 @@ function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean;
 
 /** The interface "Record" records from, as the sidebar's foot shows it: the one chosen in Settings (or on New
  * rip), or the Mac's default if that isn't plugged in, as New rip picks it. */
-function useInterface(routeKey: string, recording: boolean) {
+function useInterface(routeKey: string) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   // Settings are cheap to ask for: again on every page, so a choice made on New rip or in Settings shows. The
-  // interfaces are asked of a recorder process: when the page opens, and when the window comes back to the front
-  // (not while something records: the interface is busy, and it can't change without the recording saying so).
+  // interfaces are asked of a recorder process: when the page opens, and when the window comes back to the front,
+  // at most every AGAIN_MS (while something records, the server answers with what it last found).
   useEffect(() => {
     api.settings().then(setSettings).catch(() => {});
   }, [routeKey]);
   const { devices } = useInterfaces();
-  const busy = useRef(recording);
-  busy.current = recording;
   useEffect(() => {
-    const again = () => !busy.current && askInterfaces();
+    let last = Date.now();
+    const again = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < AGAIN_MS) return;
+      last = Date.now();
+      askInterfaces();
+    };
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
   }, []);
   if (!settings || !devices) return null;
-  if (!devices.length) return { name: null, detail: null };
-  const choice = { device: settings.record_device, hostapi: settings.record_hostapi, first: settings.record_first, rate: settings.record_rate };
-  const dev = findDevice(devices, choice) ?? devices.find((d) => d.default) ?? devices[0];
-  const first = dev.name === settings.record_device ? settings.record_first : 1;
-  const inputs = dev.channels === 1 ? "Input 1" : `Inputs ${first}–${first + 1}`;
-  const rate = dev.name === settings.record_device && settings.record_rate ? settings.record_rate : dev.default_rate;
-  return { name: dev.name, detail: [inputs, khz(rate), "24-bit"].join(" · ") };
+  const will = willRecordFrom(devices, savedChoice(settings));
+  if (!will) return { name: null, detail: null };
+  const { dev, choice } = will;
+  const inputs = dev.channels === 1 ? "Input 1" : `Inputs ${choice.first}–${choice.first + 1}`;
+  return { name: dev.name, detail: [inputs, khz(choice.rate ?? dev.default_rate), "24-bit"].join(" · ") };
 }
 
-function Sidebar({ route, overlay, onClose }: { route: Route & { key: string }; overlay: boolean; onClose: () => void }) {
+const AGAIN_MS = 10_000;
+
+/** Close the sidebar that's over the page, and put the keyboard back on its toggle (the sidebar it was in has
+ * gone). */
+function closeToToggle() {
+  closeOverlay();
+  document.getElementById(TOGGLE)?.focus();
+}
+
+function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: boolean }) {
   const activity = useActivity();
-  const iface = useInterface(route.key, !!activity?.take);
-  const savingRip = activity?.take && activity.take.phase !== "recording" ? activity.take.job : null;
+  const iface = useInterface(route.key);
+  const savingRip = activity?.take && (activity.take.phase === "stopping" || activity.take.phase === "saving")
+    ? activity.take.job : null;
   useEffect(() => {
     if (!overlay) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeToToggle();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [overlay, onClose]);
+  }, [overlay]);
+  // Over the page, following a link closes it, even to the page already open (its address doesn't change).
+  const onClick = (e: React.MouseEvent) => overlay && (e.target as HTMLElement).closest("a") && closeOverlay();
   return (
-    <nav aria-label="Sidebar"
+    <nav id="sidebar" aria-label="Sidebar" onClick={onClick}
       className={cx("flex w-[250px] shrink-0 flex-col border-r border-ink bg-panel",
         overlay && "absolute inset-y-0 left-0 z-30")}>
       <a href="#/" className={itemLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}>
@@ -325,27 +276,34 @@ function Sidebar({ route, overlay, onClose }: { route: Route & { key: string }; 
 // --- the frame -----------------------------------------------------------------------------------------
 
 export function Shell({ route, children }: { route: Route & { key: string }; children: ReactNode }) {
-  const sidebar = useSidebar(route.key);
+  const sidebar = useSidebar();
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [inspector, setInspector] = useState<HTMLElement | null>(null);
   const main = useRef<HTMLElement>(null);
-  useKeys(sidebar.toggle);
+  useKeys();
   useEffect(() => {
+    closeOverlay();
     main.current?.scrollTo(0, 0);
+    // The keyboard goes to the page (so the arrows and Page Down scroll it, and a screen reader hears it's
+    // changed), unless the page has put it somewhere itself.
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("#sidebar")) main.current?.focus({ preventScroll: true });
   }, [route.key]);
   useEffect(() => {
     refreshActivity();                           // the counts and the recent list, at once on another page
   }, [route.key]);
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <TitleBar sidebar={sidebar.shown} onToggle={sidebar.toggle} />
+      <TitleBar sidebar={sidebar.shown} />
       <Health />
       <OfflineBanner />
       <div className="relative flex min-h-0 flex-1">
-        {sidebar.shown && <Sidebar route={route} overlay={sidebar.overlay} onClose={sidebar.close} />}
+        {sidebar.shown && <Sidebar route={route} overlay={sidebar.overlay} />}
+        {/* Over the page, a click beside it closes it. */}
+        {sidebar.overlay && <div aria-hidden className="absolute inset-0 z-20" onClick={closeOverlay} />}
         <div className="flex min-w-0 flex-1 flex-col">
-          <main ref={main} className="min-h-0 flex-1 overflow-y-auto">
-            <Slot.Provider value={{ bar, inspector }}>{children}</Slot.Provider>
+          <main ref={main} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+            <Slots.Provider value={{ bar, inspector }}>{children}</Slots.Provider>
           </main>
           <div ref={setBar} className="shrink-0 border-t border-ink bg-panel empty:hidden" />
         </div>

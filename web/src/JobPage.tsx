@@ -6,7 +6,7 @@ import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type Pla
 import { ReportButton } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
-import { ActionBar } from "./Shell";
+import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
