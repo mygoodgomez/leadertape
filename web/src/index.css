@@ -175,6 +175,30 @@
   }
 }
 
+/* A chip's new words coming out of braille noise (Decode, ui.tsx), drawn over the real words, which are see-through
+ * meanwhile. The braille isn't in JetBrains Mono, so it comes from another font, of another width: each character
+ * gets a cell as wide as one of the chip's own (1ch and the chips' 0.14em of tracking), so nothing shifts as the
+ * letters lock in, and the chip keeps the real words' width. The characters are pseudo-elements' content, which
+ * isn't the page's text: nothing reads or matches the noise. */
+.decode {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  letter-spacing: 0;
+  white-space: pre;
+  pointer-events: none;
+}
+.decode > span {
+  flex: none;
+  width: calc(1ch + 0.14em);
+  overflow: hidden;
+}
+.decode > span::before {
+  content: attr(data-c);
+}
+
 /* Behind a modal (ui.tsx): the rest of the app, dimmed, so the modal stands out from it. More in the dark theme,
  * whose page is near black already. Plain colours, as some browsers still in use don't give ::backdrop the
  * page's variables. */

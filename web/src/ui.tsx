@@ -183,7 +183,51 @@ export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | 
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
       {(job.status === "analysing" || job.status === "rendering" || saving) && <Spinner />}
-      <span>{label}</span>
+      <Decode text={label} />
+    </span>
+  );
+}
+
+const DECODE_STEPS = 5;
+const DECODE_STEP_MS = 40;
+
+/** A chip's words, which, when they change, resolve out of braille noise (the spinner's dots) left to right in a
+ * few hard steps, about 200 ms in all. Only a change does it: not the first time the words are shown, nor the
+ * same words again. The real words stay in the page throughout, see-through while the noise is drawn over them,
+ * so what's read out and what's matched on is always the words themselves; the noise is drawn by CSS (index.css's
+ * .decode) and hidden from screen readers. Those who'd rather nothing moved just see the new words. */
+function Decode({ text }: { text: string }) {
+  const shown = useRef(text);
+  const [step, setStep] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (shown.current === text) return;
+    shown.current = text;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Before the browser paints the new words, so their first frame is already noise.
+    setStep(0);
+    let n = 0;
+    const timer = window.setInterval(() => {
+      n += 1;
+      if (n >= DECODE_STEPS) window.clearInterval(timer);
+      setStep(n < DECODE_STEPS ? n : null);
+    }, DECODE_STEP_MS);
+    return () => {
+      window.clearInterval(timer);
+      setStep(null);
+    };
+  }, [text]);
+  if (step === null) return <span>{text}</span>;
+  // Fresh noise at each step, so it churns. Spaces stay spaces.
+  const chars = [...text];
+  const locked = Math.round((chars.length * step) / DECODE_STEPS);
+  return (
+    <span className="relative">
+      <span className="text-transparent">{text}</span>
+      <span aria-hidden className="decode">
+        {chars.map((c, i) => (
+          <span key={i} data-c={i < locked || c === " " ? c : String.fromCharCode(0x2801 + Math.floor(Math.random() * 255))} />
+        ))}
+      </span>
     </span>
   );
 }
@@ -194,7 +238,7 @@ export function Chip({ look, children }: { look: "working" | "waiting" | "done" 
   const looks = { working: WORKING, waiting: WAITING, done: "border-ink text-ink", live: statusLook.recording[1] };
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.62rem] font-medium tracking-[0.14em] uppercase", looks[look])}>
-      {children}
+      {typeof children === "string" ? <Decode text={children} /> : children}
     </span>
   );
 }
