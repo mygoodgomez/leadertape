@@ -1,6 +1,6 @@
 # The Mac app (M1): implementation plan
 
-Written 11 December 2026, against `feature/mac-layout` at 212b628 (the layout this app shows). It is the detail
+Written 11 December 2026, against `feature/mac-layout` at 212b628 (since merged to `main`). It is the detail
 that `docs/mac-layout-plan.md` promised for its last package, M1.
 
 vinylrip becomes an app you double-click: its own window, its own Dock icon, a menu bar item while a record
@@ -18,7 +18,8 @@ Three things shape the plan:
 
 Contents: [the shape](#1-the-shape), [what's there already](#2-whats-there-already),
 [rules for every package](#3-rules-for-every-package), [order](#4-order), [the packages](#5-the-packages),
-[decisions](#6-decisions), [questions for Nik](#7-questions-for-nik), [not part of this](#8-not-part-of-this).
+[decisions](#6-decisions), [questions for Nik](#7-questions-for-nik), [pros, cons and what lasts](#8-pros-cons-and-what-lasts),
+[not part of this](#9-not-part-of-this).
 
 
 ## 1. The shape
@@ -73,7 +74,7 @@ source of trouble in WKWebView. The server is there already; the app gives it a 
 
 ## 2. What's there already
 
-Read before starting. Line numbers are of 212b628.
+Read before starting. Line numbers are of 212b628; `main` has moved on since, so find each by its name.
 
 | What | Where | What it means for the app |
 |---|---|---|
@@ -143,8 +144,8 @@ B0 the spike ──► B1 the bundle ──────┘                   │
                                                          └──► B9 icon and About ──► C1 signing ──► C2 updates ──► Q2
 ```
 
-- **Before any of it:** Q1 of the layout plan is finished and `feature/mac-layout` is merged to `main`. This
-  plan's work then lands on `main`, package by package: none of it changes what a browser user sees.
+- **The layout is on `main`** (merged since this plan was first written). This plan's work lands on `main`
+  too, package by package: none of it changes what a browser user sees.
 - **B0 first on the Mac, alongside stage A.** It needs nothing from stage A (it shows today's page from a
   hand-started server) and its answers can change B1 and B2.
 - **Stage A in any order**, side by side, except A5 after A4.
@@ -659,7 +660,76 @@ Proposed here; a word from Nik changes any of them.
 6. **Swift, and agents working on your Mac** for stages B and C: are you happy with both?
 
 
-## 8. Not part of this
+## 8. Pros, cons and what lasts
+
+### For this plan
+
+- **The engine and the page don't change.** The app is a shell around what's already tested, so the tests and
+  the browser stay useful for good.
+- **The browser stays a second way in.** `vinylrip serve` keeps working: if the app breaks, records can still
+  be ripped and problems looked into.
+- **Native where it shows.** The menu bar meters, Dock progress, notifications under vinylrip's name and the
+  title bar's buttons are direct AppKit calls.
+- **The riskiest question is asked first** (B0), before anything is built on its answer.
+
+### Against it
+
+- **A third language.** Swift joins Python and TypeScript: a guess of 1,200 to 1,800 lines that someone has to
+  keep working.
+- **It can't be built in the cloud.** Stages B and C need a Mac, and much of their checking is by eye, not by
+  test.
+- **A big app.** A whole Python with numpy, scipy and ffmpeg: perhaps 200 MB installed (a guess until B0
+  measures it).
+- **Two browser engines to keep working.** The window is Safari's engine and the tests grew up in Chromium, so
+  A1's WebKit run has to be kept up for as long as the app lives.
+- **Mac only.** A Windows version would be a new shell and new answers for the Mac-only parts of the engine
+  (Core Audio, the Trash, Finder).
+- **Two things rest on the spike:** the microphone reaching a child process, and Sparkle without an Xcode
+  project.
+
+### Permanent once the first copy ships
+
+| | Why it can't change | Proposed |
+|---|---|---|
+| The address updates come from | Written into every copy | A domain Nik owns, not a repo's address |
+| The update signing key | Lost, no installed copy can be updated again | In the keychain, with a copy kept somewhere other than this Mac |
+| The bundle identifier | Permissions, settings and the login item hang off it | Under that same domain, reversed |
+| The licence | Hard to change once others hold copies | The GPL (mutagen) |
+
+### What comes round every year
+
+- **The Apple Developer Program**, 99 US dollars. If it lapses, copies already notarised keep working, but
+  nothing new can be signed or notarised until it's renewed.
+- **A new macOS each autumn.** Signing, permissions and the web view tighten most years. Try the app on the
+  beta in summer; run Q2's list on the release.
+- **Safari's engine arrives with macOS, not with the app.** A person's system update can change how the page
+  behaves with no release of ours. A1's WebKit run, on the newest macOS, is the early warning.
+- **What's inside the bundle ages.** Python 3.13 has security fixes until October 2029; numpy and scipy leave
+  old Pythons behind after a few years; ffmpeg has security fixes of its own. Once a year: move the pins in
+  `mac/requirements.lock` and `mac/build-ffmpeg.sh`, run everything, release. The pins are what make an old
+  version buildable again.
+
+### People's rips
+
+- **Old rips open in new versions**, always. C2 has a test for each direction; it's a promise from the first
+  version on.
+- **What's made is theirs whatever happens to the app:** ordinary tagged files in their Music folder, with
+  nothing only vinylrip can read. Keep that true.
+- **A way back from a bad release:** earlier downloads stay up, and no version changes the data in a way an
+  older one can't recognise and refuse.
+
+### When it breaks in someone else's hands
+
+- **Their errors aren't seen.** There's a log, and "Show the log" on a failed start, and no crash reporting.
+  Decide whether "send me the log" is enough to begin with (it probably is), and where people send it: a
+  private repo has no public issues.
+- **Interfaces vary.** The first people to use it will have audio interfaces and macOS versions nobody here
+  has tried.
+- **The lookups can go away.** Discogs, Apple Music and Bandcamp can change their pages or their terms. The
+  typed tracklist is the way in that can't break: it stays first-class.
+
+
+## 9. Not part of this
 
 - Beta or early-access update channels; updates that install without asking.
 - The phone link (`--lan`) from the app. The command line keeps it.
