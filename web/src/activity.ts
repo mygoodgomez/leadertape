@@ -4,6 +4,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, type Activity, type Job } from "./api";
 import { openRip } from "./nav";
+import { daysAgo } from "./ui";
 
 const EVERY_MS = 2000;
 
@@ -80,7 +81,7 @@ export function doing(job: Job): string {
 export function ripName(job: Pick<Job, "title" | "created">): string {
   if (job.title) return job.title;
   const d = new Date(job.created);
-  const days = Math.round((new Date(new Date().toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
+  const days = daysAgo(d);
   const day = days === 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString([], { day: "numeric", month: "short" });
   return `Recording, ${day} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }

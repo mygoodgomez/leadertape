@@ -429,8 +429,9 @@ class Take:
         playing = self.state == "playing"
         if t >= NO_SIGNAL_S and not self.signal:
             self._say("no_signal", RESTART,
-                      "No signal: every sample is silent. The wrong interface or inputs may be chosen, or muted, or macOS "
-                      "hasn't let vinylrip record audio: allow the app that started vinylrip serve (Terminal, say) under "
+                      "No signal: every sample is silent. The wrong interface or inputs may be chosen, or muted, or "
+                      "macOS hasn't let vinylrip record audio: allow the app that started vinylrip serve (Terminal, "
+                      "say) under "
                       "System Settings → Privacy & Security → Microphone, then start vinylrip again.")
         elif self.signal:
             self._unsay("no_signal")

@@ -130,7 +130,7 @@ class NotifyEdit(BaseModel):
     review: bool = True                          # ID'ing tracks finished
     made: bool = True                            # Make files finished
     failed: bool = True                          # ID'ing tracks or making files stopped with an error
-    take_stopped: bool = True                    # a recording stopped by itself: the interface went away, the disk's full...
+    take_stopped: bool = True                    # a recording stopped by itself: the interface went away, disk full...
     take_end: bool = True                        # a recording stopped by itself at the end of the record
 
 

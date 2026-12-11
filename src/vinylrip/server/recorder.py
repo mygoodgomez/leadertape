@@ -368,14 +368,15 @@ class Recorder:
         try:
             inputs.trash(dest)
         except VinylripError:
-            self.error = f"Couldn't move the recording to the Trash, so it's kept in the to-process folder as {dest.name}."
+            self.error = (f"Couldn't move the recording to the Trash, so it's kept in the to-process folder as "
+                          f"{dest.name}.")
 
     def _done(self, msg: dict) -> tuple[str, str, Callable[[str], str]] | None:
         """The take is saved. Returns the notification to send if it stopped by itself, for `_notify`."""
         seconds = msg.get("seconds", 0.0)
         at = format_length(seconds)
-        went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or switched "
-                                    "off?",
+        went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
+                                    "switched off?",
                       "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
         if self.mode == "check":
             self.error, self.result = went_wrong, None

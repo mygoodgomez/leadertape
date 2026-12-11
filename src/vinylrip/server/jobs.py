@@ -377,8 +377,8 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if not self._before_tracks(job):
-                raise VinylripError("The tracks have been ID'd: change them in the review." if self.plan(job_id)
-                                    else "Wait for ID'ing tracks to finish, or stop it, before changing the release info.")
+                raise VinylripError("The tracks have been ID'd: change them in the review." if self.plan(job_id) else
+                                    "Wait for ID'ing tracks to finish, or stop it, before changing the release info.")
             self._keep_text(job, text)
             self.save(job)
             return job

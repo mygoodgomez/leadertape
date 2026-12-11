@@ -437,11 +437,16 @@ export function size(bytes: number): string {
 export function when(iso: string): string {
   const d = new Date(iso);
   const today = new Date();
-  const days = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
+  const days = daysAgo(d);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
   return d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+
+/** How many calendar days ago `d` was, by the clock here: 0 today, 1 yesterday. */
+export function daysAgo(d: Date): number {
+  return Math.round((new Date(new Date().toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
 }
 
 /** A number with a true minus sign (and a plus, with `plus`). Rounds −0.0 to 0.0. */
