@@ -106,6 +106,19 @@ def test_the_run_out_and_the_needle_up_a_long_time():
     assert not take.should_stop                       # it only stops by itself when asked to
 
 
+def test_the_run_out_says_how_it_was_told():
+    """After RUN_OUT_S of only groove noise, it says how long; a locked groove tells it sooner, and it says that
+    instead, with no time that would be wrong."""
+    _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(25)))
+    assert states[-1] == "run_out"
+    assert said["run_out"] == ("Nothing but run-out groove for 20 seconds. Flip it and the recording carries on, "
+                               "or press “Stop”.")
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(10)))
+    assert states[-1] == "run_out" and take.seconds - take.music_ended < live.RUN_OUT_S
+    assert said["run_out"] == ("The needle's going round the locked groove at the end of the side. Flip it and the "
+                               "recording carries on, or press “Stop”.")
+
+
 def until_stopped(*parts, chunk: int = 1024, **kw) -> tuple[live.Take, float | None, list[str]]:
     """Feed a take in part by part, as the recorder does, until it says to stop: the take, when it said so (s, take
     time; None: it didn't) and the states it went through. A part can be a generator of parts, so a long run-out

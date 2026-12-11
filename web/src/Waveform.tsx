@@ -92,7 +92,7 @@ function palette() {
 }
 
 /** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
-function hatch(ctx: CanvasRenderingContext2D, colour: string) {
+export function hatch(ctx: CanvasRenderingContext2D, colour: string) {
   const dpr = window.devicePixelRatio || 1;
   const tile = document.createElement("canvas");
   tile.width = 1;

@@ -58,6 +58,15 @@ export function watchRip(id: string | null) {
 /** Ask again now, after changing something the title bar or sidebar shows (a rip started, stopped or deleted). */
 export const refreshActivity = poll;
 
+/** The recording as the recorder's own stream tells it (/api/record/events, fresher than asking every few
+ * seconds): its time counts on from here, so the title bar, a rip's header and its clock say the same. */
+export function takeTold(take: NonNullable<Activity["take"]> & { mode: string | null }) {
+  if (!latest || take.mode !== "record" || take.phase === "idle") return;
+  latest = { ...latest, take: { job: take.job, phase: take.phase, seconds: take.seconds } };
+  at = performance.now();
+  listeners.forEach((l) => l());
+}
+
 /** The recording's time, counted on between the server's answers. */
 export function useTakeSeconds(activity: Activity | null): number | null {
   const recording = activity?.take?.phase === "recording";

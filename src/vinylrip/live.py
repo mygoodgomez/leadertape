@@ -147,6 +147,7 @@ class Take:
         self.open_confirmed = False
         self.side_music = False               # music since the needle last dropped
         self.music_ended: float | None = None
+        self.locked = False                   # the run-out is told by a locked groove, before RUN_OUT_S has passed
         self.up_since = 0.0
         self.bass_power = 0.0                 # in the music: 40–200 Hz, and 2–3.5 kHz
         self.treble_power = 0.0
@@ -372,7 +373,11 @@ class Take:
             return "playing"
         if not self.side_music or self.music_ended is None:
             return "lead_in"
-        if t - self.music_ended >= RUN_OUT_S or self._locked_groove():
+        if t - self.music_ended >= RUN_OUT_S:
+            self.locked = False
+            return "run_out"
+        if self._locked_groove():
+            self.locked = True
             return "run_out"
         return "between"
 
@@ -397,7 +402,9 @@ class Take:
                 self.messages.pop(mid, None)
                 self.dismissed.discard(mid)
         if state == "run_out" and not self.check_only:
-            self._say("run_out", INFO, "The side has finished: flip the record, or press Stop.")
+            what = ("The needle's going round the locked groove at the end of the side." if self.locked else
+                    f"Nothing but run-out groove for {RUN_OUT_S:.0f} seconds.")
+            self._say("run_out", INFO, f"{what} Flip it and the recording carries on, or press “Stop”.")
 
     def _locked_groove(self) -> bool:
         """A click repeating once a revolution, at either speed, in the groove noise since the music ended."""
