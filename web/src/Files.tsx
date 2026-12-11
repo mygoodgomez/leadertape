@@ -2,9 +2,10 @@
 // made or waiting), which stays as it was when a make stops (failed, stopped, or vinylrip quit), and Done's
 // "Files" box, with what the report has to say.
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useActivity } from "./activity";
 import { api, type Job, type Peaks, type Plan, type ProgressEvent } from "./api";
+import { MeterBars, useMeter } from "./Meter";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
@@ -98,6 +99,7 @@ function useFilePlayer() {
     player.pause();
     if (open !== key || !a.src) a.src = url;
     setOpen(key);
+    player.meter(a);      // (its play button shows its levels)
     a.play().catch(() => setPlaying(null));
     setPlaying(key);
   };
@@ -117,14 +119,37 @@ function useFilePlayer() {
   return { playing, open, toggle, seek, close, audio, element };
 }
 
-function PlayButton({ playing, title, onClick }: { playing: boolean; title: string; onClick: () => void }) {
+/** `audio`: the element the file plays on. While it sounds, the button is a meter of it (Meter.tsx); under the
+ * pointer it's the pause it always was, so it's plain what a click does. */
+function PlayButton({ playing, title, onClick, audio }: {
+  playing: boolean; title: string; onClick: () => void; audio?: RefObject<HTMLAudioElement | null>;
+}) {
+  const bars = useFileMeter(playing ? audio : undefined);
   return (
     <button type="button" aria-label={`${playing ? "Pause" : "Play"} “${title}”`} onClick={onClick}
-      className={cx("grid size-7 shrink-0 place-items-center border border-ink transition-colors",
+      className={cx("group grid size-7 shrink-0 place-items-center border border-ink transition-colors",
         playing ? "bg-ink text-paper" : "bg-panel hover:bg-ink hover:text-paper")}>
-      <Icon name={playing ? "pause" : "play"} className="size-3" />
+      {bars ? <MeterBars bars={bars} /> : <Icon name={playing ? "pause" : "play"} className="size-3" />}
     </button>
   );
+}
+
+/** The meter's bars for a made file playing on `audio`, while it sounds (see useMeter). */
+function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined) {
+  const a = audio?.current ?? null;
+  const [sounding, setSounding] = useState(false);
+
+  // Sounding: playing, and not waiting for more of the file (loading shows the pause, as it did).
+  useEffect(() => {
+    if (!a) return setSounding(false);
+    const check = () => setSounding(!a.paused && !a.ended && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
+    const events = ["playing", "pause", "waiting", "ended", "emptied", "seeking", "seeked"];
+    check();
+    events.forEach((e) => a.addEventListener(e, check));
+    return () => events.forEach((e) => a.removeEventListener(e, check));
+  }, [a]);
+
+  return useMeter(player.meterOf(a), sounding);
 }
 
 const LINE = "flex min-h-10 items-center gap-3 py-1.5";
@@ -177,7 +202,7 @@ export function MakingBox({ job, plan, events, title }: {
               </span>
               {r.state === "made" && (job.status === "rendering" || job.status === "queued") && (
                 <PlayButton playing={player.playing === String(i)} title={t.title}
-                  onClick={() => player.toggle(String(i), api.madeUrl(job.id, i))} />
+                  onClick={() => player.toggle(String(i), api.madeUrl(job.id, i))} audio={player.audio} />
               )}
               <RowChip state={r.state} step={job.step} />
             </li>
@@ -293,7 +318,7 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
             return (
               <li key={i} className={cx("border-b border-dashed border-line-strong text-sm", opened && "pb-3")}>
                 <div className={cx(LINE, opened && "font-bold")}>
-                  {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} />
+                  {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} />
                     : <span aria-hidden className="size-7 shrink-0" />}
                   <span className="tabular w-8 shrink-0 font-normal text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
                   <span className="min-w-0 flex-1 truncate" {...help(names)}>{names}</span>
@@ -314,7 +339,7 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
           <Icon name="folder" className="size-4 shrink-0" />
           <span className="shrink-0">{folderName(plan.out_dir)}</span>
           <span className="min-w-0 truncate text-mute">
-            {"// "}{plan.settings.output.archive ? "the recording kept beside them as FLAC, with a cue sheet, and the report" : "the report beside them"}
+            {plan.settings.output.archive && "// the recording kept beside them as FLAC, with a cue sheet, and the report"}
           </span>
         </p>
         {player.element}

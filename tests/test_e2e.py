@@ -939,6 +939,93 @@ def test_playing_a_made_file_in_the_browser(server, page):
     expect(files.get_by_role("button", name="Pause “First”")).to_have_count(0)
 
 
+LEVELS = "[...document.querySelectorAll('[data-meter] [data-level]')].map((b) => +b.dataset.level)"
+
+
+def test_a_playing_file_s_button_is_a_meter_in_the_browser(server, page):
+    """Done: while a file plays, its play button shows three bars, low, mid and high, from what's playing; under
+    the pointer it shows the pause it is. It's still the same button. No bars while it's paused, when the page is
+    hidden, or when motion is reduced (the pause is shown, as before)."""
+    from playwright.sync_api import expect
+    made(page, server)
+    files = files_box(page)
+    play = files.get_by_role("button", name="Play “First”")
+    expect(play.locator("[data-meter]")).to_have_count(0)
+    play.click()
+    button = files.get_by_role("button", name="Pause “First”")
+    meter = button.locator("[data-meter]")
+    expect(meter).to_be_attached(timeout=10_000)
+    expect(meter).to_be_hidden()                     # the pointer's still on it, from the click: the pause
+    page.mouse.move(0, 0)
+    expect(meter).to_be_visible()
+    expect(meter.locator("[data-level]")).to_have_count(3)
+    expect(files.locator("[data-meter]")).to_have_count(1)            # only the row that's playing
+    # The bars follow the sound: up in every band while the file plays, and down to nothing once it's silent.
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l >= 1)", timeout=10_000)
+    page.evaluate(f"{AUDIO}.muted = true")
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l === 0)", timeout=10_000)
+    page.evaluate(f"{AUDIO}.muted = false")
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l >= 1)", timeout=10_000)
+    # Under the pointer, the pause.
+    button.hover()
+    expect(meter).to_be_hidden()
+    expect(button.locator("svg")).to_be_visible()
+    page.mouse.move(0, 0)
+    expect(meter).to_be_visible()
+    # Motion reduced: the pause, and no bars.
+    page.emulate_media(reduced_motion="reduce")
+    expect(meter).to_have_count(0)
+    expect(button.locator("svg")).to_be_visible()
+    page.emulate_media(reduced_motion="no-preference")
+    expect(meter).to_be_visible()
+    # The page hidden: nothing to draw, so no bars (and nothing running to move them).
+    page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange')); }""")
+    expect(meter).to_have_count(0)
+    page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange')); }""")
+    expect(meter).to_be_visible()
+    # Paused: the play button it was.
+    button.click()
+    expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
+    expect(files.locator("[data-meter]")).to_have_count(0)
+    assert page.evaluate(f"{AUDIO}.paused")
+
+
+def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path, page):
+    """A rip with no tracklist yet: while its recording plays, the Recording box's play button shows the three bars,
+    as a made file's does; under the pointer, the pause it is. No bars with motion reduced, or once it's paused."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    choose(page, tmp_path / "inbox" / RECORDING)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    recording = page.locator("section", has=page.get_by_role("heading", name="Recording", exact=True))
+    play = recording.get_by_role("button", name="Play")
+    expect(play).to_be_enabled(timeout=15_000)
+    expect(recording.locator("[data-meter]")).to_have_count(0)
+    play.click()
+    pause = recording.get_by_role("button", name="Pause")
+    meter = pause.locator("[data-meter]")
+    expect(meter).to_be_attached(timeout=15_000)
+    expect(meter).to_be_hidden()                     # the pointer's still on it, from the click: the pause
+    page.mouse.move(*AWAY)
+    expect(meter).to_be_visible()
+    expect(meter.locator("[data-level]")).to_have_count(3)
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l >= 1)", timeout=10_000)     # from the sound
+    pause.hover()
+    expect(meter).to_be_hidden()
+    expect(pause.locator("svg")).to_be_visible()
+    page.mouse.move(*AWAY)
+    page.emulate_media(reduced_motion="reduce")
+    expect(meter).to_have_count(0)
+    expect(pause.locator("svg")).to_be_visible()
+    page.emulate_media(reduced_motion="no-preference")
+    expect(meter).to_be_visible()
+    pause.click()
+    expect(recording.get_by_role("button", name="Play")).to_be_visible()
+    expect(recording.locator("[data-meter]")).to_have_count(0)
+
+
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     """Stopped while the second track is made: where it got to, the first track made with its loudness and
     clicks; then made again. And the same rip as if vinylrip had been quit there, or the make had failed."""
@@ -1484,6 +1571,188 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
 
 
+# Watches the sidebar's chips (see test_a_chip_s_new_words_decode_in_the_browser): each time a chip's words are
+# drawn over with noise, the words, the noise, the chip's width, and how wide the noise's cells are beside the words.
+# And whether braille ever got into the page's text, where only the noise's pseudo-elements may have it.
+WATCH_DECODES = """() => {
+    window.decodes = [];
+    window.brailleInText = false;
+    const sidebar = document.querySelector('nav[aria-label=Sidebar]');
+    const look = () => {
+      if (/[\u2800-\u28ff]/.test(document.body.textContent)) window.brailleInText = true;
+      for (const noise of sidebar.querySelectorAll('.decode')) {
+        const words = noise.previousElementSibling, chip = noise.parentElement.parentElement, cells = noise.children;
+        window.decodes.push({
+          words: words.textContent,
+          noise: [...cells].map((c) => c.dataset.c).join(''),
+          chip: chip.getBoundingClientRect().width,
+          wordsWidth: words.getBoundingClientRect().width,
+          cellsWidth: cells[cells.length - 1].getBoundingClientRect().right - cells[0].getBoundingClientRect().left,
+          ariaHidden: noise.getAttribute('aria-hidden'),
+          see_through: getComputedStyle(words).color,
+        });
+        window.lastChip = chip;
+      }
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+}"""
+
+
+def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
+    """A chip whose words change shows the new ones coming out of braille noise, its width held, the real words in the
+    page throughout. Not a chip that's just been put on screen, and not for anyone who'd rather nothing moved."""
+    from playwright.sync_api import expect
+    still = new_context(viewport={"width": 1200, "height": 900}, reduced_motion="reduce").new_page()
+    for p in (page, still):
+        p.goto(server + "#/rips")
+        expect(p.get_by_role("heading", name="Rips")).to_be_visible()
+        p.evaluate(WATCH_DECODES)
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    recent = [p.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("listitem")
+              for p in (page, still)]
+    for rip in recent:
+        expect(rip).to_contain_text("Needs release info")
+    r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": PAGE})
+    assert r.ok, r.text()
+    r = page.request.post(f"{server}api/jobs/{job}/find", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "review", timeout=60)
+    for rip in recent:
+        expect(rip).to_contain_text("Ready to review")
+    # The sidebar asked again twice since, and drew the same words: they don't decode again.
+    for _ in range(2):
+        with page.expect_response(lambda r: "/api/activity" in r.url):
+            pass
+    # Done decoding: the noise has gone, and the chip is no wider or narrower than it was while it went.
+    expect(recent[0].locator(".decode")).to_have_count(0)
+    decodes = page.evaluate("window.decodes")
+    final = page.evaluate("window.lastChip.getBoundingClientRect().width")
+
+    # The new words decoded, out of braille, left to right, with spaces kept; the words it came on screen with didn't.
+    words = {d["words"] for d in decodes}
+    assert "Ready to review" in words and "Needs release info" not in words, words
+    ready = [d for d in decodes if d["words"] == "Ready to review"]
+    assert ready[0]["noise"].replace(" ", "") and all("\u2801" <= c <= "\u28ff" for c in ready[0]["noise"].replace(" ", "")), ready[0]
+    assert all(len(d["noise"]) == len(d["words"]) and [i for i, c in enumerate(d["noise"]) if c == " "]
+               == [i for i, c in enumerate(d["words"]) if c == " "] for d in decodes), decodes
+    locked = [next((i for i, (a, b) in enumerate(zip(d["noise"], d["words"])) if a != b), len(d["words"]))
+              for d in ready]
+    assert any(0 < n < len("Ready to review") for n in locked), ready      # some letters in, others still noise
+    assert len({d["noise"] for d, n in zip(ready, locked) if n == 0}) == 1, ready     # one start: it decoded once
+    # The noise is decoration over the real words, which are in the page throughout, see-through meanwhile.
+    assert not page.evaluate("window.brailleInText")
+    assert all(d["ariaHidden"] == "true" and d["see_through"] == "rgba(0, 0, 0, 0)" for d in decodes), decodes
+    # The chip holds its width, and the noise's cells line up with the letters under them.
+    assert {d["chip"] for d in ready} == {final}, (ready, final)
+    assert all(abs(d["cellsWidth"] - d["wordsWidth"]) < 0.5 for d in decodes), decodes
+
+    # Asked for less motion, the words just change.
+    assert still.evaluate("window.decodes") == [] and not still.evaluate("window.brailleInText")
+
+
+def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
+    """A recent rip's name too long for the sidebar scrolls, a character a step, while its row is pointed at or has
+    the keyboard's focus, and snaps back to its ellipsis after. One that fits never moves. Nothing else in the row
+    moves, and the row is named and read out as before. With reduced motion, nothing scrolls."""
+    from playwright.sync_api import expect
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server + "#/rips")
+    for data in ({"recording": RECORDING}, {"recording": RECORDING, "tracklist_text": PAGE}):
+        r = page.request.post(server + "api/jobs", headers=headers, data=data)
+        assert r.ok, r.text()
+    recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
+    long = recent.get_by_role("link", name=re.compile(r"^Recording, "))
+    short = recent.get_by_role("link", name=re.compile(r"^TEST Artist – TEST EP"))
+    expect(long).to_be_visible()
+    expect(short).to_be_visible()
+    ticker, fits = long.locator("[data-ticker]"), short.locator("[data-ticker]")
+    expect(ticker).to_have_attribute("data-ticker", "cut")          # measured: too long for the row
+    expect(fits).to_have_attribute("data-ticker", "fits")
+    # The whole name, as the ticker has it: the row has no help balloon saying it, as the name scrolls instead.
+    name, title = long.evaluate("a => a.textContent"), ticker.evaluate("el => el.textContent")
+    assert title.startswith("Recording, ") and name == title + "Needs release info"
+    assert long.get_attribute("title") is None and long.get_attribute("data-tip") is None
+    accessible = re.compile(re.escape(title) + r"\s*Needs release info$")
+    expect(long).to_have_accessible_name(accessible)
+    row, chip = long.bounding_box(), long.get_by_text("Needs release info").bounding_box()
+
+    # Pointed at, after a moment it moves, leftwards and a whole character at a time; nothing else in the row does.
+    long.hover()
+    expect(ticker).to_have_attribute("data-ticker", "moving")
+    expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(1)   # the copy that closes the loop
+    page.wait_for_function("""el => {
+        const strip = el.querySelector('.ticker');
+        const x = new DOMMatrix(getComputedStyle(strip).transform).m41;
+        return x < 0; }""", arg=ticker.element_handle())
+    lap, steps, move, hold, x = ticker.evaluate("""el => {
+        const strip = el.querySelector('.ticker'), [a] = strip.getAnimations(), k = a.effect.getKeyframes();
+        const duration = a.effect.getComputedTiming().duration, move = duration * k[1].offset;
+        return [-new DOMMatrix(k[1].transform).m41, parseInt(k[0].easing.match(/\\d+/)[0]), move, duration - move,
+                new DOMMatrix(getComputedStyle(strip).transform).m41]; }""")
+    assert steps == len(title) + 4                                 # the name and " // "
+    assert abs(move - steps / 6.5 * 1000) < 1                      # 6.5 characters a second...
+    assert abs(hold - 1000) < 1                                    # ...then held a second back at the start
+    cell = ticker.evaluate("el => el.querySelector('.ticker').firstChild.getBoundingClientRect().width") / len(title)
+    assert abs(lap - steps * cell) < 0.5, (lap, steps, cell)      # a lap is that many characters
+    step = lap / steps
+    assert abs(-x / step - round(-x / step)) < 0.01, (x, step)      # a whole number of characters along
+    # Where a lap ends: one character short just before, then a lap along (which looks as it started) and held
+    # there through the second, then round again. By the animation's own clock, so a busy machine can't blur it.
+    held = ticker.evaluate("""(el, move) => {
+        const strip = el.querySelector('.ticker'), [a] = strip.getAnimations();
+        const x = (t) => { a.currentTime = t; return new DOMMatrix(getComputedStyle(strip).transform).m41; };
+        a.pause();
+        const at = [x(move - 1), x(move + 1), x(move + 990), x(move + 1000 + 1)];
+        a.play();
+        return at; }""", move)
+    assert abs(held[0] + lap - step) < 0.01, (held, lap, step)
+    assert abs(held[1] + lap) < 0.01 and abs(held[2] + lap) < 0.01, (held, lap)
+    assert abs(held[3]) < 0.01, held
+    assert long.bounding_box() == row
+    assert long.get_by_text("Needs release info").bounding_box() == chip
+    expect(long).to_have_accessible_name(accessible)
+    expect(page.get_by_role("tooltip")).to_have_count(0)            # no balloon saying the name again over it
+    # Away, it's cut short again at once.
+    page.mouse.move(800, 400)
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+    assert long.evaluate("a => a.textContent") == name
+    # The one that fits stays as it is, pointed at well past the pause.
+    short.hover()
+    page.wait_for_timeout(1500)
+    expect(fits).to_have_attribute("data-ticker", "fits")
+    expect(short.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
+
+    # The keyboard's focus moves it too; a click's doesn't, once the pointer has gone.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).focus()
+    for _ in range(5):
+        page.keyboard.press("Tab")
+        if long.evaluate("a => a === document.activeElement"):
+            break
+    expect(long).to_be_focused()
+    expect(ticker).to_have_attribute("data-ticker", "moving")
+    page.keyboard.press("Shift+Tab")
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+    long.click()
+    expect(page.get_by_role("heading", name=title, level=1)).to_be_visible()
+    page.mouse.move(800, 400)
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+
+    # With reduced motion: cut short, however long it's pointed at, and the whole name in a help balloon.
+    page.emulate_media(reduced_motion="reduce")
+    long.hover()
+    page.wait_for_timeout(1500)
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+    expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
+    expect(long).to_have_attribute("data-tip", title)
+    expect(page.get_by_role("tooltip")).to_have_text(title)
+
+
 def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     """Rips before the first one; then every rip, the newest waiting on you at the top; To review, each with its
     next step; deleting from either, which puts the rip and its recording in the Trash."""
@@ -1656,6 +1925,179 @@ def test_cover_in_the_browser(server, tmp_path, page):
     page.get_by_role("button", name="Edit the cover of TEST Other – TEST LP").click()
     expect(page.locator("#release-1").get_by_role("button", name="Done")).to_be_visible()
     expect(page.locator("#release-0").get_by_role("button", name="Edit release info")).to_be_visible()
+
+
+def two_colour_cover(path: Path) -> Path:
+    """A cover red on the left and blue on the right."""
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xc02020:s=100x200",
+                    "-f", "lavfi", "-i", "color=c=0x2040c0:s=100x200", "-filter_complex", "hstack", "-frames:v", "1",
+                    str(path)], check=True)
+    return path
+
+
+# Every stage a cover (ui.tsx's Cover) shows, in the order shown, from the page's first moment.
+COVER_STAGES = """window.coverStages = [];
+new MutationObserver((records) => {
+    for (const r of records) {
+        const els = r.type === "attributes" ? [r.target]
+            : [...r.addedNodes].flatMap((n) => n.querySelectorAll ? [n, ...n.querySelectorAll("[data-dither]")] : []);
+        for (const el of els) if (el.dataset?.dither) window.coverStages.push(el.dataset.dither);
+    }
+}).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-dither"] });"""
+
+# Each cover's canvas: the size it's drawn at, the size it's shown at, inside the cover's border, its colours, and
+# the colour most of its left and right quarters are.
+COVER_CANVASES = """(covers) => covers.map((cover) => {
+    const c = cover.querySelector("canvas");
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    const at = (x, y) => { const i = (y * c.width + x) * 4; return `${d[i]},${d[i + 1]},${d[i + 2]}`; };
+    const most = (x0, x1) => {
+        const n = {};
+        for (let y = 0; y < c.height; y++) for (let x = x0; x < x1; x++) n[at(x, y)] = (n[at(x, y)] || 0) + 1;
+        return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number);
+    };
+    const colours = new Set();
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) colours.add(at(x, y));
+    const q = Math.floor(c.width / 4);
+    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side).
+    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect();
+    const off = [((cr.left - br.left) + (cr.right - br.right)) / 2, ((cr.top - br.top) + (cr.bottom - br.bottom)) / 2];
+    return { width: c.width, height: c.height, shown: parseFloat(c.style.width), inside: cover.clientWidth,
+             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width) };
+})"""
+
+
+# Each step a cover takes on its way to its image when pointed at, or back to its dither on leaving: the step
+# ("dither" for its dither), its canvas's width, and when (the page's clock).
+REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disconnect();
+    window.revealWatch = new MutationObserver(() => { const step = cover.dataset.reveal ?? "dither";
+        window.revealSteps.push({ step, width: cover.querySelector('canvas')?.width, at: performance.now() });
+    });
+    window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
+
+
+def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
+    """A cover is shown as a dither of itself in four of its own colours, made at the size it's shown, over the
+    image itself, which shows instead when the cover is pointed at or focused with the keyboard. One that was there
+    when the page drew it comes up as it is, without developing."""
+    from playwright.sync_api import expect
+    art = two_colour_cover(tmp_path / "TEST cover.png")
+    context = new_context(viewport={"width": 1200, "height": 900})
+    context.add_init_script(COVER_STAGES)
+    page = context.new_page()
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+        f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
+    assert r.ok, r.text()
+    until(page, server, r.json()["id"], "review", timeout=60)
+
+    page.goto(f"{server}#/rip/{r.json()['id']}")
+    expect(in_review(page)).to_be_visible(timeout=60_000)
+    header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
+    cover = header.locator(".cover")
+    expect(cover).to_have_attribute("data-dither", "done")
+    # The image is still there, under its dither, as it was: a copy of the cover for the page, its own text none.
+    expect(header.locator("img")).to_have_attribute("src", re.compile(r"/art/0\?v="))
+    expect(header.locator("img")).to_have_attribute("alt", "")
+    expect(header.locator("canvas")).to_have_attribute("aria-hidden", "true")
+    [small] = page.evaluate(COVER_CANVASES, [cover.element_handle()])
+    # A cell to each CSS pixel at this size (a 9-unit square), the canvas as big as the cover or a part of a cell over,
+    # and centred on it (to the screen's pixel), so the dither sits where the image does.
+    assert small["shown"] == small["width"] and 0 <= small["width"] - small["inside"] < 1, small
+    assert max(map(abs, small["off"])) <= 0.5, small
+    assert len(small["colours"]) <= 4, small
+    red, blue = small["left"], small["right"]
+    assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
+    assert blue[2] > 150 and blue[0] < 90, small
+
+    # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
+    # all in well under a second (by the page's clock); and back down the same steps when the pointer leaves.
+    visibility = "(el) => getComputedStyle(el).visibility"
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    cover.hover()
+    expect(cover).to_have_attribute("data-reveal", "image")
+    assert header.locator("img").evaluate(visibility) == "visible"
+    assert header.locator("canvas").evaluate(visibility) == "hidden"
+    steps = page.evaluate("() => window.revealSteps")
+    assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
+    assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    page.mouse.move(600, 10)
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert header.locator("canvas").evaluate(visibility) == "visible"
+    steps = page.evaluate("() => window.revealSteps")
+    assert [s["step"] for s in steps] == ["3", "2", "1", "dither"], steps
+    assert [s["width"] for s in steps] == [2 * small["width"], 2 * small["width"], small["width"], small["width"]], steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    # With reduced motion, straight to the image and straight back.
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    cover.hover()
+    expect(cover).to_have_attribute("data-reveal", "image")
+    page.mouse.move(600, 10)
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert [s["step"] for s in page.evaluate("() => window.revealSteps")] == ["image", "dither"]
+    page.emulate_media(reduced_motion="no-preference")
+    # Focused with the keyboard: the image too.
+    page.locator("#release-0").get_by_role("button", name="Edit release info").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(header).to_be_focused()
+    assert header.evaluate("(el) => el.matches(':focus-visible')")
+    expect(cover).to_have_attribute("data-reveal", "image")
+    assert header.locator("canvas").evaluate(visibility) == "hidden"
+    page.keyboard.press("Tab")
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert header.locator("canvas").evaluate(visibility) == "visible"
+
+    # In the grid of rips the cover is big: a cell is two CSS pixels. Every copy of it, at whatever size, has the same
+    # four colours (or fewer).
+    page.goto(f"{server}#/rips")
+    covers = page.locator(".cover")
+    expect(page.get_by_role("main").locator(".cover[data-dither=done]").first).to_be_visible()
+    expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)
+    shown = page.evaluate(COVER_CANVASES, covers.element_handles())
+    big = [c for c in shown if c["inside"] >= 96]
+    assert big and len(big) < len(shown), shown
+    for c in shown:
+        cell = 2 if c["inside"] >= 96 else 1
+        assert c["shown"] == c["width"] * cell and 0 <= c["width"] * cell - c["inside"] < cell, c
+        assert max(map(abs, c["off"])) <= 0.5, c
+    assert len({colour for c in shown for colour in c["colours"]}) <= 4, shown
+    # None of them developed: they were there when the page drew them.
+    stages = page.evaluate("window.coverStages")
+    assert "done" in stages and not {"placeholder", "coarse", "finer"} & set(stages), stages
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_a_cover_develops_when_it_arrives(server, tmp_path, new_context, motion):
+    """Art that arrives where there was none develops: the drawn record, a coarse dither, a finer one, the cover's
+    own. Not for those who'd rather nothing moved: for them, its dither at once."""
+    from playwright.sync_api import expect
+    context = new_context(viewport={"width": 1200, "height": 900}, reduced_motion=motion)
+    context.add_init_script(COVER_STAGES)
+    page = context.new_page()
+    analysed(page, server)
+    header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
+    header.click()
+    release = page.locator("#release-0")
+    expect(release.get_by_text("None yet")).to_be_visible()
+    expect(header.locator(".cover")).to_have_count(0)
+    page.evaluate("window.coverStages = []")
+    page.get_by_label("Choose a cover image").set_input_files(two_colour_cover(tmp_path / "TEST cover.png"))
+    expect(header.locator(".cover")).to_have_attribute("data-dither", "done", timeout=10_000)
+    stages = page.evaluate("window.coverStages")
+    seen = [s for i, s in enumerate(stages) if i == 0 or s != stages[i - 1]]
+    if motion == "reduce":
+        assert not {"placeholder", "coarse", "finer"} & set(stages), stages
+    else:
+        steps = iter(seen)
+        assert all(s in steps for s in ("placeholder", "coarse", "finer", "done")), seen     # in that order
+    # Where a cover is chosen, it's shown as it is.
+    expect(page.get_by_test_id("cover-drop").locator("canvas")).to_have_count(0)
+    expect(page.get_by_test_id("cover-drop").get_by_role("img")).to_be_visible()
 
 
 def test_settings_and_offline(server, page):
@@ -2056,14 +2498,15 @@ LIGHT_ACCENT = (255, 79, 0)                              # --accent, light (inde
 def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
     """While it records, the waveform shows the last six minutes: a Now line 84% of the way across, where it's seen
     (the line drawn, and its label), the newest audio drawn just left of it and nothing right of it; and it slides
-    left, from a Record pressed marker that moves with it, until six minutes have passed."""
+    left, from a Start marker that moves with it, until six minutes have passed."""
     from playwright.sync_api import expect
     page.goto(record_server)
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
     wave = page.get_by_label("The recording's waveform")
-    pressed, now_label = page.get_by_text("Record pressed", exact=True), page.get_by_text("Now", exact=True)
+    pressed = wave.locator("xpath=..").get_by_text("Start", exact=True)
+    now_label = page.get_by_text("Now", exact=True)
     expect(pressed).to_be_visible()
     seen = []
     for _ in range(3):                                   # as it slides left, a few times over
@@ -2074,10 +2517,63 @@ def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
         assert abs(box["x"] + drawn["now"] / drawn["dpr"] - label["x"]) <= 2         # and its label beside it
         assert drawn["now"] - 4 <= drawn["right"] < drawn["now"], drawn               # audio up to Now, none past it
         seen.append((pressed.bounding_box()["x"], drawn["columns"]))
-    assert seen[0][0] > seen[1][0] > seen[2][0], seen    # Record pressed slides left with the audio...
+    assert seen[0][0] > seen[1][0] > seen[2][0], seen    # Start slides left with the audio...
     assert seen[0][1] < seen[1][1] < seen[2][1], seen    # ...and there's more audio drawn each time
     page.get_by_role("button", name="Stop", exact=True).click()
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
+
+
+# How a turning record turns: each running animation's name, length (ms), steps (a CSS animation's timing function
+# is its keyframes') and how many times it goes round.
+TURNS = """els => els.map((el) => el.getAnimations().map((a) => {
+    const t = a.effect.getComputedTiming();
+    return [a.animationName, a.playState, t.duration, a.effect.getKeyframes()[0].easing, t.iterations];
+}))"""
+
+
+# Each record's turn: whether it's running, how far it's got (ms), and the angle it's drawn at. Read once a pause
+# has taken effect (a CSS pause lands on the next frame, and the turn's time runs on until it does).
+WHERE = """els => Promise.all(els.map(async (el) => { const [a] = el.getAnimations(); await a.ready;
+    return [a.playState, a.currentTime, getComputedStyle(el).transform]; }))"""
+
+
+def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
+    """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar,
+    in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
+    stays at the angle it reached, not jumping back to the start."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    rip_page = page.url
+    turning = page.locator(".disc-turn")
+    recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
+    expect(recent.get_by_role("link").first.locator(".disc-turn")).to_have_count(1)     # the sidebar's
+    expect(turning).to_have_count(2)                                                       # and the header's
+    one_turn = [["disc-turn", "running", 1800, "steps(12)", float("inf")]]
+    assert turning.evaluate_all(TURNS) == [one_turn, one_turn]
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    expect(page.get_by_role("main").get_by_role("listitem").locator(".disc-turn")).to_have_count(1)  # its tile on Rips
+    expect(turning).to_have_count(2)
+    assert turning.evaluate_all(TURNS) == [one_turn, one_turn]
+    page.emulate_media(reduced_motion="reduce")
+    assert turning.evaluate_all(TURNS) == [[], []]                                         # still
+    page.emulate_media(reduced_motion="no-preference")
+
+    page.goto(rip_page)
+    expect(turning).to_have_count(2)
+    page.wait_for_timeout(400)                           # a few steps round
+    page.get_by_role("button", name="Stop", exact=True).click()
+    # Dead still at Stop, while it saves and after, where it got to: its turn paused, not gone (which would put it
+    # back at the start), and not moving on.
+    stopped = turning.and_(page.locator(".disc-stopped"))
+    expect(stopped).to_have_count(2)
+    where = stopped.evaluate_all(WHERE)
+    assert all(state == "paused" and at > 0 for state, at, _ in where), where
+    page.wait_for_timeout(400)
+    assert stopped.evaluate_all(WHERE) == where
+    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
+    assert all(state == "paused" for state, _, _ in turning.evaluate_all(WHERE))
 
 
 def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):

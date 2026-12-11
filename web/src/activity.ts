@@ -67,6 +67,13 @@ export function takeTold(take: NonNullable<Activity["take"]> & { mode: string | 
   listeners.forEach((l) => l());
 }
 
+/** Whether rip `id` is being recorded now, so its drawn record turns: not once "Stop" is pressed, while the
+ * recording stops and saves. */
+export function useTurning(id: string): boolean {
+  const take = useActivity()?.take;
+  return take?.phase === "recording" && take.job === id;
+}
+
 /** The recording's time, counted on between the server's answers. */
 export function useTakeSeconds(activity: Activity | null): number | null {
   const recording = activity?.take?.phase === "recording";

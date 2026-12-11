@@ -27,6 +27,8 @@ class Player {
   private pending = false;      // a new stretch is loading, to play once it can
   /** The spectrum of what's playing, after the EQ; there once something has played. */
   analyser: AnalyserNode | null = null;
+  /** The same, quick to follow, for a play button's meter (Meter.tsx): the spectrum's is smoothed for drawing. */
+  levels: AnalyserNode | null = null;
   state: PlayerState = { playing: false, loading: false, start: 0, end: 0, error: null };
 
   constructor() {
@@ -67,9 +69,41 @@ class Player {
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 8192;
     this.analyser.smoothingTimeConstant = 0.85;
-    source.connect(low).connect(bell).connect(high).connect(this.analyser).connect(this.ctx.destination);
+    this.levels = this.ctx.createAnalyser();
+    this.levels.fftSize = 2048;
+    this.levels.smoothingTimeConstant = 0.3;
+    source.connect(low).connect(bell).connect(high).connect(this.analyser).connect(this.levels).connect(this.ctx.destination);
     this.setEq(this.eq);
     return this.ctx;
+  }
+
+  private metered = new WeakMap<HTMLMediaElement, AnalyserNode>();
+
+  /** An analyser on another element's sound (a made file's, which plays on its own element, not through the
+   * EQ: it has its EQ already), so its play button can show its levels. The element is sent through this page's
+   * audio context to do it, and then sounds only while the context runs: so it's called as the file is played,
+   * after the click or key press that lets the context start. Null if the browser won't. */
+  meter(el: HTMLMediaElement): AnalyserNode | null {
+    try {
+      const ctx = this.graph();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      let an = this.metered.get(el);
+      if (!an) {
+        an = ctx.createAnalyser();
+        an.fftSize = 2048;
+        an.smoothingTimeConstant = 0.3;
+        ctx.createMediaElementSource(el).connect(an).connect(ctx.destination);
+        this.metered.set(el, an);
+      }
+      return an;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The analyser `meter` gave `el`, if it has one. */
+  meterOf(el: HTMLMediaElement | null): AnalyserNode | null {
+    return (el && this.metered.get(el)) ?? null;
   }
 
   /** The EQ to hear (null: flat). Takes effect at once, even mid-play. */

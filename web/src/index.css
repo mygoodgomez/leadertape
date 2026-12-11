@@ -62,6 +62,13 @@
 .rec-light { animation: rec-blink 1.2s steps(1, end) infinite; }
 @media (prefers-reduced-motion: reduce) { .rec-light { animation: none; } }
 
+/* A record being recorded turns at 33⅓ rpm, one turn in 1.8 s, in twelve hard steps, as a strobe would show it.
+ * It stops dead when the recording does, where it got to. Still for those who'd rather nothing moved. */
+@keyframes disc-turn { to { transform: rotate(360deg); } }
+.disc-turn { animation: disc-turn 1.8s steps(12) infinite; }
+.disc-stopped { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .disc-turn { animation: none; } }
+
 /* No rounded corners anywhere. */
 @theme {
   --radius-xs: 0;
@@ -179,6 +186,30 @@
   }
 }
 
+/* A chip's new words coming out of braille noise (Decode, ui.tsx), drawn over the real words, which are see-through
+ * meanwhile. The braille isn't in JetBrains Mono, so it comes from another font, of another width: each character
+ * gets a cell as wide as one of the chip's own (1ch and the chips' 0.14em of tracking), so nothing shifts as the
+ * letters lock in, and the chip keeps the real words' width. The characters are pseudo-elements' content, which
+ * isn't the page's text: nothing reads or matches the noise. */
+.decode {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  letter-spacing: 0;
+  white-space: pre;
+  pointer-events: none;
+}
+.decode > span {
+  flex: none;
+  width: calc(1ch + 0.14em);
+  overflow: hidden;
+}
+.decode > span::before {
+  content: attr(data-c);
+}
+
 /* Behind a modal (ui.tsx): the rest of the app, dimmed, so the modal stands out from it. More in the dark theme,
  * whose page is near black already. Plain colours, as some browsers still in use don't give ::backdrop the
  * page's variables. */
@@ -187,4 +218,21 @@ dialog::backdrop {
 }
 :root[data-theme="dark"] dialog::backdrop {
   background: rgb(0 0 0 / 0.7);
+}
+
+/* A cover (ui.tsx's Cover): a dither of itself on a canvas, a cell to each of the canvas's pixels, scaled up square.
+ * The image under it is hidden until the dither is there, so it doesn't show in colour while that's made. Pointed
+ * at, or focused with the keyboard in the link or button around it, it steps up to the image itself and back down
+ * on leaving (ui.tsx sets data-reveal), not faded. */
+.cover-dither {
+  image-rendering: pixelated;
+}
+.cover:is([data-dither="loading"], [data-dither="placeholder"]) > img {
+  visibility: hidden;
+}
+.cover[data-reveal="image"] > img {
+  visibility: visible;
+}
+.cover[data-reveal="image"] > :not(img) {
+  visibility: hidden;
 }
