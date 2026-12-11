@@ -933,6 +933,59 @@ def test_playing_a_made_file_in_the_browser(server, page):
     expect(files.get_by_role("button", name="Pause “First”")).to_have_count(0)
 
 
+LEVELS = "[...document.querySelectorAll('[data-meter] [data-level]')].map((b) => +b.dataset.level)"
+
+
+def test_a_playing_file_s_button_is_a_meter_in_the_browser(server, page):
+    """Done: while a file plays, its play button shows three bars, low, mid and high, from what's playing; under
+    the pointer it shows the pause it is. It's still the same button. No bars while it's paused, when the page is
+    hidden, or when motion is reduced (the pause is shown, as before)."""
+    from playwright.sync_api import expect
+    made(page, server)
+    files = files_box(page)
+    play = files.get_by_role("button", name="Play “First”")
+    expect(play.locator("[data-meter]")).to_have_count(0)
+    play.click()
+    button = files.get_by_role("button", name="Pause “First”")
+    meter = button.locator("[data-meter]")
+    expect(meter).to_be_attached(timeout=10_000)
+    expect(meter).to_be_hidden()                     # the pointer's still on it, from the click: the pause
+    page.mouse.move(0, 0)
+    expect(meter).to_be_visible()
+    expect(meter.locator("[data-level]")).to_have_count(3)
+    expect(files.locator("[data-meter]")).to_have_count(1)            # only the row that's playing
+    # The bars follow the sound: up in every band while the file plays, and down to nothing once it's silent.
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l >= 1)", timeout=10_000)
+    page.evaluate(f"{AUDIO}.muted = true")
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l === 0)", timeout=10_000)
+    page.evaluate(f"{AUDIO}.muted = false")
+    page.wait_for_function(f"() => {LEVELS}.every((l) => l >= 1)", timeout=10_000)
+    # Under the pointer, the pause.
+    button.hover()
+    expect(meter).to_be_hidden()
+    expect(button.locator("svg")).to_be_visible()
+    page.mouse.move(0, 0)
+    expect(meter).to_be_visible()
+    # Motion reduced: the pause, and no bars.
+    page.emulate_media(reduced_motion="reduce")
+    expect(meter).to_have_count(0)
+    expect(button.locator("svg")).to_be_visible()
+    page.emulate_media(reduced_motion="no-preference")
+    expect(meter).to_be_visible()
+    # The page hidden: nothing to draw, so no bars (and nothing running to move them).
+    page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange')); }""")
+    expect(meter).to_have_count(0)
+    page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange')); }""")
+    expect(meter).to_be_visible()
+    # Paused: the play button it was.
+    button.click()
+    expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
+    expect(files.locator("[data-meter]")).to_have_count(0)
+    assert page.evaluate(f"{AUDIO}.paused")
+
+
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     """Stopped while the second track is made: where it got to, the first track made with its loudness and
     clicks; then made again. And the same rip as if vinylrip had been quit there, or the make had failed."""
