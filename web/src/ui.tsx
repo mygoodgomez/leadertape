@@ -161,6 +161,31 @@ export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | 
   );
 }
 
+/** A word in a chip shaped as a status chip is, for a part of something: a track "Made", "Cleaning", "Waiting". */
+export function Chip({ look, children }: { look: "working" | "waiting" | "done"; children: ReactNode }) {
+  const looks = { working: WORKING, waiting: WAITING, done: "border-ink text-ink" };
+  return (
+    <span className={cx("inline-flex h-6 shrink-0 items-center border px-2 text-[0.62rem] font-medium tracking-[0.14em] uppercase", looks[look])}>
+      {children}
+    </span>
+  );
+}
+
+/** How far something has got, 0–1: upright stripes filling a hairline box, orange while it goes, grey once it
+ * has stopped. */
+export function ProgressBar({ fraction, label, stopped = false, className }: {
+  fraction: number; label: string; stopped?: boolean; className?: string;
+}) {
+  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className={cx("h-4 border border-ink bg-panel p-px", className)}>
+      <div className="h-full transition-[width] duration-500 ease-linear" style={{ width: `${percent}%`,
+        backgroundImage: `repeating-linear-gradient(to right, var(${stopped ? "--mute" : "--accent"}) 0 4px, transparent 4px 6px)` }} />
+    </div>
+  );
+}
+
 /** A small × that removes something (a file, a rip). */
 export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (

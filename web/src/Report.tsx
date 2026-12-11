@@ -14,17 +14,26 @@ export function ReportButton({ jobId, onReveal }: { jobId: string; onReveal?: ()
       <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={() => setOpen(true)}>
         <Brackets>View report</Brackets>
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Report" width="wide" footer={
-        <>
-          <a href={api.reportUrl(jobId)} download className={BRACKETED} title="The report as a Markdown file, as it is in the output folder">
-            <Brackets>Download Markdown</Brackets>
-          </a>
-          <Button onClick={() => setOpen(false)}>Close</Button>
-        </>
-      }>
-        <ReportBody jobId={jobId} onReveal={onReveal} />
-      </Modal>
+      <ReportModal jobId={jobId} open={open} onClose={() => setOpen(false)} onReveal={onReveal} />
     </>
+  );
+}
+
+/** The report, over the page, for a page with more than one way to open it. */
+export function ReportModal({ jobId, open, onClose, onReveal }: {
+  jobId: string; open: boolean; onClose: () => void; onReveal?: () => void;
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title="Report" width="wide" footer={
+      <>
+        <a href={api.reportUrl(jobId)} download className={BRACKETED} title="The report as a Markdown file, as it is in the output folder">
+          <Brackets>Download Markdown</Brackets>
+        </a>
+        <Button onClick={onClose}>Close</Button>
+      </>
+    }>
+      <ReportBody jobId={jobId} onReveal={onReveal} />
+    </Modal>
   );
 }
 
