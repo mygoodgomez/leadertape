@@ -30,7 +30,9 @@ When things go wrong:
 `fake` plays a file into the recorder instead of an input, as fast as it's read (or `speed` times as fast as
 it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
 from there on, as an interface that's been unplugged, `gone_at` (s) has its device go away there while the audio
-carries on (as Core Audio does, from the default input), and `hang` makes letting go of it hang.
+carries on (as Core Audio does, from the default input), and `hang` makes letting go of it hang. `name` is
+what the input's called (FAKE_NAME unless given), and no `file` is no interface at all (`vinylrip serve
+--fake-input none`).
 """
 
 import json
@@ -58,6 +60,7 @@ DISK_MARGIN = 200 * 1024 ** 2    # bytes left free when it stops for want of spa
 DISK_STOP_S = 15.0          # (s) of recording time left: stop, keeping what's recorded
 NO_AUDIO_S = 3.0            # (s) nothing from the input this long: it's gone (unplugged, switched off)
 DEVICE_EVERY = 0.5          # (s) whether the input's device is still there is asked this often
+FAKE_NAME = "Test input"    # a fake input's name, unless it's given one
 CLOSE_WAIT_S = 3.0          # (s) the most letting go of the input may take
 
 _server_gone = False
@@ -176,8 +179,10 @@ class FakeInput:
 
     def __init__(self, fake: dict, q: "queue.Queue") -> None:
         from .audio import probe
+        if not fake.get("file"):
+            raise RuntimeError("There's no audio interface (vinylrip serve --fake-input none).")
         info = probe(Path(fake["file"]))
-        self.rate, self.channels, self.name = info["sample_rate"], info["channels"], "Test input"
+        self.rate, self.channels, self.name = info["sample_rate"], info["channels"], fake.get("name", FAKE_NAME)
         self.fake, self.q = fake, q
         self.stopped = threading.Event()
         self.stall_at = fake.get("stall_at")

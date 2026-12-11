@@ -30,6 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
 from ..inputs import format_time
 from ..plan import Plan, relative
+from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
@@ -691,9 +692,12 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     def record_inputs() -> schemas.InputDevices:
         """The audio inputs there are now, asked of a recorder process of its own (see record_worker)."""
         if fake_input is not None:
+            if not fake_input.get("file"):     # --fake-input none
+                return {"devices": [], "problem": None}
             info = audio.probe(Path(fake_input["file"]))
-            return {"devices": [{"name": "Test input", "hostapi": "Test", "channels": info["channels"],
-                                 "default_rate": info["sample_rate"], "rates": [info["sample_rate"]], "default": True}],
+            return {"devices": [{"name": fake_input.get("name", FAKE_NAME), "hostapi": "Test",
+                                 "channels": info["channels"], "default_rate": info["sample_rate"],
+                                 "rates": [info["sample_rate"]], "default": True}],
                     "problem": None}
         try:
             r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
