@@ -79,6 +79,10 @@
 }
 
 @layer base {
+  /* A disabled control wrapped in something with a help balloon (`help` in ui.tsx) lets the pointer through to
+     the wrapper, whose balloon says why it's disabled: not every browser lets a disabled control be pointed at. */
+  [data-tip] > :disabled { pointer-events: none; }
+  [data-tip]:has(> :disabled) { cursor: not-allowed; }
   html {
     @apply bg-paper text-ink antialiased;
     font-size: 15px;

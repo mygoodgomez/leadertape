@@ -71,7 +71,7 @@ AIM_DB = -9.0               # the middle of levels.TARGET, what gain advice aims
 TARGET_TOP_DB = -6.0        # the top of levels.TARGET: where music should peak, for hum before there's music
 RUN_OUT_S = 20.0            # (s) of only groove noise after music: the side has finished
 NEEDLE_UP_SAY_S = 120.0     # (s) of only the interface's noise after music: said, in case the record's done
-STOP_AFTER_S = 60.0         # (s) auto-stop's wait after the music, unless it's given (Settings: 10 s to 5 minutes)
+STOP_AFTER_S = 60.0         # (s) auto-stop's wait after the music, unless it's given (Settings: 30 s to 5 minutes)
 REVOLUTIONS = {"33⅓": 60 / (100 / 3), "45": 60 / 45}   # (s) a revolution: a locked groove clicks once a turn
 LOCKED_TURNS = 4            # a click repeating this many turns is a locked groove...
 LOCKED_CORRELATION = 0.5    # ...when the clicks' envelope correlates this well a turn apart
@@ -401,10 +401,12 @@ class Take:
             if mid != state:
                 self.messages.pop(mid, None)
                 self.dismissed.discard(mid)
-        if state == "run_out" and not self.check_only:
-            what = ("The needle's going round the locked groove at the end of the side." if self.locked else
-                    f"Nothing but run-out groove for {RUN_OUT_S:.0f} seconds.")
-            self._say("run_out", INFO, f"{what} Flip it and the recording carries on, or press “Stop”.")
+        # Said only when there's something to do: the needle going round a locked groove, with auto-stop off. Groove
+        # noise alone says nothing (a quiet passage can be taken for it), nor does anything with auto-stop on: it's
+        # only waiting to stop by itself.
+        if state == "run_out" and self.locked and not self.check_only and not self.stop_at_end:
+            self._say("run_out", INFO, "The needle's going round the locked groove at the end of the side. Flip it "
+                                       "and the recording carries on, or press “Stop”.")
 
     def _locked_groove(self) -> bool:
         """A click repeating once a revolution, at either speed, in the groove noise since the music ended."""

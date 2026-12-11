@@ -23,7 +23,7 @@ import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willReco
 import { host } from "./host";
 import { Ticker } from "./Ticker";
 import { go, type Route } from "./nav";
-import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
+import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration, help } from "./ui";
 
 /** ⌃⌘S makes the sidebar full or collapses it; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
 function useKeys() {
@@ -57,7 +57,7 @@ function Running() {
   return (
     <div className="flex min-w-0 shrink items-stretch" aria-live="polite">
       {take && (
-        <a href={take.job ? `#/rip/${take.job}` : "#/"} title="The recording: open its rip"
+        <a href={take.job ? `#/rip/${take.job}` : "#/"} {...help("The recording: open its rip")}
           className="flex shrink-0 items-center gap-2 border-l border-ink px-3 text-xs font-medium tracking-[0.14em] whitespace-nowrap hover:bg-ink/[0.07]">
           {take.phase === "starting" || take.phase === "recording" ? (
             <><span aria-hidden className="rec-light size-2 rounded-full bg-accent" /><span>REC</span> <span className="tabular tracking-normal">{duration(seconds ?? 0)}</span></>
@@ -65,7 +65,7 @@ function Running() {
         </a>
       )}
       {job && (
-        <a href={`#/rip/${job.id}`} title={ripName(job)}
+        <a href={`#/rip/${job.id}`} {...help(ripName(job))}
           className="relative flex min-w-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-ink/[0.07]">
           <Spinner /><span className="truncate">{doing(job)}</span>
           {job.status === "rendering" && job.overall !== null && <MadeBar fraction={job.overall} />}
@@ -97,7 +97,7 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
         {/* In the Mac app, the window's own buttons sit here. */}
         {host.native && <div className="w-[78px] shrink-0" />}
         <button type="button" id={TOGGLE} onClick={toggleSidebar} aria-pressed={sidebar} aria-controls="sidebar"
-          aria-label="Sidebar" title={`${sidebar ? "Collapse" : "Expand"} the sidebar (⌃⌘S)`}
+          aria-label="Sidebar" {...help(`${sidebar ? "Collapse" : "Expand"} the sidebar (⌃⌘S)`)}
           className={cx(BRACKETED, "shrink-0 px-3")}>
           <Brackets><Icon name="sidebar" className="size-4" /></Brackets>
         </button>
@@ -161,7 +161,8 @@ function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean;
   const [focused, setFocused] = useState(false);
   return (
     <li>
-      <a href={`#/rip/${rip.id}`} title={name} aria-current={current ? "page" : undefined}
+      {/* No help balloon with the name: a name too long for the row scrolls by itself while it's pointed at. */}
+      <a href={`#/rip/${rip.id}`} aria-current={current ? "page" : undefined}
         onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
         onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
         className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",
@@ -253,7 +254,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
         ))}
       </ul>
       <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-ink/[0.05]"
-        title="The interface “Record” records from: change it on New rip or in Settings">
+        {...help("The interface “Record” records from: change it on New rip or in Settings", true)}>
         <Label className="mb-1.5">Interface</Label>
         {iface === null ? <LoadingInterfaces /> : iface.name === null ? (
           <span className="text-sm text-accent-ink">None found</span>
@@ -285,16 +286,16 @@ function Rail({ route }: { route: Route }) {
     <nav id="sidebar" aria-label="Sidebar" data-state="collapsed"
       className="flex w-[31px] shrink-0 flex-col border-r border-ink bg-panel">
       <a href="#/" className={cellLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}
-        aria-label="New rip" title="New rip">
+        aria-label="New rip" {...help("New rip")}>
         <PixelIcon name="plus" />
       </a>
       <a href="#/rips" className={cellLook(rips)} aria-current={rips ? "page" : undefined}
-        aria-label="Rips" title={activity ? `Rips: ${activity.rips}` : "Rips"}>
+        aria-label="Rips" {...help(activity ? `Rips: ${activity.rips}` : "Rips")}>
         <PixelIcon name="record" />
       </a>
       <a href="#/rips/review" className={cellLook(review)} aria-current={review ? "page" : undefined}
         aria-label={toReview ? `To review, ${toReview} waiting on you` : "To review"}
-        title={toReview ? `To review: ${toReview} waiting on you` : "To review: nothing waits on you"}>
+        {...help(toReview ? `To review: ${toReview} waiting on you` : "To review: nothing waits on you")}>
         <PixelIcon name="eye" />
         {/* Something waits on you: a mark at the corner, as the count says it when full. */}
         {toReview > 0 && <span aria-hidden className={cx("absolute top-[3px] right-[3px] size-[5px]", review ? "bg-paper" : "bg-ink")} />}
@@ -304,7 +305,7 @@ function Rail({ route }: { route: Route }) {
           const current = route.page === "rip" && route.id === r.id;
           return (
             <li key={r.id}>
-              <a href={`#/rip/${r.id}`} aria-label={ripName(r)} title={ripName(r)} aria-current={current ? "page" : undefined}
+              <a href={`#/rip/${r.id}`} aria-label={ripName(r)} {...help(ripName(r))} aria-current={current ? "page" : undefined}
                 className={cx(CELL, current ? "bg-ink/[0.12]" : "hover:bg-ink/[0.05]")}>
                 <Cover url={r.art_url} className="size-[22px]" />
               </a>
@@ -313,7 +314,7 @@ function Rail({ route }: { route: Route }) {
         })}
       </ul>
       <a href="#/settings" className={cx(cellLook(route.page === "settings"), "border-t border-b-0 border-ink")}
-        aria-current={route.page === "settings" ? "page" : undefined} aria-label="Settings" title="Settings (⌘,)">
+        aria-current={route.page === "settings" ? "page" : undefined} aria-label="Settings" {...help("Settings (⌘,)")}>
         <PixelIcon name="gear" />
       </a>
     </nav>
