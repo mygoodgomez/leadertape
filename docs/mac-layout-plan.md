@@ -11,12 +11,12 @@ Two things shape the order:
 - **The app stays a web page served by `vinylrip serve` until the very end.** Every package below ends with
   something Nik can open in a browser at `http://127.0.0.1:8765/` and try. Wrapping the page and the Python
   engine up as a Mac app is the last package (M1), and nothing before it may depend on it.
-- **Almost all of it is the page.** The server already does nearly everything the screens show. Three small
-  server changes are needed (S1 to S3), and one more is optional (S4).
+- **Almost all of it is the page.** The server already does nearly everything the screens show. Four small
+  server changes are needed (S1 to S4).
 
 Contents: [the screens](#1-the-screens), [words](#2-words), [rules for every package](#3-rules-for-every-package),
 [how the page is built](#4-how-the-page-is-built), [order](#5-order), [the packages](#6-the-packages),
-[decisions still open](#7-decisions-still-open), [not part of this](#8-not-part-of-this).
+[decisions](#7-decisions), [not part of this](#8-not-part-of-this).
 
 
 ## 1. The screens
@@ -100,7 +100,7 @@ already works out:
   `.venv/bin/pip install -e ".[dev]" playwright==1.63.0`, then `cd web && npm install && npm run build`. Don't
   run `playwright install` there.
 - **The browser is the test bench.** Each package says what Nik should be able to do in the browser when it's
-  done. Do it yourself first, in Chromium at 1320 × 840 and at a phone's width, light and dark, and attach
+  done. Do it yourself first, in Chromium at 1320 × 840 and at 1100 × 700, light and dark, and attach
   screenshots of each screen the package touched next to its mock.
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests in
   `tests/test_e2e.py` find things by their words and roles, so most packages change tests. Change a test only
@@ -111,8 +111,8 @@ already works out:
 - **After changing `server/schemas.py`:** `.venv/bin/python -m vinylrip.server.openapi`, and commit
   `web/src/api.gen.ts`.
 - **Nothing is removed by omission.** If the app does something today that no mock shows (zoom buttons on the
-  waveform, ⌘Z, the keyboard shortcuts and their help, several output formats at once, several releases on
-  one rip, files left over from an earlier make, the phone layout), it stays, placed where it fits the new
+  waveform, ⌘Z, the keyboard shortcuts and their help, several releases on one rip,
+  files left over from an earlier make), it stays, placed where it fits the new
   layout. Removing a feature needs a line in this plan or a yes from Nik. The removals this plan does make are
   listed in each package under "Goes".
 - **Nothing native yet.** No package before M1 may need anything a browser can't do. Settings that only make
@@ -149,8 +149,11 @@ whole.
 Each page gives the frame three things: its body, its action bar (may be empty), and (Review only) its
 inspector. Today's `ActionBar` in `JobPage.tsx` is the start of the second.
 
-**Phone width.** The sidebar becomes a drawer opened by the title bar's toggle; the inspector goes under the
-main column; the action bar stays at the foot. The mocks don't show this; keep it plain.
+**Desktop only** (decided 11 December). The page is laid out for a window 1100px wide or more and isn't
+arranged for a phone any longer. Under 1100px the sidebar hides itself (the toggle still opens it, over the
+page); nothing else adapts. Today's phone-width classes (`max-sm:`, `sm:`) can go as each page is rebuilt.
+`vinylrip serve --lan` and its QR code are left alone: the page still opens on a phone, only it isn't laid out
+for one. The README's lines about using a phone are changed to say so (in Q1).
 
 **Running inside the Mac app.** One module, `web/src/host.ts`, exports `host.native` (false in a browser) and
 no-op functions for what only the app can do. M1 fills them in. Until then, anything behind `host.native` is
@@ -165,13 +168,13 @@ second request. That is a small server change inside L1.
 ## 5. Order
 
 Work lands on a long-lived branch, `feature/mac-layout`, package by package, and that branch is merged to
-`main` once Q1 passes. (Open decision 1: Nik may prefer straight to `main`.)
+`main` once Q1 passes (decided 11 December). Until then `main` keeps the layout it has.
 
 ```
 W1 words ──┐
            ├─► L1 frame ─┬─► L2 Rips
 D0 fake    │             ├─► L3 New rip ──► L4 Recording ──► (S1 auto-stop)
-input ─────┘             ├─► L5 before ID
+input ─────┘             ├─► L5 before ID (S4 lands with it)
                          ├─► L6 Review
                          ├─► L7 making, done, stopped ──► L8 file player (needs S3)
                          └─► L9 Settings (S2 lands with it)
@@ -185,11 +188,11 @@ input ─────┘             ├─► L5 before ID
 - **L1 before every other L.** After L1 the old pages sit inside the new frame and still work; L2 to L9 then
   replace them one at a time, in any order, and can be done side by side by different people. L4 needs L3 (they
   share a file), L8 needs L7.
-- **S1, S2, S3 are small and independent of the layout.** They can be done at any point; each names the L
+- **S1 to S4 are small and independent of the layout.** They can be done at any point; each names the L
   package that shows it.
 
 Rough sizes, for planning: W1 medium, D0 small, L1 medium, L2 small, L3 medium, L4 medium, L5 medium,
-L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, Q1 small, M1 large.
+L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, Q1 small, M1 large.
 
 
 ## 6. The packages
@@ -281,6 +284,13 @@ counts follow a rip from "Needs release info" to "Done".
 - 5.3: no rips yet. One panel: "Put a record on and press “Record”. vinylrip records the side, works out
   where each track starts and ends, and makes a tagged file for each." and "New rip →".
 
+- **Recordings that aren't rips yet** (decided 11 December; not in the mocks). Today New rip lists
+  recordings sitting in the folder that no rip uses (`Waiting` in `Home.tsx`, from `/api/inbox`). That list
+  moves here: at the foot of 5.1, under the rips, a section "Recordings not yet ripped", shown only when
+  there are any: a row per file (name, length, sample rate, when it was saved) with "Make a rip →" and a
+  bracketed "Move to the Trash". Making a rip opens it, as `ripOf` does. The sidebar's "Rips" count doesn't
+  include them. Don't name the folder.
+
 **Not built:** file counts and sizes in the action bar (the server doesn't report them; decided 11 December).
 
 **In the browser:** the three states, by deleting every rip, then making one, then leaving one to review.
@@ -298,7 +308,11 @@ counts follow a rip from "Needs release info" to "Done".
     interface, inputs, sample rate, as three selects (today's `InputPicker`, relaid). Opening the interface
     select lists the interfaces with a tick on the chosen one and "// the Mac's default input" after that one
     (1.8). Under the row, the level meter with the target area (−12 to −6 dBFS) highlighted and one line of
-    advice under it. See open decision 2 for when the meter is live.
+    advice under it. **The meter is live** (decided 11 December, replacing the 8 December decision): the
+    page starts a level check (`/api/record` with `mode: "check"`) when New rip is the page in front and an
+    interface is chosen, and stops it when you leave the page, hide the tab, or press "Record" (which turns
+    the check into a recording, as the server already allows). Nothing is saved by a check. While files are
+    being made the meter still runs.
   - No interface (1.2): the box shows a callout, "No audio interface found. Plug the interface in, then
     refresh the list", with the refresh icon button (the `reset` icon) that asks `/api/record/inputs` again.
     "Record" in the action bar is disabled.
@@ -314,12 +328,10 @@ counts follow a rip from "Needs release info" to "Done".
   "At “Stop”, “ID tracks” starts."; at the right, "Record" (accent). While files are being made, "Record" is
   disabled and the text says "Recording waits while the files are made."
 
-**Stays though not drawn:** recordings waiting in the folder (`Waiting` in `Home.tsx`). Open decision 3 says
-where; until decided, keep them as a quiet list under the drop area. The line saying what will be made, with
-its link to Settings.
+**Stays though not drawn:** the line saying what will be made, with its link to Settings.
 
 **Goes:** the "Stop by itself when the record ends" checkbox (it becomes a setting: S1). The "Check level"
-link, if open decision 2 goes the mock's way.
+link (the meter is live). The list of recordings waiting in the folder (it moves to Rips: L2).
 
 **Tests:** `test_the_tracklist_box_on_new_rip_in_the_browser`, `test_record_in_the_browser`.
 
@@ -366,7 +378,7 @@ land on the rip.
 - **Header** as L4's, with the right chip.
 - **"Recording" box:** a play button and the whole recording's waveform, with "21:40 // 96 kHz, 24-bit" in
   its title bar. Play works today for a rip that has its file (`/api/inbox/{name}`). The waveform before
-  ID'ing needs S4; without S4 the box shows the play button and a plain position bar.
+  ID'ing needs S4.
 - **The release info box**, one component used on New rip, while recording, and here (today:
   `TracklistField` and `WhatWasIt`). One rule everywhere: the field at full width; under it, what vinylrip
   made of it.
@@ -387,7 +399,11 @@ land on the rip.
 - **Waiting** (2.5): a "Waiting" box saying what it's waiting for (`useWaitingFor`) and "“ID tracks” starts
   by itself when the recording stops." Action bar: "Cancel".
 - **ID'ing tracks** (2.6): a "Progress" box with the steps as a checklist (today's `Progress`), the time left
-  in its title bar. Action bar: "Cancel". See open decision 6 for where Cancel leads.
+  in its title bar. Action bar: "Cancel".
+- **Cancel**, on Waiting and on ID'ing, puts the rip back to "Recorded" (2.3), ready for “ID tracks” again,
+  with nothing lost. It doesn't show a "Stopped" page. Today the server makes such a rip `cancelled`: either
+  have `/cancel` put a rip that was queued or analysing back to `recorded`, or have the page show a
+  `cancelled` rip whose stage is `analyse` as 2.3. The first is cleaner; say which was done.
 
 **Tests:** `test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser`, `test_rip_in_the_browser`.
 
@@ -396,8 +412,8 @@ land on the rip.
 
 ### L6. Review
 
-**Mocks:** 3.1 to 3.7. The largest package. Split it into three pull requests in this order if that helps:
-(a) the layout, (b) the inspector, (c) the track tab.
+**Mocks:** 3.1 to 3.7. The largest package. Split it into two pull requests in this order if that helps:
+(a) the layout and the Tracks table, (b) the inspector.
 
 **What:**
 
@@ -412,18 +428,21 @@ land on the rip.
     Artist, Length, Release, Preview, Rec'd); then per release a heading row (cover, "Artist – Album", "Label
     // Cat // Year // Genre // 4 tracks, all recorded", where it's from, "Edit release info" / "Done"), which
     opens the release's fields under itself (3.5: Artist, Album, Year, Genre, "Change cover"; today's
-    `ReleaseFields`); then the tracks. The selected track's row is inverted. A track with something to check
-    has its number in accent.
-- **Inspector** (right, 300px), with a two-part switch across its whole top edge: "This rip" / "Track A2"
-  (the selected track's number).
-  - **This rip:** "Cleanup" group (Clicks, Crackle, Hiss, Rumble filter, Mono bass below 100 Hz, Volume:
-    today's `CleanupPanel` and the level control); "EQ" group with its on/off switch sitting on the group's
-    top border at the right, the curve with all three handles, and one line saying what it does (`EqPanel`);
-    "Output" group, edited in place (`OutputFields`: format, bit depth, sample rate, "Keep the recording too",
-    file name, folder, "Makes: …", "Back to the defaults"). The inspector scrolls by itself.
-  - **Track:** "Tags" (Title, Artist); "Start and end" (Start and End fields, "Set to playhead", "Revert",
-    then "Length 6:09 // 2 s shorter than the release's 6:11"). This is today's `TrackEditor`, moved here from
-    under the track's row. Clicking a track row selects it and switches to this tab.
+    `ReleaseFields`); then the tracks. A track with something to check has its number in accent.
+  - **A track opens under its own row** (3.4; decided 11 December, as the app does today with
+    `TrackEditor`): clicking a row inverts it and opens, on a tinted ground, Title, Artist, Start and End
+    fields in one row; under them "Length 6:09 // 2 s shorter than the release's 6:11" at the left and "Set
+    to playhead" and "Revert" at the right; under a dotted rule, a "Clean this track" switch at the left and
+    "Done" at the right. One track is open at a time. The release's fields open the same way under its
+    heading, so both kinds of metadata are edited in the table.
+- **Inspector** (right, 300px), headed "This rip // every track". It holds only what applies to the whole
+  rip, and scrolls by itself:
+  - "Cleanup" group (Clicks, Crackle, Hiss, Rumble filter, Mono bass below 100 Hz, Volume: today's
+    `CleanupPanel` and the level control);
+  - "EQ" group with its on/off switch sitting on the group's top border at the right, the curve with all
+    three handles, and one line saying what it does (`EqPanel`);
+  - "Output" group, edited in place (`OutputFields`): Format (one choice: see below), bit depth, sample rate,
+    "Keep the recording too", file name, folder, "Makes: …", "Back to the defaults".
 - **Action bar:** Play, the position, the Original / Cleaned / Removed switch, then at the right "Delete rip"
   (danger link) and "Make AIFFs →".
 - **Sidebar hidden** (3.7): the main column takes the room.
@@ -432,11 +451,14 @@ land on the rip.
 sends them back when it's turned on. The server needs no change.
 
 **Stays though not drawn:** the keyboard shortcuts and their help (move the "?" button to the "Recording"
-box's title bar); ⌘Z and "Saved · ⌘Z undoes"; several output formats at once and the MP3 quality (open
-decision 4); cleaning only some tracks (the per-track "clean" tick moves to the Track tab); leftover files;
+box's title bar); ⌘Z and "Saved · ⌘Z undoes"; the MP3 quality, shown when the format is MP3; leftover files;
 `Notes`.
 
-**Goes:** the bar of key hints under the waveform. "Start again" on Review (the server refuses it once
+**One format** (decided 11 December): Format is a single choice (AIFF, WAV, FLAC, ALAC, MP3), here and in
+Settings. The page sends `formats` with one entry; the server and the CLI keep taking several. A rip saved
+with several shows the first and, beside it, "also made: MP3" until the format is changed.
+
+**Goes:** making several formats at once from the page. The bar of key hints under the waveform. "Start again" on Review (the server refuses it once
 tracks are ID'd): "Delete rip" takes its place.
 
 **Tests:** `test_review_by_keyboard_in_the_browser`, `test_cleanup_in_the_browser`,
@@ -507,13 +529,12 @@ Notifications, Discogs) and a "Saved" mark at the right that shows after a chang
   login; Show the recording in the menu bar; Show progress on the Dock icon): built, but shown only when
   `host.native` (section 4), so not in the browser.
 - **Recording:** the interface, inputs and sample rate, as on New rip, with "What “Record” records from…
-  Recording always makes a 24-bit WAV."; the level meter (live while this pane is open: see open decision 2);
+  Recording always makes a 24-bit WAV."; the level meter (live while this pane is open, as on New rip: L3);
   "The end of the record" (S1).
 - **Cleanup:** "New rips cleanup": Off / Gentle / Normal / Strong (the server's `none`, `light`, `standard`,
   `heavy`); "Low end": Rumble filter, Mono bass below 100 Hz (S2); "Volume": Peak −1 dB / As recorded /
-  Loudness, and for Loudness the target and the most limiting. (Open decision 5: the name of that third
-  choice.)
-- **Output:** today's `OutputFields` with the example of what's made, and "Each rip can be changed in its
+  Loudness, and for Loudness the target and the most limiting.
+- **Output:** today's `OutputFields`, with Format as one choice (L6), with the example of what's made, and "Each rip can be changed in its
   review. Changing these doesn't change rips already started."
 - **Notifications:** today's, with the new words.
 - **Discogs:** today's token field.
@@ -588,16 +609,16 @@ one serve them all.
 the second ask doesn't read the file again.
 
 
-### S4. (Optional) the recording's waveform before its tracks are ID'd
+### S4. The recording's waveform before its tracks are ID'd
 
-**Shown in:** L5's "Recording" box. See open decision 7.
+**Shown in:** L5's "Recording" box. Decided 11 December: do it.
 
 **Today:** peaks are made during ID'ing (`pipeline.py`), so a rip that's only been recorded has none.
 
 **Change:** make the peaks when the recording is saved (the recorder already holds a coarse wave) or on first
 ask, for a rip with a file and no plan: `GET /api/jobs/{id}/peaks` answers from them instead of 404.
 
-Without S4, L5 shows a play button and a position bar there, and nothing else in the plan changes.
+L5 can be built before S4 lands: until then its box shows the play button and a plain position bar.
 
 
 ### Q1. The whole journey
@@ -608,7 +629,7 @@ Needs everything above.
 release info pasted while recording → Stop → ID → Review (one edit of each kind) → Make → play a file → the
 report → Rips → Settings. Then the side roads: a dropped file, no interface, a question about the release
 info, check the recording, a second rip waiting, stop while making, interrupted, failed. Light and dark, the
-desktop width and a phone's.
+window at 1320 × 840 and at 1100 × 700.
 
 Compare every screen with its mock and list the differences: each is fixed, or written down as intended.
 
@@ -633,28 +654,27 @@ Last. Nothing above depends on it. To be planned in detail when Q1 has passed; w
   (which is also the "choose the folder" feature left out of L9).
 
 
-## 7. Decisions still open
+## 7. Decisions
 
-Each has the default the packages assume, so no one is blocked. A different answer changes only the package
-named.
+Settled on 11 December 2026, and written into the packages above:
 
-1. **Where the work lands.** Default: a branch `feature/mac-layout`, merged to `main` after Q1, so `main`
-   keeps the layout it has until the new one is whole. Other choice: each package straight to `main`. (All.)
-2. **When the level meter is live on New rip.** The mock shows live meters before Record is pressed. On
-   8 December the decision was the opposite: the interface isn't listened to until "Record" or "Check
-   level". Default: follow the mock, listening only while New rip (or Settings › Recording) is the page in
-   front, and stopping when it isn't. (L3, L9.)
-3. **Recordings already in the folder.** The mock has only "drop a file". Today New rip also lists
-   recordings waiting in the folder. Default: keep the list, quietly, under the drop area. (L3.)
-4. **Several formats at once.** The mock's Output group has one Format choice; today a rip can make several
-   (AIFF and MP3, say), with an MP3 quality. Default: keep several, as today's control. (L6, L9.)
-5. **The name of the third volume choice.** "Peak −1 dB / As recorded / Loudness" still says Loudness.
-   Default: leave it. (L6, L9.)
-6. **Where "Cancel" leads on Waiting and ID'ing.** Default: back to 2.3 (the rip, "Recorded", ready for
-   “ID tracks” again), not to a "Stopped" page. (L5.)
-7. **The waveform before ID'ing** (S4). Default: do it; it is small, and 2.1 to 2.6 all show it. (L5.)
-8. **Track editing in the inspector.** The mock moves a track's tags, start and end from under its row to
-   the inspector's Track tab. Default: as the mock. (L6.)
+| | Decided | Where |
+|---|---|---|
+| Where the work lands | `feature/mac-layout`, merged to `main` after Q1 | section 5 |
+| The level meter on New rip | Live while the page is in front, as the mock shows (this replaces the 8 December decision not to listen until "Record" or "Check level") | L3, L9 |
+| Recordings in the folder that aren't rips | Off New rip; a section at the foot of Rips | L2, L3 |
+| Output formats | One format per rip from the page | L6, L9 |
+| Editing a track | Under its row in the Tracks table, as the release is; the inspector holds only rip-wide settings | L6 |
+| The waveform before ID'ing | Do it | S4, L5 |
+| "Cancel" on Waiting and ID'ing | Back to "Recorded" (2.3) | L5 |
+| Phone layout | Dropped: desktop only | section 4 |
+
+Still open, with the default the packages assume:
+
+1. **The name of the third volume choice.** "Peak −1 dB / As recorded / Loudness" still says Loudness, though
+   the control is now called Volume. Default: leave it. (L6, L9.)
+2. **Where "Recordings not yet ripped" sits.** Default: the foot of the Rips page, as L2 says. The other
+   place talked about was the sidebar; it has no mock in either place yet. (L2.)
 
 
 ## 8. Not part of this
@@ -665,4 +685,5 @@ named.
 - File counts and sizes on the Rips page.
 - Sides and the flip as things the app knows about; naming the recording after the release; stop after the
   last side (step 4 of the record-first plan, still waiting).
+- A layout for phones.
 - The older static mock set (W screens) and the first Swift-style set: superseded by the screens here.
