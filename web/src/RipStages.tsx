@@ -136,7 +136,7 @@ function WhatWasIt({ job, tracklist, field, onChanged }: {
         <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
           <span title={why ?? undefined}>
             <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || busy !== null}>
-              {stopped ? "Try again" : <>ID tracks <span aria-hidden>→</span></>}
+              {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again") : <>ID tracks <span aria-hidden>→</span></>}
             </Button>
           </span>
           {job.recorded_here && (

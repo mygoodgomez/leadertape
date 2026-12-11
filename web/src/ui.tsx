@@ -161,6 +161,47 @@ export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | 
   );
 }
 
+/** A word in a chip shaped as a status chip is, for a part of something: a track "Made", "Cleaning", "Waiting". */
+export function Chip({ look, children }: { look: "working" | "waiting" | "done"; children: ReactNode }) {
+  const looks = { working: WORKING, waiting: WAITING, done: "border-ink text-ink" };
+  return (
+    <span className={cx("inline-flex h-6 shrink-0 items-center border px-2 text-[0.62rem] font-medium tracking-[0.14em] uppercase", looks[look])}>
+      {children}
+    </span>
+  );
+}
+
+/** How far something has got, 0–1: upright stripes filling a hairline box, orange while it goes, grey once it
+ * has stopped. */
+export function ProgressBar({ fraction, label, stopped = false, className }: {
+  fraction: number; label: string; stopped?: boolean; className?: string;
+}) {
+  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className={cx("h-4 border border-ink bg-panel p-px", className)}>
+      <div className="h-full transition-[width] duration-500 ease-linear" style={{ width: `${percent}%`,
+        backgroundImage: `repeating-linear-gradient(to right, var(${stopped ? "--mute" : "--accent"}) 0 4px, transparent 4px 6px)` }} />
+    </div>
+  );
+}
+
+/** How far one part of something has got, 0–1, as a thin orange line: the track being made. */
+export function LineBar({ fraction, label, className }: { fraction: number | null; label: string; className?: string }) {
+  const percent = Math.round((fraction ?? 0) * 100);
+  return (
+    <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className={cx("block h-1 bg-ink/10", className)}>
+      <span className="block h-full bg-accent transition-[width] duration-300 ease-linear" style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
+/** Something said about the page in a dashed box: what happened to a make, what the report has to check. */
+export function Note({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx("border border-dashed border-line-strong bg-panel px-4 py-3 text-sm", className)}>{children}</div>;
+}
+
 /** A small × that removes something (a file, a rip). */
 export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (

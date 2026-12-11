@@ -643,6 +643,8 @@ def test_output_edits_and_files_left_behind(client):
     files = client.app.state.jobs.plan(job_id).items[0].files
     assert [(k, p.parent.name, p.name) for k, p in files.items()] == [
         ("flac", "FLAC", "TEST Artist - First.flac"), ("mp3", "MP3", "TEST Artist - First.mp3")]
+    assert track["size"] == sum(p.stat().st_size for p in files.values())          # every format's, for Done
+    assert first["tracks"][0]["size"] < track["size"]                                # (the MP3 alone, before)
     got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
     assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
     # The MP3s made first, outside the formats' folders, are left as they were.
@@ -727,6 +729,31 @@ def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
     lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
     assert not any(e["kind"] == "progress" for e in lines)
     assert [e["track"] for e in lines if e["kind"] == "step" and e["track"]] == [1, 2]
+    # Each track as it's made, with its loudness (no cleanup here, so no clicks), for the page's rows.
+    made = [e for e in lines if e["kind"] == "made"]
+    assert [e["track"] for e in made] == [1, 2] and all(e["lufs"] is not None and e["clicks"] is None for e in made)
+
+
+def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
+    """Queued behind something (here, as while a take records), a make has its own run in the log already, so
+    the last make's tracks aren't read as this one's: nor if it's stopped before it starts."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+        assert any(e["kind"] == "made" for e in lines)                 # the first make's
+        assert (lines[-1]["kind"], lines[-1]["text"]) == ("stage", "render")
+        job = client.post(f"/api/jobs/{job_id}/cancel").json()
+        assert (job["status"], job["track"]) == ("cancelled", None)
+        lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+        assert lines[-1]["kind"] == "stage"                             # nothing made since
+    finally:
+        jobs.hold = lambda: False
 
 
 def test_a_tracks_bar_isnt_emptied_when_making_follows_cleaning(client, monkeypatch):

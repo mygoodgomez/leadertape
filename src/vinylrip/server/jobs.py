@@ -502,6 +502,10 @@ class JobManager:
         with self.lock:
             self.update(job_id, status="queued", stage=stage, step=None, fraction=None, track=None, overall=None,
                         error=None)
+            # A new run starts here in the log, so the page doesn't read the last one's tracks as made while this
+            # one waits its turn, or if it's stopped (or vinylrip quit) before it starts. (`_run` marks it again.)
+            with self.events_file(job_id).open("a") as f:
+                f.write(json.dumps(dataclasses.asdict(events.Event("stage", stage)), ensure_ascii=False) + "\n")
             self.cancels[job_id] = threading.Event()
         self.todo.put(job_id)
 

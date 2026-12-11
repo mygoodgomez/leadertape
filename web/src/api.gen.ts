@@ -6,7 +6,7 @@ export type Stage = "analyse" | "render";
 export type Preset = "none" | "light" | "standard" | "heavy";
 export type Level = "gentle" | "normal" | "strong";
 export type Variant = "original" | "cleaned" | "removed";
-export type EventKind = "stage" | "step" | "log" | "warning" | "error";
+export type EventKind = "stage" | "step" | "log" | "warning" | "error" | "made";
 export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
 export type Mp3Quality = "320" | "256" | "192" | "v0";
 export type SampleRate = "source" | "44100" | "48000" | "max48";
@@ -339,6 +339,7 @@ export interface PlanTrack {
   has_preview: boolean;
   file: string | null;
   format: "mp3" | "aiff" | "wav" | "flac" | "alac" | null;
+  size: number;
   lufs: number | null;
   true_peak: number | null;
   gain: number | null;
@@ -359,13 +360,15 @@ export interface PlanTrack {
 
 /** One line of the progress stream (/api/jobs/{id}/events, as `progress` events). */
 export interface ProgressEvent {
-  kind: "stage" | "step" | "log" | "warning" | "error";
+  kind: "stage" | "step" | "log" | "warning" | "error" | "made";
   text: string;
   step: string | null;
   fraction: number | null;
   at: number;
   track?: number | null;
   overall?: number | null;
+  lufs?: number | null;
+  clicks?: number | null;
 }
 
 /** Advice while recording (see vinylrip.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */
