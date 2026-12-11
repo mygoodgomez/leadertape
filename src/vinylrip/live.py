@@ -429,8 +429,9 @@ class Take:
         playing = self.state == "playing"
         if t >= NO_SIGNAL_S and not self.signal:
             self._say("no_signal", RESTART,
-                      "No signal: every sample is silent. The wrong input may be chosen or muted, or macOS hasn't let "
-                      "vinylrip use audio input: allow the app that started vinylrip serve (Terminal, say) under "
+                      "No signal: every sample is silent. The wrong interface or inputs may be chosen, or muted, or "
+                      "macOS hasn't let vinylrip record audio: allow the app that started vinylrip serve (Terminal, "
+                      "say) under "
                       "System Settings → Privacy & Security → Microphone, then start vinylrip again.")
         elif self.signal:
             self._unsay("no_signal")
@@ -439,7 +440,7 @@ class Take:
         zeros = self.scanner.zeros
         if self.signal and zeros.open is not None and self.scanner.done - zeros.open >= SILENT_S * self.rate:
             self._say("silent", RESTART,
-                      f"The input went silent at {format_length(zeros.open / self.rate)}: every sample since is 0. "
+                      f"The interface went silent at {format_length(zeros.open / self.rate)}: every sample since is 0. "
                       "Check the interface is plugged in, on and not muted, then start the side again.")
 
         spans = self.spans

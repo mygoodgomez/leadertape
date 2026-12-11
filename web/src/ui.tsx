@@ -113,14 +113,14 @@ export function Cover({ url, className = "size-12", bare = false }: { url: strin
 const WAITING = "border-dashed border-line-strong text-mute";
 const WORKING = "border-accent text-accent-ink";
 const YOUR_TURN = "border-ink bg-ink text-paper";
-const statusLook: Record<Status, [string, string]> = {
-  new: ["Ready to record", WAITING],
+// A new rip (no recording yet) has no chip: it's New rip with its release info filled in.
+const statusLook: Record<Exclude<Status, "new">, [string, string]> = {
   recording: ["Recording", "border-accent bg-accent text-white"],
   recorded: ["Recorded", YOUR_TURN],
   queued: ["Waiting", WAITING],
-  analysing: ["Finding tracks", WORKING],
+  analysing: ["ID'ing tracks", WORKING],
   review: ["Ready to review", YOUR_TURN],
-  rendering: ["Making", WORKING],
+  rendering: ["Making files", WORKING],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
   cancelled: ["Stopped", WAITING],
@@ -128,11 +128,11 @@ const statusLook: Record<Status, [string, string]> = {
 };
 
 /** A rip's status, as the list and its page show it: what it's doing, or what it's waiting for. */
-export function StatusChip({ job }: { job: Pick<Job, "status" | "files_word" | "tracklist" | "take_problem"> }) {
+export function StatusChip({ job }: { job: Pick<Job, "status" | "tracklist" | "take_problem"> }) {
+  if (job.status === "new") return null;
   const [shown, look] = statusLook[job.status];
-  const label = job.status === "rendering" ? `${shown} ${job.files_word}`
-    : job.status !== "recorded" ? shown
-    : job.take_problem ? "Check the take" : !job.tracklist ? "Needs a tracklist" : shown;
+  const label = job.status !== "recorded" ? shown
+    : job.take_problem ? "Check the recording" : !job.tracklist ? "Needs release info" : shown;
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
       {(job.status === "analysing" || job.status === "rendering") && <Spinner />}
@@ -437,11 +437,16 @@ export function size(bytes: number): string {
 export function when(iso: string): string {
   const d = new Date(iso);
   const today = new Date();
-  const days = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
+  const days = daysAgo(d);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
   return d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+
+/** How many calendar days ago `d` was, by the clock here: 0 today, 1 yesterday. */
+export function daysAgo(d: Date): number {
+  return Math.round((new Date(new Date().toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
 }
 
 /** A number with a true minus sign (and a plus, with `plus`). Rounds −0.0 to 0.0. */

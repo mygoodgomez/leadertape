@@ -283,8 +283,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         for f in files:
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
-                raise VinylripError(f"{name}: screenshots aren't read any more. Paste the tracklist, or a link to the "
-                                    "release on Bandcamp, Apple Music or Discogs.")
+                raise VinylripError(f"{name}: screenshots aren't read any more. Paste a link to the release on "
+                                    "Bandcamp, Apple Music or Discogs, or its tracklist.")
             inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
@@ -669,9 +669,9 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                                text=True, timeout=20)
             found = json.loads(r.stdout)
         except subprocess.TimeoutExpired:
-            return {"devices": [], "problem": "The audio inputs didn't answer."}
+            return {"devices": [], "problem": "The audio interfaces didn't answer."}
         except ValueError:                     # it crashed before saying anything: its traceback says why
-            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio inputs couldn't be listed."}
+            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio interfaces couldn't be listed."}
         if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
             return {"devices": [], "problem": found["error"]}
         return {"devices": found, "problem": None}

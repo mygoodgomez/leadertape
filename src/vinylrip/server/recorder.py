@@ -154,7 +154,7 @@ class Recorder:
             with self.jobs.lock:                  # so no job starts in between (see JobManager._next)
                 making = self.jobs.making() if mode == "record" else None
                 if making:
-                    raise VinylripError(f"Record is ready when the {making.files_word} are made: making them while "
+                    raise VinylripError("Recording waits while the files are made: making them while "
                                         "recording could make the recording drop out.")
                 self._reset()
                 self.phase, self.mode, self.stop_at_end = "starting", mode, stop_at_end
@@ -368,14 +368,15 @@ class Recorder:
         try:
             inputs.trash(dest)
         except VinylripError:
-            self.error = f"Couldn't move the take to the Trash, so it's kept in the to-process folder as {dest.name}."
+            self.error = (f"Couldn't move the recording to the Trash, so it's kept in the to-process folder as "
+                          f"{dest.name}.")
 
     def _done(self, msg: dict) -> tuple[str, str, Callable[[str], str]] | None:
         """The take is saved. Returns the notification to send if it stopped by itself, for `_notify`."""
         seconds = msg.get("seconds", 0.0)
         at = format_length(seconds)
-        went_wrong = {"input_lost": f"The input, “{self.device}”, stopped at {at}: was it unplugged or switched "
-                                    "off?",
+        went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
+                                    "switched off?",
                       "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
         if self.mode == "check":
             self.error, self.result = went_wrong, None
@@ -389,7 +390,7 @@ class Recorder:
         self._event("status", self.status())
         if self.mode != "record" or not self.job:   # a Check level that stops says so on the page in front of you
             return None
-        why = {"input_lost": "the input went away", "disk": "the disk is almost full"}.get(msg.get("reason"))
+        why = {"input_lost": "the interface went away", "disk": "the disk is almost full"}.get(msg.get("reason"))
         if why:
             return "take_stopped", self.job, lambda name: f"Recording stopped at {at}: {why}. {name}"
         if msg.get("reason") == "end":
@@ -435,7 +436,7 @@ class Recorder:
             try:
                 _, rate, frames = wavfile.repair(path)
             except (ValueError, OSError) as e:   # left as it is, hidden
-                return self._lost(rip, f"{why} The take couldn't be read: {e}")
+                return self._lost(rip, f"{why} The recording couldn't be read: {e}")
             if not frames:
                 path.unlink()
                 return self._lost(rip, f"{why} Nothing was recorded.")
@@ -444,7 +445,7 @@ class Recorder:
         elif rip is None:
             return None
         elif not dest.is_file():                 # (its recorder may have saved it when vinylrip went away)
-            return self._lost(rip, f"{why} Nothing of the take was saved.")
+            return self._lost(rip, f"{why} Nothing of the recording was saved.")
         problem = f"{why} What was recorded is kept."
         try:
             if rip:

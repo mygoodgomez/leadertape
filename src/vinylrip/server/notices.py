@@ -4,12 +4,12 @@ Which ones go out is up to Settings › Notifications, asked each time one would
 none with Show system notifications off, otherwise those switched on; and none at all when vinylrip was started
 with --no-notify. The kinds, and what each is for:
 
-- review: Find tracks finished, the rip is ready to review.
-- made: Make files finished.
-- failed: Find tracks or Make files stopped with an error (not when it was stopped on purpose).
-- take_stopped: a take stopped by itself because something went wrong (the input went away, the disk is almost
-  full, the recorder stopped unexpectedly): the record's still playing and nothing's recording it.
-- take_end: a take stopped by itself at the end of the record (Stop by itself when the record ends).
+- review: ID'ing tracks finished, the rip is ready to review.
+- made: making the files finished.
+- failed: ID'ing tracks or making the files stopped with an error (not when it was stopped on purpose).
+- take_stopped: a recording stopped by itself because something went wrong (the interface went away, the disk is
+  almost full, the recorder stopped unexpectedly): the record's still playing and nothing's recording it.
+- take_end: a recording stopped by itself at the end of the record (Stop by itself when the record ends).
 """
 
 import datetime as dt
@@ -54,11 +54,15 @@ def send(text: str) -> None:
 
 def rip_name(title: str | None, created: str) -> str:
     """A rip's name, as the page gives it (`ripName` in activity.ts): "Artist – Album" once known, else when it
-    was started."""
+    was started: "Recording, Today at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06"."""
     if title:
         return title
     try:
         d = dt.datetime.fromisoformat(created)
     except ValueError:
-        return "A rip"
-    return f"Rip of {d.day} {d:%b}, {d:%H:%M}"
+        return "A recording"
+    if d.tzinfo is not None:
+        d = d.astimezone()                 # the Mac's time, as the page shows it
+    days = (dt.date.today() - d.date()).days
+    day = "Today" if days == 0 else "Yesterday" if days == 1 else f"{d.day} {d:%b}"
+    return f"Recording, {day} at {d:%H:%M}"

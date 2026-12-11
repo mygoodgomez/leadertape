@@ -95,7 +95,7 @@ function Running() {
   return (
     <div className="ml-auto flex min-w-0 items-stretch max-sm:shrink-0" aria-live="polite">
       {take && (
-        <a href={take.job ? `#/rip/${take.job}` : "#/"} title="The take recording: open its rip"
+        <a href={take.job ? `#/rip/${take.job}` : "#/"} title="The recording: open its rip"
           className="flex shrink-0 items-center gap-2 border-l border-ink px-2 text-xs font-medium tracking-[0.14em] whitespace-nowrap hover:bg-ink/[0.07] sm:px-3">
           {take.phase === "recording" ? (
             <><span aria-hidden className="rec-light size-2 rounded-full bg-accent" /><span className="max-sm:sr-only">REC</span> <span className="tabular tracking-normal">{duration(seconds ?? 0)}</span></>

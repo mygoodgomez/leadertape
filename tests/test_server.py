@@ -83,7 +83,7 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     assert r.status_code == 400 and "has no artist" in r.json()["detail"]
     r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt",
                                        "tracklist_text": TRACKLIST})
-    assert r.status_code == 400 and "Give one tracklist" in r.json()["detail"]
+    assert r.status_code == 400 and "Give the release info once" in r.json()["detail"]
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
     assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
 

@@ -193,7 +193,7 @@ def test_the_input_going_silent_mid_take():
     """Every sample exactly 0 after there's been signal: the interface unplugged, switched off or muted."""
     take, _, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), np.zeros((3 * T.SR, 2)),
                                   T.music(5, seed=9)))
-    assert set(said) == {"silent"} and said["silent"].startswith("The input went silent at 0:27")
+    assert set(said) == {"silent"} and said["silent"].startswith("The interface went silent at 0:27")
 
 
 @pytest.mark.parametrize("name, parts", [

@@ -162,7 +162,7 @@ def test_stop_without_a_tracklist_waits_for_one(server, tmp_path, monkeypatch):
     r = server.delete(f"/api/inbox/{job['recording']}")
     assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
     r = server.post(f"/api/jobs/{rip}/find")
-    assert r.status_code == 400 and "Add the tracklist" in r.json()["detail"]
+    assert r.status_code == 400 and "Add the release info" in r.json()["detail"]
     server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
     assert server.post(f"/api/jobs/{rip}/find").json()["status"] in ("queued", "analysing")
     assert server.post(f"/api/jobs/{rip}/find").status_code == 400           # once
@@ -272,12 +272,12 @@ def test_nothing_starts_while_a_take_records(server, tmp_path):
     server.post("/api/record/stop")
     server.recorder.wait(30)
     assert rip_after_find_tracks(server, waiting)["status"] == "review"
-    # While a rip's files are made, Record says when it'll be ready.
+    # While a rip's files are made, Record says it waits.
     jobs = server.app.state.jobs
     jobs.update(waiting, status="rendering")
     jobs.running = waiting
     r = server.post("/api/record", json={})
-    assert r.status_code == 400 and "ready when the MP3s are made" in r.json()["detail"]
+    assert r.status_code == 400 and "Recording waits while the files are made" in r.json()["detail"]
     assert server.recorder.phase == "idle"
     status = server.post("/api/record", json={"mode": "check"}).json()       # checking the level is fine
     assert status["phase"] == "checking"
@@ -322,7 +322,7 @@ def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch
     assert audio.probe(inbox / name)["duration"] == pytest.approx(3.0)
     new = next(j for j in jobs.list() if j.recording == "no rip.wav")
     assert new.status == "recorded" and new.recorded_here and new.tracklist is None
-    assert jobs.get(lost).status == "new" and "Nothing of the take" in jobs.get(lost).take_problem
+    assert jobs.get(lost).status == "new" and "Nothing of the recording" in jobs.get(lost).take_problem
     assert not list(inbox.glob(".*")) and len(jobs.list()) == 3
     jobs.stop()
 
@@ -370,7 +370,7 @@ def test_the_interface_unplugged_while_recording(server, tmp_path):
     status = server.recorder.wait(60)
     result = status["result"]
     assert result["reason"] == "input_lost" and result["job"] == rip
-    assert result["problem"].startswith("The input, “Test input”, stopped at 0:20: was it unplugged")
+    assert result["problem"].startswith("The interface, “Test input”, stopped at 0:20: was it unplugged")
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
     job = server.get(f"/api/jobs/{rip}").json()
     assert job["status"] == "recorded" and job["take_problem"] == result["problem"] and job["tracklist"]
@@ -450,7 +450,7 @@ def test_a_recorder_that_doesnt_stop_is_stopped(server, stuck, monkeypatch):
     while server.get(f"/api/jobs/{status['job']}").json()["status"] == "recording" and time.time() < deadline:
         time.sleep(0.05)
     job = server.get(f"/api/jobs/{status['job']}").json()      # the stuck recorder wrote nothing
-    assert job["status"] == "new" and "Nothing of the take was saved" in job["take_problem"]
+    assert job["status"] == "new" and "Nothing of the recording was saved" in job["take_problem"]
 
 
 def test_the_input_going_away_while_audio_carries_on(server, tmp_path):

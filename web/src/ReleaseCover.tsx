@@ -64,7 +64,7 @@ export function ReleaseCover({ jobId, release, onCover }: { jobId: string; relea
         <span className="tabular truncate">{!url ? "None yet" : size?.url === url ? `${size.w} × ${size.h}` : ""}</span>
         {release.cover && (
           <button type="button" className={cx(BRACKETED, "shrink-0")} disabled={busy}
-            title="Go back to the cover the release came with (from where its tracklist came from, or none)"
+            title="Go back to the cover the release came with (from where its release info came from, or none)"
             onClick={() => onCover(release.id, null, release.cover)}><Brackets>Revert</Brackets></button>
         )}
       </div>

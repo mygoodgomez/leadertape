@@ -22,7 +22,7 @@ const TIP = "A low shelf, a bell and a high shelf over a live spectrum of what's
   + "frequency, and up or down to boost or cut; scroll over the middle dot to make the bell wider or narrower; "
   + "double-click a dot to make its band flat. You hear it straight away on Cleaned (changing it switches to Cleaned); "
   + "Original is the recording without it, to compare. Reset goes back to where it starts. It's applied to every "
-  + "track, before the loudness, when the files are made.";
+  + "track, before the volume, when the files are made.";
 
 type Band = "low" | "bell" | "high";
 const BANDS: Record<Band, { hz: keyof EqSettings; db: keyof EqSettings; range: readonly [number, number]; name: string }> = {

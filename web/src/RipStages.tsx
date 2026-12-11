@@ -1,5 +1,5 @@
-// A rip before its tracks are found: waiting for its take (Record), recording, then "What was it?" (the
-// tracklist, and Find tracks). And the strip across the top of every rip saying how far it's got.
+// A rip before its tracks are ID'd: waiting for its recording (Record), recording, then its release info and
+// “ID tracks”. And the strip across the top of every rip saying how far it's got.
 
 import { useState } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
@@ -35,8 +35,8 @@ export function StageStrip({ job }: { job: Job }) {
   const now = stageOf(job);
   const stages: [Stage, string][] = [
     ...(job.recorded_here ? [["record", "Record"] as [Stage, string]] : []),
-    ...(now === "tracklist" ? [["tracklist", "Tracklist"] as [Stage, string]] : []),
-    ["find", "Find tracks"], ["review", "Review"], ["make", `Make ${job.files_word}`],
+    ...(now === "tracklist" ? [["tracklist", "Release info"] as [Stage, string]] : []),
+    ["find", "ID tracks"], ["review", "Review"], ["make", `Make ${job.files_word}`],
   ];
   const at = stages.findIndex(([s]) => s === now);
   const stopped = STOPPED.includes(job.status);
@@ -68,7 +68,7 @@ export function BeforeTracks({ job, onChanged }: { job: Job; onChanged: () => vo
     <>
       <TracklistField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} compact={compact}
         disabled={!tracklist.loaded} />
-      {tracklist.error && <p className="mt-1 text-xs text-accent-ink">The tracklist wasn't kept: {tracklist.error}</p>}
+      {tracklist.error && <p className="mt-1 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
     </>
   );
 
@@ -126,22 +126,22 @@ function WhatWasIt({ job, tracklist, field, onChanged }: {
   return (
     <div className="mt-8 space-y-6">
       {job.take_problem && <Callout title={job.take_problem} />}
-      <Section title={stopped ? "Tracklist" : "What was it?"}>
+      <Section title="Release info">
         {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
         <p className="mb-3 text-sm text-mute">
           {stopped ? "If it was wrong, change it, then try again."
-            : "A link to the release, or its tracklist: Find tracks works out where each track starts and ends, and names the files."}
+            : "A link to the release, or its tracklist: “ID tracks” works out where each track starts and ends, and names the files."}
         </p>
         {field}
         <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
           <span title={why ?? undefined}>
             <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || busy !== null}>
-              {stopped ? "Try again" : <>Find tracks <span aria-hidden>→</span></>}
+              {stopped ? "Try again" : <>ID tracks <span aria-hidden>→</span></>}
             </Button>
           </span>
           {job.recorded_here && (
             <Button variant="danger" onClick={again} busy={busy === "again"} disabled={busy !== null}
-              title="The take goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again">
+              title="The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again">
               Start again
             </Button>
           )}

@@ -106,7 +106,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
         </Row>
       )}
       <Names value={value} onChange={onChange} />
-      <Row label="Archive" tip="Also keeps the whole recording, as FLAC (about half the size), with a cue sheet of the tracks and their exact in and out points. With it, you can delete the original and still split it differently later. The original is never changed.">
+      <Row label="Archive" tip="Also keeps the whole recording, as FLAC (about half the size), with a cue sheet of the tracks and exactly where each starts and ends. With it, you can delete the original and still split it differently later. The original is never changed.">
         <label className="flex min-h-8 items-center gap-2 text-sm">
           <Switch label="Keep the recording as FLAC" checked={value.archive} onChange={(v) => set({ archive: v })} />
           Keep the whole recording as FLAC, with a cue sheet
