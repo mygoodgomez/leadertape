@@ -164,11 +164,12 @@ export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | 
   );
 }
 
-/** A word in a chip shaped as a status chip is, for a part of something: a track "Made", "Cleaning", "Waiting". */
-export function Chip({ look, children }: { look: "working" | "waiting" | "done"; children: ReactNode }) {
-  const looks = { working: WORKING, waiting: WAITING, done: "border-ink text-ink" };
+/** A word in a chip shaped as a status chip is, for a part of something: a track "Made", "Cleaning", "Waiting";
+ * the recording's REC ("live": filled orange, as the Recording chip). */
+export function Chip({ look, children }: { look: "working" | "waiting" | "done" | "live"; children: ReactNode }) {
+  const looks = { working: WORKING, waiting: WAITING, done: "border-ink text-ink", live: statusLook.recording[1] };
   return (
-    <span className={cx("inline-flex h-6 shrink-0 items-center border px-2 text-[0.62rem] font-medium tracking-[0.14em] uppercase", looks[look])}>
+    <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.62rem] font-medium tracking-[0.14em] uppercase", looks[look])}>
       {children}
     </span>
   );
@@ -633,24 +634,17 @@ export function size(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-export function when(iso: string): string {
+/** When: "Today, 21:06", "Yesterday, 21:06", then the day, "7 Dec" ("7 Dec 2025" in another year), with its time
+ * too if `withTime` ("7 Dec, 21:06"). */
+export function when(iso: string, withTime = false): string {
   const d = new Date(iso);
   const today = new Date();
   const days = daysAgo(d);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
-  return d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
-}
-
-/** When, by day and time: "Today, 21:06", "Yesterday, 21:06", "7 Dec, 21:06" ("7 Dec 2025, 21:06" in another
- * year). */
-export function dayAndTime(iso: string): string {
-  const d = new Date(iso);
-  const days = daysAgo(d);
-  const day = days === 0 ? "Today" : days === 1 ? "Yesterday"
-    : d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
-  return `${day}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  const day = d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+  return withTime ? `${day}, ${time}` : day;
 }
 
 /** How many calendar days ago `d` was, by the clock here: 0 today, 1 yesterday. */

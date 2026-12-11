@@ -1791,37 +1791,48 @@ def test_record_in_the_browser(record_server, page):
     until_idle(page, record_server, 5)
 
 
-# Where the waveform's audio is drawn, in light mode's ink: the rightmost column with any (-1: none), and the
-# canvas's width and its Now line's x, in the canvas's pixels.
-DRAWN_TO = """([c, [r, g, b]]) => {
+# What the waveform's canvas shows, in its own pixels: the Now line (the column in light mode's accent, near the top),
+# the rightmost column with audio in it (light mode's ink; -1: none), how many columns have audio, and the scale.
+DRAWN = """([c, [r, g, b], [ar, ag, ab]]) => {
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-    const dpr = c.width / c.clientWidth;
-    let right = -1;
-    for (let x = 0; x < c.width; x++)
+    const at = (x, y) => 4 * (y * c.width + x);
+    let now = -1, right = -1, columns = 0;
+    for (let x = 0; x < c.width; x++) {
+      const i = at(x, 2);
+      if (now < 0 && d[i] === ar && d[i + 1] === ag && d[i + 2] === ab) now = x;
       for (let y = 0; y < c.height; y++) {
-        const i = 4 * (y * c.width + x);
-        if (d[i + 3] === 255 && d[i] === r && d[i + 1] === g && d[i + 2] === b) { right = x; break; }
+        const k = at(x, y);
+        if (d[k + 3] === 255 && d[k] === r && d[k + 1] === g && d[k + 2] === b) { right = x; columns++; break; }
       }
-    return { right, width: c.width, now: Math.round(Number(c.dataset.now) * dpr) };
+    }
+    return { now, right, columns, width: c.width, dpr: c.width / c.clientWidth };
 }"""
+LIGHT_ACCENT = (255, 79, 0)                              # --accent, light (index.css)
 
 
 def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
-    """While it records, the waveform shows the last six minutes: the newest audio is drawn just left of the Now line,
-    84% of the way across, and nothing right of it. Until six minutes have passed, it starts at Record pressed."""
+    """While it records, the waveform shows the last six minutes: a Now line 84% of the way across, where it's seen
+    (the line drawn, and its label), the newest audio drawn just left of it and nothing right of it; and it slides
+    left, from a Record pressed marker that moves with it, until six minutes have passed."""
     from playwright.sync_api import expect
     page.goto(record_server)
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
-    expect(page.get_by_text("Record pressed", exact=True)).to_be_visible()
-    expect(page.get_by_text("Now", exact=True)).to_be_visible()
     wave = page.get_by_label("The recording's waveform")
+    pressed, now_label = page.get_by_text("Record pressed", exact=True), page.get_by_text("Now", exact=True)
+    expect(pressed).to_be_visible()
+    seen = []
     for _ in range(3):                                   # as it slides left, a few times over
-        page.wait_for_timeout(500)
-        drawn = page.evaluate(DRAWN_TO, [wave.element_handle(), list(LIGHT_INK)])
-        assert abs(drawn["now"] - round(0.84 * drawn["width"])) <= 2, drawn
-        assert drawn["now"] - 4 <= drawn["right"] < drawn["now"], drawn   # up to Now, and none of it past
+        page.wait_for_timeout(700)
+        drawn = page.evaluate(DRAWN, [wave.element_handle(), list(LIGHT_INK), list(LIGHT_ACCENT)])
+        box, label = wave.bounding_box(), now_label.bounding_box()
+        assert abs(drawn["now"] - 0.84 * drawn["width"]) <= 2, drawn                 # the line, where it's drawn
+        assert abs(box["x"] + drawn["now"] / drawn["dpr"] - label["x"]) <= 2         # and its label beside it
+        assert drawn["now"] - 4 <= drawn["right"] < drawn["now"], drawn               # audio up to Now, none past it
+        seen.append((pressed.bounding_box()["x"], drawn["columns"]))
+    assert seen[0][0] > seen[1][0] > seen[2][0], seen    # Record pressed slides left with the audio...
+    assert seen[0][1] < seen[1][1] < seen[2][1], seen    # ...and there's more audio drawn each time
     page.get_by_role("button", name="Stop", exact=True).click()
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
 
