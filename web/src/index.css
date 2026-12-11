@@ -63,9 +63,10 @@
 @media (prefers-reduced-motion: reduce) { .rec-light { animation: none; } }
 
 /* A record being recorded turns at 33⅓ rpm, one turn in 1.8 s, in twelve hard steps, as a strobe would show it.
- * It stops dead when the recording does. Still for those who'd rather nothing moved. */
+ * It stops dead when the recording does, where it got to. Still for those who'd rather nothing moved. */
 @keyframes disc-turn { to { transform: rotate(360deg); } }
 .disc-turn { animation: disc-turn 1.8s steps(12) infinite; }
+.disc-stopped { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .disc-turn { animation: none; } }
 
 /* No rounded corners anywhere. */

@@ -2413,9 +2413,15 @@ TURNS = """els => els.map((el) => el.getAnimations().map((a) => {
 }))"""
 
 
+# Each record's turn: whether it's running, how far it's got (ms), and the angle it's drawn at.
+WHERE = """els => els.map((el) => { const [a] = el.getAnimations();
+    return [a.playState, a.currentTime, getComputedStyle(el).transform]; })"""
+
+
 def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar,
-    in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped."""
+    in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
+    stays at the angle it reached, not jumping back to the start."""
     from playwright.sync_api import expect
     page.goto(record_server)
     page.get_by_role("button", name="Record", exact=True).click()
@@ -2437,11 +2443,18 @@ def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
 
     page.goto(rip_page)
     expect(turning).to_have_count(2)
+    page.wait_for_timeout(400)                           # a few steps round
     page.get_by_role("button", name="Stop", exact=True).click()
-    expect(turning).to_have_count(0)                     # dead still at Stop, while it saves and after
-    expect(recent.get_by_role("link").first.locator("svg")).to_have_count(1)              # (the record's still drawn)
+    # Dead still at Stop, while it saves and after, where it got to: its turn paused, not gone (which would put it
+    # back at the start), and not moving on.
+    stopped = turning.and_(page.locator(".disc-stopped"))
+    expect(stopped).to_have_count(2)
+    where = stopped.evaluate_all(WHERE)
+    assert all(state == "paused" and at > 0 for state, at, _ in where), where
+    page.wait_for_timeout(400)
+    assert stopped.evaluate_all(WHERE) == where
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
-    assert turning.count() == 0
+    assert all(state == "paused" for state, _, _ in turning.evaluate_all(WHERE))
 
 
 def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):

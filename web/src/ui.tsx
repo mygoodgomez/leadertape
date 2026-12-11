@@ -128,11 +128,15 @@ export function PixelIcon({ name, className = "size-4" }: { name: keyof typeof p
   );
 }
 
-/** A record, in line, for a release without cover art. `turning`: it's being recorded, so it turns, at 33⅓. */
+/** A record, in line, for a release without cover art. `turning`: it's being recorded, so it turns, at 33⅓.
+ * When it stops, it stays at the angle it reached, as a record does, rather than jumping back. */
 export function Disc({ className = "size-12", bare = false, turning = false }: { className?: string; bare?: boolean; turning?: boolean }) {
+  const [turned, setTurned] = useState(turning);
+  if (turning && !turned) setTurned(true);
   return (
     <div className={cx("grid shrink-0 place-items-center bg-panel", !bare && "border border-ink", className)}>
-      <svg viewBox="0 0 32 32" className={cx("size-4/5 text-ink", turning && "disc-turn")} aria-hidden fill="none"
+      <svg viewBox="0 0 32 32" className={cx("size-4/5 text-ink", turned && "disc-turn", turned && !turning && "disc-stopped")}
+        aria-hidden fill="none"
         stroke="currentColor" strokeWidth="0.6">
         <circle cx="16" cy="16" r="14" />
         <circle cx="16" cy="16" r="11" strokeDasharray="1 1.5" />
