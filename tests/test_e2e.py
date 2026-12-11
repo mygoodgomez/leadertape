@@ -1174,53 +1174,86 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     # Recent opens the rip.
     recent.click()
     expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    # Collapsed, the recent rips are their covers, each named after its rip, and open it.
+    page.get_by_role("banner").get_by_role("button", name="Sidebar").click()
+    expect(sidebar).to_have_attribute("data-state", "collapsed")
+    cover = sidebar.get_by_role("list", name="Recent").get_by_role("link", name="TEST Artist – TEST EP")
+    expect(cover).to_have_attribute("aria-current", "page")
+    expect(cover.locator("img, svg").first).to_be_visible()         # its cover, or the record drawn for none
+    sidebar.get_by_role("link", name="New rip").click()
+    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    cover.click()
+    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    shoot(page, "4-sidebar-collapsed-a-rip")
 
 
 def test_the_sidebar_toggle_in_the_browser(server, page):
-    """The toggle (or ⌃⌘S) hides and shows the sidebar, and a reload keeps it as it was left. Under 1100 px it
-    hides itself, and the toggle opens it over the page until a link in it is followed."""
+    """The toggle (or ⌃⌘S) collapses the sidebar to a strip of icons 30 px wide and makes it full again, and a reload
+    keeps it as it was left. Under 1100 px it's the strip, and the toggle opens it full over the page until a link in
+    it is followed."""
     from playwright.sync_api import expect
     page.set_viewport_size({"width": 1320, "height": 840})
     page.goto(server)
     sidebar = page.get_by_role("navigation", name="Sidebar")
     toggle = page.get_by_role("banner").get_by_role("button", name="Sidebar")
+    main = page.get_by_role("main")
+    full = lambda: expect(sidebar).to_have_attribute("data-state", "full")
+    collapsed = lambda: expect(sidebar).to_have_attribute("data-state", "collapsed")
     expect(sidebar).to_be_visible()
+    full()
+    assert sidebar.bounding_box()["width"] == 250
     expect(toggle).to_have_attribute("aria-pressed", "true")
     assert toggle.bounding_box()["x"] == 0                    # in a browser, no room kept for a window's buttons
     # The mark is in the middle of the window.
     mark = page.get_by_role("banner").get_by_role("link", name="vinylrip").bounding_box()
     assert abs(mark["x"] + mark["width"] / 2 - 660) <= 1
     toggle.click()
-    expect(sidebar).to_be_hidden()
+    collapsed()
     expect(toggle).to_have_attribute("aria-pressed", "false")
+    # Collapsed: 30 px of icons, each a square link by its name; no interface; the page takes the rest.
+    assert sidebar.bounding_box()["width"] == 31             # (and its border)
+    for name in ("New rip", "Rips", "To review", "Settings"):
+        box = sidebar.get_by_role("link", name=name, exact=True).bounding_box()
+        assert (box["width"], box["height"]) == (30, 31), name   # (and the line under it)
+    expect(sidebar.get_by_text("Interface")).to_have_count(0)
+    assert main.bounding_box()["x"] == 31
+    sidebar.get_by_role("link", name="Rips", exact=True).click()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    expect(sidebar.get_by_role("link", name="Rips", exact=True)).to_have_attribute("aria-current", "page")
+    shoot(page, "4-sidebar-collapsed")
     page.reload()
-    expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
-    expect(sidebar).to_be_hidden()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    collapsed()
     page.keyboard.press("Control+Meta+s")
-    expect(sidebar).to_be_visible()
+    full()
     page.reload()
-    expect(sidebar).to_be_visible()
-    # Narrow: hidden, opened over the page, and closed again by following a link in it.
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    full()
+    page.goto(server)
+    # Narrow: the strip, opened full over the page (which stays where it is), and closed again by following a link.
     page.set_viewport_size({"width": 1000, "height": 700})
-    expect(sidebar).to_be_hidden()
+    collapsed()
+    assert main.bounding_box()["x"] == 31
     toggle.click()
-    expect(sidebar).to_be_visible()
+    full()
+    assert sidebar.bounding_box()["width"] == 250 and main.bounding_box()["x"] == 31
     sidebar.get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Appearance")).to_be_visible()
-    expect(sidebar).to_be_hidden()
+    collapsed()
     # The keyboard is on the page, not left in the sidebar.
     expect(page.get_by_role("main")).to_be_focused()
     # A click beside it closes it; so does a link to the page already open, and Escape, back to the toggle.
     toggle.click()
+    full()
     page.mouse.click(900, 400)
-    expect(sidebar).to_be_hidden()
+    collapsed()
     toggle.click()
     sidebar.get_by_role("link", name="Settings").click()
-    expect(sidebar).to_be_hidden()
+    collapsed()
     toggle.click()
     sidebar.get_by_role("link", name="New rip").focus()
     page.keyboard.press("Escape")
-    expect(sidebar).to_be_hidden()
+    collapsed()
     expect(toggle).to_be_focused()
     # ⌘, opens Settings from anywhere.
     page.set_viewport_size({"width": 1320, "height": 840})

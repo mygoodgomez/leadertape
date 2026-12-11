@@ -12,8 +12,8 @@
 //   │           │ action bar: 52px (`ActionBar`)    │              │
 //   └───────────┴───────────────────────────────────┴──────────────┘
 //
-// Laid out for a window 1100px wide or more. Narrower, the sidebar hides itself, and the toggle opens it over
-// the page.
+// Laid out for a window 1100px wide or more. The toggle collapses the sidebar to a strip of icons 30px wide
+// (`Rail`). Narrower than 1100px, it's the strip, and the toggle opens it full over the page.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { doing, refreshActivity, ripName, useActivity, useTakeSeconds } from "./activity";
@@ -22,9 +22,9 @@ import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
 import { go, type Route } from "./nav";
-import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
+import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
 
-/** ⌃⌘S shows or hides the sidebar; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
+/** ⌃⌘S makes the sidebar full or collapses it; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
 function useKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -96,7 +96,7 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
         {/* In the Mac app, the window's own buttons sit here. */}
         {host.native && <div className="w-[78px] shrink-0" />}
         <button type="button" id={TOGGLE} onClick={toggleSidebar} aria-pressed={sidebar} aria-controls="sidebar"
-          aria-label="Sidebar" title={`${sidebar ? "Hide" : "Show"} the sidebar (⌃⌘S)`}
+          aria-label="Sidebar" title={`${sidebar ? "Collapse" : "Expand"} the sidebar (⌃⌘S)`}
           className={cx(BRACKETED, "shrink-0 px-3")}>
           <Brackets><Icon name="sidebar" className="size-4" /></Brackets>
         </button>
@@ -223,7 +223,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
   // Over the page, following a link closes it, even to the page already open (its address doesn't change).
   const onClick = (e: React.MouseEvent) => overlay && (e.target as HTMLElement).closest("a") && closeOverlay();
   return (
-    <nav id="sidebar" aria-label="Sidebar" onClick={onClick}
+    <nav id="sidebar" aria-label="Sidebar" onClick={onClick} data-state="full"
       className={cx("flex w-[250px] shrink-0 flex-col border-r border-ink bg-panel",
         overlay && "absolute inset-y-0 left-0 z-30")}>
       <a href="#/" className={itemLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}>
@@ -266,6 +266,54 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
   );
 }
 
+const CELL = "relative flex h-[31px] shrink-0 items-center justify-center border-b border-line transition-colors";
+const cellLook = (on: boolean) => cx(CELL, on ? "bg-ink text-paper" : "hover:bg-ink/[0.05]");
+
+/** The sidebar collapsed: each of its links a square of an icon, the recent rips their covers. The interface
+ * isn't shown (Settings has it). Each says what it is when pointed at, and to a screen reader by its name. */
+function Rail({ route }: { route: Route }) {
+  const activity = useActivity();
+  const rips = route.page === "rips" && !route.only, review = route.page === "rips" && route.only === "review";
+  const toReview = activity?.to_review ?? 0;
+  return (
+    <nav id="sidebar" aria-label="Sidebar" data-state="collapsed"
+      className="flex w-[31px] shrink-0 flex-col border-r border-ink bg-panel">
+      <a href="#/" className={cellLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}
+        aria-label="New rip" title="New rip">
+        <PixelIcon name="plus" />
+      </a>
+      <a href="#/rips" className={cellLook(rips)} aria-current={rips ? "page" : undefined}
+        aria-label="Rips" title={activity ? `Rips: ${activity.rips}` : "Rips"}>
+        <PixelIcon name="record" />
+      </a>
+      <a href="#/rips/review" className={cellLook(review)} aria-current={review ? "page" : undefined}
+        aria-label={toReview ? `To review, ${toReview} waiting on you` : "To review"}
+        title={toReview ? `To review: ${toReview} waiting on you` : "To review: nothing waits on you"}>
+        <PixelIcon name="eye" />
+        {/* Something waits on you: a mark at the corner, as the count says it when full. */}
+        {toReview > 0 && <span aria-hidden className={cx("absolute top-[3px] right-[3px] size-[5px]", review ? "bg-paper" : "bg-ink")} />}
+      </a>
+      <ul aria-label="Recent" className="min-h-0 flex-1 overflow-y-auto">
+        {activity?.recent.map((r) => {
+          const current = route.page === "rip" && route.id === r.id;
+          return (
+            <li key={r.id}>
+              <a href={`#/rip/${r.id}`} aria-label={ripName(r)} title={ripName(r)} aria-current={current ? "page" : undefined}
+                className={cx(CELL, current ? "bg-ink/[0.12]" : "hover:bg-ink/[0.05]")}>
+                <Cover url={r.art_url} className="size-[22px]" />
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+      <a href="#/settings" className={cx(cellLook(route.page === "settings"), "border-t border-b-0 border-ink")}
+        aria-current={route.page === "settings" ? "page" : undefined} aria-label="Settings" title="Settings (⌘,)">
+        <PixelIcon name="gear" />
+      </a>
+    </nav>
+  );
+}
+
 // --- the frame -----------------------------------------------------------------------------------------
 
 export function Shell({ route, children }: { route: Route & { key: string }; children: ReactNode }) {
@@ -287,11 +335,13 @@ export function Shell({ route, children }: { route: Route & { key: string }; chi
   }, [route.key]);
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <TitleBar sidebar={sidebar.shown} />
+      <TitleBar sidebar={sidebar.full} />
       <Health />
       <OfflineBanner />
       <div className="relative flex min-h-0 flex-1">
-        {sidebar.shown && <Sidebar route={route} overlay={sidebar.overlay} />}
+        {/* Full over the page, the strip's room is kept, so the page doesn't move under it. */}
+        {sidebar.overlay && <div aria-hidden className="w-[31px] shrink-0 border-r border-ink bg-panel" />}
+        {sidebar.full ? <Sidebar route={route} overlay={sidebar.overlay} /> : <Rail route={route} />}
         {/* Over the page, a click beside it closes it. */}
         {sidebar.overlay && <div aria-hidden className="absolute inset-0 z-20" onClick={closeOverlay} />}
         <div className="flex min-w-0 flex-1 flex-col">
