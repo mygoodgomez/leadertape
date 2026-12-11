@@ -602,7 +602,7 @@ export function CheckLine({ status, live, kept, onMeasureAgain }: {
   return (
     <p className="flex items-baseline gap-2 text-sm" aria-live="polite">
       {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 leading-6">
         {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
         <Tip tip={advice && !right ? "vinylrip can't change the interface's gain: turn its knob by about that much." : undefined}
           className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
