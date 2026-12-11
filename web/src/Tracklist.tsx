@@ -193,7 +193,7 @@ function Release({ release: r, cover }: { release: ReleaseRead; cover: string | 
 function Tracks({ check }: { check: TracklistCheck }) {
   if (!check.listed.length) return <div />;
   return (
-    <ol aria-label="Tracks" className="border-y border-dashed border-line-strong text-sm">
+    <ol aria-label="Tracks" className="self-start border-y border-dashed border-line-strong text-sm">
       {check.listed.map((t, i) => (
         <li key={i} className="flex items-baseline gap-4 border-dashed border-line-strong py-1.5 [&+&]:border-t">
           <span className="tabular w-8 shrink-0 text-mute">{t.position}</span>
