@@ -681,7 +681,9 @@ both the rip and the file in the Trash.
   its recording go to the Trash." only when that is so, and "The rip goes to the Trash. Your recording stays
   where it is." otherwise.
 - **Change 2, the folder watcher** (`server/found.py`, which makes a rip of any recording it finds in the
-  to-process folder), is to go with that folder in F2, if Nik agrees (section 7, still open).
+  to-process folder), goes with that folder in F2 (decided 11 December: no folder is watched). Rips start only
+  from "Record" and from a dropped or chosen file. A recording put back from the Trash is a file again, not a
+  rip: drop it on the page to rip it again.
 
 
 ### F1. Where vinylrip keeps its own things
@@ -721,9 +723,13 @@ file), but this package sets up what M1 needs to stop copying.
 **Change:**
 
 - **Two folders become settings** (`server/schemas.py` `Defaults` and `AppSettings`): `recordings_folder`,
-  where recordings go, and `files_folder`, where the made files go (today's `--out`). Their defaults, and how
-  they are set before M1, are still open (section 7). A folder that can't be written to is refused when it's
-  set; if it stops being writable, "Record" says so.
+  where recordings go, and `files_folder`, where the made files go (today's `--out`). Before M1 each is set by
+  typing its path in the Files pane (F3; decided 11 December); M1 adds "Change…" with the Mac's folder panel.
+  A path is checked as it's saved: `~` is understood, a folder that isn't there is made (its parent must be),
+  and one that can't be written to is refused, with why. If it stops being writable later (a drive
+  unplugged), "Record" and "Make files" say so before starting, not halfway. Their defaults are still open
+  (section 7). `vinylrip serve --folder` and `--out` stay, for development and the tests: given, they win for
+  that run, and the pane shows the folder with "set by `vinylrip serve`" and doesn't let it be typed over.
 - **The recorder records there** (`Recorder`): the take as it records (`.name.recording`), the free disk space,
   and takes left unfinished, settled at start (look in the old to-process folder too, for one left from before).
 - **A dropped or chosen file is copied there** (the upload; the `same_file` check now against that folder). The
@@ -737,23 +743,38 @@ file), but this package sets up what M1 needs to stop copying.
   here and for an upload's copy (and for a v4 rip, whose recording sits in vinylrip's folder). "Delete rip" and
   "Start again" trash the recording only when it is (S5's update).
 - **Changing a folder moves nothing:** rips keep their paths; the next recording goes to the new folder.
+- **"Keep the recording too" makes no copy** (decided 11 December): it writes the cue sheet and the exact splits
+  beside the recording itself, named after it (`<recording>.cue`, `<recording> - splits.json`), the cue
+  sheet's `FILE` line naming the recording as it is. No FLAC is made (`archive.write` loses its encode, and
+  with it the "isn't lossless" note: a cue sheet suits any recording). The switch says what it does now, say
+  "Cue sheet beside the recording", in the inspector (L6) and the Output pane; the Done page's line ("the
+  recording kept beside them as FLAC, with a cue sheet") says where the cue sheet is; the CLI's `--archive`
+  help and the README's "What's made" follow. "Delete rip", when it trashes a recording, takes the cue sheet
+  and splits vinylrip wrote beside it too. From M1, a recording the person brought may sit in a folder
+  vinylrip can't write to: the report says the cue sheet couldn't be written there, and the make still
+  finishes. FLACs made by earlier rips stay where they are.
 - **The CLI:** `--folder` (where to look for the newest recording) defaults to the Recordings folder, and
   `--out` to the made files' folder, from the settings.
 
 **Goes:** the to-process folder as a place vinylrip looks in or writes to; `/api/inbox` (the list, the delete,
 the text preview) and `/api/open/inbox`; `NewJob.tracklist` (a .txt dropped on the page already goes into the
 release info box). The upload may keep its route (names in the API stay, as W1 says). The folder watcher
-(`server/found.py`), if Nik agrees (section 7). Recordings already in to-process stay there: their rips go on
+(`server/found.py`, and the `watch_folder` argument of `create_app`): no folder is watched (decided 11
+December). Recordings already in to-process stay there: their rips go on
 reading them, and nothing else does. Say so in the pull request and the README, and take every mention of
 to-process out of the README.
 
 **Tests:** a take lands in the folder set; after changing it, the next take lands in the new one and the old
-rip still plays; an upload's copy lands there; a v4 rip migrates and plays; "Delete rip" trashes a recording
+rip still plays; a typed folder that can't be written to is refused, and one that isn't there is made; an
+upload's copy lands there; a v4 rip migrates and plays; the cue sheet and splits land beside the recording, and
+no FLAC is made; a file put in the Recordings folder by hand doesn't become a rip; "Delete rip" trashes a recording
 vinylrip wrote and not one it didn't (make that rip with a path outside the folder, as M1 will); the CLI's
 defaults. The tests that put a file in to-process and make a rip of it change to give a path.
 
-**In the browser:** with D0's flag, record and find the file in the Recordings folder in Finder; drop a file
-and find its copy there; delete both rips and see the take and the copy in the Trash.
+**In the browser:** with D0's flag (and the folder set with `--folder` until F3 gives it a field), record and
+find the file in the Recordings folder in Finder; drop a file and find its copy there; make a rip's files with
+the cue sheet switch on and find the cue sheet beside the recording; delete both rips and see the take, the
+copy and the cue sheet in the Trash.
 
 
 ### F3. The Files pane: where things go, said once
@@ -765,13 +786,15 @@ date folder, the Done page shows the last two parts of the path ("output › Vin
 **What:**
 
 - **A seventh Settings pane, Files** (`#/settings/files`), after Output:
-  - "Recordings": the Recordings folder (F2), written as section 2 says, and how to change it (section 7).
+  - "Recordings": the Recordings folder (F2), as a path field: shown as section 2 says, typed into as a path
+    (`~/Music/…`), saved and checked when you leave the field, as the name templates are, with the reason
+    under it if it's refused. M1 adds "Change…" beside it.
   - "Made files": the made files' folder, the same way.
   - The file name and folder templates, moved here from Output (the review's inspector keeps them, per rip:
     L6), with the example as the whole path from the folder: "Music › Vinyl Rips › Artist - Album EP ›
     Artist - Title (Original Mix).aiff". `/api/names/example` returns it from the folder down. The
     inspector's example does the same.
-- The **Output** pane keeps the format, its quality, bit depth and sample rate, and "Keep the recording too".
+- The **Output** pane keeps the format, its quality, bit depth and sample rate, and the cue sheet switch (F2).
 - **The default folder template** becomes one folder per release, `{album_artist} - {album}`, in place of
   `Vinyl Rips {date}` (`output.DEFAULT_FOLDER`, and the CLI's `--folder-name`), so a rip's folder holds only
   that record. A rip with neither falls back to the date (a second template, or a rule in `output.render`; say
@@ -906,21 +929,15 @@ Settled on 11 December 2026, and written into the packages above:
 | Saying where files go | A Files pane in Settings: both folders, the name templates, and an example with the whole path | F3 |
 | The made files' default folder | One per release, `{album_artist} - {album}`, in place of `Vinyl Rips {date}` | F3 |
 | "Show in Finder" | No buttons. The path is the control; each file row has a "More" (⋯) menu, also on right-click, with "Show in Finder" | F4 |
+| Setting the two folders before M1 | A path typed in the Files pane, checked as it's saved; M1 adds "Change…" | F2, F3 |
+| "Keep the recording too" | No copy: the cue sheet and splits go beside the original recording | F2 |
+| Watching a folder | None: the folder watcher goes. Rips start from "Record" or a dropped or chosen file | S5, F2 |
 
-**Still open** (11 December), each with what's suggested:
-
-1. **How the two folders are set before M1**, since the Mac's folder picker comes with M1. (a) A path typed in
-   the Files pane, checked as it's saved (it exists or can be made, and can be written to), which M1 turns
-   into "Change…"; or (b) shown in the pane but set only with `vinylrip serve --recordings DIR --out DIR`.
-   Suggested: (a), so the person chooses without the command line.
-2. **"Keep the recording too"**, now that the recording is kept anyway. (a) Write the cue sheet and the
-   splits beside the recording, in the Recordings folder, and offer to turn the WAV into FLAC where it is; or
-   (b) as now, a FLAC copy beside the made files. Suggested: (a), which makes no copy.
-3. **The default folders**: suggested `~/Music/vinylrip/Recordings` for recordings and
-   `~/Music/vinylrip/Vinyl Rips` for the files made.
-4. **The folder watcher** (`server/found.py`, S5's change 2): suggested it goes with to-process (F2). The
-   Recordings folder is the person's and may hold other audio, and the watcher would make a rip of every file
-   in it. Rips would then start only from "Record" and from a dropped or chosen file.
+**Still open** (11 December): **the two folders' defaults**, before anyone types one: where recordings go
+(takes, and until M1 the copies of dropped files) and where the made files go (the folder each release's
+folder is made in). Suggested: `~/Music/vinylrip/Recordings` and `~/Music/Vinyl Rips`. `docs/mac-app-plan.md`
+proposed `~/Music/` for the made files, which suited `Vinyl Rips {date}` but would put each release's folder
+straight into Music now (F3). A checkout keeps its own git-ignored folders in the repo, as today.
 
 
 ## 8. Not part of this
