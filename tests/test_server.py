@@ -50,7 +50,7 @@ def wait(client, job_id, until, timeout=120):
     raise AssertionError(f"still {job['status']}")
 
 
-TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\nA2  Second  0:45\n"
+TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\nA2  Second  0:20\n"
 
 
 def start(client, **given):
@@ -96,7 +96,7 @@ def test_a_file_with_no_tracklist_waits_for_one(client):
     assert job["status"] == "recorded" and job["tracklist"] is None and not job["recorded_here"]
     assert job["settings"]["clean"] == "light" and job["files_word"] == "AIFFs"    # as Settings say
     assert job["settings"]["output"]["formats"] == ["aiff"]
-    assert job["length"] == pytest.approx(111, abs=0.1)
+    assert job["length"] == pytest.approx(61, abs=0.1)
     assert client.get(f"/api/jobs/{job['id']}/tracklist").json() == {"text": None}
     client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})
     client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": "  "})          # taken back
@@ -129,7 +129,7 @@ def test_tracklist_check(client):
 def test_inbox_lists_files(client):
     files = {f["name"]: f for f in client.get("/api/inbox").json()}
     assert files["TEST recording.aif"]["kind"] == "recording"
-    assert files["TEST recording.aif"]["duration"] == pytest.approx(111, abs=0.1)
+    assert files["TEST recording.aif"]["duration"] == pytest.approx(61, abs=0.1)
     assert files["tracklist.txt"]["kind"] == "tracklist"
 
 
@@ -192,12 +192,12 @@ def test_full_rip(client):
     assert job["title"] == "TEST Artist – TEST EP" and job["tracks"] == 2
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
-    assert plan["tracks"][1]["starts_at"] == pytest.approx(63.8, abs=0.05)
+    assert plan["tracks"][1]["starts_at"] == pytest.approx(38.8, abs=0.05)
     # In and out points set by hand, and reset.
-    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 50.0}}})
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
     assert r.status_code == 200, r.text
     first = r.json()["tracks"][0]
-    assert (first["starts_at"], first["ends_at"], first["start_set"], first["end_set"]) == (5.0, 50.0, True, True)
+    assert (first["starts_at"], first["ends_at"], first["start_set"], first["end_set"]) == (5.0, 20.0, True, True)
     assert first["min_start"] == 0.0 and first["max_end"] == pytest.approx(plan["tracks"][0]["split_after"]["time"])
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": None}}})
     first = r.json()["tracks"][0]
@@ -330,9 +330,9 @@ def test_review_edits(client):
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     split = plan["tracks"][0]["split_after"]
-    assert split["index"] == 0 and 61 < split["time"] < 64 and plan["tracks"][1]["split_after"] is None
+    assert split["index"] == 0 and 36 < split["time"] < 39 and plan["tracks"][1]["split_after"] is None
 
-    r = client.patch(f"/api/jobs/{job_id}/plan", json={"splits": {"0": 62.0}, "tags": {"1": {"title": "Second (Edit)"}}})
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"splits": {"0": 37.0}, "tags": {"1": {"title": "Second (Edit)"}}})
     assert r.status_code == 200, r.text
     plan = r.json()
     assert plan["tracks"][0]["split_after"]["moved"] and plan["tracks"][1]["title"] == "Second (Edit)"
@@ -344,16 +344,16 @@ def test_review_edits(client):
     assert warning not in [c["text"] for c in plan["checks"]]
 
     peaks = client.get(f"/api/jobs/{job_id}/peaks")
-    assert peaks.headers["x-peaks-per-second"] == "100" and len(peaks.content) == 2 * 11100
+    assert peaks.headers["x-peaks-per-second"] == "100" and len(peaks.content) == 2 * 6100
     # The TEST recording's surface noise is measured in the gap between its two tracks.
     assert -66 < float(peaks.headers["x-peaks-noise-db"]) < -50 and peaks.headers["x-peaks-range-db"] == "96.0"
 
-    wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66})
+    wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41})
     assert wav.status_code == 200 and wav.content[:4] == b"RIFF"
     assert abs(len(wav.content) - 44 - 6 * 48000 * 2 * 2) < 4096
     # With no cleanup, Cleaned is the recording (the page adds the EQ to it), and nothing is removed.
-    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "cleaned"}).status_code == 200
-    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 60, "end": 66, "variant": "removed"}).status_code == 400
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41, "variant": "cleaned"}).status_code == 200
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41, "variant": "removed"}).status_code == 400
 
 
 def test_cleanup_edits(client, monkeypatch, tmp_path):
@@ -690,8 +690,8 @@ def test_any_image_can_be_chosen_as_a_cover(client, tmp_path, name, ext):
 
 
 def test_each_release_has_its_own_cover(client, tmp_path):
-    job_id = start(client, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   1:00\n\n"
-                                          "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:45\n")
+    job_id = start(client, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\n\n"
+                                          "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:20\n")
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     first, second = client.get(f"/api/jobs/{job_id}/plan").json()["releases"]
     png = make_image(tmp_path / "TEST sleeve.png", 64, 64)

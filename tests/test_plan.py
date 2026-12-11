@@ -10,7 +10,7 @@ import pytest
 from vinylrip import VinylripError, audio, events, pipeline
 from vinylrip.plan import Plan
 
-from conftest import offline
+from conftest import LONGER, longer, make_recording, offline
 
 
 def quiet(fn, *a):
@@ -24,14 +24,14 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     plan, got = quiet(pipeline.analyse, job, offline())
     assert [it.title for it in plan.items] == ["First", "Second"]
     assert plan.items[0].segment.music_start == pytest.approx(1.0, abs=0.05)
-    assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
+    assert plan.items[1].segment.music_start == pytest.approx(39.0, abs=0.05)
     assert {e.step for e in got if e.kind == "step"} >= {"checksum", "analyse"}
     # A release with no previews at all is how the tracks were placed, not something to check: a note.
     assert not [t for t in plan.report.warnings if plan.report.check(t).kind == "preview"]
     assert "TEST EP has no preview audio, so its tracks were placed by their lengths and the gaps between them." \
         in plan.report.notes
     peaks = np.load(plan.peaks_file)
-    assert peaks.shape == (pytest.approx(11100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
+    assert peaks.shape == (pytest.approx(6100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
 
 
 def test_plan_survives_saving(job, tmp_path):
@@ -63,8 +63,8 @@ def test_edit_then_render(job, tmp_path):
     plan.report.doubt(0, "a doubt")
     assert ("a doubt", plan.report.checks["a doubt"]) in plan.to_check()
     assert plan.report.checks["a doubt"].kind == "split" and plan.report.checks["a doubt"].track == 0
-    plan.move_split(0, 62.0)                      # 0.5 s before the gap's middle: still in the gap
-    assert plan.overrides[0] == pytest.approx(62.0) and not plan.report.uncertain
+    plan.move_split(0, 37.0)                      # 0.5 s before the gap's middle: still in the gap
+    assert plan.overrides[0] == pytest.approx(37.0) and not plan.report.uncertain
     assert "a doubt" not in plan.report.checks
     plan.set_tags(1, title="Second (Edit)", genre="Techno")
     path = tmp_path / "plan.json"
@@ -73,7 +73,7 @@ def test_edit_then_render(job, tmp_path):
     out, got = quiet(pipeline.render, plan)
     files = sorted(p.name for p in out.glob("*.mp3"))
     assert files == ["TEST Artist - First.mp3", "TEST Artist - Second (Edit).mp3"]
-    assert abs(audio.probe(out / files[0])["duration"] - 60.42) < 0.1
+    assert abs(audio.probe(out / files[0])["duration"] - 35.42) < 0.1
     # The report is named after the release, so another rip on the same day doesn't replace it.
     assert plan.report_file == out / "TEST Artist - TEST EP - vinylrip report.md"
     report = plan.report_file.read_text()
@@ -86,30 +86,30 @@ def test_edit_then_render(job, tmp_path):
 def test_trim_sets_where_a_track_starts_and_ends(job, tmp_path):
     plan, _ = quiet(pipeline.analyse, job, offline())
     auto = plan.items[0].segment.cut_start
-    plan.set_trim(0, start=5.0, end=50.0)
+    plan.set_trim(0, start=5.0, end=20.0)
     seg = plan.items[0].segment
-    assert (seg.cut_start, seg.cut_end) == (pytest.approx(5.0), pytest.approx(50.0))
-    assert seg.length == pytest.approx(45.0, abs=0.05)              # the music is clamped to the file
+    assert (seg.cut_start, seg.cut_end) == (pytest.approx(5.0), pytest.approx(20.0))
+    assert seg.length == pytest.approx(15.0, abs=0.05)              # the music is clamped to the file
     assert 0 not in plan.report.cut_off                             # cut short on purpose, so not flagged
     path = tmp_path / "plan.json"
     plan.save(path)
     plan = Plan.load(path)
-    assert (plan.items[0].trim_in, plan.items[0].trim_out) == (5.0, 50.0)
+    assert (plan.items[0].trim_in, plan.items[0].trim_out) == (5.0, 20.0)
     out, _ = quiet(pipeline.render, plan)
-    assert audio.probe(out / "TEST Artist - First.mp3")["duration"] == pytest.approx(45.0, abs=0.1)
+    assert audio.probe(out / "TEST Artist - First.mp3")["duration"] == pytest.approx(15.0, abs=0.1)
 
     plan.set_trim(0, start=None)                                    # back to automatic; the end stays
-    assert plan.items[0].segment.cut_start == pytest.approx(auto) and plan.items[0].trim_out == 50.0
+    assert plan.items[0].segment.cut_start == pytest.approx(auto) and plan.items[0].trim_out == 20.0
 
 
 def test_trim_is_refused_outside_the_track_or_too_short(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
     with pytest.raises(VinylripError, match="outside"):
         plan.set_trim(1, start=10.0)                                # before the split, in the first track
-    plan.set_trim(0, end=50.0)
+    plan.set_trim(0, end=20.0)
     with pytest.raises(VinylripError, match="shorter than"):
-        plan.set_trim(0, start=49.5)
-    assert (plan.items[0].trim_in, plan.items[0].trim_out) == (None, 50.0)
+        plan.set_trim(0, start=19.5)
+    assert (plan.items[0].trim_in, plan.items[0].trim_out) == (None, 20.0)
 
 
 def test_an_edge_pushed_with_its_split_lands_on_it(job):
@@ -191,18 +191,24 @@ def test_previews(job, tmp_path):
     assert [s.step for s in plan.stages] == ["declick", "decrackle", "dehiss"] and plan.gap
     outs = {}
     for v in preview.VARIANTS:
-        outs[v] = preview.preview(plan, 30.0, 40.0, v, tmp_path / f"{v}.wav")
+        outs[v] = preview.preview(plan, 10.0, 20.0, v, tmp_path / f"{v}.wav")
         assert abs(audio.probe(outs[v])["duration"] - 10.0) < 0.005
     gain = preview.planned_gain(plan, 0)[0]
-    x = clean.read_segment(plan.recording, 30.0, 40.0, plan.info) * 10 ** (gain / 20)
+    x = clean.read_segment(plan.recording, 10.0, 20.0, plan.info) * 10 ** (gain / 20)
     o = clean.read_segment(outs["original"], None, None, audio.probe(outs["original"]))
     assert np.abs(o - x).max() < 2e-4                      # the original, level-matched, 16-bit
     c = clean.read_segment(outs["cleaned"], None, None, audio.probe(outs["cleaned"]))
     r = clean.read_segment(outs["removed"], None, None, audio.probe(outs["removed"]))
     assert np.abs(o - c - r).max() < 5e-4                   # original = cleaned + removed
     assert 0 < np.sqrt(np.mean(r ** 2)) < 0.1 * np.sqrt(np.mean(o ** 2))
+    # Longer than a preview may be: asked of a recording longer than that, as this one is shorter (a preview
+    # is cut to the recording's end), with tracks of 1:00 and 0:45.
+    long = make_recording(tmp_path / "TEST long recording.aif", LONGER)
+    long_plan, _ = quiet(pipeline.analyse, pipeline.Options(
+        audio=long, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45\n",
+        notify=False, out_root=tmp_path / "out"), offline())
     with pytest.raises(VinylripError):
-        preview.preview(plan, 0, 90, "original", tmp_path / "long.wav")
+        preview.preview(long_plan, 0, 90, "original", tmp_path / "long.wav")
 
 
 def test_slow_child_gets_its_input():
@@ -261,10 +267,10 @@ Released:
 Style:
 Deep House
 Tracklist
-A1\t\tFirst\t1:00
+A1\t\tFirst\t0:35
 Written-By – TEST Person
 A2\t\tLonger One\t2:40
-B1\t\tSecond\t0:45
+B1\t\tSecond\t0:20
 Credits
 Mastered By – TEST Person
 """
@@ -278,7 +284,7 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     job.tracklist_file = pasted
     plan, got = quiet(pipeline.analyse, job, offline())
     assert [it.title for it in plan.items] == ["First", "Second"]
-    assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.05)
+    assert plan.items[1].segment.music_start == pytest.approx(39.0, abs=0.05)
     assert plan.items[0].catno == "TEST001" and plan.items[0].artist == "TEST Artist"
     rel = plan.releases[plan.items[0].release_id]
     assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
@@ -292,6 +298,7 @@ def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_pat
     placed at the clearest gaps, and how that was done (every track kept, no previews) is said in notes, not as
     things to check. People look at the in and out points anyway."""
     pasted = tmp_path / "pasted.txt"
+    longer(job)                    # without lengths, a track change is looked for 45 s or more into the music
     pasted.write_text("Various – TEST Comp\nLabel:\nTEST Label – TEST002\nStyle:\nHouse\n"
                       "A1\tTEST One–\tFirst\nB1\tTEST Two–\tSecond\n")
     job.tracklist_file = pasted
@@ -311,7 +318,7 @@ def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_pat
 def test_a_typed_list_is_what_was_recorded(job, tmp_path):
     """A list typed out isn't narrowed down: it says what was recorded."""
     typed = tmp_path / "typed.txt"
-    typed.write_text("TEST Artist - TEST EP [TEST001]\nside a\n1. First (1:00)\n2. Second 0'45\"\n")
+    typed.write_text("TEST Artist - TEST EP [TEST001]\nside a\n1. First (0:35)\n2. Second 0'20\"\n")
     job.tracklist_file = typed
     plan, got = quiet(pipeline.analyse, job, offline())
     assert [it.title for it in plan.items] == ["First", "Second"] and plan.items[0].catno == "TEST001"
@@ -389,8 +396,8 @@ def test_the_length_note_follows_the_in_and_out_points(job):
     """Every track longer than the release says gets a note, worked out from the in and out points as
     they stand, so setting them changes it."""
     plan, _ = quiet(pipeline.analyse, job, offline())
-    assert plan.length_note() is None                            # each within half a second of 1:00 and 0:45
-    for it, ref in zip(plan.items, (55.0, 40.0)):                # as if the release said 0:55 and 0:40
+    assert plan.length_note() is None                            # each within half a second of 0:35 and 0:20
+    for it, ref in zip(plan.items, (30.0, 15.0)):                # as if the release said 0:30 and 0:15
         it.screen_time = ref
         if it.track:                                             # the release made from the tracklist
             it.track.duration = ref
@@ -399,7 +406,7 @@ def test_the_length_note_follows_the_in_and_out_points(job):
     assert note and note.startswith("Every track is 5 s longer") and note in plan.notes()
     assert note in pipeline.render_report(plan, dry_run=True)
     first = plan.items[0].segment
-    plan.set_trim(0, end=plan.offset + first.cut_start + 56.0)    # the first track ends 1 s past 0:55
+    plan.set_trim(0, end=plan.offset + first.cut_start + 31.0)    # the first track ends 1 s past 0:30
     assert plan.length_note() is None and not any("Every track" in n for n in plan.notes())
 
 
@@ -440,6 +447,7 @@ def test_setting_an_edge_settles_where_the_track_sits(job):
 def test_a_dismissed_warning_stays_dismissed_after_edits(job):
     """Whether a track is cut off is worked out again after every edit; once dismissed for a track, it isn't
     raised for it again."""
+    longer(job)                    # a change looked for up to 20 s past where it should be isn't the end's noise
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.items[0].track.duration = 75.0                            # so the first track comes out 14 s short
     plan.resegment()
@@ -462,13 +470,13 @@ def test_a_preview_is_its_own_tracks_whatever_was_ripped_before(offline_rip, tmp
     from vinylrip.services import Services
     rec, _ = offline_rip
 
-    def excerpt(start):        # 20 s of the recording, as a preview would be of the track there
-        return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", "20", "-i", str(rec),
+    def excerpt(start):        # 10 s of the recording, as a preview would be of the track there
+        return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", "10", "-i", str(rec),
                                "-f", "wav", "pipe:1"], capture_output=True, check=True).stdout
-    clips = {"https://apple.test/first.wav": excerpt(10), "https://apple.test/second.wav": excerpt(75)}
+    clips = {"https://apple.test/first.wav": excerpt(10), "https://apple.test/second.wav": excerpt(45)}
     tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=f"A{i + 1}",
                              clip_url=f"https://apple.test/{t.lower()}.wav")
-              for i, (t, d) in enumerate((("First", 60.0), ("Second", 45.0)))]
+              for i, (t, d) in enumerate((("First", 35.0), ("Second", 20.0)))]
     rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="House", total=2, tracks=tracks,
                            art_url=None, source="apple", source_url="https://apple.test/r")
 
@@ -483,5 +491,5 @@ def test_a_preview_is_its_own_tracks_whatever_was_ripped_before(offline_rip, tmp
         opts = pipeline.Options(audio=rec, tracklist_text=head + typed, notify=False, out_root=tmp_path / "out")
         plan, _ = quiet(pipeline.analyse, opts, svc)
         where = {it.title: it.match.time for it in plan.items}
-        assert where.get("Second") == pytest.approx(75.0, abs=0.2)
-    assert where == {"Second": pytest.approx(75.0, abs=0.2)}
+        assert where.get("Second") == pytest.approx(45.0, abs=0.2)
+    assert where == {"Second": pytest.approx(45.0, abs=0.2)}

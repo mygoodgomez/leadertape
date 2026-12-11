@@ -185,7 +185,7 @@ def test_as_recorded_keeps_the_samples(job):
 def test_as_recorded_turns_down_only_what_goes_over(job):
     """A loud recording, and an EQ that boosts its tones over 0 dBFS: each track is turned down just enough."""
     from vinylrip.clean import EqSpec
-    make_recording(job.audio, ((1, 0.0005, 0), (60, 0.7, 220), (3, 0.0005, 0), (45, 0.7, 330), (2, 0.0005, 0)))
+    make_recording(job.audio, ((1, 0.0005, 0), (35, 0.7, 220), (3, 0.0005, 0), (20, 0.7, 330), (2, 0.0005, 0)))
     job.output = OutputSpec(formats=["wav"], level="as-recorded")
     job.eq = EqSpec(low_shelf_hz=1000, low_shelf_db=6.0)
     plan = pipeline.analyse(job, offline())

@@ -170,7 +170,7 @@ def test_the_cover_a_release_is_tagged_with(tmp_path):
 
 
 def with_art(job, art: str):
-    job.tracklist_file.write_text(f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   1:00\nA2  Second  0:45\n")
+    job.tracklist_file.write_text(f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n")
     return job
 
 
