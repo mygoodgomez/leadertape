@@ -677,7 +677,15 @@ def stat_warnings(s: TrackCleanStats) -> list[str]:
 # --- loudness -----------------------------------------------------------------------------------------
 
 LIMITER = "vinylrip"             # what limits; "alimiter" only when it fails
-LIMITER_NAMES = {"vinylrip": "vinylrip's true-peak limiter", "alimiter": "ffmpeg alimiter"}
+LIMITER_NAMES = {"vinylrip": "vinylrip's true-peak limiter", "alimiter": "ffmpeg alimiter",
+                 # No longer used, but named in the plans of rips made with them (before 7 Dec 2026), whose
+                 # reports still name them.
+                 "plugin": "a limiter plugin", "brickwall": "pedalboard BrickwallLimiter"}
+
+
+def limiter_name(limiter: str) -> str:
+    """A limiter's name, as a report gives it: as a plan saved it, if it's one vinylrip no longer knows."""
+    return LIMITER_NAMES.get(limiter, limiter)
 
 
 def plan_gain(lufs: float, true_peak: float, spec: LoudSpec) -> tuple[float, bool, bool]:

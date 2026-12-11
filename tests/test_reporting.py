@@ -67,6 +67,17 @@ def test_the_markdown_of_everything_at_once():
     assert reporting.ALL_CLEAR not in text
 
 
+def test_a_rip_made_with_a_limiter_no_longer_used_still_has_its_report(job):
+    """Rips made before 7 Dec 2026 were limited by the limiter plugin (or pedalboard's limiter), and their plans say so: their
+    reports name it, as one from a limiter vinylrip doesn't know names it as saved, rather than failing."""
+    plan = pipeline.analyse(job, offline())
+    for it, limiter in zip(plan.items, ("plugin", "something else")):
+        it.limiter, it.limiting_db = limiter, 1.5
+    r = reporting.gather(plan, dry_run=False)
+    assert [t.limiter for t in r.tracks] == ["a limiter plugin", "something else"]
+    assert reporting.markdown(r).startswith("# vinylrip: ")      # and it writes out
+
+
 def test_a_dry_run_lists_the_planned_files(job):
     plan = pipeline.analyse(job, offline())
     r = reporting.gather(plan, dry_run=True)
