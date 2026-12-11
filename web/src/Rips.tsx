@@ -3,7 +3,7 @@
 // (5.3), one panel that says what vinylrip does.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { refreshActivity, ripName } from "./activity";
+import { refreshActivity, ripName, useTurning } from "./activity";
 import { ACTIVE, api, problem, type Job } from "./api";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
@@ -206,10 +206,11 @@ function Delete({ job, name, onDelete, className }: { job: Job; name: string; on
 /** A rip in the grid: its cover, name, artist (or how much was recorded) and chip. */
 function RipTile({ job: j, onDelete }: { job: Job; onDelete: () => void }) {
   const { name, by } = names(j);
+  const turning = useTurning(j.id);
   return (
     <li className="group relative min-w-0">
       <a href={`#/rip/${j.id}`} className="block" {...help(ripName(j))}>
-        <Cover url={j.art_url} className="aspect-square w-full" />
+        <Cover url={j.art_url} className="aspect-square w-full" turning={turning} />
         <div className="mt-2.5 truncate text-sm font-medium">{name}</div>
         <div className="mt-0.5 truncate text-xs text-mute">{by ?? when(j.created)}</div>
         {/* A long chip runs on past a narrow cover, into the gap, as in a Finder grid. */}
