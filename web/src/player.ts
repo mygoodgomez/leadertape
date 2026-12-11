@@ -27,6 +27,8 @@ class Player {
   private pending = false;      // a new stretch is loading, to play once it can
   /** The spectrum of what's playing, after the EQ; there once something has played. */
   analyser: AnalyserNode | null = null;
+  /** The same, quick to follow, for a play button's meter (Meter.tsx): the spectrum's is smoothed for drawing. */
+  levels: AnalyserNode | null = null;
   state: PlayerState = { playing: false, loading: false, start: 0, end: 0, error: null };
 
   constructor() {
@@ -67,7 +69,10 @@ class Player {
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 8192;
     this.analyser.smoothingTimeConstant = 0.85;
-    source.connect(low).connect(bell).connect(high).connect(this.analyser).connect(this.ctx.destination);
+    this.levels = this.ctx.createAnalyser();
+    this.levels.fftSize = 2048;
+    this.levels.smoothingTimeConstant = 0.3;
+    source.connect(low).connect(bell).connect(high).connect(this.analyser).connect(this.levels).connect(this.ctx.destination);
     this.setEq(this.eq);
     return this.ctx;
   }

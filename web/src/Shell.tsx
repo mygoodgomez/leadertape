@@ -290,7 +290,7 @@ function Rail({ route }: { route: Route }) {
       className="flex w-[31px] shrink-0 flex-col border-r border-ink bg-panel">
       <a href="#/" className={cellLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}
         aria-label="New rip" {...help("New rip")}>
-        <PixelIcon name="plus" />
+        <Icon name="plus" className="size-3.5" />
       </a>
       <a href="#/rips" className={cellLook(rips)} aria-current={rips ? "page" : undefined}
         aria-label="Rips" {...help(activity ? `Rips: ${activity.rips}` : "Rips")}>

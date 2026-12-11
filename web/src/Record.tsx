@@ -222,7 +222,7 @@ const AXIS_H = 22;                    // (px) under the waveform: each minute's 
 /** The last six minutes of the take, drawn as the rip's waveform is: the loudest peak in each pixel's time, solid in
  * proportion to full scale, with the quiet detail (the meters' dB scale) behind it in hairlines. The newest audio is
  * at the Now line ("End" once it's stopped) and slides left; until six minutes have passed, it starts at a dashed
- * "Record pressed". Each minute's time under it. Drawn in an animation frame when there's something new (so not
+ * "Start". Each minute's time under it. Drawn in an animation frame when there's something new (so not
  * while the tab is hidden), and never because something else on the page changed. */
 const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
   recent: RefObject<Recent>; ended: boolean; height?: number;
@@ -295,7 +295,7 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
         ctx.fillStyle = c.ink;
         ctx.fillRect(x, mid - loud, 1, 2 * loud);
       }
-      const pressed = Math.round(xOf(0));                   // Record pressed, until it's slid out of view
+      const pressed = Math.round(xOf(0));                   // the "Start" marker, until it's slid out of view
       const label = pressedLabel.current;
       if (pressed > 0) {
         ctx.strokeStyle = c.mute;
@@ -319,7 +319,7 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
     <div ref={box} className="relative">
       <canvas ref={ref} className="block" aria-label="The recording's waveform" style={{ height: height + AXIS_H }} />
       <span ref={pressedLabel} hidden className="absolute bottom-[30px] px-2 text-[0.62rem] tracking-[0.15em] whitespace-nowrap text-ink-2 uppercase">
-        Record pressed
+        Start
       </span>
       <span className="absolute top-2 pl-2 text-[0.62rem] font-medium tracking-[0.15em] text-accent-ink uppercase" style={{ left: now }}>
         {ended ? "End" : "Now"}
@@ -333,7 +333,7 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
 /** Auto-stop, said: "It stops by itself 1 minute after the music ended." (as live.Take counts it: from when the
  * music ended, not from now). */
 function autoStop(status: RecordStatus) {
-  return status.stop_at_end ? ` The recording will stop by itself ${inWords(status.stop_after_s)} after the music ends.` : "";
+  return status.stop_at_end ? ` The recording will stop by itself ${inWords(status.stop_after_s)} after the music is done.` : "";
 }
 
 function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => void }) {
@@ -408,7 +408,7 @@ function Notes({ status, recording, onDismiss, onStop }: {
       <ul className="space-y-2 text-sm">
         {info.map(line)}
         {!restart.length && !fix.length && (
-          <li className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Nothing to put right so far</li>
+          <li className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Things look good so far!</li>
         )}
       </ul>
       {recording && <p className="text-sm text-mute">Flip the record when this side ends.{autoStop(status)}</p>}

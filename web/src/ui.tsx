@@ -111,7 +111,6 @@ export function Mark({ className }: { className?: string }) {
 
 // Drawn in pixels on the mark's 16-unit grid, so at 16px each square is one pixel, as the mark is.
 const pixels = {
-  plus: "M7 3h2v10H7zM3 7h10v2H3z",
   // The mark made whole: the record without its level bars, its label the one orange (`accent` below).
   record: "M6 1h4v1H6zM4 2h2v1H4zM10 2h2v1h-2zM3 3h1v1H3zM12 3h1v1h-1zM2 4h1v2H2zM13 4h1v2h-1zM1 6h1v4H1zM14 6h1v4h-1zM2 10h1v2H2zM13 10h1v2h-1zM3 12h1v1H3zM12 12h1v1h-1zM4 13h2v1H4zM10 13h2v1h-2zM6 14h4v1H6z",
   eye: "M5 4h6v1H5zM3 5h2v1H3zM11 5h2v1h-2zM2 6h1v1H2zM13 6h1v1h-1zM1 7h1v2H1zM14 7h1v2h-1zM2 9h1v1H2zM13 9h1v1h-1zM3 10h2v1H3zM11 10h2v1h-2zM5 11h6v1H5zM6 6h4v4H6z",
