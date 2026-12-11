@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import mutagen
@@ -354,6 +355,79 @@ def test_review_edits(client):
     # With no cleanup, Cleaned is the recording (the page adds the EQ to it), and nothing is removed.
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41, "variant": "cleaned"}).status_code == 200
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41, "variant": "removed"}).status_code == 400
+
+
+def counting(monkeypatch, what, pause=0.0):
+    """Count the calls to `what` (a dotted name), each a list of its first argument, slowed by `pause` (s)."""
+    module, name = what.rsplit(".", 1)
+    real, calls = getattr(__import__(module, fromlist=[name]), name), []
+
+    def counted(*args, **kwargs):
+        calls.append(args[0])
+        time.sleep(pause)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(what, counted)
+    return calls
+
+
+@pytest.mark.cold_cache
+def test_a_recordings_waveform_before_its_tracks_are_found_is_the_reviews(client, monkeypatch):
+    """A recording dropped in has its waveform before it's told what it is: the one the review shows once the
+    tracks are found, made once."""
+    decoded = counting(monkeypatch, "vinylrip.audio.decode_mono")
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"]
+    before = client.get(f"/api/jobs/{job_id}/peaks")
+    assert before.status_code == 200 and len(before.content) == 2 * 6100
+    assert before.headers["x-peaks-per-second"] == "100" and before.headers["x-peaks-offset"] == "0.0"
+    assert before.headers["x-peaks-range-db"] == "96.0" and len(decoded) == 1
+    assert client.get(f"/api/jobs/{job_id}/peaks").content == before.content and len(decoded) == 1
+
+    client.put(f"/api/jobs/{job_id}/tracklist", json={"text": TRACKLIST})
+    client.post(f"/api/jobs/{job_id}/find")
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert [p for p in decoded if p.name == "TEST recording.aif"] == [decoded[0]]     # Find tracks used them
+    after = client.get(f"/api/jobs/{job_id}/peaks")
+    assert after.content == before.content and after.headers["x-peaks-offset"] == "0.0"
+    # The surface noise was the quietest half-second; now it's measured between the tracks. It's still the noise.
+    noise = [float(r.headers["x-peaks-noise-db"]) for r in (before, after)]
+    assert -66 <= noise[0] < -50 and abs(noise[0] - noise[1]) < 1
+
+    # From a start point, the waveform starts there, as the review's would.
+    later = client.post("/api/jobs", json={"recording": "TEST recording.aif", "start": "0:10"}).json()["id"]
+    peaks = client.get(f"/api/jobs/{later}/peaks")
+    assert len(peaks.content) == 2 * 5100 and peaks.headers["x-peaks-offset"] == "10.0"
+
+
+@pytest.mark.cold_cache
+def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
+    """While a take is being recorded, or after it was started again, there's no waveform; once it's in, there is."""
+    jobs, take = client.app.state.jobs, "TEST take.aif"
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / take)    # as it's being written
+    job = jobs.take_started(take, jobs.get(start(client)).settings)
+    assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
+    jobs.take_done(job.id, take, 61.0)
+    peaks = client.get(f"/api/jobs/{job.id}/peaks")
+    assert peaks.status_code == 200 and len(peaks.content) == 2 * 6100
+    jobs.take_gone(job.id)
+    assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
+    # A take whose file has gone has none either.
+    job = jobs.take_started("TEST gone.aif", job.settings)
+    jobs.take_done(job.id, "TEST gone.aif", 61.0)
+    assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
+    assert client.get("/api/jobs/TEST-none/peaks").status_code == 404
+
+
+@pytest.mark.cold_cache
+def test_two_asks_for_a_waveform_at_once_make_it_once(client, monkeypatch):
+    """A long recording's waveform takes a while to make: asked for again meanwhile, by its rip or another rip of
+    the same file, it's made once, and the file is read once for its checksum."""
+    decoded = counting(monkeypatch, "vinylrip.audio.decode_mono", pause=0.5)
+    read = counting(monkeypatch, "vinylrip.inputs.sha256")
+    rips = [client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"] for _ in range(2)]
+    with ThreadPoolExecutor(4) as pool:
+        asks = list(pool.map(lambda job_id: client.get(f"/api/jobs/{job_id}/peaks"), rips * 2))
+    assert [a.status_code for a in asks] == [200] * 4 and len({a.content for a in asks}) == 1
+    assert len(decoded) == 1 and len(read) == 1
 
 
 def test_cleanup_edits(client, monkeypatch, tmp_path):

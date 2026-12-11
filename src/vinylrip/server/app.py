@@ -626,17 +626,26 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.get("/api/jobs/{job_id}/peaks")
     def peaks(job_id: str):
         """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
-        PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level."""
-        job_or_404(job_id)
+        PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level. Before the
+        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks)."""
+        job = job_or_404(job_id)
         plan = jobs.plan(job_id)
-        if plan is None or not plan.peaks_file or not plan.peaks_file.exists():
-            raise HTTPException(404, "No waveform yet.")
         import numpy as np
-        segs = [it.segment for it in plan.items]
-        gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
-        data, noise = pipeline.waveform_for_page(np.load(plan.peaks_file), gaps)
+        if plan is None:
+            src = inbox / job.recording if job.recording else None
+            if job.status in ("new", "recording") or src is None or not src.is_file():
+                raise HTTPException(404, "No waveform yet.")
+            offset = inputs.parse_time(job.settings.start)
+            peaks_file, gaps = pipeline.recording_peaks(src, offset), []
+        elif plan.peaks_file and plan.peaks_file.exists():
+            segs = [it.segment for it in plan.items]
+            gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
+            peaks_file, offset = plan.peaks_file, plan.offset
+        else:
+            raise HTTPException(404, "No waveform yet.")
+        data, noise = pipeline.waveform_for_page(np.load(peaks_file), gaps)
         return Response(data, media_type="application/octet-stream", headers={
-            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(plan.offset),
+            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(offset),
             "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
             "Cache-Control": "no-cache"})
 
