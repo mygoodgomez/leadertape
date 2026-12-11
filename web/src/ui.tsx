@@ -71,7 +71,7 @@ const paths = {
   cross: "M4 4l8 8M12 4l-8 8",
   back: "M10 3L5 8l5 5",
   play: "M5 3.5v9l7.5-4.5z",
-  pause: "M5 3.5v9M11 3.5v9",
+  pause: "M4.75 3.5h1.5v9h-1.5zM9.75 3.5h1.5v9h-1.5z",     // two filled bars, as heavy as play
   folder: "M2 3h4.5l1.5 1.5h6V13H2z",
   upload: "M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10",
   alert: "M8 6v3.5M8 11.5v.01M8 2L1.5 13.5h13z",
@@ -88,7 +88,7 @@ const paths = {
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
-  const filled = name === "play";
+  const filled = name === "play" || name === "pause";
   return (
     <svg className={className} viewBox="0 0 16 16" aria-hidden
       fill={filled ? "currentColor" : "none"} stroke="currentColor"
