@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
 import { ReportButton } from "./Report";
 import { Review, usePlanEdits } from "./Review";
-import { refreshActivity, ripName, useActivity } from "./activity";
+import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
+import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
@@ -75,11 +76,15 @@ export function JobPage({ id }: { id: string }) {
   // The stream ends once the rip stops running. What changes it then (a take starting or ending, Find tracks
   // started on another page, the queue reaching it) shows in the activity, asked every few seconds: follow it.
   const activity = useActivity();
+  useEffect(() => {
+    watchRip(id);
+    return () => watchRip(null);
+  }, [id]);
   const fresh = activity?.asked === id ? activity.open?.status : undefined;
   useEffect(() => {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  // And the other way: what this page sees change (a take saved, Find tracks done), the menu bar shows at once.
+  // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
   useEffect(() => { if (job) refreshActivity(); }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened while the files are made: the tracks, for the checklist (the plan comes by itself once it's done).
   const making = job?.stage === "render" && ACTIVE.includes(job.status);
@@ -279,14 +284,6 @@ function EditCover({ label, onClick, className, children }: {
 
 function releaseName(r: PlanRelease) {
   return [r.artist, r.album].filter(Boolean).join(" – ") || "this release";
-}
-
-function ActionBar({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-x-0 bottom-0 z-10 border-t border-ink bg-panel/90 backdrop-blur">
-      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-2.5 sm:px-8">{children}</div>
-    </div>
-  );
 }
 
 // --- progress -------------------------------------------------------------------------------------

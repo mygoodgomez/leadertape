@@ -13,13 +13,15 @@ export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, Split, Status, TracklistCheck, Variant,
+  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary, Split, Status, TracklistCheck,
+  Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
 
 export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];       // the worker's
 export const STOPPED: Status[] = ["failed", "cancelled", "interrupted"];    // didn't finish: can be tried again
+export const YOUR_TURN: Status[] = ["recorded", "review"];                  // waits on you (the server's YOUR_TURN)
 
 export interface Peaks {
   data: Int8Array;      // min, max, min, max…, each a level in dB: 0 is −rangeDb or less, ±127 full scale

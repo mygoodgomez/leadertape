@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { Job, Status } from "./api";
+import { YOUR_TURN, type Job, type Status } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -74,6 +74,8 @@ const paths = {
   note: "M6 11.5V3.5l7-1.5v8M6 11.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM13 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
   text: "M3 4h10M3 8h10M3 12h6",
   image: "M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.5v.01",
+  sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
+  plus: "M8 3v10M3 8h10",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
@@ -112,14 +114,14 @@ export function Cover({ url, className = "size-12", bare = false }: { url: strin
 
 const WAITING = "border-dashed border-line-strong text-mute";
 const WORKING = "border-accent text-accent-ink";
-const YOUR_TURN = "border-ink bg-ink text-paper";
+const YOUR_TURN_LOOK = "border-ink bg-ink text-paper";
 // A new rip (no recording yet) has no chip: it's New rip with its release info filled in.
 const statusLook: Record<Exclude<Status, "new">, [string, string]> = {
   recording: ["Recording", "border-accent bg-accent text-white"],
-  recorded: ["Recorded", YOUR_TURN],
+  recorded: ["Recorded", YOUR_TURN_LOOK],
   queued: ["Waiting", WAITING],
   analysing: ["ID'ing tracks", WORKING],
-  review: ["Ready to review", YOUR_TURN],
+  review: ["Ready to review", YOUR_TURN_LOOK],
   rendering: ["Making files", WORKING],
   done: ["Done", "border-ink text-ink"],
   failed: ["Failed", "border-accent bg-accent text-white"],
@@ -127,15 +129,22 @@ const statusLook: Record<Exclude<Status, "new">, [string, string]> = {
   interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
 };
 
-/** A rip's status, as the list and its page show it: what it's doing, or what it's waiting for. */
-export function StatusChip({ job }: { job: Pick<Job, "status" | "tracklist" | "take_problem"> }) {
+/** Whether a rip waits on you (its chip is a "your turn" one): it needs release info or a look, or it's ready to
+ * review. The sidebar's "To review" count is these (the server's YOUR_TURN). */
+export function yourTurn(job: Pick<Job, "status">): boolean {
+  return YOUR_TURN.includes(job.status);
+}
+
+/** A rip's status, as the list and its page show it: what it's doing, or what it's waiting for. `saving`: it's
+ * recording, and the recorder is stopping or saving (the server's status is still `recording`). */
+export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | "tracklist" | "take_problem">; saving?: boolean }) {
   if (job.status === "new") return null;
-  const [shown, look] = statusLook[job.status];
+  const [shown, look] = saving && job.status === "recording" ? ["Saving", WORKING] : statusLook[job.status];
   const label = job.status !== "recorded" ? shown
     : job.take_problem ? "Check the recording" : !job.tracklist ? "Needs release info" : shown;
   return (
     <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
-      {(job.status === "analysing" || job.status === "rendering") && <Spinner />}
+      {(job.status === "analysing" || job.status === "rendering" || saving) && <Spinner />}
       <span>{label}</span>
     </span>
   );

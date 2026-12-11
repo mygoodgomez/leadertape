@@ -34,12 +34,13 @@ from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
 from .found import Found
-from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, YOUR_TURN, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
+RECENT = 8                  # rips the sidebar lists under Recent
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
 MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
 
@@ -187,17 +188,21 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/activity")
     def activity(rip: str | None = None) -> schemas.Activity:
-        """What's happening anywhere, for the menu bar: the take recording, the rip running, and (given its
-        id) the rip open in the page's tab, which may have changed or gone."""
-        def job(job_id: str | None) -> dict | None:
-            try:
-                return dataclasses.asdict(jobs.get(job_id)) if job_id else None
-            except KeyError:
-                return None
+        """What's happening anywhere, for the title bar, and the rips for the sidebar: the recording being
+        made, the rip running, how many rips there are and how many wait on you, and the newest few. Given its
+        id, the rip on screen too, so its page sees a change made elsewhere (or that it's gone)."""
         with recorder.lock:
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
-        return {"take": take, "running": job(jobs.running), "open": job(rip)}
+        running = jobs.running
+        every = jobs.list()
+        by_id = {j.id: j for j in every}
+
+        def job(job_id: str | None) -> dict | None:
+            return dataclasses.asdict(by_id[job_id]) if job_id in by_id else None
+        recent = [{k: getattr(j, k) for k in schemas.RipSummary.model_fields} for j in every[:RECENT]]
+        return {"take": take, "running": job(running), "rips": len(every),
+                "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip)}
 
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
@@ -697,9 +702,13 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     # --- recording ----------------------------------------------------------------------------------
 
+    listed: list[dict] = []                    # the last list of interfaces, for while the recorder's busy
+
     @app.get("/api/record/inputs")
     def record_inputs() -> schemas.InputDevices:
-        """The audio inputs there are now, asked of a recorder process of its own (see record_worker)."""
+        """The audio inputs there are now, asked of a recorder process of its own (see record_worker). While
+        something records or checks the level, the last answer: the interface is busy, and asking again would
+        start a process beside the one recording for no news (a change shows in the recording itself)."""
         if fake_input is not None:
             if not fake_input.get("file"):     # --fake-input none
                 return {"devices": [], "problem": None}
@@ -708,6 +717,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                                  "channels": info["channels"], "default_rate": info["sample_rate"],
                                  "rates": [info["sample_rate"]], "default": True}],
                     "problem": None}
+        if listed and recorder.busy:
+            return listed[-1]
         try:
             r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
                                text=True, timeout=20)
@@ -718,7 +729,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio interfaces couldn't be listed."}
         if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
             return {"devices": [], "problem": found["error"]}
-        return {"devices": found, "problem": None}
+        listed[:] = [{"devices": found, "problem": None}]
+        return listed[-1]
 
     @app.get("/api/record")
     def record_status() -> schemas.RecordStatus:

@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { refreshActivity, useActivity } from "./activity";
+import { findDevice, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import {
   api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
@@ -100,28 +101,12 @@ function useTake() {
 
 // --- choosing the input ------------------------------------------------------------------------------
 
-interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
 
-/** The inputs there are now (asked afresh, so an interface just plugged in shows). */
+/** The interfaces there are now (asked afresh, so an interface just plugged in shows; see interfaces.ts). */
 export function useInputs() {
-  const [devices, setDevices] = useState<InputDevice[] | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
-  const load = () => {
-    setDevices(null);
-    api.inputs().then((r) => { setDevices(r.devices); setWhy(r.problem); }).catch((e) => { setDevices([]); setWhy(problem(e)); });
-  };
-  useEffect(load, []);
-  return { devices, why, reload: load };
+  return useInterfaces({ fresh: true });
 }
 
-function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
-  return devices.find((d) => d.name === c.device && (!c.hostapi || d.hostapi === c.hostapi))
-    ?? (c.device === null ? devices.find((d) => d.default) : undefined);
-}
-
-function khz(rate: number) {
-  return `${num(rate / 1000, rate % 1000 ? 1 : 0)} kHz`;
-}
 
 const SELECT = "select h-8 min-w-0 border border-ink bg-panel pl-2 text-sm hover:bg-ink/[0.04] focus:outline-none disabled:opacity-50";
 
@@ -345,16 +330,12 @@ function useInputChoice() {
   const { devices, why, reload } = useInputs();
   const [choice, setChoice] = useState<InputChoice | null>(null);
   useEffect(() => {
-    api.settings().then((s) => setChoice((c) => c ?? {
-      device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate,
-    })).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
+    api.settings().then((s) => setChoice((c) => c ?? savedChoice(s)))
+      .catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
   }, []);
   const dev = devices && choice ? findDevice(devices, choice) : undefined;
   useEffect(() => {
-    if (devices?.length && choice && !dev) {
-      const d = devices.find((x) => x.default) ?? devices[0];
-      setChoice({ device: d.name, hostapi: d.hostapi, first: 1, rate: null });
-    }
+    if (devices?.length && choice && !dev) setChoice(willRecordFrom(devices, choice)!.choice);
   }, [devices, choice, dev]);
   return { devices, why, reload, choice, setChoice, dev };
 }

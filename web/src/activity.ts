@@ -1,17 +1,18 @@
-// What's happening anywhere (a recording, a rip ID'ing tracks or making files) and the open rip, asked of
-// the server every few seconds while anything on the page shows it: one request for the whole page.
+// What's happening anywhere (a recording, a rip ID'ing tracks or making files), the rips the sidebar lists and
+// counts, and the rip on screen, asked of the server every few seconds while anything on the page shows it: one
+// request for the whole page.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, type Activity, type Job } from "./api";
-import { openRip } from "./nav";
 import { daysAgo } from "./ui";
 
 const EVERY_MS = 2000;
 
-/** What's happening, and which rip `open` is the answer for (the open rip may have changed since). */
+/** What's happening, and which rip `open` is the answer for (the rip on screen may have changed since). */
 export type Now = Activity & { asked: string | null };
 
 let latest: Now | null = null;
+let watching: string | null = null;  // the rip on screen, whose changes made elsewhere its page follows
 let at = 0;                      // when `latest` came (performance.now())
 let timer: number | undefined;
 let asking = 0;                  // the latest request: an earlier one's answer, coming later, is dropped
@@ -21,7 +22,7 @@ async function poll() {
   window.clearTimeout(timer);
   const me = ++asking;
   try {
-    const asked = openRip.get();
+    const asked = watching;
     const got = await api.activity(asked);
     if (me !== asking) return;
     latest = { ...got, asked };
@@ -42,15 +43,19 @@ function subscribe(l: () => void) {
   };
 }
 
-// A rip opened (or its tab closed): its name, now.
-openRip.subscribe(() => listeners.size && poll());
-
 /** What's happening, refreshed every few seconds; null until it's first known. */
 export function useActivity(): Now | null {
   return useSyncExternalStore(subscribe, () => latest);
 }
 
-/** Ask again now, after changing something the menu bar shows (a rip started, stopped or deleted). */
+/** The rip on screen (null: none), asked after with the rest from now on: at once, if anything's listening. */
+export function watchRip(id: string | null) {
+  if (id === watching) return;
+  watching = id;
+  if (listeners.size) poll();
+}
+
+/** Ask again now, after changing something the title bar or sidebar shows (a rip started, stopped or deleted). */
 export const refreshActivity = poll;
 
 /** The recording's time, counted on between the server's answers. */
@@ -66,13 +71,13 @@ export function useTakeSeconds(activity: Activity | null): number | null {
   return activity.take.seconds + (recording ? (performance.now() - at) / 1000 : 0);
 }
 
-/** What a running rip is doing, in a few words: "ID'ing tracks", "Cleaning 3 of 12", "Making files 3 of 12"
+/** What a running rip is doing, in a few words: "ID'ing tracks", "Cleaning // 3 of 12", "Making files // 3 of 12"
  * (the track it's on, and how many there are). */
 export function doing(job: Job): string {
   if (job.status === "analysing") return "ID'ing tracks";
   if (job.status !== "rendering") return "";
   if (job.step === "archive") return "Keeping the FLAC";
-  const of = job.track && job.tracks ? ` ${job.track} of ${job.tracks}` : "";
+  const of = job.track && job.tracks ? ` // ${job.track} of ${job.tracks}` : "";
   return job.step === "clean" ? `Cleaning${of}` : `Making files${of}`;
 }
 

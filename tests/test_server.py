@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -97,6 +98,30 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     assert r.status_code == 400 and "Give the release info once" in r.json()["detail"]
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
     assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
+
+
+def test_the_page_and_the_server_agree_on_what_waits_on_you():
+    """The sidebar's To review count is the server's; the To review list is the page's. Both from one list."""
+    from vinylrip.server.jobs import YOUR_TURN
+    api_ts = (Path(__file__).parents[1] / "web" / "src" / "api.ts").read_text()
+    page = re.search(r"export const YOUR_TURN: Status\[\] = \[([^\]]*)\]", api_ts)[1]
+    assert tuple(re.findall(r'"(\w+)"', page)) == YOUR_TURN
+
+
+def test_activity_counts_the_rips_and_lists_the_newest_eight(client):
+    """The sidebar's counts and Recent list, from /api/activity: every rip, the ones waiting on you (needing
+    release info or a look, or ready to review), and the newest eight, as Rips lists them."""
+    ids = [client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"] for _ in range(9)]
+    now = client.get("/api/activity").json()
+    assert now["rips"] == 9 and now["to_review"] == 9                       # each needs its release info
+    listed = [j["id"] for j in client.get("/api/jobs").json()]
+    assert [r["id"] for r in now["recent"]] == listed[:8] and set(listed) == set(ids)
+    assert set(now["recent"][0]) == {"id", "created", "title", "art_url", "status", "tracklist", "take_problem"}
+    jobs = client.app.state.jobs
+    jobs.update(ids[0], status="done")
+    jobs.update(ids[1], status="review")
+    jobs.update(ids[2], status="failed")
+    assert client.get("/api/activity").json()["to_review"] == 7
 
 
 @pytest.mark.cold_cache
