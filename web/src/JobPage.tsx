@@ -155,7 +155,7 @@ export function JobPage({ id }: { id: string }) {
   const release = plan?.releases[0];
   const several = plan && plan.releases.length > 1 ? plan : undefined;
   /** Open release `n`'s details under its heading in the tracks (or, `open` false, only go to it), scrolled
-   * to and outlined for a moment: from the header's cover, or a thing to check about the release. */
+   * to and outlined for a moment: from a thing to check about the release. */
   const showRelease = (n: number, open = true) => {
     if (open && plan) setEditingRelease(plan.releases[n].id);
     setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
@@ -173,13 +173,59 @@ export function JobPage({ id }: { id: string }) {
   const files = plan?.files_word ?? job.files_word;
   const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
 
+  // The bar's buttons for this rip. In the review they follow its own (playing it), so Delete rip is on the right.
+  const actions = <>
+    {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
+    {active && (
+      <Button variant={job.stage === "render" ? "danger" : "secondary"} onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
+        {job.stage !== "render" && <span aria-hidden className="size-2.5 bg-current" />} Stop
+      </Button>
+    )}
+    {!active && (
+      <Button variant="danger" className={reviewing ? undefined : "mr-auto -ml-3"} busy={busy === "delete"}
+        title={`The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.`}
+        onClick={remove}>
+        Delete rip
+      </Button>
+    )}
+    {/* A make that stopped, and back from the review to where it got to (Done's way back is with its files, over the review). */}
+    {madeStop && plan && view === "review" && (
+      <Button variant="ghost" onClick={() => setView("files")}>
+        <Icon name="back" className="size-3.5" /> Back to where it got to
+      </Button>
+    )}
+    {madeStop && plan && view === "files" && (
+      <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
+        {job.status === "cancelled" ? "Review" : "Back to review"}
+      </Button>
+    )}
+    {stopped && !before && (
+      <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
+    )}
+    {job.status === "review" && (
+      <Button variant="primary" onClick={make} busy={busy === "render"}>
+        {`Make ${files}${plan?.made ? " again" : ""}`} <span aria-hidden>→</span>
+      </Button>
+    )}
+    {job.status === "done" && view === "files" && <>
+      <Button variant="ghost" onClick={() => setView("review")}>Review again</Button>
+      <Button onClick={() => setReport(true)}>View report</Button>
+    </>}
+    {job.status === "done" && !reviewing && (
+      <Button onClick={reveal} busy={busy === "reveal"}>
+        <Icon name="folder" /> Show in Finder
+      </Button>
+    )}
+    {job.status === "done" && <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>}
+  </>;
+
   return (
     <>
-      <Header job={job} plan={plan} rendering={rendering && !reviewing} reviewing={!!reviewing} several={several}
-        release={release} onShowRelease={showRelease} />
-      {!(rendering && !reviewing) && <StageStrip job={job} />}
+      {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
+      {!reviewing && <Header job={job} plan={plan} rendering={rendering} several={several} release={release} />}
+      {!rendering && !reviewing && <StageStrip job={job} />}
 
-      {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
+      {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
 
       {active && !(job.stage === "render" && plan) && <Progress job={job} events={events} />}
 
@@ -205,76 +251,31 @@ export function JobPage({ id }: { id: string }) {
 
       {before && <BeforeTracks job={job} onChanged={reconnect} />}
 
+      {/* Over the review of a rip whose files are made: where they are, or that they're out of date. */}
+      {reviewing && plan.made && !madeStop && (
+        <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal}
+          onBack={job.status === "done" ? () => setView("files") : undefined} />
+      )}
       {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
-        onEditRelease={setEditingRelease} onShowRelease={showRelease} />}
+        onEditRelease={setEditingRelease} onShowRelease={showRelease} actions={actions} />}
 
-      {job.status !== "recording" && <ActionBar>
-        {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
-        {active && (
-          <Button variant={job.stage === "render" ? "danger" : "secondary"} onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
-            {job.stage !== "render" && <span aria-hidden className="size-2.5 bg-current" />} Stop
-          </Button>
-        )}
-        {!active && (
-          <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            title={`The rip and its recording go to the Trash (Put Back in Finder brings them back); any files made stay where they are.`}
-            onClick={remove}>
-            Delete rip
-          </Button>
-        )}
-        {/* Done, or a make that stopped, and back from the review to it. */}
-        {(job.status === "done" || madeStop) && plan && view === "review" && (
-          <Button variant="ghost" onClick={() => setView("files")}>
-            <Icon name="back" className="size-3.5" /> {job.status === "done" ? "Back to the files" : "Back to where it got to"}
-          </Button>
-        )}
-        {reviewing && plan.made && (job.status !== "done" || view === "review") && !madeStop && (
-          <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal} />
-        )}
-        {madeStop && plan && view === "files" && (
-          <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
-            {job.status === "cancelled" ? "Review" : "Back to review"}
-          </Button>
-        )}
-        {stopped && !before && (
-          <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
-        )}
-        {job.status === "review" && (
-          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}${plan?.made ? " again" : ""}`}</Button>
-        )}
-        {job.status === "done" && view === "files" && <>
-          <Button variant="ghost" onClick={() => setView("review")}>Review again</Button>
-          <Button onClick={() => setReport(true)}>View report</Button>
-        </>}
-        {job.status === "done" && (
-          <Button onClick={reveal} busy={busy === "reveal"}>
-            <Icon name="folder" /> Show in Finder
-          </Button>
-        )}
-        {job.status === "done" && <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>}
-      </ActionBar>}
+      {job.status !== "recording" && !reviewing && <ActionBar>{actions}</ActionBar>}
     </>
   );
 }
 
 /** The rip's cover, name and status, and a line under the name: once the files are being made, by whom, where
- * they go and what they are; in the review, what's on the recording; before, the recording as far as there is
- * one. The cover opens the release's details in the review. */
-function Header({ job, plan, rendering, reviewing, several, release, onShowRelease }: {
-  job: Job; plan: Plan | null; rendering: boolean; reviewing: boolean; several?: Plan; release?: PlanRelease;
-  onShowRelease: (n: number, open?: boolean) => void;
+ * they go and what they are; before, the recording as far as there is one. (The review has no header.) */
+function Header({ job, plan, rendering, several, release }: {
+  job: Job; plan: Plan | null; rendering: boolean; several?: Plan; release?: PlanRelease;
 }) {
   const line = rendering && plan ? [plan.releases.length > 1 ? "Various" : release?.artist, folderName(plan.out_dir), plan.making]
     .filter(Boolean).join(" // ")
-    : reviewing && plan ? recordingLine(job, plan) : takeLine(job);
+    : takeLine(job);
   return (
     <div className="flex min-w-0 items-center gap-4">
-      {several ? <Covers plan={several} onShow={reviewing ? onShowRelease : undefined} className="size-24" />
-        : reviewing && release
-          ? <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => onShowRelease(0)} className="size-24 shrink-0">
-              <Cover url={release.art_url} className="size-full" />
-            </EditCover>
-          : <Cover url={release?.art_url ?? job.art_url} className="size-24" />}
+      {several ? <Covers plan={several} className="size-24" />
+        : <Cover url={release?.art_url ?? job.art_url} className="size-24" />}
       <div className="min-w-0 flex-1">
         <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {started(job.created)}</span></Label>
         <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
@@ -296,13 +297,6 @@ function started(iso: string) {
   return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
-/** The header is about the recording: what's on it, how long, which file. Each release's own details are on
- * its heading in the tracks. */
-function recordingLine(job: Job, plan: Plan) {
-  const n = plan.tracks.length, r = plan.releases.length;
-  return [`${r} release${r === 1 ? "" : "s"}`, `${n} track${n === 1 ? "" : "s"}`, duration(plan.duration), job.recording].join(" · ");
-}
-
 /** Before the tracks are ID'd: the recording, as far as there is one. */
 function takeLine(job: Job) {
   if (job.status === "new") return "Waiting for its recording";
@@ -311,9 +305,8 @@ function takeLine(job: Job) {
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
- * the last square says how many more. In the review, each opens its release's details (`onShow`); the last
- * square goes to the fourth release. */
-function Covers({ plan, onShow, className }: { plan: Plan; onShow?: (n: number, open?: boolean) => void; className?: string }) {
+ * the last square says how many more. */
+function Covers({ plan, className }: { plan: Plan; className?: string }) {
   const rels = plan.releases;
   const cells = rels.length === 2 ? [rels[0], null, null, rels[1]]
     : rels.length > 4 ? [...rels.slice(0, 3), "more" as const]
@@ -322,42 +315,13 @@ function Covers({ plan, onShow, className }: { plan: Plan; onShow?: (n: number, 
     <div className={cx("grid shrink-0 grid-cols-2 grid-rows-2 gap-px border border-ink bg-ink", className)}>
       {cells.map((c, i) => (
         <div key={i} className="min-h-0 min-w-0 overflow-hidden bg-panel">
-          {c === "more" && !onShow
+          {c === "more"
             ? <span className="tabular grid size-full place-items-center text-xs text-mute">+{rels.length - 3}</span>
-            : c === "more" && onShow
-            ? <button type="button" onClick={() => onShow(3, false)} aria-label={`${rels.length - 3} more releases`}
-                className="tabular grid size-full cursor-pointer place-items-center text-xs text-mute hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent">
-                +{rels.length - 3}
-              </button>
-            : c && !onShow ? <Cover url={c.art_url} bare className="size-full" />
-            : c && onShow && (
-              <EditCover label={`Edit the cover of ${releaseName(c)}`} onClick={() => onShow(rels.indexOf(c))} className="size-full">
-                <Cover url={c.art_url} bare className="size-full" />
-              </EditCover>
-            )}
+            : c && <Cover url={c.art_url} bare className="size-full" />}
         </div>
       ))}
     </div>
   );
-}
-
-/** A cover in the header, as a button that opens its release's details: "Edit" shows over it on hover. */
-function EditCover({ label, onClick, className, children }: {
-  label: string; onClick: () => void; className?: string; children: React.ReactNode;
-}) {
-  return (
-    <button type="button" onClick={onClick} aria-label={label} title={label}
-      className={cx("group relative block cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent", className)}>
-      {children}
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-ink/80 py-0.5 text-center text-[0.6rem] tracking-[0.18em] text-paper uppercase opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-        Edit
-      </span>
-    </button>
-  );
-}
-
-function releaseName(r: PlanRelease) {
-  return [r.artist, r.album].filter(Boolean).join(" – ") || "this release";
 }
 
 // --- progress -------------------------------------------------------------------------------------
@@ -526,11 +490,11 @@ function linkify(text: string): React.ReactNode {
 
 // --- the files ------------------------------------------------------------------------------------
 
-/** In the bar at the bottom, beside the button it's about: where the files are (Show in Finder is the button),
- * or that they're out of date after a change (Make … again is the button, or going back to what they were
- * made with), with the report. Narrower than a desktop, it has a line of its own, over the buttons. */
-function Made({ job, plan, busy, onRevert, onReveal }: {
-  job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void;
+/** Over the review of a rip whose files are made: where they are (with Show in Finder), or that they're out of
+ * date after a change ("Make … again" is in the action bar, or go back to what they were made with), with the
+ * report; and, on a done rip, the way back to its files. */
+function Made({ job, plan, busy, onRevert, onReveal, onBack }: {
+  job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void; onBack?: () => void;
 }) {
   const n = plan.tracks.filter((t) => t.file).length;
   const fresh = job.status === "done";
@@ -539,16 +503,15 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
   const made = `${n} ${word === "files" ? "track" : "file"}${n === 1 ? "" : "s"}`;
   const folder = plan.out_dir.split("/").slice(-1)[0];
   return (
-    <div className="order-first flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm xl:order-none xl:w-auto xl:flex-1 xl:flex-nowrap xl:justify-end">
-      <span className="flex min-w-0 items-center gap-3">
-        <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
-          <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
-        </span>
-        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`}>
-          {fresh
-            ? <>{made} made in <span className="font-medium">{folder}</span></>
-            : <>Files out of date: settings changed since they were made</>}
-        </span>
+    <div className={cx("mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border bg-panel px-3 py-2 text-sm",
+      fresh ? "border-dashed border-line-strong" : "border-accent")}>
+      <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
+        <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
+      </span>
+      <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`}>
+        {fresh
+          ? <>{made} made in <span className="font-medium">{folder}</span></>
+          : <>Files out of date: settings changed since they were made</>}
       </span>
       {!fresh && plan.revertible && (
         <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
@@ -556,14 +519,15 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
           <Brackets>Undo changes since</Brackets>
         </button>
       )}
-      {!fresh && (
-        <span className="hidden md:contents">
-          <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${plan.out_dir}`}>
-            <Brackets>Show in Finder</Brackets>
-          </button>
-        </span>
-      )}
+      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${plan.out_dir}`}>
+        <Brackets>Show in Finder</Brackets>
+      </button>
       <ReportButton jobId={job.id} onReveal={onReveal} />
+      {onBack && (
+        <button type="button" className={cx(BRACKETED, "ml-auto shrink-0")} onClick={onBack}>
+          <Brackets><Icon name="back" className="size-3.5" /> Back to the files</Brackets>
+        </button>
+      )}
     </div>
   );
 }

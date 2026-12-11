@@ -1,10 +1,10 @@
 // What a rip makes: the formats, their bit depth and sample rate, what the files and folders are called, and
-// whether the whole recording is kept too: for new rips in Settings, and for each rip in its review's Output format box.
+// whether the whole recording is kept too: for new rips in Settings, and for each rip in its review's inspector.
 // The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
-import { BRACKETED, Brackets, Group, Row, Segmented, Switch, cx } from "./ui";
+import { BRACKETED, Brackets, Group, Label, Row, Segmented, Select, Switch, Tip, cx } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -24,41 +24,93 @@ export function formatName(format: Format) {
   return FORMATS.find((f) => f.value === format)!.label;
 }
 
-/** A rip's output, at the foot of its review: closed, a line saying what's made and the first track's folder and
- * file name; open, the fields to change them, for this rip. */
-export function OutputBox({ plan, onChange }: { plan: Plan; onChange: (next: OutputSettings) => void }) {
-  const [open, setOpen] = useState(false);
+/** A rip's output, in its review's inspector, edited in place: the format and what goes with it, a row each;
+ * then the file and folder names, what that makes of the first track, and the way back to the defaults. */
+export function OutputGroup({ plan, onChange }: { plan: Plan; onChange: (next: OutputSettings) => void }) {
   const out = plan.settings.output;
+  const set = (change: Partial<OutputSettings>) => onChange({ ...out, ...change });
+  const format = out.formats[0];
+  const lossless = FORMATS.some((f) => f.lossless && f.value === format);
+  const cdj = out.formats.length === 1 && format === "aiff" && out.bits === 24 && out.rate === "max48";
+  // New rips' output, from Settings, for "Back to the defaults".
+  const [defaults, setDefaults] = useState<OutputSettings | null>(null);
+  useEffect(() => {
+    api.settings().then((s) => setDefaults(s.output)).catch(() => {});
+  }, []);
+  const isDefault = !defaults || JSON.stringify(defaults) === JSON.stringify(out);
+  const row = "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-3";
   return (
-    <Group legend="Output format" id="output" className="lg:col-span-2">
-      <button type="button" aria-expanded={open} aria-controls="output-fields" onClick={() => setOpen(!open)}
-        className="group/b mt-1 flex w-full min-w-0 items-start gap-3 text-left">
-        <span aria-hidden className="w-2 shrink-0 pt-px text-xs text-mute">{open ? "▾" : "▸"}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm">
-            {plan.making}{out.archive && <span className="text-mute"> · and the whole recording as FLAC</span>}
-          </span>
-          {plan.first_file && (
-            // Short of room, the folder gives way first, so the file's name stays readable.
-            <span className="mt-1 flex min-w-0 text-xs whitespace-nowrap text-mute" title={plan.first_file}>
-              <span className="shrink-0 whitespace-pre">Folder &amp; file name: </span>
-              <span className="min-w-[2ch] truncate">{plan.first_file.slice(0, plan.first_file.lastIndexOf("/") + 1)}</span>
-              <span className="min-w-0 shrink-[0.001] truncate">{plan.first_file.slice(plan.first_file.lastIndexOf("/") + 1)}</span>
-            </span>
-          )}
-        </span>
-        <span className="flex shrink-0 items-center gap-2 text-sm text-ink-2 transition-colors group-hover/b:text-accent-ink">
-          <Brackets>{open ? "Done" : "Change"}</Brackets>
-        </span>
-      </button>
-      {open && (
-        <div id="output-fields" className="mt-4 border-t border-dashed border-line-strong pt-4">
-          <OutputFields value={out} onChange={onChange} />
+    <Group legend="Output" id="output">
+      <div className="mt-1 space-y-2.5 text-sm">
+        {/* One format from here (a rip saved with several, from the CLI, makes the rest too until it's changed). */}
+        <div className={row}>
+          <Tip tip={FORMATS.map((f) => `${f.label}: ${f.hint}`).join(" ")}>Format</Tip>
+          <Select label="Format" value={format} options={FORMATS} onChange={(f) => set({ formats: [f] })} />
         </div>
-      )}
+        {out.formats.length > 1 && (
+          <p className="text-right text-xs text-mute">also made: {out.formats.slice(1).map(formatName).join(", ")}</p>
+        )}
+        {format === "wav" && (
+          <p className="text-xs text-accent-ink">Apps read WAV tags inconsistently, so some may show no title or cover. AIFF holds the same audio with tags every DJ app reads.</p>
+        )}
+        {out.formats.includes("mp3") && (
+          <div className={row}>
+            <Tip tip={MP3_TIP}>MP3 quality</Tip>
+            <Select label="MP3 quality" value={out.mp3} onChange={(v) => set({ mp3: v })} options={MP3_OPTIONS} />
+          </div>
+        )}
+        {lossless && (
+          <>
+            <div className={row}>
+              <Tip tip={BITS_TIP}>Bit depth</Tip>
+              <Select label="Bit depth" value={String(out.bits) as "16" | "24"} onChange={(v) => set({ bits: Number(v) as 16 | 24 })}
+                options={[{ value: "24", label: "24-bit" }, { value: "16", label: "16-bit" }]} />
+            </div>
+            <div className={row}>
+              <Tip tip={RATE_TIP}>Sample rate</Tip>
+              <Select label="Sample rate" value={out.rate} onChange={(v) => set({ rate: v })} options={RATES} />
+            </div>
+          </>
+        )}
+        <div>
+          <label className="flex items-center justify-between gap-3">
+            <Tip tip={ARCHIVE_TIP}>Keep the recording too</Tip>
+            <Switch label="Keep the recording too" checked={out.archive} onChange={(v) => set({ archive: v })} />
+          </label>
+          <p className="mt-1.5 text-xs text-mute">As one FLAC with a cue sheet, next to the files.</p>
+        </div>
+      </div>
+      <div className="mt-4 border-t border-dotted border-line-strong pt-3">
+        <Names value={out} onChange={onChange} stacked made={plan.first_file} />
+        <div className="-mx-1.5 mt-3 flex flex-wrap gap-x-1.5 gap-y-1 text-sm">
+          <button type="button" className={cx(BRACKETED, "px-1.5", cdj && "text-mute")} disabled={cdj} title={CDJ_TIP}
+            onClick={() => set({ formats: ["aiff"], bits: 24, rate: "max48" })}>
+            <Brackets>{cdj ? "Set for CDJs" : "For CDJs"}</Brackets>
+          </button>
+          <button type="button" className={cx(BRACKETED, "px-1.5 disabled:text-faint")} disabled={isDefault}
+            title="The output new rips get, as set in Settings" onClick={() => defaults && onChange(defaults)}>
+            <Brackets>Back to the defaults</Brackets>
+          </button>
+        </div>
+      </div>
     </Group>
   );
 }
+
+const MP3_TIP = "320 kbps is the most an MP3 can have, at a constant rate; 256 and 192 kbps are constant too, and smaller (192 is about 60% of 320's size). V0 is the best variable rate: as good to most ears, and smaller than 320.";
+const MP3_OPTIONS: { value: OutputSettings["mp3"]; label: string }[] = [
+  { value: "320", label: "320 kbps" }, { value: "256", label: "256 kbps" }, { value: "192", label: "192 kbps" }, { value: "v0", label: "V0" },
+];
+const BITS_TIP = "24-bit keeps everything; the record's own noise is far above its last bit. 16-bit is CD quality, dithered.";
+const RATE_TIP = "The recording's, or converted (with soxr); “Up to 48 kHz” takes 88.2 and 176.4 kHz to 44.1 kHz and 96 and "
+  + "192 kHz to 48 kHz, by a whole factor, for players that play nothing higher.";
+const RATES: { value: OutputSettings["rate"]; label: string }[] = [
+  { value: "source", label: "Recording's" }, { value: "44100", label: "44.1 kHz" }, { value: "48000", label: "48 kHz" },
+  { value: "max48", label: "Up to 48 kHz" },
+];
+const ARCHIVE_TIP = "Also keeps the whole recording, as FLAC (about half the size), with a cue sheet of the tracks and exactly where each starts and ends. With it, you can delete the original and still split it differently later. The original is never changed.";
+const CDJ_TIP = "For DJ players: AIFF, 24-bit, at the recording's rate or, above 48 kHz, 44.1 or 48 kHz. Older players, "
+  + "such as the first CDJ-2000, play WAV and AIFF only up to 48 kHz, and not FLAC: check the player's manual.";
 
 /** The formats and the rest, a row each. `labels` sizes the column of row names, as the page around it does. */
 export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1fr]" }: {
@@ -117,7 +169,11 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
 }
 
 /** The file and folder name templates, saved when you leave the field, with an example as you type. */
-function Names({ value, onChange }: { value: OutputSettings; onChange: (next: OutputSettings) => void }) {
+function Names({ value, onChange, stacked = false, made }: {
+  value: OutputSettings; onChange: (next: OutputSettings) => void;
+  stacked?: boolean;          // labels over the fields, as in the review's inspector
+  made?: string | null;       // what the saved names make of the rip's first track
+}) {
   const [name, setName] = useState(value.name);
   const [folder, setFolder] = useState(value.folder);
   const [example, setExample] = useState<NameExampleResult | null>(null);
@@ -133,6 +189,24 @@ function Names({ value, onChange }: { value: OutputSettings; onChange: (next: Ou
     if (example?.problem) return;
     if (name.trim() !== value.name || folder.trim() !== value.folder) onChange({ ...value, name: name.trim(), folder: folder.trim() });
   };
+  if (stacked) {
+    const typed = name.trim() !== value.name || folder.trim() !== value.folder;
+    return (
+      <div className="space-y-3">
+        <label className="block">
+          <Label className="mb-1.5"><Tip tip={FIELDS_TIP}>File name</Tip></Label>
+          <Template label="File name template" value={name} onChange={setName} onCommit={commit} />
+        </label>
+        <label className="block">
+          <Label className="mb-1.5"><Tip tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>Folder</Tip></Label>
+          <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
+        </label>
+        <p className={cx("text-xs break-words", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite">
+          {example?.problem || (typed || !made ? example && <>For example: {example.path}</> : <>Makes: {made}</>)}
+        </p>
+      </div>
+    );
+  }
   return (
     <>
       <Row label="File name" tip={FIELDS_TIP}>

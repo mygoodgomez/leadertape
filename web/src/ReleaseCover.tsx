@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api, problem, type PlanRelease } from "./api";
-import { BRACKETED, Brackets, Button, Disc, Spinner, cx } from "./ui";
+import { BRACKETED, Brackets, Disc, Spinner, cx } from "./ui";
 
 /** Choose release `release`'s cover: one kept with `api.keepCover` (its name), or null for the release's own. */
 export type OnCover = (release: string, cover: string | null, before: string | null) => void;
@@ -39,14 +39,13 @@ export function ReleaseCover({ jobId, release, onCover }: { jobId: string; relea
   const holdsFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
 
   return (
-    <div className="w-full shrink-0 sm:w-44">
-      <span className="text-[0.68rem] tracking-[0.15em] text-mute uppercase">Cover</span>
+    <div className="w-28 shrink-0">
       <div data-testid="cover-drop"
         onDragOver={(e) => { if (holdsFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setOver(true); } }}
         // Leaving for the image inside the box isn't leaving the box.
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
         onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files); }}
-        className={cx("relative mt-1 grid aspect-square w-44 max-w-full place-items-center border bg-panel",
+        className={cx("relative grid aspect-square w-28 place-items-center border bg-panel",
           over ? "border-dashed border-accent" : "border-ink")}>
         {url
           ? <img key={url} src={url} alt={`The cover of ${release.album || release.artist}`}
@@ -68,9 +67,10 @@ export function ReleaseCover({ jobId, release, onCover }: { jobId: string; relea
             onClick={() => onCover(release.id, null, release.cover)}><Brackets>Revert</Brackets></button>
         )}
       </div>
-      <div className="mt-2">
-        <Button className="h-7 px-2 text-xs" disabled={busy} onClick={() => input.current?.click()}>Choose an image…</Button>
-      </div>
+      <button type="button" className={cx(BRACKETED, "mt-1 text-sm")} disabled={busy} onClick={() => input.current?.click()}
+        title="Choose an image, or drop one on the cover: a JPEG or PNG is used as it is; another image is made into one">
+        <Brackets>Change cover</Brackets>
+      </button>
       <input ref={input} type="file" accept="image/*,.heic,.heif,.avif,.webp" hidden aria-label="Choose a cover image"
         onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       {error && <p className="mt-2 text-xs text-accent-ink">{error}</p>}
