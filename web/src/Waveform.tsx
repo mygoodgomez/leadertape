@@ -159,9 +159,10 @@ function heightTables(p: Peaks) {
 }
 
 /** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines.
- * `tracks` null: all of it is music (a made file's, as Done plays it). */
+ * `tracks` null: all of it is music (a made file's, as Done plays it). `tone`: the music in another colour than
+ * the ink (Done's files: grey, and darker where played). */
 export function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[] | null, t0: number, t1: number,
-                  width: number, top: number, height: number) {
+                  width: number, top: number, height: number, tone?: string) {
   const c = palette();
   const n = p.data.length / 2;
   const mid = top + height / 2;
@@ -169,7 +170,7 @@ export function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTr
   const { linear, db } = heightTables(p);
   const perPx = (t1 - t0) / width;
   const fills = {
-    music: [hatch(ctx, c.wave), c.wave], pad: [hatch(ctx, c.pad), c.pad], outside: [hatch(ctx, c.outside), c.outside],
+    music: [hatch(ctx, tone ?? c.wave), tone ?? c.wave], pad: [hatch(ctx, c.pad), c.pad], outside: [hatch(ctx, c.outside), c.outside],
   } as const;
   for (let x = 0; x < width; x++) {
     const ta = t0 + x * perPx;
