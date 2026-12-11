@@ -120,10 +120,11 @@ function AppSwitchRow({ name, label }: { name: AppSwitch; label: string }) {
 
 // --- Recording ----------------------------------------------------------------------------------------
 
-/** How long after the music auto-stop waits: the choices (the server takes 10 s to 5 minutes). */
+/** How long after the music auto-stop waits: the choices (the server takes 30 s to 5 minutes). Not under 30 s:
+ * a quiet passage can be taken for the run-out, and a shorter wait would stop a side partway through. */
 const STOP_AFTER = [
-  { value: 10, label: "10 seconds" }, { value: 20, label: "20 seconds" }, { value: 30, label: "30 seconds" },
-  { value: 60, label: "1 minute" }, { value: 120, label: "2 minutes" }, { value: 300, label: "5 minutes" },
+  { value: 30, label: "30 seconds" }, { value: 60, label: "1 minute" }, { value: 120, label: "2 minutes" },
+  { value: 300, label: "5 minutes" },
 ];
 
 /** What "Record" records from (as New rip picks it: the interface kept here if it's plugged in, else the Mac's

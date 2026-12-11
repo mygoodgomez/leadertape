@@ -1702,10 +1702,13 @@ def test_settings_and_offline(server, page):
     auto.click()
     expect(auto).to_have_attribute("aria-checked", "true")
     after.click()
-    page.get_by_role("option", name="10 seconds").click()
-    expect(after).to_have_text("10 seconds")
+    # 30 seconds is the shortest: a quiet passage can be taken for the run-out.
+    expect(page.get_by_role("listbox", name="Auto-stop after").get_by_role("option")).to_have_text(
+        ["30 seconds", "1 minute", "2 minutes", "5 minutes"])
+    page.get_by_role("option", name="30 seconds").click()
+    expect(after).to_have_text("30 seconds")
     page.reload()
-    expect(page.get_by_role("combobox", name="Auto-stop after")).to_have_text("10 seconds")
+    expect(page.get_by_role("combobox", name="Auto-stop after")).to_have_text("30 seconds")
     shoot(page, "5-settings-recording")
 
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
