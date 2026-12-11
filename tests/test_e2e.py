@@ -1810,6 +1810,179 @@ def test_cover_in_the_browser(server, tmp_path, page):
     expect(page.locator("#release-0").get_by_role("button", name="Edit release info")).to_be_visible()
 
 
+def two_colour_cover(path: Path) -> Path:
+    """A cover red on the left and blue on the right."""
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xc02020:s=100x200",
+                    "-f", "lavfi", "-i", "color=c=0x2040c0:s=100x200", "-filter_complex", "hstack", "-frames:v", "1",
+                    str(path)], check=True)
+    return path
+
+
+# Every stage a cover (ui.tsx's Cover) shows, in the order shown, from the page's first moment.
+COVER_STAGES = """window.coverStages = [];
+new MutationObserver((records) => {
+    for (const r of records) {
+        const els = r.type === "attributes" ? [r.target]
+            : [...r.addedNodes].flatMap((n) => n.querySelectorAll ? [n, ...n.querySelectorAll("[data-dither]")] : []);
+        for (const el of els) if (el.dataset?.dither) window.coverStages.push(el.dataset.dither);
+    }
+}).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-dither"] });"""
+
+# Each cover's canvas: the size it's drawn at, the size it's shown at, inside the cover's border, its colours, and
+# the colour most of its left and right quarters are.
+COVER_CANVASES = """(covers) => covers.map((cover) => {
+    const c = cover.querySelector("canvas");
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    const at = (x, y) => { const i = (y * c.width + x) * 4; return `${d[i]},${d[i + 1]},${d[i + 2]}`; };
+    const most = (x0, x1) => {
+        const n = {};
+        for (let y = 0; y < c.height; y++) for (let x = x0; x < x1; x++) n[at(x, y)] = (n[at(x, y)] || 0) + 1;
+        return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number);
+    };
+    const colours = new Set();
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) colours.add(at(x, y));
+    const q = Math.floor(c.width / 4);
+    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side).
+    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect();
+    const off = [((cr.left - br.left) + (cr.right - br.right)) / 2, ((cr.top - br.top) + (cr.bottom - br.bottom)) / 2];
+    return { width: c.width, height: c.height, shown: parseFloat(c.style.width), inside: cover.clientWidth,
+             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width) };
+})"""
+
+
+# Each step a cover takes on its way to its image when pointed at, or back to its dither on leaving: the step
+# ("dither" for its dither), its canvas's width, and when (the page's clock).
+REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disconnect();
+    window.revealWatch = new MutationObserver(() => { const step = cover.dataset.reveal ?? "dither";
+        window.revealSteps.push({ step, width: cover.querySelector('canvas')?.width, at: performance.now() });
+    });
+    window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
+
+
+def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
+    """A cover is shown as a dither of itself in four of its own colours, made at the size it's shown, over the
+    image itself, which shows instead when the cover is pointed at or focused with the keyboard. One that was there
+    when the page drew it comes up as it is, without developing."""
+    from playwright.sync_api import expect
+    art = two_colour_cover(tmp_path / "TEST cover.png")
+    context = new_context(viewport={"width": 1200, "height": 900})
+    context.add_init_script(COVER_STAGES)
+    page = context.new_page()
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+        f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
+    assert r.ok, r.text()
+    until(page, server, r.json()["id"], "review", timeout=60)
+
+    page.goto(f"{server}#/rip/{r.json()['id']}")
+    expect(in_review(page)).to_be_visible(timeout=60_000)
+    header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
+    cover = header.locator(".cover")
+    expect(cover).to_have_attribute("data-dither", "done")
+    # The image is still there, under its dither, as it was: a copy of the cover for the page, its own text none.
+    expect(header.locator("img")).to_have_attribute("src", re.compile(r"/art/0\?v="))
+    expect(header.locator("img")).to_have_attribute("alt", "")
+    expect(header.locator("canvas")).to_have_attribute("aria-hidden", "true")
+    [small] = page.evaluate(COVER_CANVASES, [cover.element_handle()])
+    # A cell to each CSS pixel at this size (a 9-unit square), the canvas as big as the cover or a part of a cell over,
+    # and centred on it (to the screen's pixel), so the dither sits where the image does.
+    assert small["shown"] == small["width"] and 0 <= small["width"] - small["inside"] < 1, small
+    assert max(map(abs, small["off"])) <= 0.5, small
+    assert len(small["colours"]) <= 4, small
+    red, blue = small["left"], small["right"]
+    assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
+    assert blue[2] > 150 and blue[0] < 90, small
+
+    # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
+    # all in well under a second (by the page's clock); and back down the same steps when the pointer leaves.
+    visibility = "(el) => getComputedStyle(el).visibility"
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    cover.hover()
+    expect(cover).to_have_attribute("data-reveal", "image")
+    assert header.locator("img").evaluate(visibility) == "visible"
+    assert header.locator("canvas").evaluate(visibility) == "hidden"
+    steps = page.evaluate("() => window.revealSteps")
+    assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
+    assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    page.mouse.move(600, 10)
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert header.locator("canvas").evaluate(visibility) == "visible"
+    steps = page.evaluate("() => window.revealSteps")
+    assert [s["step"] for s in steps] == ["3", "2", "1", "dither"], steps
+    assert [s["width"] for s in steps] == [2 * small["width"], 2 * small["width"], small["width"], small["width"]], steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    # With reduced motion, straight to the image and straight back.
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
+    cover.hover()
+    expect(cover).to_have_attribute("data-reveal", "image")
+    page.mouse.move(600, 10)
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert [s["step"] for s in page.evaluate("() => window.revealSteps")] == ["image", "dither"]
+    page.emulate_media(reduced_motion="no-preference")
+    # Focused with the keyboard: the image too.
+    page.locator("#release-0").get_by_role("button", name="Edit release info").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(header).to_be_focused()
+    assert header.evaluate("(el) => el.matches(':focus-visible')")
+    expect(cover).to_have_attribute("data-reveal", "image")
+    assert header.locator("canvas").evaluate(visibility) == "hidden"
+    page.keyboard.press("Tab")
+    expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert header.locator("canvas").evaluate(visibility) == "visible"
+
+    # In the grid of rips the cover is big: a cell is two CSS pixels. Every copy of it, at whatever size, has the same
+    # four colours (or fewer).
+    page.goto(f"{server}#/rips")
+    covers = page.locator(".cover")
+    expect(page.get_by_role("main").locator(".cover[data-dither=done]").first).to_be_visible()
+    expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)
+    shown = page.evaluate(COVER_CANVASES, covers.element_handles())
+    big = [c for c in shown if c["inside"] >= 96]
+    assert big and len(big) < len(shown), shown
+    for c in shown:
+        cell = 2 if c["inside"] >= 96 else 1
+        assert c["shown"] == c["width"] * cell and 0 <= c["width"] * cell - c["inside"] < cell, c
+        assert max(map(abs, c["off"])) <= 0.5, c
+    assert len({colour for c in shown for colour in c["colours"]}) <= 4, shown
+    # None of them developed: they were there when the page drew them.
+    stages = page.evaluate("window.coverStages")
+    assert "done" in stages and not {"placeholder", "coarse", "finer"} & set(stages), stages
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_a_cover_develops_when_it_arrives(server, tmp_path, new_context, motion):
+    """Art that arrives where there was none develops: the drawn record, a coarse dither, a finer one, the cover's
+    own. Not for those who'd rather nothing moved: for them, its dither at once."""
+    from playwright.sync_api import expect
+    context = new_context(viewport={"width": 1200, "height": 900}, reduced_motion=motion)
+    context.add_init_script(COVER_STAGES)
+    page = context.new_page()
+    analysed(page, server)
+    header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
+    header.click()
+    release = page.locator("#release-0")
+    expect(release.get_by_text("None yet")).to_be_visible()
+    expect(header.locator(".cover")).to_have_count(0)
+    page.evaluate("window.coverStages = []")
+    page.get_by_label("Choose a cover image").set_input_files(two_colour_cover(tmp_path / "TEST cover.png"))
+    expect(header.locator(".cover")).to_have_attribute("data-dither", "done", timeout=10_000)
+    stages = page.evaluate("window.coverStages")
+    seen = [s for i, s in enumerate(stages) if i == 0 or s != stages[i - 1]]
+    if motion == "reduce":
+        assert not {"placeholder", "coarse", "finer"} & set(stages), stages
+    else:
+        steps = iter(seen)
+        assert all(s in steps for s in ("placeholder", "coarse", "finer", "done")), seen     # in that order
+    # Where a cover is chosen, it's shown as it is.
+    expect(page.get_by_test_id("cover-drop").locator("canvas")).to_have_count(0)
+    expect(page.get_by_test_id("cover-drop").get_by_role("img")).to_be_visible()
+
+
 def test_settings_and_offline(server, page):
     from playwright.sync_api import expect
     page.goto(server)
