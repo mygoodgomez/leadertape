@@ -167,21 +167,23 @@ const DEVELOP: Partial<Record<CoverStage, CoverStage>> = { placeholder: "coarse"
 const COARSENESS: Partial<Record<CoverStage, number>> = { coarse: 4, finer: 2, done: 1 };
 
 // Pointed at, a cover comes up to the image itself through these, a step each REVEAL_MS: more colours, then finer
-// cells (two to a cell as shown), then the image; about 0.35 s in all. Back to its dither at once on leaving.
+// cells (two to a cell as shown), then the image; about 0.3 s in all. On leaving, back down the same steps.
 const REVEAL: { colours: number; finer: number }[] = [{ colours: 8, finer: 1 }, { colours: 16, finer: 2 }, { colours: 64, finer: 2 }];
 const REVEAL_MS = 90;
 const IMAGE = REVEAL.length + 1;                 // the step that's the image itself
 /** The cover as a dither of itself (dither.ts) on a canvas over the image, made at the size it's shown: a cell to
  * each CSS pixel, or two for a big cover (96 px and up), so its pixels read; scaled up square, so it's crisp on a
- * Retina screen. Pointed at, or focused with the keyboard in the link or button around it, the image itself
- * shows instead, at once (index.css). The image stays in the page under the canvas, ready for that. */
+ * Retina screen. Whole cells rarely fit the box exactly, so the canvas is a little bigger and centred on it, the
+ * overflow split evenly, as the image is. Pointed at, or focused with the keyboard in the link or button around
+ * it, it steps up to the image itself (REVEAL), and back down on leaving. The image stays in the page under the
+ * canvas, ready for that. */
 function DitheredCover({ url, develop, onError, className }: {
   url: string; develop: boolean; onError: () => void; className?: string;
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const img = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [cells, setCells] = useState<{ w: number; h: number; cell: number } | null>(null);
+  const [cells, setCells] = useState<{ w: number; h: number; cell: number; x: number; y: number } | null>(null);
   const [stage, setStage] = useState<CoverStage>("loading");
   // Pointed at, or the link or button it's in focused with the keyboard: on the way to the image (`reveal` 1 to
   // REVEAL's length), then the image (IMAGE). 0: its dither.
@@ -207,14 +209,16 @@ function DitheredCover({ url, develop, onError, className }: {
       around?.removeEventListener("blur", blur);
     };
   }, []);
-  // A step at a time while it's wanted (at once to the image with reduced motion, or for an image that isn't
-  // dithered); back to the dither at once when it isn't.
+  // A step at a time towards the image while it's wanted, and back towards the dither when it isn't: the first
+  // step at once, the rest REVEAL_MS apart. At once with reduced motion; never for a cover still developing.
   useEffect(() => {
-    if (!wanted || stage !== "done") { setReveal(0); return; }
-    if (reveal === 0 && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setReveal(IMAGE); return; }
-    if (reveal >= IMAGE) return;
-    if (reveal === 0) { setReveal(1); return; }
-    const t = setTimeout(() => setReveal((r) => Math.min(IMAGE, r + 1)), REVEAL_MS);
+    const target = wanted ? IMAGE : 0;
+    if (stage !== "done") { setReveal(0); return; }
+    if (reveal === target) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setReveal(target); return; }
+    const next = () => setReveal((r) => r + Math.sign(target - r));
+    if (reveal === 0 || reveal === IMAGE) { next(); return; }
+    const t = setTimeout(next, REVEAL_MS);
     return () => clearTimeout(t);
   }, [wanted, stage, reveal]);
 
@@ -224,8 +228,11 @@ function DitheredCover({ url, develop, onError, className }: {
       const { width, height } = entry.contentRect;     // inside its border
       if (!width || !height) return;
       const cell = Math.min(width, height) >= 96 ? 2 : 1;
-      const next = { w: Math.ceil(width / cell), h: Math.ceil(height / cell), cell };
-      setCells((c) => (c && c.w === next.w && c.h === next.h && c.cell === next.cell ? c : next));
+      const w = Math.ceil(width / cell), h = Math.ceil(height / cell);
+      // Centred, to the screen's pixel, so its cells stay crisp.
+      const centre = (room: number) => Math.round((room / 2) * devicePixelRatio) / devicePixelRatio;
+      const next = { w, h, cell, x: centre(width - w * cell), y: centre(height - h * cell) };
+      setCells((c) => (c && (["w", "h", "cell", "x", "y"] as const).every((k) => c[k] === next[k]) ? c : next));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -265,8 +272,8 @@ function DitheredCover({ url, develop, onError, className }: {
       className={cx("cover relative block shrink-0 overflow-hidden bg-panel", className)}>
       <img ref={img} src={url} alt="" onLoad={loaded} onError={onError} className="block size-full object-cover" />
       {stage !== "plain" && cells && (
-        <canvas ref={canvas} aria-hidden className="cover-dither absolute top-0 left-0"
-          style={{ width: cells.w * cells.cell, height: cells.h * cells.cell }} />
+        <canvas ref={canvas} aria-hidden className="cover-dither absolute"
+          style={{ width: cells.w * cells.cell, height: cells.h * cells.cell, left: cells.x, top: cells.y }} />
       )}
       {(stage === "placeholder" || (develop && stage === "loading")) && <Disc bare className="absolute inset-0 size-full" />}
     </span>

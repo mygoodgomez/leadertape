@@ -1790,16 +1790,19 @@ COVER_CANVASES = """(covers) => covers.map((cover) => {
     const colours = new Set();
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) colours.add(at(x, y));
     const q = Math.floor(c.width / 4);
+    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side).
+    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect();
+    const off = [((cr.left - br.left) + (cr.right - br.right)) / 2, ((cr.top - br.top) + (cr.bottom - br.bottom)) / 2];
     return { width: c.width, height: c.height, shown: parseFloat(c.style.width), inside: cover.clientWidth,
-             colours: [...colours], left: most(0, q), right: most(c.width - q, c.width) };
+             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width) };
 })"""
 
 
-# Each step a cover takes on its way to its image when pointed at: the step, its canvas's width, and when (the page's
-# clock).
+# Each step a cover takes on its way to its image when pointed at, or back to its dither on leaving: the step
+# ("dither" for its dither), its canvas's width, and when (the page's clock).
 REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disconnect();
-    window.revealWatch = new MutationObserver(() => { const step = cover.dataset.reveal;
-        if (step) window.revealSteps.push({ step, width: cover.querySelector('canvas')?.width, at: performance.now() });
+    window.revealWatch = new MutationObserver(() => { const step = cover.dataset.reveal ?? "dither";
+        window.revealSteps.push({ step, width: cover.querySelector('canvas')?.width, at: performance.now() });
     });
     window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
 
@@ -1830,15 +1833,17 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     expect(header.locator("img")).to_have_attribute("alt", "")
     expect(header.locator("canvas")).to_have_attribute("aria-hidden", "true")
     [small] = page.evaluate(COVER_CANVASES, [cover.element_handle()])
-    # A cell to each CSS pixel at this size (a 9-unit square), the canvas as big as the cover or a part of a cell over.
+    # A cell to each CSS pixel at this size (a 9-unit square), the canvas as big as the cover or a part of a cell over,
+    # and centred on it (to the screen's pixel), so the dither sits where the image does.
     assert small["shown"] == small["width"] and 0 <= small["width"] - small["inside"] < 1, small
+    assert max(map(abs, small["off"])) <= 0.5, small
     assert len(small["colours"]) <= 4, small
     red, blue = small["left"], small["right"]
     assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
     assert blue[2] > 150 and blue[0] < 90, small
 
     # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
-    # all in well under a second (by the page's clock); and the dither back at once when the pointer leaves.
+    # all in well under a second (by the page's clock); and back down the same steps when the pointer leaves.
     visibility = "(el) => getComputedStyle(el).visibility"
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     cover.hover()
@@ -1849,17 +1854,22 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
     assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
     assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    page.evaluate(REVEAL_STEPS, cover.element_handle())
     page.mouse.move(600, 10)
     expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
     assert header.locator("canvas").evaluate(visibility) == "visible"
-    # With reduced motion, straight to the image.
+    steps = page.evaluate("() => window.revealSteps")
+    assert [s["step"] for s in steps] == ["3", "2", "1", "dither"], steps
+    assert [s["width"] for s in steps] == [2 * small["width"], 2 * small["width"], small["width"], small["width"]], steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    # With reduced motion, straight to the image and straight back.
     page.emulate_media(reduced_motion="reduce")
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     cover.hover()
     expect(cover).to_have_attribute("data-reveal", "image")
-    assert [s["step"] for s in page.evaluate("() => window.revealSteps")] == ["image"]
     page.mouse.move(600, 10)
     expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
+    assert [s["step"] for s in page.evaluate("() => window.revealSteps")] == ["image", "dither"]
     page.emulate_media(reduced_motion="no-preference")
     # Focused with the keyboard: the image too.
     page.locator("#release-0").get_by_role("button", name="Edit release info").focus()
@@ -1884,6 +1894,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     for c in shown:
         cell = 2 if c["inside"] >= 96 else 1
         assert c["shown"] == c["width"] * cell and 0 <= c["width"] * cell - c["inside"] < cell, c
+        assert max(map(abs, c["off"])) <= 0.5, c
     assert len({colour for c in shown for colour in c["colours"]}) <= 4, shown
     # None of them developed: they were there when the page drew them.
     stages = page.evaluate("window.coverStages")
