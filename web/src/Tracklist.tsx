@@ -1,7 +1,7 @@
 // The release info (a release link, or the tracklist): the box it's typed or pasted into, what vinylrip makes of it
 // as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
 
@@ -96,11 +96,13 @@ export function sendable(text: string, check: TracklistCheck | null): boolean {
   return !text.trim() || (check !== null && check.readable);
 }
 
-/** The three ways to give it, side by side under the empty box. */
-const HINTS: [string, string][] = [
-  ["A link", "Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover."],
-  ["A copied page", "On Discogs, copy from the title to the end of the tracklist."],
-  ["Typed", "Artist – Album, then one track a line. As loose as you like."],
+/** The three ways to give it, side by side under the empty box, a link and a typed list each with an example. */
+const HINTS: [string, string, string?][] = [
+  ["A link", "Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover.",
+    "https://octoocta.bandcamp.com/album/resonant-body"],
+  ["Copy & pasted page", "On Discogs, copy from the title to the end of the tracklist."],
+  ["Typed out", "Artist – Album, then one track a line.",
+    "DJ Koze – Pick Up\nA  Pick Up (12\" Extended Disco Version)  10:01\nB  The Love Truck  9:50"],
 ];
 
 /** The release info box, the same on New rip, while recording, and on a rip before its tracks are ID'd: a label
@@ -132,10 +134,19 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
       <div className="mt-4 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
           <div className="grid grid-cols-3 gap-6">
-            {HINTS.map(([title, what]) => (
+            {HINTS.map(([title, what, example]) => (
               <div key={title}>
                 <div className="mb-1 text-[0.68rem] font-medium tracking-[0.15em] uppercase">{title}</div>
                 <p className="leading-relaxed text-mute">{what}</p>
+                {example?.includes("\n") ? (
+                  // A typed list: "e.g." and then its lines as they'd be typed.
+                  <p className="mt-1 leading-relaxed whitespace-pre-wrap text-mute">e.g.{"\n"}{example}</p>
+                ) : example && (
+                  // "e.g." kept with the link, which may break after a slash (and only if it must, anywhere).
+                  <p className="mt-1 leading-relaxed text-mute [overflow-wrap:anywhere]">
+                    e.g.{"\u00a0"}{example.split(/(?<=\/)(?!\/)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}
+                  </p>
+                )}
               </div>
             ))}
           </div>

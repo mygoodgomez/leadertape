@@ -378,7 +378,7 @@ export function Group({ legend, aside, children, className, id }: {
 export function Step({ n, title, aside, className }: { n: number; title: string; aside?: string; className?: string }) {
   return (
     <h2 className={cx("flex items-center gap-2.5 text-[0.68rem] tracking-[0.18em] uppercase", className)}>
-      <span aria-hidden className="tabular grid h-4 min-w-4 place-items-center bg-ink px-1 text-paper">{n}</span>
+      <span aria-hidden className="tabular grid h-4 min-w-4 place-items-center bg-ink px-1 tracking-normal text-paper">{n}</span>
       <span className="font-medium">{title}</span>{" "}
       {aside && <span className="text-mute"><span className="text-faint">//</span> {aside}</span>}
     </h2>

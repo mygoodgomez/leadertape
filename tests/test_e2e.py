@@ -412,9 +412,10 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
     expect(page.get_by_text("WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.")).to_be_visible()
-    expect(page.get_by_role("heading", name="Release info", exact=True).first).to_be_visible()
-    expect(page.get_by_text("the same for both", exact=False)).to_have_count(0)
-    expect(page.get_by_text("A copied page", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Release info // Tell us what's in your recording")).to_be_visible()
+    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
+    expect(page.get_by_text("e.g. https://octoocta.bandcamp.com/album/resonant-body", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile(r"^e\.g\.\s+DJ Koze – Pick Up\s+A\s+Pick Up \(12\" Extended Disco Version\)\s+10:01"))).to_be_visible()
     expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
     expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
     shoot(page, "1-home-empty")
@@ -429,7 +430,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text(whole)).to_be_visible()
     expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
         [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
-    expect(page.get_by_text("A copied page", exact=True)).to_be_hidden()
+    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_hidden()
     expect(page.get_by_text("At “Stop”, “ID tracks” starts.")).to_be_visible()
     shoot(page, "1-home")
     # What it can't read, it says what to add.
