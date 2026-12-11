@@ -186,6 +186,22 @@ export function ProgressBar({ fraction, label, stopped = false, className }: {
   );
 }
 
+/** How far one part of something has got, 0–1, as a thin orange line: the track being made. */
+export function LineBar({ fraction, label, className }: { fraction: number | null; label: string; className?: string }) {
+  const percent = Math.round((fraction ?? 0) * 100);
+  return (
+    <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className={cx("block h-1 bg-ink/10", className)}>
+      <span className="block h-full bg-accent transition-[width] duration-300 ease-linear" style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
+/** Something said about the page in a dashed box: what happened to a make, what the report has to check. */
+export function Note({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx("border border-dashed border-line-strong bg-panel px-4 py-3 text-sm", className)}>{children}</div>;
+}
+
 /** A small × that removes something (a file, a rip). */
 export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (

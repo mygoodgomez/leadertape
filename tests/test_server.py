@@ -734,6 +734,28 @@ def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
     assert [e["track"] for e in made] == [1, 2] and all(e["lufs"] is not None and e["clicks"] is None for e in made)
 
 
+def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
+    """Queued behind something (here, as while a take records), a make has its own run in the log already, so
+    the last make's tracks aren't read as this one's: nor if it's stopped before it starts."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+        assert any(e["kind"] == "made" for e in lines)                 # the first make's
+        assert (lines[-1]["kind"], lines[-1]["text"]) == ("stage", "render")
+        job = client.post(f"/api/jobs/{job_id}/cancel").json()
+        assert (job["status"], job["track"]) == ("cancelled", None)
+        lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+        assert lines[-1]["kind"] == "stage"                             # nothing made since
+    finally:
+        jobs.hold = lambda: False
+
+
 def test_a_tracks_bar_isnt_emptied_when_making_follows_cleaning(client, monkeypatch):
     """Cleaning and making a track share its bar: making it carries on from where cleaning got to. Only a new
     track starts empty."""

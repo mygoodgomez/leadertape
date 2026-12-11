@@ -70,8 +70,11 @@ def checkpoint() -> None:
 
 def emit(kind: str, text: str, *, step: str | None = None, fraction: float | None = None,
          track: int | None = None, overall: float | None = None, lufs: float | None = None,
-         clicks: int | None = None) -> None:
-    checkpoint()
+         clicks: int | None = None, check: bool = True) -> None:
+    """Send an event, first stopping here if the run's been cancelled (unless `check` is false: for saying
+    something is done that is, such as a track's file made, which a stop just after mustn't lose)."""
+    if check:
+        checkpoint()
     _sink.get()(Event(kind, text, step, fraction, track, overall, lufs=lufs, clicks=clicks))
 
 

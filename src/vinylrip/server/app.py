@@ -843,6 +843,17 @@ def first_file(plan: Plan) -> str | None:
     return relative(files[0][plan.options.output.formats[0]], plan.options.out_root) if files else None
 
 
+def made_size(files) -> int:
+    """How big these files are together (bytes): one deleted since it was looked for counts for nothing."""
+    total = 0
+    for f in files:
+        try:
+            total += f.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
@@ -874,7 +885,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "found_by_preview": it.found_at is not None,
             "has_preview": bool(it.track and it.track.clip_url),
             "file": it.files[play].name if play else None, "format": play,
-            "size": sum(it.files[key].stat().st_size for key in there),
+            "size": made_size(it.files[key] for key in there),
             "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
             "cleaned": it.cleaned,
             "clean_stats": dataclasses.asdict(it.clean_stats) if it.clean_stats else None,

@@ -121,3 +121,15 @@ def test_nothing_is_said_when_no_one_follows():
     with events.portion(0.2, 0.4):
         events.progress(0.5)
     assert not events.following()
+
+
+def test_a_made_track_is_said_even_once_stopped():
+    """A stop that comes just after a track's file is made doesn't lose its "made" event; what comes next stops."""
+    import threading
+    cancel, got = threading.Event(), []
+    cancel.set()
+    with events.listening(got.append, cancel):
+        events.emit("made", "  TEST Artist - First", track=1, lufs=-9.5, check=False)
+        with pytest.raises(events.Cancelled):
+            events.emit("step", "Making “Second”…", step="encode", track=2)
+    assert [(e.kind, e.track, e.lufs) for e in got] == [("made", 1, -9.5)]

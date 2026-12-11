@@ -3,10 +3,20 @@
 // "Files" box, with what the report has to say.
 
 import { useEffect, useRef, useState } from "react";
+import { useActivity } from "./activity";
 import { api, type Job, type Plan, type ProgressEvent } from "./api";
-import { BRACKETED, Brackets, Callout, Chip, Icon, ProgressBar, Section, Spinner, cx, num, size } from "./ui";
+import { player, usePlayer } from "./player";
+import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, cx, num, size } from "./ui";
 
-/** The events of the latest run: everything after the last "stage" marker. */
+/** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
+export function useWaitingFor(): string {
+  const activity = useActivity();
+  return activity?.take ? "Waiting for the recording to stop: nothing else runs while a record plays."
+    : "Waiting for the rip before it to finish…";
+}
+
+/** The events of the latest run: everything after the last "stage" marker (written when it's queued, and
+ * again when it starts). */
 export function lastRun(events: ProgressEvent[]): ProgressEvent[] {
   const at = events.map((e) => e.kind).lastIndexOf("stage");
   return at >= 0 ? events.slice(at + 1) : events;
@@ -62,10 +72,18 @@ function madeLine(length: string, e?: ProgressEvent) {
     e?.clicks != null && `${e.clicks} click${e.clicks === 1 ? "" : "s"} repaired`].filter(Boolean).join(" // ");
 }
 
-/** Plays a made file, one at a time: `key` says which is playing. */
+/** Plays a made file, one at a time (`key` says which), and one sound on the page at a time: a file stops the
+ * page's player (the recording, in the review), and that stops the file. */
 function useFilePlayer() {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  const shared = usePlayer();
+  useEffect(() => {
+    if (shared.playing) {
+      audio.current?.pause();
+      setPlaying(null);
+    }
+  }, [shared.playing]);
   const toggle = (key: string, url: string) => {
     const a = audio.current!;
     if (playing === key) {
@@ -73,6 +91,7 @@ function useFilePlayer() {
       setPlaying(null);
       return;
     }
+    player.pause();
     a.src = url;
     a.play().catch(() => setPlaying(null));
     setPlaying(key);
@@ -109,6 +128,7 @@ export function MakingBox({ job, plan, events, title }: {
     : job.status === "failed" ? `stopped at ${count} of ${n}`
     : job.status === "cancelled" ? `${count} of ${n} made` : `${count} of ${n}`;
   const left = running ? timeLeft(job, events) : null;
+  const waitingFor = useWaitingFor();
   const firstWaiting = rows.findIndex((r) => r.state === "waiting");
   return (
     <Section title={title} aside={aside} className="mt-5">
@@ -118,7 +138,7 @@ export function MakingBox({ job, plan, events, title }: {
       )}
       {(running || queued) && (
         <div className="mt-2 flex justify-between gap-3 text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          <span>{queued ? "Waiting for the rip before it to finish" : flac ? "Keeping the recording as FLAC" : `Track ${on ?? 1} of ${n}`}</span>
+          <span>{queued ? waitingFor : flac ? "Keeping the recording as FLAC" : `Track ${on ?? 1} of ${n}`}</span>
           {left && <span>{left}</span>}
         </div>
       )}
@@ -180,14 +200,8 @@ function RowChip({ state, step }: { state: Row["state"]; step: string | null }) 
 
 /** How far the track being made has got: cleaning and making it together, so it fills once. */
 function TrackBar({ job }: { job: Job }) {
-  const percent = Math.round((job.fraction ?? 0) * 100);
   const label = job.step === "clean" ? "Cleaning" : job.step === "archive" ? "Keeping the recording as FLAC" : "Making the file";
-  return (
-    <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-      className="h-1 w-24 shrink-0 bg-ink/10">
-      <span className="block h-full bg-accent transition-[width] duration-300 ease-linear" style={{ width: `${percent}%` }} />
-    </span>
-  );
+  return <LineBar fraction={job.fraction} label={label} className="w-24 shrink-0" />;
 }
 
 /** What happened to a make (or an ID'ing) that didn't finish, above where it got to: a callout when it failed, a
@@ -210,11 +224,7 @@ export function StoppedNote({ job, made, total }: { job: Job; made: number; tota
     : render
       ? ["You stopped the file creation.", `The recording, its release info, and your review are kept${made ? " along with the already generated files" : ""}.`]
       : ["You stopped the ID'ing.", "The recording and its release info are kept."];
-  return (
-    <p className="border border-dashed border-line-strong bg-panel px-4 py-3 text-sm">
-      <span className="font-bold">{lead}</span> {rest}
-    </p>
-  );
+  return <Note><span className="font-bold">{lead}</span> {rest}</Note>;
 }
 
 // --- done ------------------------------------------------------------------------------------------
@@ -281,12 +291,12 @@ function ReportNote({ job, onReport }: { job: Job; onReport: () => void }) {
   if (!things?.length) return null;
   const n = things.length;
   return (
-    <p className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1 border border-dashed border-line-strong bg-panel px-4 py-3 text-sm">
+    <Note className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <span className="min-w-0 flex-1">
         <span className="font-bold">{n} thing{n === 1 ? "" : "s"} in the report:</span> {things[0]}
         {n > 1 && <span className="text-mute"> And {n - 1} more.</span>}
       </span>
       <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReport}><Brackets>View report</Brackets></button>
-    </p>
+    </Note>
   );
 }

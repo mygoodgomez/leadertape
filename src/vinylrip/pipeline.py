@@ -472,7 +472,8 @@ def render(plan: Plan) -> Path:
         repaired = it.clean_stats and (opts.clean.declick or opts.clean.decrackle)
         clicks = round(it.clean_stats.repairs_per_min * (end - start) / 60) if repaired else None
         events.emit("made", f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, "
-                    f"gain {it.gain:+.2f} dB{extra})", track=pos, lufs=it.out_lufs, clicks=clicks)
+                    f"gain {it.gain:+.2f} dB{extra})", track=pos, lufs=it.out_lufs, clicks=clicks,
+                    check=False)        # the file's there: a stop now still says so (the next track checks)
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()

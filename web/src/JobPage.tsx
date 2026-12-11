@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
-import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf } from "./Files";
+import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
 import { ReportButton, ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
@@ -89,10 +89,14 @@ export function JobPage({ id }: { id: string }) {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
   // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
-  // A make starting or ending shows its files (or where it got to) first.
+  // A make starting or ending shows its files (or where it got to) first; going back to what the files were
+  // made with (review to done) stays in the review.
+  const was = useRef<Job["status"] | undefined>(undefined);
   useEffect(() => {
     if (job) refreshActivity();
-    if (job && job.status !== "review") setView("files");
+    const running = (s?: Job["status"]) => !!s && ACTIVE.includes(s);
+    if (job && (running(job.status) || running(was.current))) setView("files");
+    was.current = job?.status;
   }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened while the files are made, or after a make stopped: the tracks, for the rows (the plan comes by itself
   // once the stream ends).
@@ -129,7 +133,7 @@ export function JobPage({ id }: { id: string }) {
   const madeStop = stopped && job.stage === "render";
   const reviewing = plan && (job.status === "review" || ((job.status === "done" || madeStop) && view === "review"));
   const release = plan?.releases[0];
-  const several = reviewing && plan.releases.length > 1 ? plan : undefined;
+  const several = plan && plan.releases.length > 1 ? plan : undefined;
   /** Open release `n`'s details under its heading in the tracks (or, `open` false, only go to it), scrolled
    * to and outlined for a moment: from the header's cover, or a thing to check about the release. */
   const showRelease = (n: number, open = true) => {
@@ -153,7 +157,7 @@ export function JobPage({ id }: { id: string }) {
     <>
       <Header job={job} plan={plan} rendering={rendering && !reviewing} reviewing={!!reviewing} several={several}
         release={release} onShowRelease={showRelease} />
-      {!rendering && <StageStrip job={job} />}
+      {!(rendering && !reviewing) && <StageStrip job={job} />}
 
       {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
 
@@ -173,6 +177,7 @@ export function JobPage({ id }: { id: string }) {
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} />
             : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
+          {active && <p className="mt-4 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
         </>
       )}
@@ -184,7 +189,7 @@ export function JobPage({ id }: { id: string }) {
         onEditRelease={setEditingRelease} onShowRelease={showRelease} />}
 
       {job.status !== "recording" && <ActionBar>
-        {active && job.stage === "render" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
+        {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
         {active && (
           <Button variant={job.stage === "render" ? "danger" : "secondary"} onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
             {job.stage !== "render" && <span aria-hidden className="size-2.5 bg-current" />} Stop
@@ -244,7 +249,7 @@ function Header({ job, plan, rendering, reviewing, several, release, onShowRelea
     : reviewing && plan ? recordingLine(job, plan) : takeLine(job);
   return (
     <div className="flex min-w-0 items-center gap-4">
-      {several ? <Covers plan={several} onShow={onShowRelease} className="size-24" />
+      {several ? <Covers plan={several} onShow={reviewing ? onShowRelease : undefined} className="size-24" />
         : reviewing && release
           ? <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => onShowRelease(0)} className="size-24 shrink-0">
               <Cover url={release.art_url} className="size-full" />
@@ -286,9 +291,9 @@ function takeLine(job: Job) {
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
- * the last square says how many more. Each opens its release's details (`onShow`); the last square goes to
- * the fourth release. */
-function Covers({ plan, onShow, className }: { plan: Plan; onShow: (n: number, open?: boolean) => void; className?: string }) {
+ * the last square says how many more. In the review, each opens its release's details (`onShow`); the last
+ * square goes to the fourth release. */
+function Covers({ plan, onShow, className }: { plan: Plan; onShow?: (n: number, open?: boolean) => void; className?: string }) {
   const rels = plan.releases;
   const cells = rels.length === 2 ? [rels[0], null, null, rels[1]]
     : rels.length > 4 ? [...rels.slice(0, 3), "more" as const]
@@ -297,12 +302,15 @@ function Covers({ plan, onShow, className }: { plan: Plan; onShow: (n: number, o
     <div className={cx("grid shrink-0 grid-cols-2 grid-rows-2 gap-px border border-ink bg-ink", className)}>
       {cells.map((c, i) => (
         <div key={i} className="min-h-0 min-w-0 overflow-hidden bg-panel">
-          {c === "more"
+          {c === "more" && !onShow
+            ? <span className="tabular grid size-full place-items-center text-xs text-mute">+{rels.length - 3}</span>
+            : c === "more" && onShow
             ? <button type="button" onClick={() => onShow(3, false)} aria-label={`${rels.length - 3} more releases`}
                 className="tabular grid size-full cursor-pointer place-items-center text-xs text-mute hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent">
                 +{rels.length - 3}
               </button>
-            : c && (
+            : c && !onShow ? <Cover url={c.art_url} bare className="size-full" />
+            : c && onShow && (
               <EditCover label={`Edit the cover of ${releaseName(c)}`} onClick={() => onShow(rels.indexOf(c))} className="size-full">
                 <Cover url={c.art_url} bare className="size-full" />
               </EditCover>
@@ -389,12 +397,6 @@ function plainDetail(step: string, text: string, count: number): string {
     return `Found on ${where}`;
   }
   return text.replace(/^! /, "");
-}
-
-function useWaitingFor(): string {
-  const activity = useActivity();
-  return activity?.take ? "Waiting for the recording to stop: nothing else runs while a record plays."
-    : "Waiting for the rip before it to finish…";
 }
 
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {

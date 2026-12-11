@@ -714,6 +714,11 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     first, second = making.get_by_role("listitem").first, making.get_by_role("listitem").nth(1)
     expect(first).to_contain_text("Made", timeout=60_000)
     expect(first).to_contain_text(re.compile(r"LUFS // \d+ clicks? repaired"))
+    # Held while it's made (after it's cleaned, which can take a while on a busy machine): ask the server when.
+    deadline = time.monotonic() + 60
+    while (now := page.request.get(f"{server}api/jobs/{job}").json())["step"] != "encode" or now["track"] != 2:
+        assert now["status"] == "rendering" and time.monotonic() < deadline, now
+        page.wait_for_timeout(100)
     expect(second).to_contain_text("Making")
     expect(making.get_by_text("Track 2 of 2")).to_be_visible()
     shoot(page, "3m-making")
@@ -753,6 +758,40 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     go_on.set()
     page.get_by_role("button", name="Try again").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
+
+
+def test_a_make_waiting_its_turn_in_the_browser(server, page):
+    """Made again, but waiting its turn (here, as while a record plays): none of its tracks is made yet, whatever
+    the last make made; stopped then, none were; and as if vinylrip had been quit then, none were finished."""
+    from playwright.sync_api import expect
+    plan_url = made(page, server)
+    job = plan_url.split("/")[-2]
+    jobs = live_jobs(server)
+    jobs.hold = lambda: True
+    try:
+        page.get_by_role("button", name="Review again").click()
+        page.locator("#release-0").get_by_role("button", name="Edit release info").click()
+        page.get_by_label("Genre").fill("Techno")
+        page.get_by_label("Genre").press("Enter")
+        page.get_by_role("button", name="Make MP3s again").click()
+        making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+        expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
+        expect(making.get_by_role("listitem")).to_have_count(2)
+        expect(making.get_by_role("listitem").filter(has_text="Waiting")).to_have_count(2)
+        expect(making.get_by_text("Made", exact=True)).to_have_count(0)
+        expect(making.get_by_role("button", name=re.compile("^Play"))).to_have_count(0)
+        expect(page.get_by_text("Recording waits while the files are made.")).to_be_hidden()
+        expect(page.get_by_text("You can close this page; it keeps going")).to_be_visible()
+        page.get_by_role("button", name="Stop", exact=True).click()
+        expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
+        got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
+        expect(got.get_by_text("0 of 2 made")).to_be_visible()
+        expect(got.get_by_text("Made", exact=True)).to_have_count(0)
+        jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+        page.reload()
+        expect(page.get_by_text("0 of 2 were finished.", exact=False)).to_be_visible()
+    finally:
+        jobs.hold = lambda: False
 
 
 def test_stopped_while_iding_in_the_browser(server, page):
@@ -799,6 +838,7 @@ def test_the_report_in_the_browser(server, page):
     note = page.get_by_text(re.compile(r"^\d+ things? in the report:"))
     expect(note).to_be_visible()
     shoot(page, "3-done-a-note")
+    expect(page.get_by_role("button", name="View report")).to_have_count(2)       # the note's, and the bar's
     for n, opener in enumerate(page.get_by_role("button", name="View report").all()):
         opener.click()
         expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
