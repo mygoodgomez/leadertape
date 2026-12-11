@@ -21,6 +21,7 @@ import { api, online, type AppSettings, type RipSummary, type System } from "./a
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
+import { Ticker, useReducedMotion } from "./Ticker";
 import { go, type Route } from "./nav";
 import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration, help } from "./ui";
 
@@ -156,14 +157,22 @@ function Count({ n }: { n: number | undefined }) {
 function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean; current: boolean }) {
   const name = ripName(rip);
   const turning = useTurning(rip.id);
+  // A name too long for the row scrolls while the row is pointed at, or has the keyboard's focus (not a click's).
+  const [pointed, setPointed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const reduced = useReducedMotion();
   return (
     <li>
-      <a href={`#/rip/${rip.id}`} {...help(name)} aria-current={current ? "page" : undefined}
+      {/* The name in a help balloon only with reduced motion: otherwise a name too long for the row scrolls by
+          itself while it's pointed at, and a balloon would only say it again over it. */}
+      <a href={`#/rip/${rip.id}`} {...(reduced ? help(name) : {})} aria-current={current ? "page" : undefined}
+        onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
+        onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
         className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",
           current ? "bg-ink/[0.07]" : "hover:bg-ink/[0.05]")}>
         <Cover url={rip.art_url} className="size-9" turning={turning} />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
-          <span className="w-full truncate text-sm">{name}</span>
+          <Ticker text={name} running={pointed || focused} className="w-full text-sm" />
           <StatusChip job={rip} saving={saving} />
         </span>
       </a>

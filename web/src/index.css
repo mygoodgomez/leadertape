@@ -194,3 +194,20 @@ dialog::backdrop {
 :root[data-theme="dark"] dialog::backdrop {
   background: rgb(0 0 0 / 0.7);
 }
+
+/* A cover (ui.tsx's Cover): a dither of itself on a canvas, a cell to each of the canvas's pixels, scaled up square.
+ * The image under it is hidden until the dither is there, so it doesn't show in colour while that's made. Pointed
+ * at, or focused with the keyboard in the link or button around it, it steps up to the image itself and back down
+ * on leaving (ui.tsx sets data-reveal), not faded. */
+.cover-dither {
+  image-rendering: pixelated;
+}
+.cover:is([data-dither="loading"], [data-dither="placeholder"]) > img {
+  visibility: hidden;
+}
+.cover[data-reveal="image"] > img {
+  visibility: visible;
+}
+.cover[data-reveal="image"] > :not(img) {
+  visibility: hidden;
+}
