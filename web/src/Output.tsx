@@ -4,7 +4,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
-import { BRACKETED, Brackets, Group, Label, Row, Segmented, Select, Switch, Tip, cx } from "./ui";
+import { BRACKETED, Brackets, Group, Label, Row, Segmented, Select, Switch, Tip, cx, help } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -41,7 +41,7 @@ export function OutputGroup({ plan, onChange }: { plan: Plan; onChange: (next: O
       <OutputFields value={out} onChange={onChange} layout="inspector" made={plan.first_file}
         making={plan.making + (out.archive ? ", and the whole recording as FLAC" : "")}>
         <button type="button" className={cx(BRACKETED, "px-1.5 disabled:text-faint")} disabled={isDefault}
-          title="The output new rips get, as set in Settings" onClick={() => defaults && onChange({ ...defaults, level: out.level })}>
+          {...help("The output new rips get, as set in Settings")} onClick={() => defaults && onChange({ ...defaults, level: out.level })}>
           <Brackets>Back to the defaults</Brackets>
         </button>
       </OutputFields>
@@ -196,7 +196,7 @@ function Names({ value, onChange, stacked = false, made }: {
       <Row label="Folder" tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>
         <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
         <p className={cx("mt-1.5 text-xs break-all", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite"
-          title={example?.problem || undefined}>
+          {...help(example?.problem || undefined)}>
           {example?.problem || (example && <>For example <span className="font-mono">{example.path}</span></>)}
         </p>
       </Row>

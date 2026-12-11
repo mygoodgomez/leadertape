@@ -206,18 +206,36 @@ def test_auto_stop_is_as_settings_say_when_the_page_leaves_it_out(server, tmp_pa
     """So the page (or, later, the Mac app's menu bar) needn't know it. What the page gives is for that take only."""
     take = T.take(T.up(3), *T.side(music_secs=10, tracks=1), T.groove(60))      # the music ends at 17.4 s
     server.fake.update(file=str(write(tmp_path / "take.wav", take)))
-    assert server.put("/api/settings", json={"record_stop_after_s": 5}).status_code == 422   # 10 s to 5 minutes
-    saved = server.put("/api/settings", json={"record_stop_at_end": True, "record_stop_after_s": 10}).json()
-    assert saved["record_stop_at_end"] is True and saved["record_stop_after_s"] == 10
+    for short in (5, 10, 29):                                                   # 30 s to 5 minutes
+        assert server.put("/api/settings", json={"record_stop_after_s": short}).status_code == 422
+        assert server.post("/api/record", json={"stop_after_s": short}).status_code == 422
+    assert server.put("/api/settings", json={"record_stop_after_s": 301}).status_code == 422
+    saved = server.put("/api/settings", json={"record_stop_at_end": True, "record_stop_after_s": 30}).json()
+    assert saved["record_stop_at_end"] is True and saved["record_stop_after_s"] == 30
     status = server.post("/api/record", json={}).json()
-    assert status["stop_at_end"] is True and status["stop_after_s"] == 10
+    assert status["stop_at_end"] is True and status["stop_after_s"] == 30
     result = server.recorder.wait(60)["result"]
-    assert result["reason"] == "end" and 27 < result["seconds"] < 30     # 10 s after the music, not 77 s
+    assert result["reason"] == "end" and 47 < result["seconds"] < 50     # 30 s after the music, not 77 s
     status = server.post("/api/record", json={"stop_at_end": False}).json()
     assert status["stop_at_end"] is False
     result = server.recorder.wait(60)["result"]
     assert result["seconds"] == pytest.approx(len(take) / T.SR, abs=0.1)        # the fake input's end
     assert server.get("/api/settings").json()["record_stop_at_end"] is True     # still on for the next
+
+
+def test_an_auto_stop_shorter_than_30_s_kept_from_before_is_30_s(tmp_path):
+    """Auto-stop's wait could be 10 or 20 s before 30 s was the shortest: kept so in settings.json, it's 30 s, and
+    the rest of what was kept is as it was, not every setting gone back to how it starts for the file not reading."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "settings.json").write_text(json.dumps({"record_stop_at_end": True, "record_stop_after_s": 20,
+                                                    "clean": "heavy", "loud": True}))
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=home, notify=False,
+                     services=lambda opts: offline(), watch_folder=False)
+    with TestClient(app) as c:
+        s = c.get("/api/settings").json()
+        assert s["record_stop_after_s"] == 30
+        assert s["record_stop_at_end"] is True and s["clean"] == "heavy" and s["loud"] is True
 
 
 def test_check_level_saves_nothing_and_record_takes_over(server, tmp_path):

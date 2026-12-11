@@ -17,7 +17,7 @@ import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, sendable, type useRipTracklist } from "./Tracklist";
 import {
   BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
-  colours, cx, duration, num, size, when,
+  colours, cx, duration, num, size, when, help, Tip,
 } from "./ui";
 
 const STATES: Record<LiveState, string> = {
@@ -184,7 +184,7 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
         {hold !== null && hold > 0 && <div className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: `calc(${hold * 100}% - 1px)` }} />}
       </div>
       <span className="tabular w-12 text-right text-xs">{ch && Number.isFinite(ch.hold) && ch.hold > FLOOR_DB ? num(ch.hold) : "−∞"}</span>
-      <button type="button" onClick={onResetClip} title={ch?.clip ? "It reached the top: clipped. Click to reset." : "Lights when it clips"}
+      <button type="button" onClick={onResetClip} {...help(ch?.clip ? "It reached the top: clipped. Click to reset." : "Lights when it clips")}
         aria-label={`${label} clip light${ch?.clip ? ": clipped" : ""}`}
         className={cx("size-4 shrink-0 border", ch?.clip ? "border-clip bg-clip" : "border-line-strong bg-panel")} />
     </div>
@@ -332,14 +332,13 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
 
 /** Auto-stop, said: "It stops by itself 1 minute after the music ended." (as live.Take counts it: from when the
  * music ended, not from now). */
-function autoStop(status: RecordStatus, ended: boolean) {
-  return status.stop_at_end
-    ? ` It stops by itself ${inWords(status.stop_after_s)} after the music ${ended ? "ended" : "ends"}.` : "";
+function autoStop(status: RecordStatus) {
+  return status.stop_at_end ? ` The recording will stop by itself ${inWords(status.stop_after_s)} after the music ends.` : "";
 }
 
 function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => void }) {
   return (
-    <button type="button" onClick={() => onDismiss(id)} aria-label="Dismiss" title="Dismiss"
+    <button type="button" onClick={() => onDismiss(id)} aria-label="Dismiss" {...help("Dismiss")}
       className="grid size-5 shrink-0 place-items-center text-faint hover:text-accent-ink"><Icon name="close" className="size-3" /></button>
   );
 }
@@ -356,7 +355,7 @@ function Alerts({ status, onDismiss, onStop }: {
     <div aria-live="polite" className="space-y-3 px-5 pt-4">
       {runOut && (
         <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)}>
-          <p>{runOut.text}{autoStop(status, true)}</p>
+          <p>{runOut.text}</p>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
             <Button variant="ghost" className="-ml-1.5 h-6" onClick={onStop}>Stop now</Button>
             <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
@@ -412,7 +411,7 @@ function Notes({ status, recording, onDismiss, onStop }: {
           <li className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Nothing to put right so far</li>
         )}
       </ul>
-      {recording && <p className="text-sm text-mute">Flip the record whenever you like. The recording carries on.{autoStop(status, false)}</p>}
+      {recording && <p className="text-sm text-mute">Flip the record when this side ends.{autoStop(status)}</p>}
     </div>
   );
 }
@@ -521,7 +520,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
             ) : changing || !dev ? (
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={checking} /></div>
-                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} title="List the interfaces again (one just plugged in)"><Icon name="reset" className="size-3.5" /></Button>
+                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
                 {dev && <Button variant="ghost" className="text-xs" onClick={() => setChanging(false)}>Done</Button>}
               </div>
             ) : (
@@ -560,7 +559,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
       </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dotted border-line-strong pt-4">
-        <span title={waitFor ?? undefined}>
+        <span {...help(waitFor ?? undefined)}>
           <Button variant="primary" onClick={() => start("record")} busy={busy === "record"}
             disabled={!!waitFor || !(phase === "idle" || phase === "checking")}>
             <span aria-hidden className="size-2.5 bg-clip" /> Record
@@ -601,11 +600,12 @@ export function CheckLine({ status, live, kept, onMeasureAgain }: {
   const advice = status.gain_advice;
   const right = advice?.startsWith("The level's right");
   return (
-    <p className="flex items-baseline gap-2 text-sm" aria-live="polite"
-      title="vinylrip can't change the interface's gain: turn its knob by about that much.">
+    <p className="flex items-baseline gap-2 text-sm" aria-live="polite">
       {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
-      <span className="min-w-0 flex-1">
-        <span className="font-medium">{advice ?? "Play the loudest part of the record…"}</span>{" "}
+      <span className="min-w-0 flex-1 leading-6">
+        {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
+        <Tip tip={advice && !right ? "vinylrip can't change the interface's gain: turn its knob by about that much." : undefined}
+          className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
         <span className={quiet}>The meter holds the peak; clicks don't count.</span>{" "}
         <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>{" "}
         <button type="button" className={cx(button, "text-mute")} onClick={live.stop}>Stop listening</button>
@@ -684,7 +684,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
                 <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
-                  title="List the interfaces again">
+                  {...help("List the interfaces again")}>
                   <Icon name="reset" className="size-3.5" />
                 </Button>
               </p>
@@ -694,7 +694,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               <div className="mb-2 flex items-center justify-between">
                 <Label>Interface</Label>
                 <button type="button" onClick={reloadAll} aria-label="Refresh the list"
-                  title="List the interfaces again (one just plugged in)"
+                  {...help("List the interfaces again (one just plugged in)")}
                   className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
                   <Icon name="reset" className="size-3.5" />
                 </button>
@@ -712,19 +712,20 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               </div>
             </>
           )}
+        {/* Record, in its box: what happens at Stop beside it. */}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-dashed border-line-strong pt-4">
+          <p className="mr-auto min-w-0 text-sm text-ink-2">
+            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+              : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
+          </p>
+          <span {...help(waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music.")}>
+            <Button variant="accent" onClick={record} busy={busy}
+              disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
+              {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+            </Button>
+          </span>
+        </div>
       </Section>
-      <ActionBar>
-        <p className="mr-auto min-w-0 text-sm text-ink-2">
-          {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-            : waitFor ?? (tracklistText ? "At “Stop”, “ID tracks” starts." : "At “Stop”, the rip asks for its release info.")}
-        </p>
-        <span title={waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}>
-          <Button variant="accent" onClick={record} busy={busy}
-            disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
-            {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
-          </Button>
-        </span>
-      </ActionBar>
     </>
   );
 }
@@ -812,16 +813,13 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           </div>
         </div>
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
-        <p className="border-t border-dotted border-line-strong px-5 py-2 text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          <span className="text-ink-2">The last 6 minutes</span> <span className="text-faint">//</span> new audio is drawn at Now and slides left <span aria-hidden>←</span>
-        </p>
       </Section>
 
       <div className="mt-6 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
           <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded}
-            empty={<p className="text-sm text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
-            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "At “Stop”, “ID tracks” starts."} />
+            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."} />
+          {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
           {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
         </Section>
@@ -836,10 +834,10 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           Recording <span className="text-faint">//</span> {when(rip.created, true)}
         </p>
         <Button variant="danger" disabled={!recording} busy={busy === "discard"}
-          title="The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again"
+          {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}
           onClick={() => act("discard", api.discardTake)}>Start again</Button>
         <Button variant="accent" onClick={stop} busy={busy === "stop"} disabled={!recording}
-          title={given ? "At “Stop”, “ID tracks” starts." : "At “Stop”, the rip asks for its release info."}>
+          {...help(given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}>
           {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
         </Button>
       </ActionBar>
@@ -859,7 +857,7 @@ function DiskLeft({ seconds }: { seconds: number }) {
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
   return (
     <span className={cx("tabular text-xs", low ? "text-accent-ink" : "text-mute")}
-      title="How long it can record before the disk is full (24-bit). It stops before then, keeping what's recorded.">
+      {...help("How long it can record before the disk is full (24-bit). It stops before then, keeping what's recorded.", true)}>
       {h >= 10 ? `${h} hours` : h ? `${h} h ${m} min` : `${m} min`} of disk space
     </span>
   );
