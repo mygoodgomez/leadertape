@@ -312,7 +312,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       <section ref={waveformBox} className="mt-6 scroll-mt-14 scroll-mb-20 border border-ink bg-panel">
         <TitleBar title="Recording" aside={
           <>
-            <span className="truncate">{saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · ⌘Z undoes" : <><span className="hidden sm:inline">Drag in/out points to adjust · click waveform to preview audio</span></>}</span>
+            <span className="truncate">{saving ? <>Saving<Spinner /></> : editor.canUndo ? "Saved · ⌘Z undoes" : <><span className="hidden sm:inline">Drag a start or end to adjust · click waveform to preview audio</span></>}</span>
             <button type="button" onClick={() => setHelp((h) => !h)} aria-expanded={help} aria-label="Keyboard shortcuts"
               className={cx("hidden size-5 items-center justify-center border text-xs sm:flex",
                 help ? "border-ink bg-ink text-paper" : "border-ink text-ink hover:bg-ink hover:text-paper")}>?</button>
@@ -425,8 +425,8 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
       <Tag>Pos</Tag>
       <span title="Where the playhead is in the whole recording" className="grid w-[5.5rem] place-items-center">{clock(t, 2)}</span>
       {track && at !== null && (
-        <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its in point, as in its file`
-          + (outside ? ". It's outside the track now: before its in point or after its out point." : "")}
+        <span title={`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its start, as in its file`
+          + (outside ? ". It's outside the track now: before its start or after its end." : "")}
           className={cx("flex items-stretch border-l border-ink", outside && "text-faint")}>
           <Tag>{trackNumber(track)}</Tag>
           <span className="grid w-[5.5rem] place-items-center">{inTrack < 0 ? "−" : ""}{clock(Math.abs(inTrack), 2)}</span>
@@ -494,9 +494,9 @@ type Mp3 = ReturnType<typeof useMp3>;
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
   speed: ["Speed", "The record looks like it was played at the wrong speed, so the track changes are likely wrong too. Record it again at the right speed."],
-  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts. Listen across it and move the out or in point if it's wrong."],
-  cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its in or out point if needed."],
-  not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its in or out point if needed."],
+  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts. Listen across it and move the end or start if it's wrong."],
+  cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its start or end if needed."],
+  not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its start or end if needed."],
   clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. Listen to the recording, and if it crackles or distorts, record the side again aiming between −12 and −6 dBFS."],
   dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
   quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −12 and −6 dBFS."],
@@ -506,7 +506,7 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
   limit_cap: ["Limit cap", "Reaching the target loudness needed more limiting than the cap allows, so these are a little quieter than the target. Fine to leave, or raise the cap under Loudness to make them louder."],
-  loudness: ["Level", "The MP3 still peaks higher than it should after limiting, or a track was turned down as the EQ or cleanup took it over 0 dB."],
+  loudness: ["Volume", "The MP3 still peaks higher than it should after limiting, or a track was turned down as the EQ or cleanup took it over 0 dB."],
   cleanup: ["Cleanup", "The cleanup did something unusual here: listen to it."],
   release: ["Release"],
   art: ["Cover art"],
@@ -557,7 +557,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
     if (sp) return { label: "Show on waveform", go: () => onShow(sp) };
     if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
     if (c.at !== null) return { label: "Show on waveform", go: () => onShowAt(c.at!) };
-    if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Loudness", go: onCleanup };
+    if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Volume", go: onCleanup };
     if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
     if (c.kind === "cleanup") return { label: "Cleanup", go: onCleanup };
@@ -658,7 +658,7 @@ function ChangeToCheck({ split, tracks, onDismiss }: { split: Split; tracks: Pla
         <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />
         <p className="min-w-0 flex-1 text-accent-ink">
           <span className="font-medium">{trackNumber(a)} → {trackNumber(b)}:</span>{" "}
-          {split.reasons.length ? split.reasons.join("; ") : split.doubt?.replace(/\.$/, "")}. Listen across it, and move the out or in point if it's wrong.
+          {split.reasons.length ? split.reasons.join("; ") : split.doubt?.replace(/\.$/, "")}. Listen across it, and move the end or start if it's wrong.
         </p>
         <Button variant="ghost" className="-my-1 h-7 shrink-0 text-xs" onClick={onDismiss}>Looks right</Button>
       </div>
@@ -690,7 +690,7 @@ function columns(made: string | null, cleaning: boolean): Column[] {
     ["Track", "minmax(0,1fr)", ""],
     ["Starts", "4rem", "Where the track starts in the recording", "right"],
     ["Length", "4rem", "The track's length as it will be cut", "right"],
-    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: an in or out point may be in the wrong place.", "right"],
+    ["vs release", "5rem", "How much longer (+) or shorter (−) the track as cut is than the release says. Orange means more than 6 s off: a start or end may be in the wrong place.", "right"],
     ["Preview", "9rem", "Whether the release's 30-second preview was found in this part of the recording, which confirms it's the right track in the right place. None: the release has no preview for it."],
     ...(made ? [[made, "7rem", `Play the ${made === "File" ? "file" : made} as it was made, and its loudness (LUFS).`] as Column] : []),
     ...(cleaning ? [["Clean", "3rem", "Whether the cleanup is applied to this track. Untick tracks that sound better as they are.", "center"] as Column] : []),
@@ -839,7 +839,7 @@ function EdgeControl({ label, at, set, onPlayhead, onAuto }: {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="flex h-7 items-stretch border border-ink">
-        <span className="grid w-9 place-items-center border-r border-ink text-[0.65rem] tracking-[0.15em] text-mute uppercase">{label}</span>
+        <span className="grid w-14 place-items-center border-r border-ink text-[0.65rem] tracking-[0.15em] text-mute uppercase">{label}</span>
         <span className="tabular grid w-20 place-items-center text-sm font-medium">{clock(at, 2)}</span>
       </span>
       <span className={cx("w-24 text-xs", set ? "text-ink" : "text-faint")}>{set ? "set by hand" : "auto-detected"}</span>
@@ -869,12 +869,12 @@ function TrackEditor({ track, onSave, onPlay, loading, onTrim, onClose }: {
         <Field label="Artist" value={track.artist} onCommit={(v) => onSave(track.index, { artist: v }, { artist: track.edited.includes("artist") ? track.artist : "" })} />
       </div>
       <div className="mt-4 space-y-2 border-t border-dotted border-line-strong pt-4">
-        <EdgeControl label="In" at={track.starts_at} set={track.start_set}
+        <EdgeControl label="Start" at={track.starts_at} set={track.start_set}
           onPlayhead={() => onTrim(track.index, "start", "playhead")} onAuto={() => onTrim(track.index, "start", null)} />
-        <EdgeControl label="Out" at={track.ends_at} set={track.end_set}
+        <EdgeControl label="End" at={track.ends_at} set={track.end_set}
           onPlayhead={() => onTrim(track.index, "end", "playhead")} onAuto={() => onTrim(track.index, "end", null)} />
         <p className="text-xs text-mute">
-          Or drag the IN and OUT flags on the waveform, or press I or O to set the in or out point at the playhead.
+          Or drag the START and END flags on the waveform, or press I or O to set the start or end at the playhead.
           Anything outside them is left out of the file.
         </p>
       </div>
@@ -1019,9 +1019,9 @@ export function Notes({ plan }: { plan: Plan }) {
 
 const SHORTCUTS: [string, string][] = [
   ["Space", "Play or pause"],
-  ["J / K", "Previous or next in or out point"],
-  ["← / →", "Nudge the selected in or out point 10 ms (⇧ 100 ms)"],
-  ["I / O", "Set the track's in or out point at the playhead"],
+  ["J / K", "Previous or next start or end"],
+  ["← / →", "Nudge the selected start or end 10 ms (⇧ 100 ms)"],
+  ["I / O", "Set the track's start or end at the playhead"],
   ["⌘Z", "Undo the last change"],
   ["⌘ scroll", "Zoom the waveform"],
   ["?", "Show or hide these"],

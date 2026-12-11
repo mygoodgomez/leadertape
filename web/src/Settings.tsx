@@ -48,9 +48,9 @@ export function SettingsPage() {
                   options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
                     { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
               </Row>
-              <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
+              <Row label="Volume" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
                 <div className="flex flex-col items-start gap-2">
-                  <Segmented label="Default level" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
+                  <Segmented label="Default volume" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
                     onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
                       : { loud: false, output: { ...s.output, level: v } })} />
                   {s.loud && (
@@ -120,15 +120,15 @@ function Appearance() {
   );
 }
 
-/** The input the Record page starts with (it remembers the last one recorded from). */
+/** The interface the Record page starts with (it remembers the last one recorded from). */
 function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: string | null; hostapi: string | null; first: number; rate: number | null }) => void }) {
   const { devices, why, reload } = useInputs();
   const value = { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
   return (
     <Section title="Recording">
-      <Row label="Input" hint="What Record records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV in the to-process folder.">
+      <Row label="Interface" hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
         {devices === null ? <Spinner /> : devices.length === 0 ? (
-          <p className="pt-1.5 text-sm text-mute">{why ?? "No audio input found."} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+          <p className="pt-1.5 text-sm text-mute">{why ?? "No audio interface found."} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
         ) : (
           <>
             <InputPicker devices={devices} value={value} onChange={onChange} />
@@ -143,11 +143,11 @@ function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: st
 }
 
 const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; example: string }[] = [
-  { kind: "review", label: "Ready to review", example: "When Find tracks finishes: “Ready to review: Artist – Album”" },
-  { kind: "made", label: "Files made", example: "When Make files finishes: “AIFFs made: Artist – Album”" },
-  { kind: "failed", label: "Something failed", example: "When Find tracks or Make files stops with an error: “Find tracks failed: Artist – Album”" },
-  { kind: "take_stopped", label: "A take stopped by itself", example: "When the input goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the input went away.”" },
-  { kind: "take_end", label: "A take reached the end of the record", example: "With Stop by itself when the record ends: “Needle's up: Artist – Album, 21:40 recorded”" },
+  { kind: "review", label: "Ready to review", example: "When “ID tracks” finishes: “Ready to review: Artist – Album”" },
+  { kind: "made", label: "Files made", example: "When making the files finishes: “Files made: Artist – Album”" },
+  { kind: "failed", label: "Something failed", example: "When “ID tracks” or making the files stops with an error: “ID'ing tracks failed: Artist – Album”" },
+  { kind: "take_stopped", label: "A recording stopped by itself", example: "When the interface goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the interface went away.”" },
+  { kind: "take_end", label: "A recording reached the end of the record", example: "With “Stop by itself when the record ends”: “Needle's up: Artist – Album, 21:40 recorded”" },
 ];
 
 /** Which macOS notifications the server sends: none, or (with Show system notifications on) those switched on.

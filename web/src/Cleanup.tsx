@@ -86,11 +86,11 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
             </label>
           </div>
         </Row>
-        <Row label="Level" tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>
+        <Row label="Volume" tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>
           {/* Loudness's target and limit go together on a line under the choice. The EQ beside the box sets its
               height, so that line doesn't move the page. */}
           <div className="flex flex-col items-start gap-2 whitespace-nowrap">
-            <Segmented label="Level" value={level} options={LEVEL_OPTIONS}
+            <Segmented label="Volume" value={level} options={LEVEL_OPTIONS}
               onChange={(v) => onEdit(v === "loudness" ? { loud: start }
                 : { ...(loud && { loud: null }), output: { ...plan.settings.output, level: v } })} />
             {loud && (

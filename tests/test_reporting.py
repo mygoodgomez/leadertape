@@ -58,7 +58,7 @@ def test_the_markdown_of_everything_at_once():
     assert ("| TEST Artist - First.mp3 | -41 dB | 12 | 8% | -0.4 dB | +0.0 dB | -13.1 → -9.5 | +3.6 dB | "
             "≈1.2 dB (ffmpeg alimiter) (cap reached) | -1.0 dBTP |") in text
     assert "| Second | not cleaned |  |  |  |  | -13.1 → -9.5 | +3.6 dB | none | -1.0 dBTP |" in text
-    order = ["## Cleanup and loudness", "## EQ", "- EQ: bell +2.0 dB at 3.0 kHz (Q 1.0), on every track",
+    order = ["## Cleanup and volume", "## EQ", "- EQ: bell +2.0 dB at 3.0 kHz (Q 1.0), on every track",
              "## Check these", "## Track changes to check", "## Notes",
              "## Tracks on these releases that weren't recorded", "- B2 Third", "Started at 0:00.500",
              reporting.UNMODIFIED]

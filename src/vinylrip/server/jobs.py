@@ -273,7 +273,7 @@ class JobManager:
                 raise VinylripError(f"{name} isn't in the to-process folder.")
         text = given_text(text)
         if tracklist and text:
-            raise VinylripError("Give one tracklist.")
+            raise VinylripError("Give the release info once: as a file or as text, not both.")
         if text or tracklist:
             vinylrip_tracklist.parse(text or (self.inbox / tracklist).read_text())   # says what's missing, now
         job = self._new(settings, recording=recording, status="recorded", recorded_here=recorded_here,
@@ -359,11 +359,11 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if not job.recorded_here:
-                raise VinylripError("Only a take recorded in vinylrip can be started again.")
+                raise VinylripError("Only a recording made in vinylrip can be started again.")
             if job.status == "recording":
                 raise VinylripError("Use Start again on the recording.")
             if not self._before_tracks(job):
-                raise VinylripError("The tracks have been found: delete the rip to start again.")
+                raise VinylripError("The tracks have been ID'd: delete the rip to start again.")
             if job.recording and (self.inbox / job.recording).is_file() and not any(
                     j.id != job_id and self.uses(j, job.recording) for j in self.list()):
                 inputs.trash(self.inbox / job.recording)
@@ -377,8 +377,8 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if not self._before_tracks(job):
-                raise VinylripError("The tracks have been found: change them in the review." if self.plan(job_id)
-                                    else "Wait for Find tracks to finish, or stop it, before changing the tracklist.")
+                raise VinylripError("The tracks have been ID'd: change them in the review." if self.plan(job_id)
+                                    else "Wait for ID'ing tracks to finish, or stop it, before changing the release info.")
             self._keep_text(job, text)
             self.save(job)
             return job
@@ -388,12 +388,12 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if job.status in ("new", "recording"):
-                raise VinylripError("Find tracks can start once the take's in.")
+                raise VinylripError("“ID tracks” can start once the recording's in.")
             if job.status not in ("recorded", *STOPPED) or job.stage != "analyse":
-                raise VinylripError("Find tracks has started already." if job.status in ACTIVE
-                                    else "The tracks have been found.")
+                raise VinylripError("ID'ing tracks has started already." if job.status in ACTIVE
+                                    else "The tracks have been ID'd.")
             if not job.tracklist:
-                raise VinylripError("Add the tracklist: paste it, or a link to the release.")
+                raise VinylripError("Add the release info: a link to the release, or its tracklist.")
             self._queue(job_id, "analyse")
             return self.get(job_id)
 
@@ -567,8 +567,7 @@ class JobManager:
                     self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None,
                                 out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
-                    words = plan.options.output.words
-                    self.notify("made", f"{words[0].upper()}{words[1:]} made: {self.name(job.id)}")
+                    self.notify("made", f"Files made: {self.name(job.id)}")
         except events.Cancelled:
             self.update(job.id, status="cancelled", error=None)
             sink(events.Event("log", "Stopped."))
@@ -582,7 +581,7 @@ class JobManager:
             self._failed(job)
 
     def _failed(self, job: Job) -> None:
-        what = "Find tracks" if job.stage == "analyse" else "Making the files"
+        what = "ID'ing tracks" if job.stage == "analyse" else "Making the files"
         self.notify("failed", f"{what} failed: {self.name(job.id)}")
 
     def name(self, job_id: str) -> str:
@@ -594,8 +593,8 @@ class JobManager:
         s = job.settings
         spec, loud = s.specs()
         if job.screenshot and not job.tracklist:
-            raise VinylripError("This rip's tracklist is a screenshot, which vinylrip doesn't read any more. "
-                                "Start a new rip with the tracklist as text or a release link.")
+            raise VinylripError("This rip's release info is a screenshot, which vinylrip doesn't read any more. "
+                                "Start a new rip with a release link, or the tracklist as text.")
         return Options(
             audio=(self.inbox / job.recording).resolve(),
             tracklist_file=self.source(job, job.tracklist) if job.tracklist else None,

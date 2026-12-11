@@ -135,7 +135,7 @@ export function InputPicker({ devices, value, onChange, disabled = false }: {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Audio input" className={cx(SELECT, "flex-1")} disabled={disabled}
+        <select aria-label="Interface" className={cx(SELECT, "flex-1")} disabled={disabled}
           value={dev ? key(dev) : ""}
           onChange={(e) => {
             const d = devices.find((x) => key(x) === e.target.value);
@@ -164,7 +164,7 @@ export function InputPicker({ devices, value, onChange, disabled = false }: {
           </select>
         )}
       </div>
-      {dev && dev.channels === 1 && <p className="text-xs text-mute">This input is mono: it records one channel.</p>}
+      {dev && dev.channels === 1 && <p className="text-xs text-mute">This interface has one input: it records one channel.</p>}
       {dev && value.rate !== null && value.rate !== dev.default_rate && (
         <p className="text-xs text-mute">
           The interface is set to {khz(dev.default_rate)}. Recording at {khz(value.rate)} sets it to that, for every app using it, until it's set back (in Audio MIDI Setup).
@@ -297,7 +297,7 @@ function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) 
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
   });
-  return <div ref={box}><canvas ref={ref} className="block" aria-label="The take's waveform" /></div>;
+  return <div ref={box}><canvas ref={ref} className="block" aria-label="The recording's waveform" /></div>;
 }
 
 // --- advice ------------------------------------------------------------------------------------------
@@ -413,7 +413,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const elsewhere = status.mode === "record" && phase !== "idle" ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
-    : making ? `Ready when the ${making.files_word} are made.`
+    : making ? "Recording waits while the files are made."
     : !dev ? "Choose the audio interface first." : tracklistProblem;
   const rate = choice?.rate ?? dev?.default_rate ?? 48000;
   const diskLeft = status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE);
@@ -427,14 +427,14 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
       )}
       <div className="space-y-6">
         <div>
-          <Label className="mb-2">Input</Label>
+          <Label className="mb-2">Interface</Label>
           {devices === null || choice === null ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
             : devices.length === 0 ? (
-              <p className="text-sm text-accent-ink">{why ?? "No audio input found. Plug the interface in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+              <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
             ) : changing || !dev ? (
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={checking} /></div>
-                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} title="List the inputs again (an interface just plugged in)"><Icon name="reset" className="size-3.5" /></Button>
+                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} title="List the interfaces again (one just plugged in)"><Icon name="reset" className="size-3.5" /></Button>
                 {dev && <Button variant="ghost" className="text-xs" onClick={() => setChanging(false)}>Done</Button>}
               </div>
             ) : (
@@ -458,7 +458,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
               </>
             ) : (
               <p className="text-xs text-mute">
-                The input listens once you press Record. <button type="button" className={LINK} disabled={!dev || phase !== "idle"}
+                The interface listens once you press “Record”. <button type="button" className={LINK} disabled={!dev || phase !== "idle"}
                   onClick={() => start("check")}>Check level</button>{busy === "check" && <Spinner />} first, if the gain wants setting (nothing is saved).
               </p>
             )}
@@ -467,7 +467,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </div>
 
         <div>
-          <Label className="mb-2">Tracklist <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), Find tracks starts at Stop</span></Label>
+          <Label className="mb-2">Release info <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), “ID tracks” starts at “Stop”</span></Label>
           {tracklist}
         </div>
 
@@ -486,7 +486,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </span>
         <p className="min-w-0 flex-1 text-xs text-mute">
           {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-            : waitFor ?? "Press Record, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}
+            : waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}
         </p>
       </div>
     </Section>
@@ -522,7 +522,7 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
   // Between the take ending and the rip saying so: a moment.
   if (!status || status.job !== rip.id || status.phase === "idle") {
     return <div className="mt-16 flex justify-center gap-2 text-sm text-mute">
-      {ending === "discard" ? "Moving the take to the Trash" : "Saving the recording"}<Spinner /></div>;
+      {ending === "discard" ? "Moving the recording to the Trash" : "Saving the recording"}<Spinner /></div>;
   }
   const phase = status.phase;
   return (
@@ -541,7 +541,7 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
       {status.messages.length > 0 && <div className="mt-4"><Advice messages={status.messages}
         onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
       <div className="mt-5">
-        <Label className="mb-2">Tracklist <span className="normal-case tracking-normal text-faint">· Find tracks starts with it at Stop</span></Label>
+        <Label className="mb-2">Release info <span className="normal-case tracking-normal text-faint">· “ID tracks” starts with it at “Stop”</span></Label>
         {tracklist}
       </div>
       <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
@@ -549,10 +549,10 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
           <span aria-hidden className="size-2.5 bg-current" /> Stop
         </Button>
         <Button variant="danger" disabled={phase !== "recording"} busy={busy === "discard"}
-          title="The take goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again"
+          title="The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again"
           onClick={() => act("discard", api.discardTake)}>Start again</Button>
         <p className="ml-auto text-xs text-mute">
-          {hasTracklist ? "At Stop, Find tracks starts." : "At Stop, the rip asks what it was."}
+          {hasTracklist ? "At “Stop”, “ID tracks” starts." : "At “Stop”, the rip asks for its release info."}
           {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
         </p>
       </div>

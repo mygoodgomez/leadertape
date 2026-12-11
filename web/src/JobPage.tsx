@@ -12,7 +12,7 @@ import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spin
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
-  tracklist: "Reading the tracklist",
+  tracklist: "Reading the release info",
   release: "Finding the release",
   analyse: "Analysing the audio",
   match: "Checking tracks against previews",
@@ -166,8 +166,8 @@ export function JobPage({ id }: { id: string }) {
             title={job.status === "failed" ? `It didn't finish: ${job.error}`
               : job.status === "interrupted" ? "vinylrip stopped while this was running." : "Stopped."}>
             <p>{job.stage === "render"
-              ? `Your tracks and changes are kept, and so are the ${job.files_word} made before it stopped. Try again makes them all again${plan?.settings.clean ? ", but tracks already cleaned aren't cleaned again, so it's quicker" : ""}.`
-              : "Nothing was written. Try again uses whatever was already worked out, so it's quicker."}</p>
+              ? `Your tracks and changes are kept, and so are the files made before it stopped. “Try again” makes them all again${plan?.settings.clean ? ", but tracks already cleaned aren't cleaned again, so it's quicker" : ""}.`
+              : "Nothing was written. “Try again” uses whatever was already worked out, so it's quicker."}</p>
           </Callout>
           <Log events={events} startOpen={job.status === "failed"} />
         </div>
@@ -186,7 +186,7 @@ export function JobPage({ id }: { id: string }) {
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            title={`Delete this rip from the list (moves it to the Trash). The recording and any ${job.files_word} stay where they are.`}
+            title={`Delete this rip from the list (moves it to the Trash). The recording and any files made stay where they are.`}
             onClick={() => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); })}>
             Delete
           </Button>
@@ -227,9 +227,9 @@ function recordingLine(job: Job, plan: Plan) {
   return [`${r} release${r === 1 ? "" : "s"}`, `${n} track${n === 1 ? "" : "s"}`, duration(plan.duration), job.recording].join(" · ");
 }
 
-/** Before the tracks are found: the take, as far as there is one. */
+/** Before the tracks are ID'd: the recording, as far as there is one. */
 function takeLine(job: Job) {
-  if (job.status === "new") return "Waiting for its take";
+  if (job.status === "new") return "Waiting for its recording";
   if (job.status === "recording") return `Recording · ${job.recording}`;
   return [job.length && duration(job.length), job.recording].filter(Boolean).join(" · ");
 }
@@ -330,7 +330,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const at = current ? order.indexOf(current) : -1;
   return order.map((key, i) => ({
     key,
-    label: key === "encode" ? `Making ${job.files_word}` : STEP_LABELS[key] ?? key,
+    label: key === "encode" ? "Making the files" : STEP_LABELS[key] ?? key,
     state: i < at ? "done" : i === at ? "current" : "pending",
     detail: detail[key],
     url: urls[key],
@@ -350,7 +350,7 @@ function plainDetail(step: string, text: string, count: number): string {
 
 function useWaitingFor(): string {
   const activity = useActivity();
-  return activity?.take ? "Waiting for the take that's recording: nothing else runs while a record plays."
+  return activity?.take ? "Waiting for the recording to stop: nothing else runs while a record plays."
     : "Waiting for the rip before it to finish…";
 }
 
@@ -391,7 +391,7 @@ function Making({ id, job, plan, events }: { id: string; job: Job; plan: Plan; e
   const flac = job.status === "rendering" && job.step === "archive";
   const on = job.status === "rendering" && !flac ? job.track : null;       // the track being cleaned or made
   const made = (i: number) => flac || (on !== null && i + 1 < on);
-  const one = job.files_word === "files" ? "the files" : `the ${job.files_word.replace(/s$/, "")}`;
+  const one = job.files_word === "files" ? "the files" : "the file";
   const toggle = (i: number) => {
     const a = audio.current!;
     if (playing === i) {
@@ -406,7 +406,7 @@ function Making({ id, job, plan, events }: { id: string; job: Job; plan: Plan; e
   const archive = job.settings.output.archive;
   const n = plan.tracks.length;
   return (
-    <Section title={job.status === "queued" ? "Waiting" : `Making ${job.files_word}`}>
+    <Section title={job.status === "queued" ? "Waiting" : "Making files"}>
       {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
       <ol>
         {plan.tracks.map((t, i) => {
@@ -543,8 +543,8 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
   const n = plan.tracks.filter((t) => t.file).length;
   const fresh = job.status === "done";
   const word = plan.files_word;
-  // "2 MP3s", "1 AIFF"; for several formats, the tracks ("2 tracks", in each format).
-  const made = word === "files" ? `${n} track${n === 1 ? "" : "s"}` : `${n} ${n === 1 ? word.replace(/s$/, "") : word}`;
+  // "2 files", "1 file"; for several formats, the tracks ("2 tracks", in each format).
+  const made = `${n} ${word === "files" ? "track" : "file"}${n === 1 ? "" : "s"}`;
   const folder = plan.out_dir.split("/").slice(-1)[0];
   return (
     <div className="order-first flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm xl:order-none xl:w-auto xl:flex-1 xl:flex-nowrap xl:justify-end">
@@ -552,15 +552,15 @@ function Made({ job, plan, busy, onRevert, onReveal }: {
         <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
           <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
         </span>
-        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The ${word} are out of date: settings, splits or tags have changed since they were made.`}>
+        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`}>
           {fresh
             ? <>{made} made in <span className="font-medium">{folder}</span></>
-            : <>{word[0].toUpperCase() + word.slice(1)} out of date: settings changed since they were made</>}
+            : <>Files out of date: settings changed since they were made</>}
         </span>
       </span>
       {!fresh && plan.revertible && (
         <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
-          title={`Go back to the settings, splits and tags the ${word} were made with, so they're up to date again. The changes since are dropped.`}>
+          title={`Go back to the settings, splits and tags the files were made with, so they're up to date again. The changes since are dropped.`}>
           <Brackets>Undo changes since</Brackets>
         </button>
       )}

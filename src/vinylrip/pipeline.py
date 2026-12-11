@@ -48,7 +48,7 @@ def tracklist_text(opts: Options) -> str:
     if opts.tracklist_text is not None:
         return opts.tracklist_text
     if opts.tracklist_file is None:
-        raise VinylripError("No tracklist: give one as text, a file or a link.")
+        raise VinylripError("No release info: give a link to the release, or its tracklist as text or a file.")
     return opts.tracklist_file.read_text()
 
 
@@ -261,7 +261,7 @@ def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, repo
         name = f"{g.release.artist} – {g.release.album}"
         if not choice.evidence and len(g.items) > 1:
             report.notes.append(f"All {len(g.items)} tracks of {name} were kept. If only some of the tracks were "
-                                "recorded, add a Tracks: line to the Tracklist (such as Tracks: A1, B2) and rip again.")
+                                "recorded, add a Tracks: line to the release info (such as Tracks: A1, B2) and rip again.")
         elif len(on) < len(g.items):
             report.notes.append(f"{name}: {len(on)} of its {len(g.items)} tracks are on the recording, going by "
                                 + ("their previews and lengths" if any(it.found_at is not None for it in g.items)
@@ -706,7 +706,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
         if rel:
             log(f"  Found on {cat.label}: {rel.source_url}")
             return rel if cat.own_album else keep_screen_album(rel, first)
-    hint = "Add its Bandcamp, Apple Music or Discogs link to the tracklist to fill in the rest."
+    hint = "Add its Bandcamp, Apple Music or Discogs link to the release info to fill in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets vinylrip find "

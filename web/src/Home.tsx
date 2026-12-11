@@ -53,7 +53,7 @@ export function NewRipPage() {
   /** A rip of a recording in the to-process folder, with the tracklist in the box (if any); then on to it. */
   async function ripOf(name: string) {
     if (tracklistProblem) {
-      setError(`The tracklist can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
+      setError(`The release info can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
       return;
     }
     const tracklist = !text.trim() ? {} : textFrom?.text === text ? { tracklist: textFrom.name } : { tracklist_text: text };
@@ -148,7 +148,7 @@ export function NewRipPage() {
       {dragging && (
         <div className="pointer-events-none fixed inset-0 z-30 grid place-items-center bg-paper/85 p-6">
           <p className="w-full max-w-xl border-2 border-dashed border-ink bg-panel px-6 py-16 text-center text-lg font-bold tracking-tight">
-            Drop a recording to rip it<span className="mt-1 block text-sm font-normal text-mute">or a .txt tracklist, for the box</span>
+            Drop a recording to rip it<span className="mt-1 block text-sm font-normal text-mute">or a .txt tracklist, for the release info</span>
           </p>
         </div>
       )}
@@ -162,8 +162,8 @@ export function NewRipPage() {
       {settings && (
         <p className="mt-3 text-xs text-mute">
           By default, makes {settings.making} with {CLEAN_NAMES[settings.clean]} applied and {settings.loud
-            ? `loudness raised to ${plain(settings.loud_target)} LUFS (with at most ${plain(settings.loud_max_gr_db)} dB limiting)`
-            : settings.output.level === "as-recorded" ? "the level as recorded" : "peaks at −1 dB"}.
+            ? `the volume raised to ${plain(settings.loud_target)} LUFS (with at most ${plain(settings.loud_max_gr_db)} dB limiting)`
+            : settings.output.level === "as-recorded" ? "the volume as recorded" : "peaks at −1 dB"}.
           You can change all of this in <a href="#/settings" className={LINK}>Settings</a>.
         </p>
       )}

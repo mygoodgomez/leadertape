@@ -1,4 +1,4 @@
-// What's happening anywhere (a take recording, a rip finding tracks or making files) and the open rip, asked of
+// What's happening anywhere (a recording, a rip ID'ing tracks or making files) and the open rip, asked of
 // the server every few seconds while anything on the page shows it: one request for the whole page.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -52,7 +52,7 @@ export function useActivity(): Now | null {
 /** Ask again now, after changing something the menu bar shows (a rip started, stopped or deleted). */
 export const refreshActivity = poll;
 
-/** The take's time, counted on between the server's answers. */
+/** The recording's time, counted on between the server's answers. */
 export function useTakeSeconds(activity: Activity | null): number | null {
   const recording = activity?.take?.phase === "recording";
   const [, tick] = useState(0);
@@ -65,19 +65,22 @@ export function useTakeSeconds(activity: Activity | null): number | null {
   return activity.take.seconds + (recording ? (performance.now() - at) / 1000 : 0);
 }
 
-/** What a running rip is doing, in a few words: "Finding tracks", "Cleaning 3 of 12", "Making AIFFs 3 of 12"
+/** What a running rip is doing, in a few words: "ID'ing tracks", "Cleaning 3 of 12", "Making files 3 of 12"
  * (the track it's on, and how many there are). */
 export function doing(job: Job): string {
-  if (job.status === "analysing") return "Finding tracks";
+  if (job.status === "analysing") return "ID'ing tracks";
   if (job.status !== "rendering") return "";
   if (job.step === "archive") return "Keeping the FLAC";
   const of = job.track && job.tracks ? ` ${job.track} of ${job.tracks}` : "";
-  return job.step === "clean" ? `Cleaning${of}` : `Making ${job.files_word}${of}`;
+  return job.step === "clean" ? `Cleaning${of}` : `Making files${of}`;
 }
 
-/** A rip's name: "Artist – Album" once known, else when it was started. */
+/** A rip's name: "Artist – Album" once known, else when it was started: "Recording, Today at 21:06",
+ * "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06". */
 export function ripName(job: Pick<Job, "title" | "created">): string {
   if (job.title) return job.title;
   const d = new Date(job.created);
-  return `Rip of ${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  const days = Math.round((new Date(new Date().toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
+  const day = days === 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString([], { day: "numeric", month: "short" });
+  return `Recording, ${day} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }

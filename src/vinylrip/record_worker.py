@@ -122,7 +122,7 @@ class DeviceInput:
                 index = i
                 break
         if index is None:
-            raise RuntimeError(f"The input “{job.get('device')}” isn't there now. Is the interface plugged in?")
+            raise RuntimeError(f"The interface “{job.get('device')}” isn't there now. Is it plugged in?")
         info = sd.query_devices(index)
         first = int(job.get("first") or 1) - 1
         self.channels = max(1, min(int(job.get("channels") or 2), info["max_input_channels"] - first))   # mono: 1

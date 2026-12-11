@@ -392,8 +392,8 @@ class Plan:
         lo, hi = sorted((abs(min(diffs, key=abs)), abs(max(diffs, key=abs))))
         span = f"{lo:.0f}–{hi:.0f} s" if round(lo) != round(hi) else f"{lo:.0f} s"
         longer = diffs[0] > 0
-        return (f"Every track is {span} {'longer' if longer else 'shorter'} than the release says, from its in point "
-                f"to its out point. The release's times may be off, or the turntable may run a little "
+        return (f"Every track is {span} {'longer' if longer else 'shorter'} than the release says, from its start "
+                f"to its end. The release's times may be off, or the turntable may run a little "
                 f"{'slow' if longer else 'fast'}: check the pitch if it matters.")
 
     def notes(self, report: Report | None = None) -> list[str]:

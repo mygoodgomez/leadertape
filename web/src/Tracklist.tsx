@@ -1,5 +1,5 @@
-// The tracklist or release link: the box it's typed or pasted into, what vinylrip makes of it as it's typed, and,
-// for a rip waiting for its tracks to be found, keeping it on the rip (so Find tracks starts with it).
+// The release info (a release link, or the tracklist): the box it's typed or pasted into, what vinylrip makes of it
+// as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type TracklistCheck } from "./api";
@@ -22,7 +22,7 @@ A1  Modem            5:41
 A2  Second Track     6:02
 B1  Another One      4:30`;
 
-/** "What vinylrip reads": the tracklist's forms, in a modal, for anyone who'd rather read than guess. */
+/** "What vinylrip reads": the release info's forms, in a modal, for anyone who'd rather read than guess. */
 function FormatHelp() {
   const [open, setOpen] = useState(false);
   return (
@@ -31,7 +31,7 @@ function FormatHelp() {
         className="cursor-pointer underline decoration-line-strong decoration-dotted underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
         what vinylrip reads
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="The tracklist" footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
+      <Modal open={open} onClose={() => setOpen(false)} title="Release info" footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
         <FormatGuide />
       </Modal>
     </>
@@ -120,7 +120,7 @@ export function TracklistField({ text, onText, check, compact = false, disabled 
   return (
     <div>
       <textarea value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
-        aria-label="Tracklist or release link" placeholder={compact ? "A link to the release, or the tracklist" : EXAMPLE}
+        aria-label="Release info" placeholder={compact ? "A link to the release, or the tracklist" : EXAMPLE}
         className={cx("block w-full resize-y border border-line-strong bg-paper px-3 py-2 font-mono text-[13px] leading-relaxed",
           "placeholder:text-faint focus:border-ink focus:outline-none disabled:opacity-60")} />
       <div className="mt-1.5 space-y-1 text-xs text-mute" aria-live="polite">

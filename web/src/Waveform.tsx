@@ -64,12 +64,12 @@ export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
 }
 
 const HANDLE_PX = 9;
-// The IN and OUT flags on each track's start and end, near the bottom of the zoomed view.
+// The START and END flags on each track's start and end, near the bottom of the zoomed view.
 const DETAIL_H = 232;
-const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 23, end: 30 };
+const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 44, end: 30 };
 const MIN_SPAN = 2;
 // The overview: the waveform, and a lane under it with a mark for each track's start and end, a stem down from
-// the waveform with a small flag at its foot on the track's side, as the zoomed view's IN and OUT flags hang low
+// the waveform with a small flag at its foot on the track's side, as the zoomed view's START and END flags hang low
 // on theirs (so where one track ends and the next starts reads as ] [, however close).
 const OVER_WAVE_H = 60, LANE_H = 8, OVER_H = OVER_WAVE_H + LANE_H;
 const MARK_W = 5, MARK_TOP = OVER_WAVE_H, FLAG_TOP = OVER_H - 1 - MARK_W;
@@ -265,7 +265,7 @@ export function Waveform(props: Props) {
     ctx.fillRect(x1, 0, width - x1, OVER_H);
     ctx.globalAlpha = 1;
     // Each track's start and end, in the lane under the waveform: filled where set by hand, hollow where
-    // automatic, as on the zoomed view's IN and OUT flags; orange while dragged and while selected. Over the
+    // automatic, as on the zoomed view's START and END flags; orange while dragged and while selected. Over the
     // veil, since the ones outside the zoomed window are the ones to find; the live ones last, so they're on
     // top where marks touch.
     const marks = shown.flatMap((tr) => (["start", "end"] as const).map((edge) => ({
@@ -344,7 +344,7 @@ export function Waveform(props: Props) {
     ctx.restore();
     drawWave(ctx, peaks, shown, t0, t1, width, 6, DETAIL_H - 12);
     // Each track's start and end: a line the height of the view, solid where set by hand and dashed where
-    // automatic, with an IN or OUT flag on the track's side (filled where set by hand); orange while dragged
+    // automatic, with a START or END flag on the track's side (filled where set by hand); orange while dragged
     // and while selected (for the arrow keys).
     ctx.lineWidth = 1;
     ctx.save();
@@ -372,7 +372,7 @@ export function Waveform(props: Props) {
           ctx.strokeRect(fx + 0.5, FLAG_Y + 0.5, w - 1, FLAG_H - 1);
           ctx.fillStyle = colour;
         }
-        ctx.fillText(edge === "start" ? "IN" : "OUT", fx + w / 2 + 0.5, FLAG_Y + FLAG_H / 2 + 0.5);
+        ctx.fillText(edge === "start" ? "START" : "END", fx + w / 2 + 0.5, FLAG_Y + FLAG_H / 2 + 0.5);
       }
     }
     ctx.restore();
@@ -412,7 +412,7 @@ export function Waveform(props: Props) {
     return a + ((e.clientX - r.left) / r.width) * (b - a);
   };
 
-  /** The track start or end under the pointer, if any: on its IN or OUT flag, else the nearest line. */
+  /** The track start or end under the pointer, if any: on its START or END flag, else the nearest line. */
   const nearEdge = (e: ReactPointerEvent<HTMLElement>): { track: number; edge: Edge } | null => {
     if (!props.onTrim) return null;
     const r = e.currentTarget.getBoundingClientRect();
@@ -421,7 +421,7 @@ export function Waveform(props: Props) {
       { track: tr.index, edge: "start" as Edge, d: Math.abs(((tr.starts_at - view.t0) / (view.t1 - view.t0)) * r.width - x) },
       { track: tr.index, edge: "end" as Edge, d: Math.abs(((tr.ends_at - view.t0) / (view.t1 - view.t0)) * r.width - x) },
     ]);
-    // On an IN or OUT flag: that edge.
+    // On a START or END flag: that edge.
     const y = e.clientY - r.top;
     if (y >= FLAG_Y && y <= FLAG_Y + FLAG_H) {
       const flag = edges.find((c) => {
@@ -541,7 +541,7 @@ export function Waveform(props: Props) {
   return (
     <div ref={box} className="select-none">
       <div className="relative cursor-pointer" style={{ height: OVER_H }}
-        aria-label="Whole recording: click to bring a place into the zoomed view, or a track's in or out point (the marks under the waveform) to select it"
+        aria-label="Whole recording: click to bring a place into the zoomed view, or a track's start or end (the marks under the waveform) to select it"
         onPointerDown={onOverviewDown}
         onPointerMove={(e) => panning.current && centreOn(e)}
         onPointerUp={() => { panning.current = false; }}>
@@ -549,7 +549,7 @@ export function Waveform(props: Props) {
         <canvas ref={overPlay} className="pointer-events-none absolute inset-0" />
       </div>
       <div ref={wheelBox} className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: (trimDrag && !trimDrag.saving) || hoverEdge ? "ew-resize" : "text" }}
-        aria-label="Zoomed view: drag an in or out point to adjust it (the arrow keys nudge the one selected), click to listen from there"
+        aria-label="Zoomed view: drag a track's start or end to adjust it (the arrow keys nudge the one selected), click to listen from there"
         onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />

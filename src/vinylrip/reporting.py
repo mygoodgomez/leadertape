@@ -140,7 +140,7 @@ def markdown(r: ReportData) -> str:
     if not r.usual:
         lines += [f"Made as {r.making}" + (", each format in its own folder." if r.subfolders else "."), ""]
     if r.as_recorded:
-        lines += ["Level: as recorded, with no gain.", ""]
+        lines += ["Volume: as recorded, with no gain.", ""]
     lines += ["| File | Release | # | Year | Genre | Starts at | Length | vs release |", "|---|---|---|---|---|---|---|---|"]
     for t in r.tracks:
         rel = r.releases[t.release]
@@ -176,7 +176,7 @@ def file_column(t: ReportTrack) -> str:
 
 
 def cleanup_section(c: ReportCleanup, tracks: list[ReportTrack]) -> list[str]:
-    lines = ["## Cleanup and loudness", ""] + [f"- {s}" for s in c.steps] + [""]
+    lines = ["## Cleanup and volume", ""] + [f"- {s}" for s in c.steps] + [""]
     if not c.measured:
         return lines
     cols = ["File"]

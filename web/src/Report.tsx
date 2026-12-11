@@ -48,7 +48,7 @@ function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => 
         <p className="text-base font-medium break-words">{r.recording}</p>
         <p className="text-ink-2">
           Made as {r.making}{r.subfolders ? ", each format in its own folder" : ""}.
-          {r.as_recorded && " Level as recorded, with no gain."}
+          {r.as_recorded && " Volume as recorded, with no gain."}
         </p>
         <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-mute">
           <span className="min-w-0 break-all">{r.out_dir}</span>
@@ -76,7 +76,7 @@ function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => 
 
       <Part title="Tracks"><Tracks report={r} /></Part>
 
-      {r.cleanup && <Part title="Cleanup and loudness"><Cleanup cleanup={r.cleanup} tracks={r.tracks} /></Part>}
+      {r.cleanup && <Part title="Cleanup and volume"><Cleanup cleanup={r.cleanup} tracks={r.tracks} /></Part>}
 
       {r.eq && <Part title="EQ"><p>{r.eq}, on every track.</p></Part>}
 
