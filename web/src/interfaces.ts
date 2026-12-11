@@ -70,3 +70,23 @@ export function willRecordFrom(devices: InputDevice[], saved: InputChoice): { de
   const d = devices.find((x) => x.default) ?? devices[0];
   return d ? { dev: d, choice: { device: d.name, hostapi: d.hostapi, first: 1, rate: null } } : null;
 }
+
+// --- the choice kept ----------------------------------------------------------------------------------
+
+let kept = 0;
+const keptListeners = new Set<() => void>();
+
+/** Say that the choice Settings keeps has changed (New rip saves it as it starts listening), so what shows it
+ * (the sidebar's foot) asks again. */
+export function choiceKept() {
+  kept += 1;
+  keptListeners.forEach((l) => l());
+}
+
+/** A number that changes each time the kept choice does (see choiceKept). */
+export function useChoiceKept(): number {
+  return useSyncExternalStore((l) => {
+    keptListeners.add(l);
+    return () => keptListeners.delete(l);
+  }, () => kept);
+}

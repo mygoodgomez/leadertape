@@ -350,9 +350,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         try:
             t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
-            return {"readable": False, "tracks": 0, "releases": [], "notes": [], "problem": str(e)}
+            return {"readable": False, "tracks": 0, "releases": [], "notes": [], "problem": str(e), "listed": []}
+        listed = [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
+                  for b in t.blocks for r in b.rows]
         return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "notes": t.notes,
-                "problem": ""}
+                "problem": "", "listed": listed}
 
     # --- jobs -------------------------------------------------------------------------------------
 
@@ -758,6 +760,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     def record_stop() -> schemas.RecordStatus:
         """Stop: the take goes into the to-process folder (and, if its rip has a tracklist, Find tracks starts)."""
         return recorder.stop()
+
+    @app.post("/api/record/stop-check")
+    def record_stop_check() -> schemas.RecordStatus:
+        """Stop checking the level, as New rip does when it's left: only a check, never a take being recorded."""
+        return recorder.stop_check()
 
     @app.post("/api/record/discard")
     def record_discard() -> schemas.RecordStatus:

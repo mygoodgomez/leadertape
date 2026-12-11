@@ -171,6 +171,10 @@ export const api = {
   recordStatus: () => call<RecordStatus>("GET", "/api/record"),
   record: (body: RecordStart) => call<RecordStatus>("POST", "/api/record", body),
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
+  /** Stop checking the level (New rip's live meter), and never a take being recorded. Sent even as the page
+   * closes (`keepalive`), so the interface isn't left listening. */
+  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-vinylrip-token": token } })
+    .then((res) => handle<RecordStatus>(res)),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),

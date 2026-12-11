@@ -176,6 +176,14 @@ export interface JobSettings {
   output: OutputSettings;
 }
 
+/** A track as the release info lists it (a link's own tracks aren't known until it's looked up). */
+export interface ListedTrack {
+  position: string;
+  title: string;
+  artist: string;
+  time: string;
+}
+
 export interface LoudEdit {
   target_lufs?: number;
   max_gr_db?: number;
@@ -602,6 +610,7 @@ export interface TracklistCheck {
   releases: string[];
   notes: string[];
   problem: string;
+  listed: ListedTrack[];
 }
 
 export interface TracklistEdit {

@@ -206,6 +206,12 @@ class Recorder:
     def stop(self) -> dict:
         return self._end("stop", ("checking", "recording"))
 
+    def stop_check(self) -> dict:
+        """Stop checking the level; a take being recorded (a check that Record has just turned into one) carries
+        on."""
+        with self.lock:                          # (an RLock: _end takes it again)
+            return self._end("stop", ("checking",)) if self.mode == "check" else self.status()
+
     def discard(self) -> dict:
         """Start again: the take is thrown away."""
         return self._end("discard", ("checking", "recording", "starting"))

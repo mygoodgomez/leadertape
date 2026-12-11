@@ -236,6 +236,25 @@ def test_check_level_saves_nothing_and_record_takes_over(server, tmp_path):
     assert [p.name for p in server.inbox.iterdir()] == [status["result"]["file"]]   # only the take
 
 
+def test_leaving_new_rip_stops_a_check_and_never_a_take(server, tmp_path):
+    """New rip's live meter is a check, stopped when the page is left (/api/record/stop-check). Sent late, after
+    Record has turned the check into a take, it leaves the take recording."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    assert server.post("/api/record", json={"mode": "check"}).json()["phase"] == "checking"
+    assert server.post("/api/record/stop-check").json()["phase"] == "stopping"
+    assert server.recorder.wait(30)["result"] is None                         # a check saves nothing
+    server.post("/api/record", json={"mode": "check"})
+    status = server.post("/api/record", json={"mode": "record"}).json()       # Record while checking
+    assert status["phase"] == "recording"
+    status = server.post("/api/record/stop-check").json()
+    assert status["phase"] == "recording" and status["mode"] == "record"
+    recorded(server.recorder, 1)
+    assert server.get("/api/record").json()["phase"] == "recording"
+    server.post("/api/record/stop")
+    status = server.recorder.wait(30)
+    assert status["result"]["file"] and not list(server.inbox.glob(".*"))
+
+
 def test_only_one_take_at_a_time(server, tmp_path):
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(10)))), speed=2)
     server.post("/api/record", json={})

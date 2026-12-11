@@ -343,6 +343,14 @@ class TracklistText(BaseModel):
     text: str = Field(max_length=100_000)
 
 
+class ListedTrack(Out):
+    """A track as the release info lists it (a link's own tracks aren't known until it's looked up)."""
+    position: str                    # "A1", or ""
+    title: str
+    artist: str                      # the track's own artist, or "" when the release's applies
+    time: str                        # "5:41", or ""
+
+
 class TracklistCheck(Out):
     """What vinylrip makes of a tracklist, or what it needs."""
     readable: bool
@@ -350,6 +358,7 @@ class TracklistCheck(Out):
     releases: list[str]              # one line per release: "Artist – Album: 4 tracks", in order
     notes: list[str]                 # what it assumed or left out
     problem: str                     # what's missing, if it can't be read
+    listed: list[ListedTrack]        # the tracks listed, in order, every release's
 
 
 class CoverKept(Out):

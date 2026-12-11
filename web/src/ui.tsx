@@ -1,6 +1,6 @@
 // Small building blocks shared by the screens.
 
-import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
 
@@ -8,7 +8,7 @@ export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
+type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger";
 
 /** Text in brackets, [ like this ]: under the pointer the text and brackets turn orange, with no background.
  * For buttons and links that aren't Buttons, with `Brackets` inside. */
@@ -21,7 +21,8 @@ export function Brackets({ children }: { children: ReactNode }) {
   return <><span aria-hidden className={bracket}>[</span>{children}<span aria-hidden className={bracket}>]</span></>;
 }
 
-/** Primary: ink, orange under the pointer. Secondary: an ink outline that inverts. Ghost and danger: text in
+/** Primary: ink, orange under the pointer. Accent: orange, ink under the pointer, for the one button that starts
+ * something live (Record). Secondary: an ink outline that inverts. Ghost and danger: text in
  * brackets, [ like this ], that turns orange under the pointer. */
 export function Button({
   variant = "secondary",
@@ -32,6 +33,7 @@ export function Button({
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
   const styles: Record<Variant, string> = {
     primary: "border border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-white disabled:border-faint disabled:bg-faint disabled:text-paper",
+    accent: "border border-accent bg-accent text-white hover:border-ink hover:bg-ink hover:text-paper disabled:border-faint disabled:bg-faint disabled:text-paper",
     secondary: "border border-ink bg-panel text-ink hover:bg-ink hover:text-paper",
     ghost: cx(BRACKETED, "px-1.5"),
     danger: cx(BRACKET_SHAPE, "px-1.5 text-accent-ink"),
@@ -76,6 +78,7 @@ const paths = {
   image: "M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.5v.01",
   sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
   plus: "M8 3v10M3 8h10",
+  chevron: "M4 6.5l4 4 4-4",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
@@ -338,6 +341,109 @@ export function Group({ legend, aside, children, className, id }: {
         {aside && <span className="min-w-0 bg-panel px-1.5 text-xs text-mute">{aside}</span>}
       </div>
       {children}
+    </div>
+  );
+}
+
+/** A numbered step of a page, and what it's for: "1 Recording // make one now, or use one you already have". */
+export function Step({ n, title, aside, className }: { n: number; title: string; aside?: string; className?: string }) {
+  return (
+    <h2 className={cx("flex items-center gap-2.5 text-[0.68rem] tracking-[0.18em] uppercase", className)}>
+      <span aria-hidden className="tabular grid h-4 min-w-4 place-items-center bg-ink px-1 text-paper">{n}</span>
+      <span className="font-medium">{title}</span>{" "}
+      {aside && <span className="text-mute"><span className="text-faint">//</span> {aside}</span>}
+    </h2>
+  );
+}
+
+export interface Choice<T> {
+  value: T;
+  label: string;
+  note?: string;           // after the label in the list: "the Mac's default input"
+  short?: string;          // on the closed box, when it's shorter than the label
+}
+
+/** One of a list, in an ink box with a chevron; the list opens under it with a tick on the one chosen, as a
+ * Mac's pop-up button does. Arrows, Home and End move through it, Enter or Space chooses, Esc closes it. */
+export function Select<T extends string | number>({ label, value, options, onChange, placeholder = "", disabled, className }: {
+  label: string; value: T | null; options: Choice<T>[]; onChange: (v: T) => void; placeholder?: string;
+  disabled?: boolean; className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(0);                       // the option the keyboard (or the pointer) is on
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const chosen = options.findIndex((o) => o.value === value);
+  useEffect(() => {
+    if (!open) return;
+    list.current?.focus();
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", away);
+    return () => window.removeEventListener("pointerdown", away);
+  }, [open]);
+  const show = () => {
+    setAt(Math.max(0, chosen));
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  const pick = (i: number) => {
+    close();
+    if (options[i] && i !== chosen) onChange(options[i].value);
+  };
+  const onListKey = (e: KeyboardEvent) => {
+    const last = options.length - 1;
+    const to = ({ ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last } as Record<string, number>)[e.key];
+    if (to !== undefined) {
+      e.preventDefault();
+      setAt(to);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      pick(at);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    }
+  };
+  const current = options[chosen];
+  return (
+    <div ref={box} className={cx("relative min-w-0", className)}>
+      <button ref={button} type="button" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open}
+        aria-controls={open ? id : undefined} disabled={disabled} onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={(e) => {
+          if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
+            e.preventDefault();
+            show();
+          }
+        }}
+        className={cx("flex h-8 w-full items-center justify-between gap-2 border border-ink pr-2 pl-2.5 text-left text-sm transition-colors",
+          "disabled:cursor-not-allowed disabled:opacity-50", open ? "bg-accent-soft" : "bg-panel enabled:hover:bg-ink/[0.04]")}>
+        <span className={cx("truncate", !current && "text-mute")}>{current ? current.short ?? current.label : placeholder}</span>
+        <Icon name="chevron" className="size-3.5 shrink-0" />
+      </button>
+      {open && (
+        <ul ref={list} id={id} role="listbox" aria-label={label} tabIndex={-1} aria-activedescendant={`${id}-${at}`}
+          onKeyDown={onListKey}
+          className="absolute top-full left-0 z-30 w-max max-w-[min(26rem,80vw)] min-w-full border border-ink bg-panel py-1 shadow-[3px_3px_0_var(--ink)] outline-none">
+          {options.map((o, i) => (
+            <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
+              onPointerEnter={() => setAt(i)} onClick={() => pick(i)}
+              className={cx("flex cursor-default items-start gap-1.5 py-1.5 pr-3 pl-2 text-sm", i === at && "bg-ink/[0.07]")}>
+              <span className="w-4 shrink-0">{i === chosen && <Icon name="check" className="size-3.5 translate-y-0.5" />}</span>
+              <span className={cx("min-w-0", i === chosen && "font-bold")}>
+                {o.label}{o.note && <span className="font-normal text-mute"> <span className="text-faint">//</span> {o.note}</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -181,8 +181,9 @@ def server(offline_rip, tmp_path):
     shutil.copy(rec, inbox / "TEST 1-Audio 0001 [2026-12-03 121950].aif")
     (inbox / "TEST tracklist.txt").write_text(PAGE)
     # The tests make the recording's rip themselves, so it isn't made a rip by itself (watch_folder: see found.py).
+    # New rip listens to the interface while it's open: a pretend one, playing the recording, never this Mac's.
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), watch_folder=False)
+                     services=lambda opts: offline(), watch_folder=False, fake_input={"file": str(rec), "speed": 1})
     yield from serve(app)
 
 
@@ -311,6 +312,13 @@ def two_lines(choice, *fields) -> bool:
 RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s to-process folder
 
 
+def choose(page, path) -> None:
+    """New rip's “Choose a file”, and `path` chosen in the file dialog."""
+    with page.expect_file_chooser() as dialog:
+        page.get_by_role("button", name="Choose a file").click()
+    dialog.value.set_files(path)
+
+
 def until(page, server, job: str, status: str, timeout: float) -> None:
     """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
     deadline = time.monotonic() + timeout
@@ -361,13 +369,13 @@ def files_box(page):
     return page.locator("section", has=page.get_by_role("heading", name="Files", exact=True))
 
 
-def test_rip_in_the_browser(server, page):
+def test_rip_in_the_browser(server, tmp_path, page):
     """The whole way, by clicking: a recording ripped, its release info given, ID tracks, Make MP3s, the MP3s made.
     The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
     from playwright.sync_api import expect
     page.goto(server)
-    page.get_by_role("button", name="2 files waiting in to-process").click()
-    page.get_by_role("button", name=f"Rip {RECORDING}").click()
+    choose(page, tmp_path / "inbox" / RECORDING)              # (already in the to-process folder: that one is used)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
         page.get_by_label("Release info").fill(PAGE)
@@ -378,19 +386,31 @@ def test_rip_in_the_browser(server, page):
     expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible()
 
 
-def test_the_tracklist_box_on_new_rip_in_the_browser(server, page):
-    """What the box reads from a file waiting in the to-process folder, what it can't read, and its guide."""
+def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
+    """New rip's two steps: the recording (made now, or a file) and its release info, for either. What the box reads
+    from a .txt chosen, what it can't read, and its guide."""
     from playwright.sync_api import expect
     page.goto(server)
 
-    # New rip: Record, or a file. The files waiting in the to-process folder are out of the way until wanted.
-    expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
+    # New rip: Record, or a file; then the release info. Empty, the box shows the three ways to give it.
+    expect(page.get_by_role("heading", name="Recording // make one now, or use one you already have")).to_be_visible()
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    expect(page.get_by_text("WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Release info // the same for both.", exact=False)).to_be_visible()
+    expect(page.get_by_text("A copied page", exact=True)).to_be_visible()
     expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
-    page.get_by_role("button", name="2 files waiting in to-process").click()
-    page.get_by_role("button", name="Use TEST tracklist.txt").click()
+    expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
+    shoot(page, "1-home-empty")
+    # A .txt chosen (or dropped) goes in the box; filled, the box shows what it read and the tracks it lists.
+    choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
     box = page.get_by_label("Release info")
     expect(box).to_have_value(PAGE)
     expect(page.get_by_text("TEST Artist – TEST EP: 3 tracks (the whole release; the recording shows which are on it)")).to_be_visible()
+    expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
+        [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
+    expect(page.get_by_text("A copied page", exact=True)).to_be_hidden()
+    expect(page.get_by_text("At “Stop”, “ID tracks” starts.")).to_be_visible()
     shoot(page, "1-home")
     # What it can't read, it says what to add.
     box.fill("1. First\n2. Second")
@@ -402,27 +422,26 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, page):
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
-    # Empty, the box offers what vinylrip reads, in a modal over the page.
+    # By its label, the guide to what vinylrip reads, in a modal over the page.
     box.fill("")
-    page.get_by_role("button", name="what vinylrip reads").click()
+    page.get_by_role("button", name="How to type it").click()
     guide = page.get_by_role("dialog", name="Release info")
     expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
     expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
     shoot(page, "1b2-home-tracklist-guide")
     page.keyboard.press("Escape")
     expect(guide).to_be_hidden()
-    expect(page.get_by_role("button", name="what vinylrip reads")).to_be_focused()
+    expect(page.get_by_role("button", name="How to type it")).to_be_focused()
 
 
 @pytest.mark.cold_cache
-def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, page):
+def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_path, page):
     """Ripped with the box empty, the rip asks for its tracklist, keeps it as it's typed, and finds the tracks.
     (Its cache starts empty, so that "Analysing the audio" is there to be seen.)"""
     from playwright.sync_api import expect
     page.goto(server)
-    page.get_by_role("button", name="2 files waiting in to-process").click()
     # A recording ripped with the box empty is a rip at once, asking what it was.
-    page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
+    choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     expect(page.get_by_role("main").get_by_text("Needs release info")).to_be_visible()
@@ -980,11 +999,10 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
     expect(page.get_by_role("heading", name="To review")).to_be_visible()
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
-    # The rip's files are no longer waiting.
+    # New rip starts afresh.
     sidebar.get_by_role("link", name="New rip").click()
-    expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
+    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("")
-    expect(page.get_by_text("files waiting in to-process")).to_be_hidden()
     # Recent opens the rip.
     recent.click()
     expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
@@ -1176,9 +1194,9 @@ def test_cover_in_the_browser(server, tmp_path, page):
         return path
 
     page.goto(server)
-    page.get_by_role("button", name="2 files waiting in to-process").click()
-    page.get_by_role("button", name="Use TEST tracklist.txt").click()
-    page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
+    choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
+    expect(page.get_by_label("Release info")).to_have_value(PAGE)
+    choose(page, tmp_path / "inbox" / RECORDING)
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
     header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
     expect(header).to_have_count(0)                     # nothing to open yet
@@ -1304,7 +1322,7 @@ def notifying_server(offline_rip, tmp_path, monkeypatch):
     monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
     app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
-                     watch_folder=False)
+                     watch_folder=False, fake_input={"file": None})        # (no interface: see `server`)
     for url in serve(app):
         yield url, sent
 
@@ -1407,17 +1425,23 @@ def test_theme_in_the_browser(server, new_context):
 
 
 def test_record_in_the_browser(record_server, page):
-    """Check the level, record (on the rip's own page at once), see the meters, what's happening and the advice,
-    stop: the rip asks what it was. Start again keeps the rip, waiting for another take."""
+    """New rip's meter is live, record (on the rip's own page at once), see the meters, what's happening and the
+    advice, stop: the rip asks what it was. Start again keeps the rip, waiting for another take."""
     from playwright.sync_api import expect
     page.goto(record_server)                                          # New rip: recording starts here
-    expect(page.get_by_text("Test input · 48 kHz")).to_be_visible()
-    expect(page.get_by_text("The interface listens once you press “Record”.")).to_be_visible()
-    shoot(page, "7-record-setup")
-    page.get_by_role("button", name="Check level").click()
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_role("combobox", name="Sample rate")).to_have_text("48 kHz")
+    # The interface is listened to as soon as New rip is open: the level, and what to do about it.
     expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     shoot(page, "7b-record-check")
+    # Its list of interfaces: the one chosen ticked, the Mac's default input said so.
+    page.get_by_role("combobox", name="Interface").click()
+    expect(page.get_by_role("option", name="Test input // the Mac's default input", selected=True)).to_be_visible()
+    shoot(page, "7c-record-interfaces")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("listbox", name="Interface")).to_be_hidden()
+    expect(page.get_by_role("combobox", name="Interface")).to_be_focused()
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))                  # the rip exists from Record
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
