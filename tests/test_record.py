@@ -3,9 +3,11 @@ into it faster than real time), writes the take to the to-process folder, keeps 
 rip, which starts as Record is pressed: Find tracks starts at Stop if the rip has a tracklist. And the file it
 writes: readable while it's written, given to its rip after a crash, RF64 past 4 GB."""
 
+import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -31,11 +33,12 @@ def write(path, x):
 
 @pytest.fixture
 def server(tmp_path, monkeypatch):
-    """A server whose recorder records `fake` (set it before starting a take)."""
+    """A server whose recorder records `fake` (set it before starting a take). A recording found in the
+    to-process folder doesn't become a rip by itself (see test_server.py for that)."""
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     fake: dict = {}
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(), fake_input=fake)
+                     services=lambda opts: offline(), fake_input=fake, watch_folder=False)
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         c.fake, c.recorder, c.inbox = fake, app.state.recorder, tmp_path / "inbox"
         yield c
@@ -162,7 +165,7 @@ def test_stop_without_a_tracklist_waits_for_one(server, tmp_path, monkeypatch):
     r = server.delete(f"/api/inbox/{job['recording']}")
     assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
     r = server.post(f"/api/jobs/{rip}/find")
-    assert r.status_code == 400 and "Add the tracklist" in r.json()["detail"]
+    assert r.status_code == 400 and "Add the release info" in r.json()["detail"]
     server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
     assert server.post(f"/api/jobs/{rip}/find").json()["status"] in ("queued", "analysing")
     assert server.post(f"/api/jobs/{rip}/find").status_code == 400           # once
@@ -196,7 +199,43 @@ def test_it_stops_by_itself_when_the_record_ends_if_asked(server, tmp_path):
     server.post("/api/record", json={"stop_at_end": True})
     status = server.recorder.wait(120)
     assert status["result"]["reason"] == "end"
-    assert status["result"]["seconds"] < len(take) / T.SR - 60      # 2 minutes after the music, not the file's end
+    assert status["result"]["seconds"] < len(take) / T.SR - 60      # a minute after the music, not the file's end
+
+
+def test_auto_stop_is_as_settings_say_when_the_page_leaves_it_out(server, tmp_path):
+    """So the page (or, later, the Mac app's menu bar) needn't know it. What the page gives is for that take only."""
+    take = T.take(T.up(3), *T.side(music_secs=10, tracks=1), T.groove(60))      # the music ends at 17.4 s
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)))
+    for short in (5, 10, 29):                                                   # 30 s to 5 minutes
+        assert server.put("/api/settings", json={"record_stop_after_s": short}).status_code == 422
+        assert server.post("/api/record", json={"stop_after_s": short}).status_code == 422
+    assert server.put("/api/settings", json={"record_stop_after_s": 301}).status_code == 422
+    saved = server.put("/api/settings", json={"record_stop_at_end": True, "record_stop_after_s": 30}).json()
+    assert saved["record_stop_at_end"] is True and saved["record_stop_after_s"] == 30
+    status = server.post("/api/record", json={}).json()
+    assert status["stop_at_end"] is True and status["stop_after_s"] == 30
+    result = server.recorder.wait(60)["result"]
+    assert result["reason"] == "end" and 47 < result["seconds"] < 50     # 30 s after the music, not 77 s
+    status = server.post("/api/record", json={"stop_at_end": False}).json()
+    assert status["stop_at_end"] is False
+    result = server.recorder.wait(60)["result"]
+    assert result["seconds"] == pytest.approx(len(take) / T.SR, abs=0.1)        # the fake input's end
+    assert server.get("/api/settings").json()["record_stop_at_end"] is True     # still on for the next
+
+
+def test_an_auto_stop_shorter_than_30_s_kept_from_before_is_30_s(tmp_path):
+    """Auto-stop's wait could be 10 or 20 s before 30 s was the shortest: kept so in settings.json, it's 30 s, and
+    the rest of what was kept is as it was, not every setting gone back to how it starts for the file not reading."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "settings.json").write_text(json.dumps({"record_stop_at_end": True, "record_stop_after_s": 20,
+                                                    "clean": "heavy", "loud": True}))
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=home, notify=False,
+                     services=lambda opts: offline(), watch_folder=False)
+    with TestClient(app) as c:
+        s = c.get("/api/settings").json()
+        assert s["record_stop_after_s"] == 30
+        assert s["record_stop_at_end"] is True and s["clean"] == "heavy" and s["loud"] is True
 
 
 def test_check_level_saves_nothing_and_record_takes_over(server, tmp_path):
@@ -215,6 +254,118 @@ def test_check_level_saves_nothing_and_record_takes_over(server, tmp_path):
     server.post("/api/record/stop")
     status = server.recorder.wait(30)
     assert [p.name for p in server.inbox.iterdir()] == [status["result"]["file"]]   # only the take
+
+
+def test_leaving_new_rip_stops_a_check_and_never_a_take(server, tmp_path):
+    """New rip's live meter is a check, stopped when the page is left (/api/record/stop-check). Sent late, after
+    Record has turned the check into a take, it leaves the take recording."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    assert server.post("/api/record", json={"mode": "check"}).json()["phase"] == "checking"
+    assert server.post("/api/record/stop-check").json()["phase"] == "stopping"
+    assert server.recorder.wait(30)["result"] is None                         # a check saves nothing
+    server.post("/api/record", json={"mode": "check"})
+    status = server.post("/api/record", json={"mode": "record"}).json()       # Record while checking
+    assert status["phase"] == "recording"
+    status = server.post("/api/record/stop-check").json()
+    assert status["phase"] == "recording" and status["mode"] == "record"
+    recorded(server.recorder, 1)
+    assert server.get("/api/record").json()["phase"] == "recording"
+    server.post("/api/record/stop")
+    status = server.recorder.wait(30)
+    assert status["result"]["file"] and not list(server.inbox.glob(".*"))
+
+
+def test_a_check_saves_nothing_and_listens_at_the_interfaces_own_rate(server, tmp_path):
+    """Listening isn't choosing: a check leaves Settings' interface as it was (Record keeps it). And it doesn't
+    ask for a rate, which would set the interface to it for every app using it."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    before = server.get("/api/settings").json()
+    choice = {"device": "Test input", "hostapi": "Test", "first": 1, "rate": 96000}
+    assert server.post("/api/record", json={"mode": "check", **choice}).json()["phase"] == "checking"
+    assert server.recorder.order["rate"] is None
+    assert server.get("/api/settings").json() == before
+    server.post("/api/record/stop-check")
+    server.recorder.wait(30)
+    server.post("/api/record", json={"mode": "record", **choice})
+    assert server.recorder.order["rate"] == 96000
+    kept = server.get("/api/settings").json()
+    assert (kept["record_device"], kept["record_hostapi"], kept["record_rate"]) == ("Test input", "Test", 96000)
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+
+
+def test_a_check_stopped_while_it_starts(server, tmp_path):
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    started = threading.Thread(target=server.recorder.start, args=("check",),
+                               kwargs={"device": None, "hostapi": None, "first": 1, "rate": None})
+    started.start()
+    deadline = time.monotonic() + 10
+    while server.recorder.phase != "starting":
+        assert time.monotonic() < deadline
+        time.sleep(0.002)
+    assert server.post("/api/record/stop-check").json()["phase"] == "stopping"
+    started.join(30)
+    status = server.recorder.wait(30)
+    assert status["phase"] == "idle" and status["result"] is None and status["error"] is None
+
+
+def test_checks_join_and_record_waits_for_one_stopping(server, tmp_path):
+    """Two pages listening share one check; Record while a check is stopping (a select just changed) waits for
+    it, and no check starts while Record waits."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    first = server.post("/api/record", json={"mode": "check"}).json()
+    proc = server.recorder.proc
+    second = server.post("/api/record", json={"mode": "check"})
+    assert second.status_code == 200 and second.json()["phase"] == "checking" and server.recorder.proc is proc
+    assert first["phase"] == "checking"
+    server.post("/api/record/stop-check")
+    assert server.get("/api/record").json()["phase"] in ("stopping", "idle")
+    status = server.post("/api/record", json={"mode": "record"})
+    assert status.status_code == 200 and status.json()["phase"] == "recording", status.text
+    assert server.post("/api/record", json={"mode": "check"}).json()["mode"] == "record"    # a check joins nothing
+    server.post("/api/record/stop")
+    assert server.recorder.wait(30)["result"]["file"]
+
+
+def test_a_check_stops_once_no_page_watches(server, tmp_path, monkeypatch):
+    """A check's lease: once the last page on the event stream has gone (a tab closed, the Mac asleep), it stops
+    by itself. A take recording doesn't."""
+    monkeypatch.setattr("vinylrip.server.recorder.LEASE_S", 0.3)
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(30, peak=0.05)))), speed=2)
+    with server.recorder.watched():
+        with server.recorder.watched():
+            server.post("/api/record", json={"mode": "check"})
+        time.sleep(0.6)
+        assert server.get("/api/record").json()["phase"] == "checking"       # one page still watches
+    assert server.recorder.wait(10)["phase"] == "idle"
+    with server.recorder.watched():
+        server.post("/api/record", json={"mode": "record"})
+    time.sleep(0.6)
+    assert server.get("/api/record").json()["phase"] == "recording"
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+
+
+def test_the_interfaces_are_listed_afresh_while_a_check_listens(tmp_path, monkeypatch):
+    """While a take records, the list is the last one (the interface is busy); while a check only listens, New
+    rip's refresh asks again, so an interface just plugged in shows."""
+    def device(name):
+        return {"name": name, "hostapi": "Core Audio", "channels": 2, "default_rate": 48000, "rates": [48000],
+                "default": True}
+    answers = iter([[device("TEST A")], [device("TEST B")]])
+    monkeypatch.setattr("vinylrip.server.app.subprocess.run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(answers)), ""))
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), watch_folder=False)
+    names = lambda: [d["name"] for d in c.get("/api/record/inputs").json()["devices"]]   # noqa: E731
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        rec = app.state.recorder
+        assert names() == ["TEST A"]
+        rec.phase, rec.mode = "checking", "check"
+        assert names() == ["TEST B"]                                           # asked again
+        rec.phase, rec.mode = "recording", "record"
+        assert names() == ["TEST B"]                                           # the last list: not asked
+        rec.phase, rec.mode = "idle", None
 
 
 def test_only_one_take_at_a_time(server, tmp_path):
@@ -240,13 +391,17 @@ def test_no_take_records_without_its_rip(server, tmp_path, monkeypatch):
 
 
 def test_activity_says_whats_happening_anywhere(server, tmp_path):
-    """For the menu bar: the take recording (and its rip), the rip running, and the open tab's rip."""
-    assert server.get("/api/activity").json() == {"take": None, "running": None, "open": None}
+    """For the title bar and the sidebar: the take recording (and its rip), the rip running, the counts, the
+    newest rips, and the rip on screen."""
+    assert server.get("/api/activity").json() == {"take": None, "running": None, "rips": 0, "to_review": 0,
+                                                  "recent": [], "open": None}
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=16)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()
     assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
     assert now["open"]["id"] == rip and now["open"]["status"] == "recording"
+    assert now["rips"] == 1 and now["to_review"] == 0 and [r["id"] for r in now["recent"]] == [rip]
+    assert now["recent"][0]["status"] == "recording"
     server.recorder.wait(60)
     # The rip is the one running from the moment the worker takes it up, a moment before it's analysing.
     deadline = time.time() + 30
@@ -256,7 +411,8 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     assert now["take"] is None and now["running"]["id"] == rip and now["running"]["status"] == "analysing"
     rip_after_find_tracks(server, rip)
     server.delete(f"/api/jobs/{rip}")
-    assert server.get(f"/api/activity?rip={rip}").json()["open"] is None      # deleted: its tab goes
+    gone = server.get(f"/api/activity?rip={rip}").json()
+    assert gone["open"] is None and gone["rips"] == 0 and gone["recent"] == []   # deleted: its page goes
 
 
 def test_nothing_starts_while_a_take_records(server, tmp_path):
@@ -272,12 +428,12 @@ def test_nothing_starts_while_a_take_records(server, tmp_path):
     server.post("/api/record/stop")
     server.recorder.wait(30)
     assert rip_after_find_tracks(server, waiting)["status"] == "review"
-    # While a rip's files are made, Record says when it'll be ready.
+    # While a rip's files are made, Record says it waits.
     jobs = server.app.state.jobs
     jobs.update(waiting, status="rendering")
     jobs.running = waiting
     r = server.post("/api/record", json={})
-    assert r.status_code == 400 and "ready when the MP3s are made" in r.json()["detail"]
+    assert r.status_code == 400 and "Recording waits while the files are made" in r.json()["detail"]
     assert server.recorder.phase == "idle"
     status = server.post("/api/record", json={"mode": "check"}).json()       # checking the level is fine
     assert status["phase"] == "checking"
@@ -322,7 +478,7 @@ def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch
     assert audio.probe(inbox / name)["duration"] == pytest.approx(3.0)
     new = next(j for j in jobs.list() if j.recording == "no rip.wav")
     assert new.status == "recorded" and new.recorded_here and new.tracklist is None
-    assert jobs.get(lost).status == "new" and "Nothing of the take" in jobs.get(lost).take_problem
+    assert jobs.get(lost).status == "new" and "Nothing of the recording" in jobs.get(lost).take_problem
     assert not list(inbox.glob(".*")) and len(jobs.list()) == 3
     jobs.stop()
 
@@ -370,7 +526,7 @@ def test_the_interface_unplugged_while_recording(server, tmp_path):
     status = server.recorder.wait(60)
     result = status["result"]
     assert result["reason"] == "input_lost" and result["job"] == rip
-    assert result["problem"].startswith("The input, “Test input”, stopped at 0:20: was it unplugged")
+    assert result["problem"].startswith("The interface, “Test input”, stopped at 0:20: was it unplugged")
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
     job = server.get(f"/api/jobs/{rip}").json()
     assert job["status"] == "recorded" and job["take_problem"] == result["problem"] and job["tracklist"]
@@ -450,7 +606,7 @@ def test_a_recorder_that_doesnt_stop_is_stopped(server, stuck, monkeypatch):
     while server.get(f"/api/jobs/{status['job']}").json()["status"] == "recording" and time.time() < deadline:
         time.sleep(0.05)
     job = server.get(f"/api/jobs/{status['job']}").json()      # the stuck recorder wrote nothing
-    assert job["status"] == "new" and "Nothing of the take was saved" in job["take_problem"]
+    assert job["status"] == "new" and "Nothing of the recording was saved" in job["take_problem"]
 
 
 def test_the_input_going_away_while_audio_carries_on(server, tmp_path):

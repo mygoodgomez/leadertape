@@ -1,19 +1,24 @@
 """The web app's API, end to end on a synthetic recording (no lookups)."""
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import mutagen
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import art
+from vinylrip import art, audio, wavfile
+from vinylrip.server import found as found_py
 from vinylrip.server.app import create_app
 
-from conftest import offline, stop_jobs
+from conftest import make_recording, offline, stop_jobs
 
 TOKEN = "TEST-token"
 
@@ -25,7 +30,14 @@ def catalogs():
 
 
 @pytest.fixture
-def client(offline_rip, tmp_path, catalogs, monkeypatch):
+def watch_folder():
+    """Whether a recording found in the to-process folder becomes a rip by itself (found.py). Off, as the tests
+    make their rips of the file in it themselves; a test of it turns it on by parametrizing this."""
+    return False
+
+
+@pytest.fixture
+def client(offline_rip, tmp_path, catalogs, watch_folder, monkeypatch):
     # Nothing a test deletes goes to the real Trash.
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     rec, tl = offline_rip
@@ -34,7 +46,7 @@ def client(offline_rip, tmp_path, catalogs, monkeypatch):
     shutil.copy(rec, inbox / rec.name)
     shutil.copy(tl, inbox / tl.name)
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(catalogs=catalogs))
+                     services=lambda opts: offline(catalogs=catalogs), watch_folder=watch_folder)
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         yield c
     stop_jobs(app.state.jobs)
@@ -83,9 +95,34 @@ def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
     assert r.status_code == 400 and "has no artist" in r.json()["detail"]
     r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt",
                                        "tracklist_text": TRACKLIST})
-    assert r.status_code == 400 and "Give one tracklist" in r.json()["detail"]
+    assert r.status_code == 400 and "Give the release info once" in r.json()["detail"]
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
     assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
+
+
+def test_the_page_and_the_server_agree_on_what_waits_on_you():
+    """The sidebar's To review count is the server's; the To review list is the page's. Both from one list."""
+    from vinylrip.server.jobs import YOUR_TURN
+    api_ts = (Path(__file__).parents[1] / "web" / "src" / "api.ts").read_text()
+    page = re.search(r"export const YOUR_TURN: Status\[\] = \[([^\]]*)\]", api_ts)[1]
+    assert tuple(re.findall(r'"(\w+)"', page)) == YOUR_TURN
+
+
+def test_activity_counts_the_rips_and_lists_the_newest_eight(client):
+    """The sidebar's counts and Recent list, from /api/activity: every rip, the ones waiting on you (needing
+    release info or a look, or ready to review), and the newest eight, as Rips lists them."""
+    ids = [client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"] for _ in range(9)]
+    now = client.get("/api/activity").json()
+    assert now["rips"] == 9 and now["to_review"] == 9                       # each needs its release info
+    listed = [j["id"] for j in client.get("/api/jobs").json()]
+    assert [r["id"] for r in now["recent"]] == listed[:8] and set(listed) == set(ids)
+    assert set(now["recent"][0]) == {"id", "created", "title", "art_url", "status", "tracklist", "take_problem",
+                                     "recorded"}
+    jobs = client.app.state.jobs
+    jobs.update(ids[0], status="done")
+    jobs.update(ids[1], status="review")
+    jobs.update(ids[2], status="failed")
+    assert client.get("/api/activity").json()["to_review"] == 7
 
 
 @pytest.mark.cold_cache
@@ -117,13 +154,57 @@ def test_a_file_with_no_tracklist_waits_for_one(client):
 
 def test_tracklist_check(client):
     r = client.post("/api/tracklist/check", json={"text": TRACKLIST}).json()
-    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [], "problem": ""}
+    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [],
+                 "read": [{"artist": "TEST Artist", "album": "TEST EP", "label": "", "catno": "", "year": "",
+                           "read": "read as 2 tracks"}],
+                 "problem": "", "question": None,
+                 "listed": [{"position": "A1", "title": "First", "artist": "", "time": "0:35"},
+                            {"position": "A2", "title": "Second", "artist": "", "time": "0:20"}]}
     r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
     assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
+    assert r["read"][0]["read"] == r["releases"][0] and not r["read"][0]["artist"]    # a link on its own: no name yet
+    assert r["listed"] == []                                       # a link's tracks aren't known until it's looked up
     r = client.post("/api/tracklist/check", json={"text": "Artsit: TEST Artist\nAlbum: X\nA1 Y"}).json()
     assert r["notes"] == ["Read “Artsit” as Artist."]
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
-    assert not r["readable"] and "no artist" in r["problem"]
+    assert not r["readable"] and "no artist" in r["problem"] and r["question"] is None
+
+
+def test_tracklist_check_asks_when_an_answer_would_do(client):
+    """A name on its own before the tracks: the check asks whether it's the artist or the album, offering each
+    answer that gets past the question as the release info it makes, and lists the tracks as it reads them."""
+    def check(text):
+        return client.post("/api/tracklist/check", json={"text": text}).json()
+
+    tracks = "A1 Mojo Rhythm 6:24\nA2 I Wanna Dance 6:11\n"
+    r = check(f"Mojo Rhythm\n{tracks}")
+    assert not r["readable"] and r["problem"].startswith("Is “Mojo Rhythm” the artist or the album?")
+    q = r["question"]
+    assert q["ask"] == "Is “Mojo Rhythm” the artist or the album?" and "“Artist – Mojo Rhythm”" in q["why"]
+    # The tracks don't name their artists, so it can't be the album alone: only “The artist” is offered.
+    assert q["answers"] == [{"label": "The artist", "text": f"Artist: Mojo Rhythm\n{tracks}"}]
+    assert [t["title"] for t in r["listed"]] == ["Mojo Rhythm", "I Wanna Dance"]
+    assert check(q["answers"][0]["text"])["releases"] == ["Mojo Rhythm: 2 tracks"]
+    # A line before the name stays the release's: the year here.
+    r = check(f"Electronic · 2019\nMojo Rhythm\n{tracks}")
+    answer = check(r["question"]["answers"][0]["text"])
+    assert answer["readable"] and answer["releases"] == ["Mojo Rhythm: 2 tracks"]
+    assert answer["read"][0]["year"] == "2019"
+
+    # Two names: which is the artist? The answer is one line, “Artist – Album”, in their place.
+    r = check("Headhunters\nMojo Rhythm\nA1 One\nA2 Two")
+    q = r["question"]
+    assert q["ask"] == "Which is the artist: “Headhunters” or “Mojo Rhythm”?"
+    assert q["answers"] == [{"label": "“Headhunters”", "text": "Headhunters – Mojo Rhythm\nA1 One\nA2 Two"},
+                            {"label": "“Mojo Rhythm”", "text": "Mojo Rhythm – Headhunters\nA1 One\nA2 Two"}]
+    assert check(q["answers"][1]["text"])["releases"] == ["Mojo Rhythm – Headhunters: 2 tracks"]
+    # Three lines or more before the tracks: the last two are asked about; the others are left out, as before.
+    for lead in ("Vinyl LP", "Label: Strange Cargo", "Vinyl LP\nReissue"):
+        r = check(f"{lead}\nHeadhunters\nMojo Rhythm\nA1 One 1:00\nA2 Two 2:00\n")
+        assert [a["label"] for a in r["question"]["answers"]] == ["“Headhunters”", "“Mojo Rhythm”"], lead
+        for a, name in zip(r["question"]["answers"], ("Headhunters – Mojo Rhythm", "Mojo Rhythm – Headhunters")):
+            answer = check(a["text"])
+            assert answer["readable"] and answer["releases"] == [f"{name}: 2 tracks"], (lead, answer)
 
 
 def test_inbox_lists_files(client):
@@ -190,6 +271,7 @@ def test_full_rip(client):
     job = wait(client, job_id, ("review", "failed"))
     assert job["status"] == "review", job["error"]
     assert job["title"] == "TEST Artist – TEST EP" and job["tracks"] == 2
+    assert job["artist"] == "TEST Artist" and job["album"] == "TEST EP"            # apart, for the Rips page
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
     assert plan["tracks"][1]["starts_at"] == pytest.approx(38.8, abs=0.05)
@@ -295,10 +377,57 @@ def test_cancel_and_retry(client, catalogs):
     job_id = start(client)
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
-    assert wait(client, job_id, ("cancelled", "failed", "review"))["status"] == "cancelled"
+    # ID'ing stopped puts the rip back as it was before “ID tracks”, its release info kept, to start again.
+    job = wait(client, job_id, ("recorded", "cancelled", "failed", "review"))
+    assert job["status"] == "recorded" and job["tracklist"] and job["step"] is None
     catalogs.clear()
-    client.post(f"/api/jobs/{job_id}/retry")
+    client.post(f"/api/jobs/{job_id}/find")
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+
+
+def test_cancel_while_waiting_to_id(client):
+    """Waiting its turn (here, as while a take records), Cancel puts the rip back to recorded at once, and it
+    doesn't run when its turn would have come."""
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        job_id = start(client)
+        assert client.get(f"/api/jobs/{job_id}").json()["status"] == "queued"
+        assert client.post(f"/api/jobs/{job_id}/cancel").json()["status"] == "recorded"
+    finally:
+        jobs.hold = lambda: False
+    # The queue goes in order: once a rip started after it is done, the cancelled one's turn has been and gone.
+    later = start(client)
+    assert wait(client, later, ("review", "failed"))["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "recorded"
+
+
+def test_retry_after_a_failure(client, monkeypatch):
+    """ID'ing that failed is tried again by Retry, and gets to review once what failed doesn't; a make stopped
+    is made again by Retry."""
+    from vinylrip import VinylripError, pipeline
+    real = pipeline.analyse
+
+    def broken(*a, **k):
+        raise VinylripError("TEST broken")
+    monkeypatch.setattr("vinylrip.pipeline.analyse", broken)
+    job_id = start(client)
+    job = wait(client, job_id, ("failed", "review"))
+    assert (job["status"], job["stage"], job["error"]) == ("failed", "analyse", "TEST broken")
+    monkeypatch.setattr("vinylrip.pipeline.analyse", real)
+    assert client.post(f"/api/jobs/{job_id}/retry").json()["status"] == "queued"
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/retry").status_code == 400          # only a rip that stopped
+
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        client.post(f"/api/jobs/{job_id}/render")
+        assert client.post(f"/api/jobs/{job_id}/cancel").json()["status"] == "cancelled"     # a make stays stopped
+    finally:
+        jobs.hold = lambda: False
+    assert client.post(f"/api/jobs/{job_id}/retry").json()["status"] == "queued"
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
 
 
 def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
@@ -354,6 +483,104 @@ def test_review_edits(client):
     # With no cleanup, Cleaned is the recording (the page adds the EQ to it), and nothing is removed.
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41, "variant": "cleaned"}).status_code == 200
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 35, "end": 41, "variant": "removed"}).status_code == 400
+
+
+def counting(monkeypatch, what, pause=0.0):
+    """Count the calls to `what` (a dotted name), each a list of its first argument, slowed by `pause` (s)."""
+    module, name = what.rsplit(".", 1)
+    real, calls = getattr(__import__(module, fromlist=[name]), name), []
+
+    def counted(*args, **kwargs):
+        calls.append(args[0])
+        time.sleep(pause)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(what, counted)
+    return calls
+
+
+@pytest.mark.cold_cache
+def test_a_recordings_waveform_before_its_tracks_are_found_is_the_reviews(client, monkeypatch):
+    """A recording dropped in has its waveform before it's told what it is: the one the review shows once the
+    tracks are found, made once."""
+    decoded = counting(monkeypatch, "vinylrip.audio.decode_mono")
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"]
+    before = client.get(f"/api/jobs/{job_id}/peaks")
+    assert before.status_code == 200 and len(before.content) == 2 * 6100
+    assert before.headers["x-peaks-per-second"] == "100" and before.headers["x-peaks-offset"] == "0.0"
+    assert before.headers["x-peaks-range-db"] == "96.0" and len(decoded) == 1
+    assert client.get(f"/api/jobs/{job_id}/peaks").content == before.content and len(decoded) == 1
+
+    client.put(f"/api/jobs/{job_id}/tracklist", json={"text": TRACKLIST})
+    client.post(f"/api/jobs/{job_id}/find")
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert [p for p in decoded if p.name == "TEST recording.aif"] == [decoded[0]]     # Find tracks used them
+    after = client.get(f"/api/jobs/{job_id}/peaks")
+    assert after.content == before.content and after.headers["x-peaks-offset"] == "0.0"
+    # The surface noise was the quietest half-second; now it's measured between the tracks. It's still the noise.
+    noise = [float(r.headers["x-peaks-noise-db"]) for r in (before, after)]
+    assert -66 <= noise[0] < -50 and abs(noise[0] - noise[1]) < 1
+
+    # From a start point, the waveform starts there, as the review's would.
+    later = client.post("/api/jobs", json={"recording": "TEST recording.aif", "start": "0:10"}).json()["id"]
+    peaks = client.get(f"/api/jobs/{later}/peaks")
+    assert len(peaks.content) == 2 * 5100 and peaks.headers["x-peaks-offset"] == "10.0"
+
+
+def test_a_recording_can_be_heard_before_its_tracks_are_found(client):
+    """Before the tracks are ID'd, the rip's recording: how long it is and its format, and any stretch of it as
+    it is (a minute at most), as a WAV."""
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"]
+    info = client.get(f"/api/jobs/{job_id}/recording").json()
+    assert info["duration"] == pytest.approx(61, abs=0.1) and info["sample_rate"] > 0 and info["channels"] == 2
+    r = client.get(f"/api/jobs/{job_id}/audio", params={"start": 10, "end": 12})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    import io
+    import wave
+    with wave.open(io.BytesIO(r.content)) as w:
+        assert w.getframerate() == info["sample_rate"] and w.getsampwidth() == 2
+        assert w.getnframes() == pytest.approx(2 * w.getframerate(), rel=0.01)
+    folder = client.app.state.jobs.folder(job_id) / "previews"
+    assert len(list((folder / "recording").glob("*.wav"))) == 1 and not list(folder.glob("*.wav"))   # kept apart
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 61}).status_code == 400   # too long
+    r = client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2, "variant": "cleaned"})
+    assert r.status_code == 400 and "as it is" in r.json()["detail"]
+    # A rip still waiting for its recording has none.
+    jobs = client.app.state.jobs
+    jobs.update(job_id, status="new", recording=None)
+    assert client.get(f"/api/jobs/{job_id}/recording").status_code == 404
+    assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2}).status_code == 404
+
+
+@pytest.mark.cold_cache
+def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
+    """While a take is being recorded, or after it was started again, there's no waveform; once it's in, there is."""
+    jobs, take = client.app.state.jobs, "TEST take.aif"
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / take)    # as it's being written
+    job = jobs.take_started(take, jobs.get(start(client)).settings)
+    assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
+    jobs.take_done(job.id, take, 61.0)
+    peaks = client.get(f"/api/jobs/{job.id}/peaks")
+    assert peaks.status_code == 200 and len(peaks.content) == 2 * 6100
+    jobs.take_gone(job.id)
+    assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
+    # A take whose file has gone has none either.
+    job = jobs.take_started("TEST gone.aif", job.settings)
+    jobs.take_done(job.id, "TEST gone.aif", 61.0)
+    assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
+    assert client.get("/api/jobs/TEST-none/peaks").status_code == 404
+
+
+@pytest.mark.cold_cache
+def test_two_asks_for_a_waveform_at_once_make_it_once(client, monkeypatch):
+    """A long recording's waveform takes a while to make: asked for again meanwhile, by its rip or another rip of
+    the same file, it's made once, and the file is read once for its checksum."""
+    decoded = counting(monkeypatch, "vinylrip.audio.decode_mono", pause=0.5)
+    read = counting(monkeypatch, "vinylrip.inputs.sha256")
+    rips = [client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"] for _ in range(2)]
+    with ThreadPoolExecutor(4) as pool:
+        asks = list(pool.map(lambda job_id: client.get(f"/api/jobs/{job_id}/peaks"), rips * 2))
+    assert [a.status_code for a in asks] == [200] * 4 and len({a.content for a in asks}) == 1
+    assert len(decoded) == 1 and len(read) == 1
 
 
 def test_cleanup_edits(client, monkeypatch, tmp_path):
@@ -416,6 +643,63 @@ def test_settings(client, tmp_path, monkeypatch):
     assert client.post("/api/open/elsewhere").status_code == 404
 
 
+def cleanup_of(client, job_id):
+    """A rip's cleanup once its tracks are found: the settings, and the steps in words."""
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    return plan["settings"]["clean"], plan["cleanup"]
+
+
+def test_a_rip_started_with_the_low_end_defaults_has_them_in_its_cleanup(client):
+    s = client.put("/api/settings", json={"clean": "light", "mono_bass": 120}).json()
+    assert s["derumble"] is None and s["mono_bass"] == 120
+    job = client.get(f"/api/jobs/{start(client)}").json()
+    assert job["settings"]["derumble"] is None and job["settings"]["mono_bass"] == 120
+    spec, steps = cleanup_of(client, job["id"])
+    assert spec["declick"] == "gentle" and spec["derumble"] and spec["mono_bass"] == 120    # light's, and mono bass
+    assert sorted(steps) == ["Click repair (gentle)", "Mono bass (below 120 Hz)", "Rumble filter (below 20 Hz)"]
+
+
+def test_with_no_preset_and_the_rumble_filter_on_only_the_rumble_filter_runs(client):
+    client.put("/api/settings", json={"clean": "none", "derumble": True})
+    spec, steps = cleanup_of(client, start(client))
+    assert spec == {"derumble": True, "declick": None, "decrackle": None, "dehiss": None, "mono_bass": None,
+                    "tracks": None}
+    assert steps == ["Rumble filter (below 20 Hz)"]
+
+
+def test_the_rumble_filter_switched_off_is_off_whatever_the_preset(client):
+    client.put("/api/settings", json={"clean": "standard", "derumble": False})
+    spec, steps = cleanup_of(client, start(client))
+    assert not spec["derumble"] and spec["declick"] == "normal"          # the rest of the preset stays
+    assert steps == ["Click repair (normal)"]
+
+
+def test_a_mono_bass_default_out_of_range_is_refused(client):
+    assert client.put("/api/settings", json={"mono_bass": 100}).status_code == 200
+    for hz in (39, 301):
+        r = client.put("/api/settings", json={"mono_bass": hz})
+        assert r.status_code == 400 and r.json()["detail"] == "Mono bass takes 40 to 300 Hz.", r.text
+    assert client.get("/api/settings").json()["mono_bass"] == 100        # nothing saved
+    for hz in (40, 300):
+        assert client.put("/api/settings", json={"mono_bass": hz}).status_code == 200
+    # A rip's own is held to the same.
+    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": TRACKLIST, "mono_bass": 30})
+    assert r.status_code == 400 and r.json()["detail"] == "Mono bass takes 40 to 300 Hz."
+
+
+def test_a_rips_own_low_end_choices_beat_the_defaults(client):
+    client.put("/api/settings", json={"clean": "none", "derumble": True, "mono_bass": 100})
+    job_id = start(client, tracklist_text=TRACKLIST, derumble=False, mono_bass=None)     # both off, for this rip
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["settings"]["derumble"] is False and job["settings"]["mono_bass"] is None
+    assert cleanup_of(client, job_id) == (None, [])
+    job_id = start(client, tracklist_text=TRACKLIST, mono_bass=150)       # what isn't given is the defaults'
+    spec, steps = cleanup_of(client, job_id)
+    assert spec["derumble"] and spec["mono_bass"] == 150
+    assert sorted(steps) == ["Mono bass (below 150 Hz)", "Rumble filter (below 20 Hz)"]
+
+
 def test_output_settings_and_names(client):
     s = client.get("/api/settings").json()
     assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
@@ -475,11 +759,71 @@ def test_output_edits_and_files_left_behind(client):
     files = client.app.state.jobs.plan(job_id).items[0].files
     assert [(k, p.parent.name, p.name) for k, p in files.items()] == [
         ("flac", "FLAC", "TEST Artist - First.flac"), ("mp3", "MP3", "TEST Artist - First.mp3")]
+    assert track["size"] == sum(p.stat().st_size for p in files.values())          # every format's, for Done
+    assert first["tracks"][0]["size"] < track["size"]                                # (the MP3 alone, before)
     got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
     assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
     # The MP3s made first, outside the formats' folders, are left as they were.
     out = Path(plan["out_dir"])
     assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
+
+
+def count_reads(monkeypatch) -> list[str]:
+    """The names of the files decoded from now on."""
+    read = []
+    decode = audio.decode_mono
+    monkeypatch.setattr(audio, "decode_mono", lambda p, *a, **k: (read.append(Path(p).name), decode(p, *a, **k))[1])
+    return read
+
+
+def test_a_made_files_waveform_is_kept_until_its_made_again(client, monkeypatch):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    name = "TEST Artist - First.mp3"
+    url = f"/api/jobs/{job_id}/files/{name}/peaks"
+    assert client.get(url).status_code == 404                # not made yet
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    read = count_reads(monkeypatch)
+
+    # As the recording's peaks are sent, from the file's start.
+    peaks = client.get(url)
+    assert peaks.status_code == 200 and peaks.headers["x-peaks-offset"] == "0"
+    assert peaks.headers["x-peaks-per-second"] == "100" and peaks.headers["x-peaks-range-db"] == "96.0"
+    assert -96 <= float(peaks.headers["x-peaks-noise-db"]) < -40
+    # A pair every 1/100 s of the file.
+    path = client.app.state.jobs.plan(job_id).items[0].files["mp3"]
+    assert len(peaks.content) / 2 == pytest.approx(audio.probe(path)["duration"] * 100, abs=1)
+    # Only for a file the plan lists.
+    for other in ("TEST Artist - Third.mp3", "..%2Fjob.json", "plan.json"):
+        assert client.get(f"/api/jobs/{job_id}/files/{other}/peaks").status_code == 404, other
+    # Asked again, they come from the cache: the file isn't read again.
+    assert client.get(url).content == peaks.content and read == [name]
+
+    # Made again after an edit, the file's peaks are worked out again.
+    client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    again = client.get(url)
+    assert [n for n in read if n == name] == [name, name]
+    assert len(again.content) / 2 == pytest.approx(audio.probe(path)["duration"] * 100, abs=1)
+    assert len(again.content) / 2 == pytest.approx(1500, abs=5)      # 5 s to 20 s
+
+
+def test_a_tracks_formats_share_one_waveform(client, monkeypatch):
+    output = {**client.get("/api/settings").json()["output"], "formats": ["flac", "mp3"]}
+    job_id = start(client, tracklist_text=TRACKLIST, output=output)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    read = count_reads(monkeypatch)
+    flac = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac/peaks")
+    mp3 = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.mp3/peaks")
+    assert flac.status_code == mp3.status_code == 200
+    assert mp3.content == flac.content and read == ["TEST Artist - First.flac"]
+    # Each track has its own.
+    second = client.get(f"/api/jobs/{job_id}/files/TEST Artist - Second.mp3/peaks")
+    assert len(second.content) < len(flac.content) and read == ["TEST Artist - First.flac", "TEST Artist - Second.mp3"]
 
 
 def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
@@ -501,6 +845,31 @@ def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
     lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
     assert not any(e["kind"] == "progress" for e in lines)
     assert [e["track"] for e in lines if e["kind"] == "step" and e["track"]] == [1, 2]
+    # Each track as it's made, with its loudness (no cleanup here, so no clicks), for the page's rows.
+    made = [e for e in lines if e["kind"] == "made"]
+    assert [e["track"] for e in made] == [1, 2] and all(e["lufs"] is not None and e["clicks"] is None for e in made)
+
+
+def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
+    """Queued behind something (here, as while a take records), a make has its own run in the log already, so
+    the last make's tracks aren't read as this one's: nor if it's stopped before it starts."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    jobs = client.app.state.jobs
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+        assert any(e["kind"] == "made" for e in lines)                 # the first make's
+        assert (lines[-1]["kind"], lines[-1]["text"]) == ("stage", "render")
+        job = client.post(f"/api/jobs/{job_id}/cancel").json()
+        assert (job["status"], job["track"]) == ("cancelled", None)
+        lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+        assert lines[-1]["kind"] == "stage"                             # nothing made since
+    finally:
+        jobs.hold = lambda: False
 
 
 def test_a_tracks_bar_isnt_emptied_when_making_follows_cleaning(client, monkeypatch):
@@ -733,3 +1102,248 @@ def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_pa
     assert "made=1" in reported and reported != now["art_url"]
     assert client.get(reported + "&size=full").content == png
     assert client.get(now["art_full_url"]).content == jpg
+
+
+# --- every recording is a rip ----------------------------------------------------------------------------------
+# Most of these look at the to-process folder themselves (Found.look), at made-up times, rather than wait for the
+# server's own looks: what's decided at each look is then the same however busy the machine is.
+
+SETTLED = found_py.SETTLE_S + 0.01        # (s) long enough, after a file's first seen, for it to be all there
+
+
+def test_a_recording_brought_in_is_named_by_when_it_was_made(client, tmp_path):
+    """A rip with no release yet is named by when its recording was made, not when the rip was, so recordings
+    found in the folder together are told apart: by the time in the file's name, as vinylrip names its takes (and
+    some recorders their files), or else by the file's own time."""
+    import datetime as dt
+    inbox = tmp_path / "inbox"
+    stamped = "TEST 1-Audio 0002 [2026-12-03 121950].aif"
+    shutil.copy(inbox / "TEST recording.aif", inbox / stamped)
+    made = dt.datetime(2025, 3, 7, 22, 10, 30).timestamp()
+    os.utime(inbox / "TEST recording.aif", (made, made))
+    a, b = rip_of(client, stamped), rip_of(client, "TEST recording.aif")
+    assert [j["id"] for j in client.get("/api/jobs").json()] == [b, a]      # newest first, even in one second
+    jobs = client.app.state.jobs
+    assert jobs.get(a).recorded == "2026-12-03T12:19:50" and jobs.name(a) == "Recording, 3 Dec at 12:19"
+    assert jobs.get(b).recorded == "2025-03-07T22:10:30" and jobs.name(b) == "Recording, 7 Mar at 22:10"
+    recent = {r["id"]: r["recorded"] for r in client.get("/api/activity").json()["recent"]}
+    assert recent == {a: "2026-12-03T12:19:50", b: "2025-03-07T22:10:30"}
+    # A name with a date and no time, or a time that isn't one: the file's own time.
+    for name in ("TEST [2026-12-03].aif", "TEST [2026-12-03 256199].aif"):
+        shutil.copy(inbox / "TEST recording.aif", inbox / name)
+        os.utime(inbox / name, (made, made))
+        assert jobs.get(rip_of(client, name)).recorded == "2025-03-07T22:10:30"
+
+
+def test_a_rips_artist_and_release_are_kept_apart():
+    """The Rips page names a rip by its release, with the artist under it: the first release's, as the title."""
+    from types import SimpleNamespace as NS
+    from vinylrip.server.jobs import JobManager
+
+    def plan(*releases):
+        return NS(releases={str(i): NS(artist=artist, album=album, art_file=None, art_url=None)
+                            for i, (artist, album) in enumerate(releases)},
+                  items=[], to_check=lambda: [], options=NS(output=NS(words="MP3s")), recording=NS(name="TEST.aif"))
+
+    def named(*releases):
+        got = JobManager.summary_fields("TEST", plan(*releases))
+        return got["title"], got["artist"], got["album"]
+    assert named(("TEST Artist", "TEST EP")) == ("TEST Artist – TEST EP", "TEST Artist", "TEST EP")
+    assert named(("TEST Artist", "TEST EP"), ("TEST Other", "TEST LP")) == (
+        "TEST Artist – TEST EP + 1 more", "TEST Artist", "TEST EP + 1 more")
+    assert named(("TEST Artist", "")) == ("TEST Artist", "TEST Artist", None)
+    assert named() == ("TEST.aif", None, None)
+
+
+def rip_of(client, name, **given):
+    """A rip of the file `name` in the to-process folder, as the page makes one (with no release info, unless
+    given)."""
+    r = client.post("/api/jobs", json={"recording": name, **given})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_deleting_a_rip_puts_its_recording_in_the_trash_too(client, tmp_path, monkeypatch):
+    """"Delete" puts the rip and its recording in the Trash, unless another rip uses the recording; a recording
+    that has gone already doesn't stop it. Put back from the Trash, the recording is a new rip."""
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
+    inbox = tmp_path / "inbox"
+    one, two = rip_of(client, "TEST recording.aif"), rip_of(client, "TEST recording.aif")
+    assert client.delete(f"/api/jobs/{one}").status_code == 200
+    assert [p.name for p in trash.iterdir()] == [one] and (inbox / "TEST recording.aif").is_file()  # two uses it
+    assert client.delete(f"/api/jobs/{two}").status_code == 200
+    assert sorted(p.name for p in trash.iterdir()) == sorted([one, two, "TEST recording.aif"])
+    assert client.get("/api/jobs").json() == [] and not (inbox / "TEST recording.aif").exists()
+    assert (inbox / "tracklist.txt").is_file()                                  # (not a rip's)
+
+    (trash / "TEST recording.aif").rename(inbox / "TEST recording.aif")         # Put Back
+    found, t = client.app.state.found, time.monotonic()
+    assert found.look(t) == []
+    [again] = found.look(t + SETTLED)
+    assert again.recording == "TEST recording.aif" and again.id not in (one, two)
+
+    (inbox / "TEST recording.aif").unlink()                                     # gone already
+    assert client.delete(f"/api/jobs/{again.id}").status_code == 200
+    assert client.get("/api/jobs").json() == [] and again.id in [p.name for p in trash.iterdir()]
+
+
+def test_a_recording_copied_into_the_folder_becomes_a_rip_once(client, tmp_path):
+    """A recording copied in by hand (as the fixture's is), which no rip uses, becomes a rip with no release info
+    ("Needs release info") once it has been the same size for a few seconds; and only once."""
+    found, t = client.app.state.found, time.monotonic()
+    assert found.look(t) == [] and found.look(t + found_py.SETTLE_S - 0.1) == []
+    [made] = found.look(t + SETTLED)
+    job = client.get(f"/api/jobs/{made.id}").json()
+    assert job["recording"] == "TEST recording.aif" and job["status"] == "recorded" and job["tracklist"] is None
+    assert job["take_problem"] is None and not job["recorded_here"] and job["length"] == pytest.approx(61, abs=0.1)
+    assert {f["name"]: f["used_by"] for f in client.get("/api/inbox").json()} == {
+        "TEST recording.aif": made.id, "tracklist.txt": None}                  # a text file is left as it is
+    assert found.look(t + 10) == [] and found.look(t + 100) == []
+    assert [j["id"] for j in client.get("/api/jobs").json()] == [made.id]
+
+
+def test_a_recording_still_being_copied_in_waits(client, tmp_path):
+    inbox = tmp_path / "inbox"
+    rip_of(client, "TEST recording.aif")                       # (the fixture's has its rip)
+    data = (inbox / "TEST recording.aif").read_bytes()
+    found, t = client.app.state.found, time.monotonic()
+    with (inbox / "TEST copying.aif").open("wb") as f:
+        for n in range(4):                                     # a quarter every 2 s
+            f.write(data[n * len(data) // 4:(n + 1) * len(data) // 4])
+            f.flush()
+            assert found.look(t + 2 * n) == []
+        done = t + 6                                           # the last quarter's in
+        assert found.look(done + found_py.SETTLE_S - 0.1) == []
+        [made] = found.look(done + SETTLED)
+    assert made.recording == "TEST copying.aif" and made.length == pytest.approx(61, abs=0.1)
+
+
+def test_a_file_that_cant_be_read_is_left_alone_and_not_tried_again(client, tmp_path, monkeypatch):
+    """A file ffprobe can't read isn't tried at every look, only once it has changed. A hidden one (as a take
+    being recorded and an upload being saved are) isn't looked at."""
+    inbox = tmp_path / "inbox"
+    rip_of(client, "TEST recording.aif")
+    (inbox / "TEST broken.wav").write_bytes(b"not a recording, TEST " * 100)
+    shutil.copy(inbox / "TEST recording.aif", inbox / ".TEST hidden.aif")
+    probed = []
+    probe = audio.probe
+    monkeypatch.setattr("vinylrip.audio.probe", lambda p: (probed.append(Path(p).name), probe(p))[1])
+    found, t = client.app.state.found, time.monotonic()
+    for at in (0, SETTLED, 10, 60, 600):
+        assert found.look(t + at) == []
+    assert probed == ["TEST broken.wav"]
+    shutil.copy(inbox / "TEST recording.aif", inbox / "TEST broken.wav")      # a good one, over it
+    assert found.look(t + 700) == []
+    [made] = found.look(t + 700 + SETTLED)
+    assert made.recording == "TEST broken.wav" and ".TEST hidden.aif" not in probed
+    assert {j["recording"] for j in client.get("/api/jobs").json()} == {"TEST recording.aif", "TEST broken.wav"}
+
+
+def test_a_recording_uploaded_through_the_page_makes_one_rip(client, tmp_path):
+    """The page uploads the file, then makes its rip (with the release info in the box): the file isn't made a
+    rip by itself meanwhile, nor afterwards. One the page doesn't make a rip of (if the release info in the box
+    couldn't be read, say) is made one in the end, as any other recording."""
+    rip_of(client, "TEST recording.aif")
+    found = client.app.state.found
+    dropped = make_recording(tmp_path / "TEST dropped.aif", ((2, 0.3, 220), (1, 0.0005, 0)))
+    t = time.monotonic()
+    r = client.post("/api/inbox", files=[("files", ("TEST dropped.aif", dropped.read_bytes(), "audio/aiff"))])
+    assert r.json() == {"saved": ["TEST dropped.aif"], "already": []}
+    assert found.look(t) == [] and found.look(t + SETTLED) == [] and found.look(t + 60) == []
+    rip = rip_of(client, "TEST dropped.aif")
+    assert found.look(t + 61) == [] and found.look(t + 600) == []
+    assert [j["recording"] for j in client.get("/api/jobs").json()].count("TEST dropped.aif") == 1
+    assert client.get(f"/api/jobs/{rip}").json()["recording"] == "TEST dropped.aif"
+
+    left = make_recording(tmp_path / "TEST left.aif", ((3, 0.3, 330),))
+    t = time.monotonic()
+    client.post("/api/inbox", files=[("files", ("TEST left.aif", left.read_bytes(), "audio/aiff"))])
+    assert found.look(t + found_py.HOLD_S - 1) == [] and found.look(t + found_py.HOLD_S + 1) == []
+    [made] = found.look(t + found_py.HOLD_S + 1 + SETTLED)
+    assert made.recording == "TEST left.aif"
+
+
+@pytest.fixture
+def quick_looks(monkeypatch):
+    """The server looks at the to-process folder every 0.05 s, and a file is all there once it has been the same
+    size for 0.2 s (as against 2 s and 3 s): for the tests of the server's own looks. Ask for it before the
+    server, so it's so from the start."""
+    monkeypatch.setattr(found_py, "EVERY_S", 0.05)
+    monkeypatch.setattr(found_py, "SETTLE_S", 0.2)
+
+
+def until(what, timeout=20.0):
+    """Wait until `what()` is true, and return it."""
+    deadline = time.monotonic() + timeout
+    while not (got := what()):
+        assert time.monotonic() < deadline, "it didn't happen"
+        time.sleep(0.05)
+    return got
+
+
+@pytest.mark.parametrize("watch_folder", [True])
+def test_the_server_looks_for_recordings_by_itself(quick_looks, client, tmp_path):
+    """As it starts, and from then on."""
+    first = until(lambda: client.get("/api/jobs").json())
+    assert [j["recording"] for j in first] == ["TEST recording.aif"] and first[0]["status"] == "recorded"
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / "TEST side B.aif")
+    both = until(lambda: len(jobs := client.get("/api/jobs").json()) == 2 and jobs)
+    assert {j["recording"] for j in both} == {"TEST recording.aif", "TEST side B.aif"}
+
+
+def test_a_take_recorded_here_isnt_made_a_rip_again(quick_looks, offline_rip, tmp_path, monkeypatch):
+    """The take, hidden while it records, is its rip's from Record on, and once it's saved it's that rip's
+    recording: no other rip is made of it, though the server keeps looking all the while."""
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
+    rec, _ = offline_rip
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 16})
+    found = app.state.found
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        rip = c.post("/api/record", json={}).json()["job"]
+        assert found.look(time.monotonic() + 100) == []                         # while it records
+        status = app.state.recorder.wait(60)
+        assert status["error"] is None and status["result"]["job"] == rip
+        t = time.monotonic()
+        assert found.look(t) == [] and found.look(t + 100) == []
+        jobs = c.get("/api/jobs").json()
+        assert [(j["id"], j["recording"]) for j in jobs] == [(rip, status["result"]["file"])]
+        # While a take is being saved, its file is in the folder under a name its rip learns only once it's
+        # saved (" (2)" if its own was taken): nothing is made a rip then.
+        recorder = app.state.recorder
+        saved = shutil.copy(rec, tmp_path / "inbox" / "TEST take (2).wav")
+        with recorder.lock:
+            recorder.mode, recorder.phase = "record", "saving"
+        t = time.monotonic()
+        assert found.look(t) == [] and found.look(t + 100) == []
+        with recorder.lock:
+            recorder.phase = "idle"
+        assert found.look(t + 101) == []
+        # Then it's a rip, once: made by this look, or by the server's own looks (running all the while) first.
+        found.look(t + 101 + SETTLED)
+        assert [j.recording for j in app.state.jobs.list() if j.id != rip] == [Path(saved).name]
+    stop_jobs(app.state.jobs)
+
+
+def test_a_take_left_over_when_vinylrip_stopped_gets_one_rip(quick_looks, tmp_path):
+    """vinylrip stopped while a take recorded. As it starts again, the take is made whole and given a rip
+    (Recorder), before the server first looks at the folder, which leaves it to that rip."""
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    name = "vinylrip [2026-12-07 184012].wav"
+    w = wavfile.Writer(inbox / f".{name}.recording", 2, 48000)
+    w.write(wavfile.quantise(np.full((48000, 2), 0.1)))
+    w.f.flush()
+    old = time.time() - 60                         # long still: no recorder is saving it
+    os.utime(inbox / f".{name}.recording", (old, old))
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(), fake_input={})
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        t = time.monotonic()
+        assert app.state.found.look(t) == [] and app.state.found.look(t + 100) == []
+        jobs = c.get("/api/jobs").json()
+        assert [(j["recording"], j["recorded_here"]) for j in jobs] == [(name, True)]
+        assert jobs[0]["take_problem"].startswith("vinylrip stopped while this was recording.")
+    stop_jobs(app.state.jobs)

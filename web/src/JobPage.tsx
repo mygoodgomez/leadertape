@@ -3,16 +3,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
-import { ReportButton } from "./Report";
+import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
+import { ReportButton, ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
-import { refreshActivity, ripName, useActivity } from "./activity";
+import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
+import { ActionBar } from "./frame";
 import { go } from "./nav";
+import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
+import { RecordedSoFar } from "./Record";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
-  tracklist: "Reading the tracklist",
+  tracklist: "Reading the release info",
   release: "Finding the release",
   analyse: "Analysing the audio",
   match: "Checking tracks against previews",
@@ -34,13 +38,27 @@ function useJob(id: string) {
     let closed = false;
     setEvents([]);
     const es = new EventSource(`/api/jobs/${id}/events`);
-    // Each connection replays the job's events from the start, so a reconnect starts the list again.
+    // Each connection replays the job's events from the start, so a reconnect starts the list again. The replay
+    // is shown all at once, with the job that follows it: a part of it on its own could be the last run's (its
+    // tracks made) without the marker that starts this one.
+    let backlog: ProgressEvent[] | null = null;
     es.onopen = () => {
+      backlog = [];
       setEvents([]);
       setOnline(true);
     };
-    es.addEventListener("progress", (e) => setEvents((xs) => [...xs, JSON.parse((e as MessageEvent).data)]));
-    es.addEventListener("job", (e) => setJob(JSON.parse((e as MessageEvent).data)));
+    es.addEventListener("progress", (e) => {
+      const event: ProgressEvent = JSON.parse((e as MessageEvent).data);
+      if (backlog) backlog.push(event);
+      else setEvents((xs) => [...xs, event]);
+    });
+    es.addEventListener("job", (e) => {
+      if (backlog) {
+        setEvents(backlog);
+        backlog = null;
+      }
+      setJob(JSON.parse((e as MessageEvent).data));
+    });
     es.addEventListener("end", () => {
       es.close();
       if (!closed) api.plan(id).then(setPlan).catch(() => setPlan(null));
@@ -58,7 +76,13 @@ function useJob(id: string) {
     };
   }, [id, tick]);
 
-  return { job, events, plan, error, reconnect: () => setTick((t) => t + 1), setJob, setPlan };
+  // Reconnecting replays the events from the start: until then there are none, rather than the last run's
+  // (which a make just queued would read as its own tracks made).
+  const reconnect = useCallback(() => {
+    setEvents([]);
+    setTick((t) => t + 1);
+  }, []);
+  return { job, events, plan, error, reconnect, setJob, setPlan };
 }
 
 export function JobPage({ id }: { id: string }) {
@@ -71,18 +95,35 @@ export function JobPage({ id }: { id: string }) {
   const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open in Review
+  // Done, or a make that stopped: its files (or where it got to), or, after “Review again”, the review.
+  const [view, setView] = useState<"files" | "review">("files");
+  const [report, setReport] = useState(false);
+  const confirmDelete = useConfirmDelete();
 
   // The stream ends once the rip stops running. What changes it then (a take starting or ending, Find tracks
   // started on another page, the queue reaching it) shows in the activity, asked every few seconds: follow it.
   const activity = useActivity();
+  useEffect(() => {
+    watchRip(id);
+    return () => watchRip(null);
+  }, [id]);
   const fresh = activity?.asked === id ? activity.open?.status : undefined;
   useEffect(() => {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  // And the other way: what this page sees change (a take saved, Find tracks done), the menu bar shows at once.
-  useEffect(() => { if (job) refreshActivity(); }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Opened while the files are made: the tracks, for the checklist (the plan comes by itself once it's done).
-  const making = job?.stage === "render" && ACTIVE.includes(job.status);
+  // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
+  // A make starting or ending shows its files (or where it got to) first; going back to what the files were
+  // made with (review to done) stays in the review.
+  const was = useRef<Job["status"] | undefined>(undefined);
+  useEffect(() => {
+    if (job) refreshActivity();
+    const running = (s?: Job["status"]) => !!s && ACTIVE.includes(s);
+    if (job && (running(job.status) || running(was.current))) setView("files");
+    was.current = job?.status;
+  }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened while the files are made, or after a make stopped: the tracks, for the rows (the plan comes by itself
+  // once the stream ends).
+  const making = job?.stage === "render" && (ACTIVE.includes(job.status) || STOPPED.includes(job.status));
   useEffect(() => {
     if (making && !plan) api.plan(id).then(setPlan).catch(() => {});
   }, [making]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -111,101 +152,150 @@ export function JobPage({ id }: { id: string }) {
   const active = ACTIVE.includes(job.status);
   const before = beforeTracks(job);
   const stopped = STOPPED.includes(job.status);
-  const filesStarted = job.status === "done" || job.status === "rendering" || (job.status === "queued" && job.stage === "render");
+  const rendering = job.stage === "render" && (active || stopped || job.status === "done");   // L7's: the files
+  const madeStop = stopped && job.stage === "render";
+  const reviewing = plan && (job.status === "review" || ((job.status === "done" || madeStop) && view === "review"));
   const release = plan?.releases[0];
-  const reviewing = plan && (job.status === "review" || job.status === "done");
-  const several = reviewing && plan.releases.length > 1 ? plan : undefined;
+  const several = plan && plan.releases.length > 1 ? plan : undefined;
   /** Open release `n`'s details under its heading in the tracks (or, `open` false, only go to it), scrolled
-   * to and outlined for a moment: from the header's cover, or a thing to check about the release. */
+   * to and outlined for a moment: from a thing to check about the release. */
   const showRelease = (n: number, open = true) => {
     if (open && plan) setEditingRelease(plan.releases[n].id);
     setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
   };
   const make = () => act("render", () => api.render(id));
+  const retry = () => act("retry", () => api.retry(id));
   const revert = () => act("revert", async () => {
     const p = await api.revert(id);
     editor.forget();
     onPlan(p);
   }, () => {});
   const reveal = () => act("reveal", () => api.reveal(id), () => {});
+  const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
+  const rows = plan && rendering ? rowsOf(job, plan, events) : null;
+  const files = plan?.files_word ?? job.files_word;
+  const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
 
   return (
     <>
-      {/* The box and the cover are one height (every line beside it truncates), so the cover fills it. */}
-      <div className="flex h-[6.5rem] items-stretch border border-ink bg-panel">
-        {several ? <Covers plan={several} onShow={showRelease} className="-my-px -ml-px size-[6.5rem]" />
-          : reviewing && release
-            ? <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => showRelease(0)}
-                className="-my-px -ml-px size-[6.5rem] shrink-0">
-                <Cover url={release.art_url} className="size-full" />
-              </EditCover>
-            : <Cover url={release?.art_url ?? job.art_url} className="-my-px -ml-px size-[6.5rem]" />}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-w-0 flex-1 items-center gap-4 px-4">
-            <div className="min-w-0 flex-1">
-              <Label className="truncate"><span title={job.id}>Rip <span className="text-faint">//</span> {started(job.created)}</span></Label>
-              <h1 className="mt-1 truncate text-lg font-bold tracking-tight sm:text-xl">{ripName(job)}</h1>
-            </div>
-            <StatusChip job={job} />
-          </div>
-          <div className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-t border-dashed border-line-strong px-4">
-            <p className="min-w-0 flex-1 truncate text-xs text-mute">{reviewing ? recordingLine(job, plan) : takeLine(job)}</p>
-          </div>
-        </div>
-      </div>
-      <StageStrip job={job} />
+      {confirmDelete.element}
+      {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
+      {!reviewing && <Header job={job} plan={plan} rendering={rendering} several={several} release={release}
+        saving={activity?.take?.job === id && (activity.take.phase === "stopping" || activity.take.phase === "saving")} />}
+      {!rendering && !reviewing && job.status !== "recording" && <StageStrip job={job} />}
 
-      {actionError && <div className="mt-6"><Callout tone="red" title={actionError} /></div>}
+      {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
 
-      {active && (job.stage === "render" && plan ? <Making id={id} job={job} plan={plan} events={events} />
-        : <Progress job={job} events={events} />)}
+      {/* Before the tracks are ID'd, once the recording's in: the same box, so what it plays carries on as
+          ID'ing starts, or is cancelled. */}
+      {((before && job.status !== "new" && job.status !== "recording") || (active && job.stage === "analyse")) && (
+        <div className="mt-6 [&>section]:mt-0"><RecordingBox job={job} /></div>
+      )}
+      {active && !(job.stage === "render" && plan) && <Progress job={job} events={events} />}
 
-      {stopped && (
-        <div className="mt-8">
-          <Callout tone={job.status === "failed" ? "red" : "zinc"}
-            title={job.status === "failed" ? `It didn't finish: ${job.error}`
-              : job.status === "interrupted" ? "vinylrip stopped while this was running." : "Stopped."}>
-            <p>{job.stage === "render"
-              ? `Your tracks and changes are kept, and so are the ${job.files_word} made before it stopped. Try again makes them all again${plan?.settings.clean ? ", but tracks already cleaned aren't cleaned again, so it's quicker" : ""}.`
-              : "Nothing was written. Try again uses whatever was already worked out, so it's quicker."}</p>
-          </Callout>
+      {rendering && plan && rows && !reviewing && (
+        <>
+          {stopped && <div className="mt-5"><StoppedNote job={job} made={rows.count} total={plan.tracks.length} /></div>}
+          {job.status === "done"
+            ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} />
+            : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
+          {active && <p className="mt-4 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>}
+          {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
+        </>
+      )}
+      {job.status === "done" && <ReportModal jobId={id} open={report} onClose={() => setReport(false)} onReveal={reveal} />}
+
+      {/* ID'ing that didn't finish says what happened, over the release info to try again with. */}
+      {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} notice={stopped && (
+        <div>
+          <StoppedNote job={job} made={0} total={0} />
           <Log events={events} startOpen={job.status === "failed"} />
         </div>
+      )} />}
+
+      {/* Over the review of a rip whose files are made: where they are, or that they're out of date. */}
+      {reviewing && plan.made && !madeStop && (
+        <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal}
+          onBack={job.status === "done" ? () => setView("files") : undefined} />
       )}
-
-      {before && <BeforeTracks job={job} onChanged={reconnect} />}
-
+      {/* The review has its own bar: playing it, then Delete rip and what's next. */}
       {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
-        onEditRelease={setEditingRelease} onShowRelease={showRelease} />}
+        onEditRelease={setEditingRelease} onShowRelease={showRelease} bar={{
+          deleting: busy === "delete", onDelete: remove,
+          // A make that stopped: back to where it got to, and on with it (Done's way back is with its files, over the review).
+          onBack: madeStop ? () => setView("files") : undefined,
+          next: job.status === "review" ? { label: <>{`Make ${files}${plan.made ? " again" : ""}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
+            : madeStop ? { label: again, busy: busy === "retry", run: retry }
+            : undefined,
+        }} />}
 
-      {job.status !== "recording" && <ActionBar>
-        {active && (
-          <Button onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
-            <span aria-hidden className="size-2.5 bg-current" /> Stop
+      {/* Before the tracks are ID'd, once the recording's in, BeforeTracks has the bar; the review has its own. */}
+      {job.status !== "recording" && !reviewing && !(before && job.status !== "new") && <ActionBar>
+        {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
+        {active && job.stage === "render" && (
+          <Button variant="danger" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
+        )}
+        {/* ID'ing, or waiting to: Cancel puts the rip back as it was before “ID tracks”. */}
+        {active && job.stage === "analyse" && (
+          <Button variant="danger" className="mr-auto -ml-1.5" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
+            {...help("Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.")}>
+            Cancel
           </Button>
         )}
         {!active && (
           <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
-            title={`Delete this rip from the list (moves it to the Trash). The recording and any ${job.files_word} stay where they are.`}
-            onClick={() => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); })}>
-            Delete
+            {...help(`The rip and its recording go to the Trash; any files made stay where they are.`)}
+            onClick={remove}>
+            Delete rip
           </Button>
         )}
-        {reviewing && plan.made && <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal} />}
+        {/* A make that stopped: where it got to, and its review. */}
+        {madeStop && plan && (
+          <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
+            {job.status === "cancelled" ? "Review" : "Back to review"}
+          </Button>
+        )}
         {stopped && !before && (
-          <Button variant="primary" onClick={() => act("retry", () => api.retry(id))} busy={busy === "retry"}>Try again</Button>
+          <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
         )}
         {job.status === "review" && (
-          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${plan?.files_word ?? job.files_word}${plan?.made ? " again" : ""}`}</Button>
+          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}${plan?.made ? " again" : ""}`}</Button>
         )}
-        {job.status === "done" && (
+        {job.status === "done" && <>
+          <Button variant="ghost" onClick={() => setView("review")}>Review again</Button>
+          <Button onClick={() => setReport(true)}>View report</Button>
           <Button onClick={reveal} busy={busy === "reveal"}>
             <Icon name="folder" /> Show in Finder
           </Button>
-        )}
-        {filesStarted && <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>}
+        </>}
       </ActionBar>}
     </>
+  );
+}
+
+/** The rip's cover, name and status, and a line under the name: once the files are being made, by whom, where
+ * they go and what they are; before, the recording as far as there is one (counting up while it records). The
+ * chip says Saving while the recording saves. (The review has no header.) */
+function Header({ job, plan, rendering, several, release, saving }: {
+  job: Job; plan: Plan | null; rendering: boolean; several?: Plan; release?: PlanRelease; saving: boolean;
+}) {
+  const line = rendering && plan ? [plan.releases.length > 1 ? "Various" : release?.artist, folderName(plan.out_dir), plan.making]
+    .filter(Boolean).join(" // ")
+    : takeLine(job);
+  return (
+    <div className="flex min-w-0 items-center gap-4">
+      {several ? <Covers plan={several} className="size-24" />
+        : <Cover url={release?.art_url ?? job.art_url} className="size-24" />}
+      <div className="min-w-0 flex-1">
+        <Label className="truncate"><span {...help(job.id)}>Rip <span className="text-faint">//</span> {when(job.created, true)}</span></Label>
+        <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
+        <p className="mt-1 truncate text-sm text-mute"
+          {...help(rendering && plan ? plan.out_dir : job.recording ?? undefined)}>
+          {job.status === "recording" ? <>{job.artist && `${job.artist} // `}<RecordedSoFar job={job} /></> : line}
+        </p>
+      </div>
+      <StatusChip job={job} saving={saving} />
+    </div>
   );
 }
 
@@ -214,30 +304,16 @@ function streaming(job: Job) {
   return ACTIVE.includes(job.status) || job.status === "recording";
 }
 
-/** When the rip was started, in full: "Dec 4, 2026, 11:08 AM". */
-function started(iso: string) {
-  const d = new Date(iso);
-  return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-}
-
-/** The header is about the recording: what's on it, how long, which file. Each release's own details are on
- * its heading in the tracks. */
-function recordingLine(job: Job, plan: Plan) {
-  const n = plan.tracks.length, r = plan.releases.length;
-  return [`${r} release${r === 1 ? "" : "s"}`, `${n} track${n === 1 ? "" : "s"}`, duration(plan.duration), job.recording].join(" · ");
-}
-
-/** Before the tracks are found: the take, as far as there is one. */
+/** Before the tracks are ID'd: the recording, as far as there is one ("Headhunters // 21:40 recorded"). */
 function takeLine(job: Job) {
-  if (job.status === "new") return "Waiting for its take";
+  if (job.status === "new") return "Waiting for its recording";
   if (job.status === "recording") return `Recording · ${job.recording}`;
-  return [job.length && duration(job.length), job.recording].filter(Boolean).join(" · ");
+  return [job.artist, job.length ? `${duration(job.length)} recorded` : job.recording].filter(Boolean).join(" // ");
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four
- * the last square says how many more. Each opens its release's details (`onShow`); the last square goes to
- * the fourth release. */
-function Covers({ plan, onShow, className }: { plan: Plan; onShow: (n: number, open?: boolean) => void; className?: string }) {
+ * the last square says how many more. */
+function Covers({ plan, className }: { plan: Plan; className?: string }) {
   const rels = plan.releases;
   const cells = rels.length === 2 ? [rels[0], null, null, rels[1]]
     : rels.length > 4 ? [...rels.slice(0, 3), "more" as const]
@@ -247,44 +323,10 @@ function Covers({ plan, onShow, className }: { plan: Plan; onShow: (n: number, o
       {cells.map((c, i) => (
         <div key={i} className="min-h-0 min-w-0 overflow-hidden bg-panel">
           {c === "more"
-            ? <button type="button" onClick={() => onShow(3, false)} aria-label={`${rels.length - 3} more releases`}
-                className="tabular grid size-full cursor-pointer place-items-center text-xs text-mute hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent">
-                +{rels.length - 3}
-              </button>
-            : c && (
-              <EditCover label={`Edit the cover of ${releaseName(c)}`} onClick={() => onShow(rels.indexOf(c))} className="size-full">
-                <Cover url={c.art_url} bare className="size-full" />
-              </EditCover>
-            )}
+            ? <span className="tabular grid size-full place-items-center text-xs text-mute">+{rels.length - 3}</span>
+            : c && <Cover url={c.art_url} bare className="size-full" />}
         </div>
       ))}
-    </div>
-  );
-}
-
-/** A cover in the header, as a button that opens its release's details: "Edit" shows over it on hover. */
-function EditCover({ label, onClick, className, children }: {
-  label: string; onClick: () => void; className?: string; children: React.ReactNode;
-}) {
-  return (
-    <button type="button" onClick={onClick} aria-label={label} title={label}
-      className={cx("group relative block cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent", className)}>
-      {children}
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-ink/80 py-0.5 text-center text-[0.6rem] tracking-[0.18em] text-paper uppercase opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-        Edit
-      </span>
-    </button>
-  );
-}
-
-function releaseName(r: PlanRelease) {
-  return [r.artist, r.album].filter(Boolean).join(" – ") || "this release";
-}
-
-function ActionBar({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-x-0 bottom-0 z-10 border-t border-ink bg-panel/90 backdrop-blur">
-      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-2.5 sm:px-8">{children}</div>
     </div>
   );
 }
@@ -330,7 +372,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const at = current ? order.indexOf(current) : -1;
   return order.map((key, i) => ({
     key,
-    label: key === "encode" ? `Making ${job.files_word}` : STEP_LABELS[key] ?? key,
+    label: key === "encode" ? "Making the files" : STEP_LABELS[key] ?? key,
     state: i < at ? "done" : i === at ? "current" : "pending",
     detail: detail[key],
     url: urls[key],
@@ -348,137 +390,57 @@ function plainDetail(step: string, text: string, count: number): string {
   return text.replace(/^! /, "");
 }
 
-function useWaitingFor(): string {
-  const activity = useActivity();
-  return activity?.take ? "Waiting for the take that's recording: nothing else runs while a record plays."
-    : "Waiting for the rip before it to finish…";
-}
-
+/** ID'ing (or, until its rows can show, making the files) as it goes. Waiting its turn: what for, and that it
+ * starts by itself. Then the steps as a checklist, under a bar for how far it's got. */
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
   const waitingFor = useWaitingFor();
+  const take = !!useActivity()?.take;
+  if (job.status === "queued") {
+    return (
+      <Section title="Waiting" className="mt-5">
+        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{waitingFor}</p>
+        <p className="mt-2 text-xs text-mute">
+          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself
+          {take ? " when the recording stops." : " once it's done."}
+        </p>
+      </Section>
+    );
+  }
+  const at = list.findIndex((s) => s.state === "current");
+  const fraction = at < 0 ? 0 : (at + Math.min(1, Math.max(0, job.fraction ?? 0))) / list.length;
   return (
-    <Section title={job.status === "queued" ? "Waiting" : "Progress"}>
-      {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
-      <ol>
-        {list.map((s, i) => (
-          <Check key={s.key} n={i + 1} state={s.state} last={i === list.length - 1} label={s.label}>
-            {s.detail && s.state !== "pending" && (
-              <div className="truncate pl-8 text-xs text-mute">
-                {s.url ? (
-                  <a href={s.url} target="_blank" rel="noreferrer noopener"
-                    className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
-                    {s.detail} <Icon name="external" className="size-3" />
-                  </a>
-                ) : s.detail}
-              </div>
-            )}
-          </Check>
+    <Section title="Progress" className="mt-5">
+      <ProgressBar fraction={fraction} label="How far it's got" />
+      <ol className="mt-4 border-b border-dashed border-line-strong">
+        {list.map((s) => (
+          <Check key={s.key} state={s.state} label={s.label} title={s.detail} aside={s.detail && s.state !== "pending" && (
+            s.url ? (
+              <a href={s.url} target="_blank" rel="noreferrer noopener"
+                className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
+                {s.detail} <Icon name="external" className="size-3" />
+              </a>
+            ) : s.detail
+          )} />
         ))}
       </ol>
-      <StillGoing events={events} />
+      <div className="mt-4"><StillGoing events={events} /></div>
     </Section>
   );
 }
 
-/** Making the files, a track at a time: the tracks as a checklist, each ticked off once it's made (and then it
- * can be played), the one being made with what's being done to it and how far that's got, and the FLAC of the
- * recording last, when it's kept. */
-function Making({ id, job, plan, events }: { id: string; job: Job; plan: Plan; events: ProgressEvent[] }) {
-  const waitingFor = useWaitingFor();
-  const audio = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState<number | null>(null);
-  const flac = job.status === "rendering" && job.step === "archive";
-  const on = job.status === "rendering" && !flac ? job.track : null;       // the track being cleaned or made
-  const made = (i: number) => flac || (on !== null && i + 1 < on);
-  const one = job.files_word === "files" ? "the files" : `the ${job.files_word.replace(/s$/, "")}`;
-  const toggle = (i: number) => {
-    const a = audio.current!;
-    if (playing === i) {
-      a.pause();
-      setPlaying(null);
-      return;
-    }
-    a.src = api.madeUrl(id, i);
-    a.play().catch(() => setPlaying(null));
-    setPlaying(i);
-  };
-  const archive = job.settings.output.archive;
-  const n = plan.tracks.length;
-  return (
-    <Section title={job.status === "queued" ? "Waiting" : `Making ${job.files_word}`}>
-      {job.status === "queued" && <p className="mb-4 text-sm text-mute">{waitingFor}</p>}
-      <ol>
-        {plan.tracks.map((t, i) => {
-          const state = made(i) ? "done" : on === i + 1 ? "current" : "pending";
-          return (
-            <Check key={i} n={i + 1} state={state} last={!archive && i === n - 1} label={t.title}
-              aside={<>
-                <span className="tabular text-xs text-mute">{t.length_text}</span>
-                {state === "done" ? (
-                  <button type="button" aria-label={`${playing === i ? "Pause" : "Play"} “${t.title}”`} onClick={() => toggle(i)}
-                    className={cx("grid size-6 shrink-0 place-items-center border border-ink",
-                      playing === i ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
-                    <Icon name={playing === i ? "pause" : "play"} className="size-3" />
-                  </button>
-                ) : <span aria-hidden className="size-6 shrink-0" />}
-              </>}>
-              {state === "current" && <PartBar label={job.step === "clean" ? "Cleaning" : `Making ${one}`} fraction={job.fraction} />}
-            </Check>
-          );
-        })}
-        {archive && (
-          <Check n={n + 1} state={flac ? "current" : "pending"} last label="Keeping the recording as FLAC">
-            {flac && <PartBar label="With a cue sheet" fraction={job.fraction} />}
-          </Check>
-        )}
-      </ol>
-      <audio ref={audio} onEnded={() => setPlaying(null)} />
-      <StillGoing events={events} />
-    </Section>
-  );
-}
-
-/** What's being done to the track being made, and a thin bar for how far the track has got: cleaning and making
- * it together, so it fills once and is full when the track's done (once it's known). */
-function PartBar({ label, fraction }: { label: string; fraction: number | null }) {
-  const percent = Math.round((fraction ?? 0) * 100);
-  return (
-    <div className="flex items-center gap-3 pl-8 text-xs text-mute">
-      <span className="shrink-0">{label}</span>
-      <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-        className="h-1 max-w-48 flex-1 bg-ink/10">
-        <span className="block h-full bg-accent transition-[width] duration-300 ease-linear" style={{ width: `${percent}%` }} />
-      </span>
-    </div>
-  );
-}
-
-/** One line of a checklist: ticked when done, a spinner while it's being done, dashed until then. */
-function Check({ n, state, last, label, aside, children }: {
-  n: number; state: StepState["state"]; last: boolean; label: string; aside?: React.ReactNode; children?: React.ReactNode;
+/** One line of a checklist: ticked when done, a spinner while it's being done, a dot until then; what it found
+ * at the right. */
+function Check({ state, label, title, aside }: {
+  state: StepState["state"]; label: string; title?: string; aside?: React.ReactNode;
 }) {
   return (
-    <li className="flex gap-3">
-      <div className="flex flex-col items-center">
-        <span className={cx("grid size-5 shrink-0 place-items-center text-xs",
-          state === "done" && "bg-ink text-paper",
-          state === "current" && "border border-accent text-accent-ink",
-          state === "pending" && "border border-dashed border-line-strong")}>
-          {state === "done" && <Icon name="check" className="size-3" />}
-          {state === "current" && <Spinner />}
-        </span>
-        {!last && <span className="my-1 w-0 flex-1 border-l border-dotted border-line-strong" />}
-      </div>
-      <div className="min-w-0 flex-1 pb-5">
-        <div className="flex items-center gap-3 text-sm leading-5">
-          <span className="tabular text-xs text-faint">{String(n).padStart(2, "0")}</span>
-          <span className={cx("min-w-0 flex-1 truncate",
-            state === "pending" ? "text-faint" : state === "current" ? "font-medium text-accent-ink" : "font-medium")}>{label}</span>
-          {aside}
-        </div>
-        {children}
-      </div>
+    <li className="flex min-h-9 items-center gap-3 border-t border-dashed border-line-strong py-1.5 text-sm">
+      <span className={cx("grid w-4 shrink-0 place-items-center", state === "current" ? "text-accent-ink" : "text-faint")}>
+        {state === "done" ? <Icon name="check" className="size-3.5 text-ink" /> : state === "current" ? <Spinner /> : <span aria-hidden>·</span>}
+      </span>
+      <span className={cx("min-w-0 flex-1 truncate", state === "pending" ? "text-mute" : state === "current" && "font-medium")}>{label}</span>
+      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute" {...help(title, true)}>{aside}</span>}
     </li>
   );
 }
@@ -486,7 +448,7 @@ function Check({ n, state, last, label, aside, children }: {
 function StillGoing({ events }: { events: ProgressEvent[] }) {
   return (
     <>
-      <p className="border-t border-dashed border-line-strong pt-3 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
+      <p className="text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
       <Log events={events} />
     </>
   );
@@ -534,44 +496,44 @@ function linkify(text: string): React.ReactNode {
 
 // --- the files ------------------------------------------------------------------------------------
 
-/** In the bar at the bottom, beside the button it's about: where the files are (Show in Finder is the button),
- * or that they're out of date after a change (Make … again is the button, or going back to what they were
- * made with), with the report. Narrower than a desktop, it has a line of its own, over the buttons. */
-function Made({ job, plan, busy, onRevert, onReveal }: {
-  job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void;
+/** Over the review of a rip whose files are made: where they are (with Show in Finder), or that they're out of
+ * date after a change ("Make … again" is in the action bar, or go back to what they were made with), with the
+ * report; and, on a done rip, the way back to its files. */
+function Made({ job, plan, busy, onRevert, onReveal, onBack }: {
+  job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void; onBack?: () => void;
 }) {
   const n = plan.tracks.filter((t) => t.file).length;
   const fresh = job.status === "done";
   const word = plan.files_word;
-  // "2 MP3s", "1 AIFF"; for several formats, the tracks ("2 tracks", in each format).
-  const made = word === "files" ? `${n} track${n === 1 ? "" : "s"}` : `${n} ${n === 1 ? word.replace(/s$/, "") : word}`;
+  // "2 files", "1 file"; for several formats, the tracks ("2 tracks", in each format).
+  const made = `${n} ${word === "files" ? "track" : "file"}${n === 1 ? "" : "s"}`;
   const folder = plan.out_dir.split("/").slice(-1)[0];
   return (
-    <div className="order-first flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm xl:order-none xl:w-auto xl:flex-1 xl:flex-nowrap xl:justify-end">
-      <span className="flex min-w-0 items-center gap-3">
-        <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
-          <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
-        </span>
-        <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} title={fresh ? plan.out_dir : `The ${word} are out of date: settings, splits or tags have changed since they were made.`}>
-          {fresh
-            ? <>{made} made in <span className="font-medium">{folder}</span></>
-            : <>{word[0].toUpperCase() + word.slice(1)} out of date: settings changed since they were made</>}
-        </span>
+    <div className={cx("mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border bg-panel px-3 py-2 text-sm",
+      fresh ? "border-dashed border-line-strong" : "border-accent")}>
+      <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
+        <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
+      </span>
+      <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} {...help(fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`)}>
+        {fresh
+          ? <>{made} made in <span className="font-medium">{folder}</span></>
+          : <>Files out of date: settings changed since they were made</>}
       </span>
       {!fresh && plan.revertible && (
         <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
-          title={`Go back to the settings, splits and tags the ${word} were made with, so they're up to date again. The changes since are dropped.`}>
+          {...help(`Go back to the settings, splits and tags the files were made with, so they're up to date again. The changes since are dropped.`)}>
           <Brackets>Undo changes since</Brackets>
         </button>
       )}
-      {!fresh && (
-        <span className="hidden md:contents">
-          <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${plan.out_dir}`}>
-            <Brackets>Show in Finder</Brackets>
-          </button>
-        </span>
-      )}
+      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} {...help(`Open ${plan.out_dir}`)}>
+        <Brackets>Show in Finder</Brackets>
+      </button>
       <ReportButton jobId={job.id} onReveal={onReveal} />
+      {onBack && (
+        <button type="button" className={cx(BRACKETED, "ml-auto shrink-0")} onClick={onBack}>
+          <Brackets><Icon name="back" className="size-3.5" /> Back to the files</Brackets>
+        </button>
+      )}
     </div>
   );
 }

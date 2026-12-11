@@ -17,7 +17,7 @@ Stage = Literal["analyse", "render"]
 Preset = Literal["none", "light", "standard", "heavy"]
 Level = Literal["gentle", "normal", "strong"]
 Variant = Literal["original", "cleaned", "removed"]
-EventKind = Literal["stage", "step", "log", "warning", "error"]
+EventKind = Literal["stage", "step", "log", "warning", "error", "made"]
 Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
 Mp3Quality = Literal["320", "256", "192", "v0"]
 SampleRate = Literal["source", "44100", "48000", "max48"]
@@ -45,8 +45,7 @@ class CleanupEdit(BaseModel):
     def spec(self) -> clean.CleanSpec | None:
         if self.dehiss is not None and not 3 <= self.dehiss <= 12:
             raise VinylripError("Hiss reduction takes 3 to 12 dB.")
-        if self.mono_bass is not None and not 40 <= self.mono_bass <= 300:
-            raise VinylripError("Mono bass takes 40 to 300 Hz.")
+        clean.check_mono_bass(self.mono_bass)
         spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
                                dehiss=self.dehiss, mono_bass=self.mono_bass,
                                tracks=set(self.tracks) if self.tracks else None)
@@ -127,16 +126,18 @@ class PlanEdit(BaseModel):
 class NotifyEdit(BaseModel):
     """Which macOS notifications the server sends (see server/notices.py): all, unless switched off."""
     on: bool = True                              # Show system notifications: off, none are (the rest are kept)
-    review: bool = True                          # Find tracks finished
+    review: bool = True                          # ID'ing tracks finished
     made: bool = True                            # Make files finished
-    failed: bool = True                          # Find tracks or Make files stopped with an error
-    take_stopped: bool = True                    # a take stopped by itself: the input went away, the disk's full...
-    take_end: bool = True                        # a take stopped by itself at the end of the record
+    failed: bool = True                          # ID'ing tracks or making files stopped with an error
+    take_stopped: bool = True                    # a recording stopped by itself: the interface went away, disk full...
+    take_end: bool = True                        # a recording stopped by itself at the end of the record
 
 
 class Defaults(BaseModel):
     """The web app's own defaults for new rips (the CLI keeps its flags), and the input to record from."""
     clean: Preset = "none"
+    derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None               # Hz, 40–300; None: off
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
@@ -145,6 +146,8 @@ class Defaults(BaseModel):
     record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
     record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
     record_rate: int | None = None               # Hz; None: the rate the interface is set to
+    record_stop_at_end: bool = False             # auto-stop: a recording stops by itself when the record ends...
+    record_stop_after_s: float = Field(60, ge=30, le=300)   # ...once the music's been over this long (s)
     notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
 
 
@@ -158,6 +161,8 @@ class NewJob(BaseModel):
     tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted; neither: it waits
     start: str = "0"
     clean: Preset = "none"
+    derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None               # Hz, 40–300; None: off
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0                  # at most this much limiting
@@ -170,7 +175,8 @@ class RecordStart(BaseModel):
     hostapi: str | None = None
     first: int = Field(1, ge=1, le=64)
     rate: int | None = Field(None, ge=8000, le=384000)
-    stop_at_end: bool = False                    # stop by itself when the needle's been up a long time after music
+    stop_at_end: bool | None = None              # stop by itself when the record ends; None: as Settings says...
+    stop_after_s: float | None = Field(None, ge=30, le=300)   # ...once the music's been over this long (s)
     job: str | None = None                       # the rip to record into (one waiting for its take); None: a new one
     tracklist_text: str | None = Field(None, max_length=100_000)   # a new rip's: given, Find tracks starts at Stop
 
@@ -249,6 +255,7 @@ class RecordStatus(Out):
     peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
     gain_advice: str | None
     stop_at_end: bool
+    stop_after_s: float              # (s) with stop_at_end, how long after the music it stops
     job: str | None                  # the rip the take is for
     error: str | None
     result: RecordResult | None      # how the last take ended
@@ -299,6 +306,8 @@ class NotifySettings(Out):
 
 class AppSettings(Out):
     clean: Preset
+    derumble: bool | None
+    mono_bass: float | None
     loud: bool
     loud_target: float
     loud_max_gr_db: float
@@ -308,6 +317,8 @@ class AppSettings(Out):
     record_hostapi: str | None
     record_first: int
     record_rate: int | None
+    record_stop_at_end: bool
+    record_stop_after_s: float
     notify: NotifySettings
     notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
     discogs_token_set: bool
@@ -332,13 +343,47 @@ class TracklistText(BaseModel):
     text: str = Field(max_length=100_000)
 
 
+class ListedTrack(Out):
+    """A track as the release info lists it (a link's own tracks aren't known until it's looked up)."""
+    position: str                    # "A1", or ""
+    title: str
+    artist: str                      # the track's own artist, or "" when the release's applies
+    time: str                        # "5:41", or ""
+
+
+class ReleaseRead(Out):
+    """A release as the release info gives it, before anything is looked up."""
+    artist: str                      # "" when not given (a compilation, or a link on its own)
+    album: str
+    label: str
+    catno: str
+    year: str
+    read: str                        # what vinylrip will do with it: "read as 4 tracks", "Discogs release 123: …"
+
+
+class Answer(Out):
+    label: str                       # as its button says it: "The artist"
+    text: str                        # the release info, rewritten with this answer
+
+
+class TracklistQuestion(Out):
+    """What the release info leaves open, when choosing an answer settles it."""
+    ask: str                         # "Is “Mojo Rhythm” the artist or the album?"
+    why: str
+    answers: list[Answer]
+
+
 class TracklistCheck(Out):
     """What vinylrip makes of a tracklist, or what it needs."""
     readable: bool
     tracks: int                      # tracks listed (not counting those a link will give)
     releases: list[str]              # one line per release: "Artist – Album: 4 tracks", in order
+    read: list[ReleaseRead]          # the same releases, in parts
     notes: list[str]                 # what it assumed or left out
     problem: str                     # what's missing, if it can't be read
+    question: TracklistQuestion | None    # when it can't be read, but an answer would settle it
+    listed: list[ListedTrack]        # the tracks listed, in order, every release's; with a question, as the
+                                     # first answer that reads would have them
 
 
 class CoverKept(Out):
@@ -366,6 +411,8 @@ class JobSettings(Out):
     """What the page asked for when starting a rip."""
     start: str
     clean: Preset
+    derumble: bool | None
+    mono_bass: float | None
     loud: bool
     loud_target: float
     loud_max_gr_db: float
@@ -387,6 +434,8 @@ class Job(Out):
     stage: Stage
     error: str | None
     title: str | None
+    artist: str | None               # the first release's artist, once known...
+    album: str | None                # ...and its title ("+ 1 more" with several releases), if it has one
     art_url: str | None
     tracks: int
     to_check: int
@@ -395,8 +444,18 @@ class Job(Out):
     recorded_here: bool              # its recording is a take made in vinylrip
     length: float | None             # (s) the recording's
     take_problem: str | None         # why the take stopped before Stop, or what was lost of it
+    recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);
+                                     # null: a take made here (named by `created`), or a rip from before
     updated: str
     version: int
+
+
+class RecordingInfo(Out):
+    """A rip's recording, once it's in."""
+    duration: float                  # (s)
+    sample_rate: int
+    bits: int | None                 # none for a lossy file
+    channels: int
 
 
 class TakeNow(Out):
@@ -405,11 +464,26 @@ class TakeNow(Out):
     seconds: float
 
 
+class RipSummary(Out):
+    """A rip as the sidebar lists it: enough for its cover, name and status chip."""
+    id: str
+    created: str
+    title: str | None
+    art_url: str | None
+    status: Status
+    tracklist: str | None
+    take_problem: str | None
+    recorded: str | None
+
+
 class Activity(Out):
-    """What's happening anywhere, for the menu bar."""
-    take: TakeNow | None             # a take recording (or stopping, or being saved)
-    running: Job | None              # the rip finding tracks or making files
-    open: Job | None                 # the rip asked after (the page's open tab); null if there's none by that id
+    """What's happening anywhere, for the title bar and the sidebar: one request for both."""
+    take: TakeNow | None             # a recording being made (or stopping, or being saved)
+    running: Job | None              # the rip ID'ing tracks or making files
+    rips: int                        # every rip
+    to_review: int                   # rips waiting on you: recorded (release info, a look) or ready to review
+    recent: list[RipSummary]         # the newest rips, as Rips lists them (newest first)
+    open: Job | None                 # the rip asked after (the one on screen); null if there's none by that id
 
 
 class ProgressEvent(Out):
@@ -421,6 +495,8 @@ class ProgressEvent(Out):
     at: float
     track: int | None = None         # the track a step is about (1 = first), when it's one track's
     overall: float | None = None     # (only for how far a make is, which isn't in the stream: null)
+    lufs: float | None = None        # kind "made" (a track's file is made, `track`): the file's loudness...
+    clicks: int | None = None        # ...and the clicks repaired in it, when click or crackle repair is on
 
 
 class Split(Out):
@@ -458,6 +534,7 @@ class PlanTrack(Out):
     has_preview: bool
     file: str | None                 # one of its files, the one a browser is likeliest to play (MP3, FLAC, WAV…)
     format: Format | None            # that file's
+    size: int                        # (bytes) its files as made, every format's together: 0 before they are
     lufs: float | None
     true_peak: float | None
     gain: float | None
@@ -488,6 +565,14 @@ class PlanCheck(Out):
     at: float | None                 # where in the recording it is (s), for something at a moment in a track
 
 
+class MissingTrack(Out):
+    """A track on a release that isn't on the recording."""
+    position: str                    # as the release numbers it ("A2"), or ""
+    number: int                      # its number on the release, or 0
+    title: str
+    length: float | None             # on the release (seconds), if it says
+
+
 class PlanRelease(Out):
     id: str
     artist: str
@@ -501,6 +586,8 @@ class PlanRelease(Out):
     source: str
     source_url: str | None
     total: int
+    catno: str | None                # its catalogue number, if known
+    missing: list[MissingTrack]      # its tracks that aren't on the recording, in its order
 
 
 class CleanSettings(Out):

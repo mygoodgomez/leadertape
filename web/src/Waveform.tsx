@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import type { Peaks, PlanTrack } from "./api";
 import { player } from "./player";
 import { useTheme } from "./theme";
-import { CANVAS_FONT, Spinner, colours } from "./ui";
+import { CANVAS_FONT, Spinner, colours, cx, help } from "./ui";
 
 export interface View {
   t0: number;
@@ -24,6 +24,7 @@ interface Props {
   toCheck: number[];                             // track changes to check: after track i, for each i
   marks?: number[];                              // clicks that declick will repair
   busy?: string | null;                          // shown over the zoomed view, such as while the audio loads
+  current?: number | null;                       // the track the review is on, inverted in the names over the overview
   onView: (v: View) => void;
   onSelect: (edge: EdgeRef) => void;
   onSeek: (time: number) => void;
@@ -33,6 +34,11 @@ interface Props {
 export type Edge = "start" | "end";
 export interface EdgeRef { track: number; edge: Edge }
 export interface EdgeAt extends EdgeRef { t: number }
+
+/** As the release numbers it (A1, B2…), else its place in the recording. */
+export function trackNumber(t: PlanTrack) {
+  return t.position || t.number || t.index + 1;
+}
 
 /** Where one track ends and the next starts: halfway between the two, which is where the eye looks. */
 export function changeAt(tracks: PlanTrack[], i: number) {
@@ -64,15 +70,15 @@ export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
 }
 
 const HANDLE_PX = 9;
-// The IN and OUT flags on each track's start and end, near the bottom of the zoomed view.
-const DETAIL_H = 232;
-const FLAG_H = 15, FLAG_Y = DETAIL_H - 14 - FLAG_H, FLAG_W = { start: 23, end: 30 };
+// The flags on each track's start and end, "START // A2" and "END // A1", along the top of the zoomed view, each
+// on its track's side: as wide as their words (the canvas font is monospaced, 6px a letter and 1px between).
+const DETAIL_H = 180;
+const FLAG_H = 15, FLAG_Y = 0;
+const flagText = (tr: PlanTrack, edge: Edge) => `${edge === "start" ? "START" : "END"} // ${trackNumber(tr)}`;
+const flagW = (tr: PlanTrack, edge: Edge) => flagText(tr, edge).length * 7 + 9;
 const MIN_SPAN = 2;
-// The overview: the waveform, and a lane under it with a mark for each track's start and end, a stem down from
-// the waveform with a small flag at its foot on the track's side, as the zoomed view's IN and OUT flags hang low
-// on theirs (so where one track ends and the next starts reads as ] [, however close).
-const OVER_WAVE_H = 60, LANE_H = 8, OVER_H = OVER_WAVE_H + LANE_H;
-const MARK_W = 5, MARK_TOP = OVER_WAVE_H, FLAG_TOP = OVER_H - 1 - MARK_W;
+// The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
+const OVER_H = 50;
 
 /** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
 function palette() {
@@ -83,7 +89,7 @@ function palette() {
 }
 
 /** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
-function hatch(ctx: CanvasRenderingContext2D, colour: string) {
+export function hatch(ctx: CanvasRenderingContext2D, colour: string) {
   const dpr = window.devicePixelRatio || 1;
   const tile = document.createElement("canvas");
   tile.width = 1;
@@ -96,7 +102,7 @@ function hatch(ctx: CanvasRenderingContext2D, colour: string) {
   return pattern;
 }
 
-function useWidth(ref: React.RefObject<HTMLElement | null>) {
+export function useWidth(ref: React.RefObject<HTMLElement | null>) {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -109,7 +115,7 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
   return w;
 }
 
-function setup(canvas: HTMLCanvasElement, width: number, height: number) {
+export function setup(canvas: HTMLCanvasElement, width: number, height: number) {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
@@ -119,11 +125,6 @@ function setup(canvas: HTMLCanvasElement, width: number, height: number) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
   return ctx;
-}
-
-/** Where an in or out point's mark goes on the overview: its stem, kept on the canvas at either end. */
-function markX(t: number, duration: number, width: number) {
-  return Math.min(Math.max(0, Math.round((t / duration) * width)), width - 1);
 }
 
 /** Where each moment belongs: a track's music, the padding kept around it, or nothing kept. */
@@ -157,9 +158,11 @@ function heightTables(p: Peaks) {
   return tables;
 }
 
-/** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines. */
-function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], t0: number, t1: number,
-                  width: number, top: number, height: number) {
+/** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines.
+ * `tracks` null: all of it is music (a made file's, as Done plays it). `tone`: the music in another colour than
+ * the ink (Done's files: grey, and darker where played). */
+export function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[] | null, t0: number, t1: number,
+                  width: number, top: number, height: number, tone?: string) {
   const c = palette();
   const n = p.data.length / 2;
   const mid = top + height / 2;
@@ -167,7 +170,7 @@ function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], 
   const { linear, db } = heightTables(p);
   const perPx = (t1 - t0) / width;
   const fills = {
-    music: [hatch(ctx, c.wave), c.wave], pad: [hatch(ctx, c.pad), c.pad], outside: [hatch(ctx, c.outside), c.outside],
+    music: [hatch(ctx, tone ?? c.wave), tone ?? c.wave], pad: [hatch(ctx, c.pad), c.pad], outside: [hatch(ctx, c.outside), c.outside],
   } as const;
   for (let x = 0; x < width; x++) {
     const ta = t0 + x * perPx;
@@ -183,7 +186,7 @@ function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[], 
       if (mn < lo) lo = mn;
       if (mx > hi) hi = mx;
     }
-    const region = regionAt(tracks, ta + perPx / 2);
+    const region = tracks ? regionAt(tracks, ta + perPx / 2) : "music";
     for (const [table, i] of [[db, 0], [linear, 1]] as const) {
       ctx.fillStyle = fills[region][i];
       const y0 = mid - Math.max(0, table[hi + 127]) * half;
@@ -243,51 +246,28 @@ export function Waveform(props: Props) {
     || (!!push?.moves && push.neighbour === track && push.edge === edge)
     || (selected?.track === track && selected.edge === edge);
 
-  // The overview: the whole recording, with each track's in and out points and the zoomed window marked.
+  // The overview: the whole recording, with the track changes to check and the zoomed window marked.
   useEffect(() => {
     if (!over.current || !width) return;
     const c = palette();
     const ctx = setup(over.current, width, OVER_H);
-    drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_WAVE_H - 4);
+    drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_H - 4);
     // The track changes to check, in orange, so they can be found from afar.
     ctx.fillStyle = c.flagged;
     for (const i of props.toCheck) {
       if (!shown[i + 1]) continue;
       const x = Math.round((changeAt(shown, i) / duration) * width);
-      ctx.fillRect(x, 0, 1, OVER_WAVE_H);
+      ctx.fillRect(x, 0, 1, OVER_H);
       ctx.fillRect(x - 2, 0, 5, 3);
     }
-    // The zoomed window: the rest veiled, the window outlined.
-    const x0 = Math.round((view.t0 / duration) * width), x1 = Math.max(x0 + 3, Math.round((view.t1 / duration) * width));
-    ctx.fillStyle = c.veil;
-    ctx.globalAlpha = 0.4;
-    ctx.fillRect(0, 0, x0, OVER_H);
-    ctx.fillRect(x1, 0, width - x1, OVER_H);
-    ctx.globalAlpha = 1;
-    // Each track's start and end, in the lane under the waveform: filled where set by hand, hollow where
-    // automatic, as on the zoomed view's IN and OUT flags; orange while dragged and while selected. Over the
-    // veil, since the ones outside the zoomed window are the ones to find; the live ones last, so they're on
-    // top where marks touch.
-    const marks = shown.flatMap((tr) => (["start", "end"] as const).map((edge) => ({
-      edge, x: markX(edge === "start" ? tr.starts_at : tr.ends_at, duration, width),
-      set: edge === "start" ? tr.start_set : tr.end_set, on: isLive(tr.index, edge),
-    }))).sort((a, b) => +a.on - +b.on);
-    for (const { edge, x, set, on } of marks) {
-      ctx.fillStyle = on ? c.dragging : c.edge;
-      ctx.fillRect(x, MARK_TOP, 1, FLAG_TOP - MARK_TOP);
-      const fx = edge === "start" ? x : x - MARK_W + 1;
-      if (set || on) ctx.fillRect(fx, FLAG_TOP, MARK_W, MARK_W);
-      else {
-        ctx.fillStyle = c.veil;
-        ctx.fillRect(fx, FLAG_TOP, MARK_W, MARK_W);
-        ctx.strokeStyle = c.edge;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(fx + 0.5, FLAG_TOP + 0.5, MARK_W - 1, MARK_W - 1);
-      }
-    }
-    ctx.strokeStyle = c.windowEdge;
+    // The zoomed window, outlined: the waveform drawn as the zoomed view draws it either side (not veiled), so the
+    // outline is ink inside a line of the panel's colour, which keeps it seen over the waveform.
+    const x0 = Math.round((view.t0 / duration) * width), x1 = Math.max(x0 + 5, Math.round((view.t1 / duration) * width));
     ctx.lineWidth = 1;
+    ctx.strokeStyle = c.veil;
     ctx.strokeRect(x0 + 0.5, 0.5, x1 - x0 - 1, OVER_H - 1);
+    ctx.strokeStyle = c.windowEdge;
+    ctx.strokeRect(x0 + 1.5, 1.5, x1 - x0 - 3, OVER_H - 3);
   });
 
   // The zoomed view: waveform, time axis, and each track's in and out points.
@@ -344,7 +324,7 @@ export function Waveform(props: Props) {
     ctx.restore();
     drawWave(ctx, peaks, shown, t0, t1, width, 6, DETAIL_H - 12);
     // Each track's start and end: a line the height of the view, solid where set by hand and dashed where
-    // automatic, with an IN or OUT flag on the track's side (filled where set by hand); orange while dragged
+    // automatic, with a START or END flag on the track's side (filled where set by hand); orange while dragged
     // and while selected (for the arrow keys).
     ctx.lineWidth = 1;
     ctx.save();
@@ -353,7 +333,7 @@ export function Waveform(props: Props) {
     ctx.textAlign = "center";
     for (const tr of shown) {
       for (const [edge, at, set] of [["start", tr.starts_at, tr.start_set], ["end", tr.ends_at, tr.end_set]] as const) {
-        const w = FLAG_W[edge];
+        const w = flagW(tr, edge);
         if (at < t0 - w * (t1 - t0) / width || at > t1 + w * (t1 - t0) / width) continue;
         const x = Math.round(tx(at));
         const dragging = isLive(tr.index, edge);
@@ -372,7 +352,7 @@ export function Waveform(props: Props) {
           ctx.strokeRect(fx + 0.5, FLAG_Y + 0.5, w - 1, FLAG_H - 1);
           ctx.fillStyle = colour;
         }
-        ctx.fillText(edge === "start" ? "IN" : "OUT", fx + w / 2 + 0.5, FLAG_Y + FLAG_H / 2 + 0.5);
+        ctx.fillText(flagText(tr, edge), fx + w / 2 + 0.5, FLAG_Y + FLAG_H / 2 + 0.5);
       }
     }
     ctx.restore();
@@ -412,7 +392,7 @@ export function Waveform(props: Props) {
     return a + ((e.clientX - r.left) / r.width) * (b - a);
   };
 
-  /** The track start or end under the pointer, if any: on its IN or OUT flag, else the nearest line. */
+  /** The track start or end under the pointer, if any: on its START or END flag, else the nearest line. */
   const nearEdge = (e: ReactPointerEvent<HTMLElement>): { track: number; edge: Edge } | null => {
     if (!props.onTrim) return null;
     const r = e.currentTarget.getBoundingClientRect();
@@ -421,12 +401,13 @@ export function Waveform(props: Props) {
       { track: tr.index, edge: "start" as Edge, d: Math.abs(((tr.starts_at - view.t0) / (view.t1 - view.t0)) * r.width - x) },
       { track: tr.index, edge: "end" as Edge, d: Math.abs(((tr.ends_at - view.t0) / (view.t1 - view.t0)) * r.width - x) },
     ]);
-    // On an IN or OUT flag: that edge.
+    // On a START or END flag: that edge.
     const y = e.clientY - r.top;
     if (y >= FLAG_Y && y <= FLAG_Y + FLAG_H) {
       const flag = edges.find((c) => {
-        const at = (((c.edge === "start" ? tracks[c.track].starts_at : tracks[c.track].ends_at) - view.t0) / (view.t1 - view.t0)) * r.width;
-        return c.edge === "start" ? x >= at && x <= at + FLAG_W.start : x <= at && x >= at - FLAG_W.end;
+        const tr = tracks[c.track];
+        const at = (((c.edge === "start" ? tr.starts_at : tr.ends_at) - view.t0) / (view.t1 - view.t0)) * r.width;
+        return c.edge === "start" ? x >= at && x <= at + flagW(tr, "start") : x <= at && x >= at - flagW(tr, "end");
       });
       if (flag) return { track: flag.track, edge: flag.edge };
     }
@@ -505,34 +486,7 @@ export function Waveform(props: Props) {
     props.onView(clampView(timeAt(e, 0, duration) - span / 2, span));
   };
 
-  /** The in or out point whose mark is under the pointer, in the overview's lane: on its flag or stem, else
-   * the nearest within a few pixels. */
-  const markAt = (e: ReactPointerEvent<HTMLDivElement>): EdgeAt | null => {
-    const r = e.currentTarget.getBoundingClientRect();
-    if (e.clientY - r.top < OVER_WAVE_H) return null;
-    const x = e.clientX - r.left;
-    const reach = e.pointerType === "touch" ? 8 : 3;
-    let best: EdgeAt | null = null, bestD = Infinity;
-    for (const tr of shown) {
-      for (const [edge, t] of [["start", tr.starts_at], ["end", tr.ends_at]] as const) {
-        const at = markX(t, duration, r.width);
-        const [a, b] = edge === "start" ? [at, at + MARK_W] : [at - MARK_W + 1, at + 1];
-        const d = x < a ? a - x : x > b ? x - b : 0;
-        if (d <= reach && d < bestD) [best, bestD] = [{ track: tr.index, edge, t }, d];
-      }
-    }
-    return best;
-  };
-
   const onOverviewDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    // On an in or out point's mark: select it (for the arrow keys) and bring it into the middle of the zoomed view.
-    const mark = markAt(e);
-    if (mark) {
-      props.onSelect({ track: mark.track, edge: mark.edge });
-      const span = view.t1 - view.t0;
-      props.onView(clampView(mark.t - span / 2, span));
-      return;
-    }
     panning.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
     centreOn(e);
@@ -540,16 +494,20 @@ export function Waveform(props: Props) {
 
   return (
     <div ref={box} className="select-none">
+      <Names tracks={shown} duration={duration} current={props.current ?? null} onPick={(tr) => {
+        props.onSelect({ track: tr.index, edge: "start" });
+        props.onView(clampView(tr.starts_at - (view.t1 - view.t0) / 2, view.t1 - view.t0));
+      }} />
       <div className="relative cursor-pointer" style={{ height: OVER_H }}
-        aria-label="Whole recording: click to bring a place into the zoomed view, or a track's in or out point (the marks under the waveform) to select it"
+        aria-label="Whole recording: click or drag to bring a place into the zoomed view"
         onPointerDown={onOverviewDown}
         onPointerMove={(e) => panning.current && centreOn(e)}
         onPointerUp={() => { panning.current = false; }}>
         <canvas ref={over} className="absolute inset-0" />
         <canvas ref={overPlay} className="pointer-events-none absolute inset-0" />
       </div>
-      <div ref={wheelBox} className="relative mt-3 touch-none" style={{ height: DETAIL_H + AXIS_H, cursor: (trimDrag && !trimDrag.saving) || hoverEdge ? "ew-resize" : "text" }}
-        aria-label="Zoomed view: drag an in or out point to adjust it (the arrow keys nudge the one selected), click to listen from there"
+      <div ref={wheelBox} className="relative touch-none border-t border-ink" style={{ height: DETAIL_H + AXIS_H, cursor: (trimDrag && !trimDrag.saving) || hoverEdge ? "ew-resize" : "text" }}
+        aria-label="Zoomed view: drag a track's start or end to adjust it (the arrow keys nudge the one selected), click to listen from there"
         onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />
@@ -562,6 +520,42 @@ export function Waveform(props: Props) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const HATCH = "repeating-linear-gradient(-45deg, var(--line-strong) 0 1px, transparent 1px 5px)";
+
+/** Over the overview, each track's number across its part of the recording, in a box ruled either side, the track
+ * the review is on inverted;
+ * hatched where no track is, such as the flip. A number brings its track's start into view. */
+function Names({ tracks, duration, current, onPick }: {
+  tracks: PlanTrack[]; duration: number; current: number | null; onPick: (tr: PlanTrack) => void;
+}) {
+  const at = (t: number) => `${(Math.min(Math.max(t, 0), duration) / duration) * 100}%`;
+  const span = (a: number, b: number) => `${((Math.min(b, duration) - Math.max(a, 0)) / duration) * 100}%`;
+  const gaps: [number, number][] = [];
+  let from = 0;
+  for (const tr of tracks) {
+    if (tr.starts_at > from) gaps.push([from, tr.starts_at]);
+    from = Math.max(from, tr.ends_at);
+  }
+  if (from < duration) gaps.push([from, duration]);
+  return (
+    <div className="relative h-[18px] overflow-hidden border-b border-ink text-[0.62rem] tracking-[0.1em]">
+      {gaps.map(([a, b]) => (
+        <span key={a} aria-hidden className="absolute inset-y-0" style={{ left: at(a), width: span(a, b), backgroundImage: HATCH }} />
+      ))}
+      {tracks.map((tr) => (
+        <button key={tr.index} type="button" onClick={() => onPick(tr)} {...help(`${trackNumber(tr)}: ${tr.title}`)}
+          aria-label={`Show the start of ${trackNumber(tr)}`}
+          className={cx("absolute inset-y-0 truncate px-1 text-left",
+            tr.starts_at > 0 && "border-l border-ink", tr.ends_at < duration && "border-r border-ink",
+            tr.index === current ? "bg-ink text-paper" : "bg-panel hover:bg-ink/[0.07]")}
+          style={{ left: at(tr.starts_at), width: span(tr.starts_at, tr.ends_at) }}>
+          {trackNumber(tr)}
+        </button>
+      ))}
     </div>
   );
 }

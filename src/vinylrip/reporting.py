@@ -104,7 +104,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             cleanup=it.clean_stats, lufs_before=it.lufs_before, lufs_after=it.out_lufs,
             gain=it.gain,
             limiting_db=it.limiting_db if it.limiter else None,
-            limiter=clean.LIMITER_NAMES[it.limiter] if it.limiter else None,
+            limiter=clean.limiter_name(it.limiter) if it.limiter else None,
             cap_hit=it.cap_hit, true_peak=it.out_peak))
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
@@ -140,7 +140,7 @@ def markdown(r: ReportData) -> str:
     if not r.usual:
         lines += [f"Made as {r.making}" + (", each format in its own folder." if r.subfolders else "."), ""]
     if r.as_recorded:
-        lines += ["Level: as recorded, with no gain.", ""]
+        lines += ["Volume: as recorded, with no gain.", ""]
     lines += ["| File | Release | # | Year | Genre | Starts at | Length | vs release |", "|---|---|---|---|---|---|---|---|"]
     for t in r.tracks:
         rel = r.releases[t.release]
@@ -176,7 +176,7 @@ def file_column(t: ReportTrack) -> str:
 
 
 def cleanup_section(c: ReportCleanup, tracks: list[ReportTrack]) -> list[str]:
-    lines = ["## Cleanup and loudness", ""] + [f"- {s}" for s in c.steps] + [""]
+    lines = ["## Cleanup and volume", ""] + [f"- {s}" for s in c.steps] + [""]
     if not c.measured:
         return lines
     cols = ["File"]

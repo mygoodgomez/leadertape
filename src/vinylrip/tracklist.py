@@ -30,7 +30,9 @@ Leniency, for text that isn't in that form:
   too), a line "Side A" before numbered tracks, lengths in brackets or in their own line, any kind of dash.
 
 `parse` returns a `Tracklist` of `Block`s, one per release, and `notes` saying what it assumed or left
-out, for the page to show. It raises `Unreadable` with what to add when it can't make out the tracks.
+out, for the page to show. It raises `Unreadable` with what to add when it can't make out the tracks; when
+it's a choice between a few readings (is this line the artist or the album?), with a `Question` too, whose
+answers each change a line or two (`answered`).
 """
 
 import difflib
@@ -40,8 +42,42 @@ from dataclasses import dataclass, field
 from . import VinylripError
 
 
+@dataclass
+class Answer:
+    """One answer to a `Question`, as the lines it changes: `lines` go in before line `at`, and the lines `drop`
+    go. An Artist: line goes in before the release's first line, so it heads the release rather than starting
+    another."""
+    label: str                                   # as its button says it: "The artist"
+    at: int                                      # line numbers count from 1, as `parse` counts them
+    lines: list[str]
+    drop: list[int]
+
+
+@dataclass
+class Question:
+    """What the text leaves open, when one of a few answers settles it."""
+    ask: str                                     # "Is “Mojo Rhythm” the artist or the album?"
+    why: str                                     # why it can't tell
+    answers: list[Answer]
+
+
 class Unreadable(VinylripError):
-    """The text has no tracks or link that vinylrip can use."""
+    """The text has no tracks or link that vinylrip can use. `question`: what to ask, when an answer would do."""
+
+    def __init__(self, message: str, question: Question | None = None):
+        super().__init__(message)
+        self.question = question
+
+
+def answered(text: str, answer: Answer) -> str:
+    """`text` as `answer` changes it."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if n == answer.at:
+            out += answer.lines
+        if n not in answer.drop:
+            out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
 @dataclass
@@ -474,6 +510,7 @@ class _Parser:
 
     def title_from(self, block: Block, lead: list[_Line], rows: list[_Line]) -> None:
         """The release's artist and album from the lines before its tracks."""
+        top = lead[0].n if lead else 0                  # the release's first line, where an Artist: line goes
         used: list[_Line] = []
         for ln in lead:
             if m := re.fullmatch(r"by\s+(.+)", ln.text, re.I):          # Bandcamp: "by Artist"
@@ -501,9 +538,16 @@ class _Parser:
             block.album = split_header(lead[0].text)[1]
             used.append(lead[0])
         elif len(lead) >= 2 and not (block.artist or block.album):
-            a, b = lead[-2].text, lead[-1].text
+            la, lb = lead[-2], lead[-1]
+            a, b = la.text, lb.text
             raise Unreadable(f"Which is the artist and which the album: “{a}” or “{b}”? Write them as one line, "
-                             "“Artist – Album”, or add Artist: and Album: lines.")
+                             "“Artist – Album”, or add Artist: and Album: lines.",
+                             Question(f"Which is the artist: “{a}” or “{b}”?",
+                                      "There are two names before the tracks, and nothing says which is which.",
+                                      # As one line in the second's place, "Artist – Album": any lines
+                                      # before stay the release's lead, as they were.
+                                      [Answer(f"“{a}”", lb.n, [f"{a} – {b}"], [la.n, lb.n]),
+                                       Answer(f"“{b}”", lb.n, [f"{b} – {a}"], [la.n, lb.n])]))
         elif len(lead) == 1:
             text = lead[0].text
             if block.album and not block.artist:
@@ -511,8 +555,15 @@ class _Parser:
             elif not block.album and rows and all(DASH.search(ln.text) for ln in rows):
                 block.album = split_header(text)[1]          # a compilation: its tracks name their artists
             elif not block.album:
+                n = lead[0].n
                 raise Unreadable(f"Is “{text}” the artist or the album? Write it as “Artist – Album”, "
-                                 "or add Artist: and Album: lines.")
+                                 "or add Artist: and Album: lines.",
+                                 Question(f"Is “{text}” the artist or the album?",
+                                          "The line before the tracks has one name, and the tracks don't say who "
+                                          f"they're by. If it's the album, write the artist before it: "
+                                          f"“Artist – {text}”.",
+                                          [Answer("The artist", top, [f"Artist: {text}"], [n]),
+                                           Answer("The album", top, [f"Album: {text}"], [n])]))
             used.append(lead[0])
         lead = [ln for ln in lead if ln not in used]
         left = [ln.text for ln in lead]
@@ -579,24 +630,26 @@ def piped(lines: list[tuple[int, str]]) -> Tracklist:
 
 def describe(t: Tracklist) -> list[str]:
     """One line per release: what vinylrip will do with it."""
-    from . import links
-
     out = []
     for b in t.blocks:
         name = " – ".join(x for x in (b.artist, b.album) if x) or "A release"
-        if b.link:
-            where = links.describe(b.link)
-            if b.rows:
-                out.append(f"{name}: {len(b.rows)} track{'s' if len(b.rows) != 1 else ''}, looked up on {where}"
-                           + (" (the whole release; the recording shows which are on it)" if b.whole else ""))
-            elif b.only:
-                out.append(f"{where}: tracks {', '.join(b.only)}")
-            else:
-                out.append(f"{where}: the whole release; the recording shows which tracks are on it")
-        else:
-            n = len(b.rows)
-            what = f"{n} track{'s' if n != 1 else ''}"
-            if b.whole:
-                what += " (the whole release; the recording shows which are on it)"
-            out.append(f"{name}: {what}")
+        out.append(what(b) if b.link and not b.rows else f"{name}: {what(b)}")
     return out
+
+
+def what(b: Block) -> str:
+    """What vinylrip will do with release `b`, as `describe` says it after the release's name ("4 tracks"), or,
+    for a link with no tracks listed, on its own ("Discogs release 123: the whole release; …")."""
+    from . import links
+
+    if b.link:
+        where = links.describe(b.link)
+        if b.rows:
+            return (f"{len(b.rows)} track{'s' if len(b.rows) != 1 else ''}, looked up on {where}"
+                    + (" (the whole release; the recording shows which are on it)" if b.whole else ""))
+        if b.only:
+            return f"{where}: tracks {', '.join(b.only)}"
+        return f"{where}: the whole release; the recording shows which tracks are on it"
+    n = len(b.rows)
+    return f"{n} track{'s' if n != 1 else ''}" + (" (the whole release; the recording shows which are on it)"
+                                                    if b.whole else "")

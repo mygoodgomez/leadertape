@@ -1,9 +1,10 @@
 """Rips run as jobs: one folder each, one at a time, in a background thread.
 
 A rip starts with its recording: as Record is pressed (status `recording`, see recorder.py), or with a file
-from the to-process folder. Once the take's in (`recorded`), Find tracks starts as soon as there's a tracklist.
-Start again puts a take recorded here in the Trash and the rip waits for another (`new`). Nothing starts while
-a take records (`hold`), so the recording can't drop out for want of the computer's attention.
+from the to-process folder, dropped on the page or found there (see found.py). Once the take's in (`recorded`),
+Find tracks starts as soon as there's a tracklist. Start again puts a take recorded here in the Trash and the rip
+waits for another (`new`). Nothing starts while a take records (`hold`), so the recording can't drop out for want
+of the computer's attention.
 
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
 opens later can replay them), `tracklist/` (the tracklist text it was given, moved out of the
@@ -38,6 +39,7 @@ ACTIVE = ("queued", "analysing", "rendering")                     # the worker's
 BEFORE_TRACKS = ("new", "recording", "recorded")                  # waiting for the take, or for Find tracks
 NEEDS_RECORDING = (*ACTIVE, "recording", "recorded", "review")    # its recording mustn't leave to-process
 STOPPED = ("failed", "cancelled", "interrupted")
+YOUR_TURN = ("recorded", "review")                              # waiting on the person: the "To review" count
 MADE = "plan-made.json"     # the plan as it was when the files were made
 COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in the page, in the rip's folder
 COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}
@@ -63,17 +65,21 @@ class Settings:
     """What the page asks for when starting a rip."""
     start: str = "0"                 # skip everything before this (m:ss.mmm or seconds)
     clean: str = "none"              # none | light | standard | heavy
+    derumble: bool | None = None     # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None   # Hz; None: off
     loud: bool = False
     loud_target: float = -9.5
     loud_max_gr_db: float = 4.0      # at most this much limiting
     output: OutputSpec = field(default_factory=OutputSpec)     # the formats, level and names
 
     def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:   # (`clean` here would be the field)
-        spec = None
-        if self.clean != "none":
-            if self.clean not in clean.PRESETS:
-                raise VinylripError(f"Unknown cleanup preset {self.clean!r}.")
-            spec = clean.CleanSpec(**clean.PRESETS[self.clean])
+        if self.clean != "none" and self.clean not in clean.PRESETS:
+            raise VinylripError(f"Unknown cleanup preset {self.clean!r}.")
+        spec = clean.CleanSpec(**clean.PRESETS.get(self.clean, {}))
+        if self.derumble is not None:            # the rumble filter and mono bass, laid over the preset
+            spec.derumble = self.derumble
+        clean.check_mono_bass(self.mono_bass)
+        spec.mono_bass = self.mono_bass
         loud = None
         if self.loud:
             if not -20 <= self.loud_target <= -5:
@@ -81,7 +87,7 @@ class Settings:
             if not 0 <= self.loud_max_gr_db <= 12:
                 raise VinylripError("The most limiting must be between 0 and 12 dB.")
             loud = clean.LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
-        return spec, loud
+        return spec if spec.any else None, loud
 
 
 @dataclass
@@ -93,7 +99,8 @@ class Job:
     tracklist: str | None = None     # the tracklist (see vinylrip.tracklist), as a text file
     settings: Settings = field(default_factory=Settings)
     status: str = "queued"           # new | recording | recorded | queued | analysing | review | rendering | done |
-                                     # failed | cancelled | interrupted
+                                     # failed | cancelled | interrupted (ID'ing stopped goes back to recorded:
+                                     # a rip `cancelled` at the analyse stage was stopped before that was so)
     step: str | None = None
     fraction: float | None = None    # how far through its step, 0–1, when known: for a make, how far the track
                                      # is, cleaning and making it together (or the FLAC)
@@ -102,6 +109,8 @@ class Job:
     stage: str = "analyse"           # what the job is doing or last did: analyse | render
     error: str | None = None
     title: str | None = None         # "Artist – Album" once known
+    artist: str | None = None        # the first release's artist, once known...
+    album: str | None = None         # ...and its title ("+ 1 more" with several releases), if it has one
     art_url: str | None = None
     tracks: int = 0
     to_check: int = 0
@@ -110,6 +119,8 @@ class Job:
     recorded_here: bool = False      # its recording is a take made in vinylrip (so Start again can bin it)
     length: float | None = None      # (s) the recording's, once it's in
     take_problem: str | None = None  # why the take stopped before Stop, or what was lost of it
+    recorded: str | None = None      # when a recording brought in was made (inputs.recording_time); None: a take
+                                     # made here, its rip started as it was (`created`), or a rip from before
     updated: str = ""
 
     version: int = migrate.JOB_VERSION
@@ -125,7 +136,9 @@ class Job:
 
 
 def now() -> str:
-    return dt.datetime.now().isoformat(timespec="seconds")
+    """To the millisecond: rips made in the same second (several recordings found in the folder at once) still
+    have an order, newest first. (Older rips' times are to the second; the two still sort together.)"""
+    return dt.datetime.now().isoformat(timespec="milliseconds")
 
 
 def given_text(text: str | None) -> str | None:
@@ -230,11 +243,10 @@ class JobManager:
     def list(self) -> list[Job]:
         jobs = []
         for d in self.root.iterdir() if self.root.exists() else []:
-            if (d / "job.json").exists():
-                try:
-                    jobs.append(Job.from_dict(json.loads((d / "job.json").read_text())))
-                except (ValueError, TypeError):
-                    continue
+            try:
+                jobs.append(Job.from_dict(json.loads((d / "job.json").read_text())))
+            except (OSError, ValueError, TypeError):     # not a rip's folder, or one just put in the Trash
+                continue
         return sorted(jobs, key=lambda j: j.created, reverse=True)
 
     def plan(self, job_id: str) -> Plan | None:
@@ -254,12 +266,20 @@ class JobManager:
         return self.folder(job_id) / "events.jsonl"
 
     def delete(self, job_id: str) -> None:
-        job = self.get(job_id)
-        if job.status == "recording":
-            raise VinylripError("Stop recording before deleting the rip.")
-        if job.status in ACTIVE:
-            raise VinylripError("Cancel the rip before deleting it.")
-        inputs.trash(self.folder(job_id))               # Finder's Put Back brings it back
+        """The rip and its recording go to the Trash (Finder's Put Back brings them back), whether the recording
+        was made here or brought in, unless another rip uses it too. A recording that's gone already is no
+        matter. The files made stay where they are."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.status == "recording":
+                raise VinylripError("Stop recording before deleting the rip.")
+            if job.status in ACTIVE:
+                raise VinylripError("Cancel the rip before deleting it.")
+            # The recording first: if it can't go, the rip stays as it was, and the page says why.
+            if job.recording and (self.inbox / job.recording).is_file() and not any(
+                    j.id != job_id and self.uses(j, job.recording) for j in self.list()):
+                inputs.trash(self.inbox / job.recording)
+            inputs.trash(self.folder(job_id))
 
     # --- actions -----------------------------------------------------------------------------------
 
@@ -273,11 +293,12 @@ class JobManager:
                 raise VinylripError(f"{name} isn't in the to-process folder.")
         text = given_text(text)
         if tracklist and text:
-            raise VinylripError("Give one tracklist.")
+            raise VinylripError("Give the release info once: as a file or as text, not both.")
         if text or tracklist:
             vinylrip_tracklist.parse(text or (self.inbox / tracklist).read_text())   # says what's missing, now
         job = self._new(settings, recording=recording, status="recorded", recorded_here=recorded_here,
-                        length=self._length(recording), take_problem=problem)
+                        length=self._length(recording), take_problem=problem,
+                        recorded=inputs.recording_time(self.inbox / recording))
         if text:
             self._keep_text(job, text)
         elif tracklist:
@@ -359,11 +380,11 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if not job.recorded_here:
-                raise VinylripError("Only a take recorded in vinylrip can be started again.")
+                raise VinylripError("Only a recording made in vinylrip can be started again.")
             if job.status == "recording":
                 raise VinylripError("Use Start again on the recording.")
             if not self._before_tracks(job):
-                raise VinylripError("The tracks have been found: delete the rip to start again.")
+                raise VinylripError("The tracks have been ID'd: delete the rip to start again.")
             if job.recording and (self.inbox / job.recording).is_file() and not any(
                     j.id != job_id and self.uses(j, job.recording) for j in self.list()):
                 inputs.trash(self.inbox / job.recording)
@@ -377,8 +398,8 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if not self._before_tracks(job):
-                raise VinylripError("The tracks have been found: change them in the review." if self.plan(job_id)
-                                    else "Wait for Find tracks to finish, or stop it, before changing the tracklist.")
+                raise VinylripError("The tracks have been ID'd: change them in the review." if self.plan(job_id) else
+                                    "Wait for ID'ing tracks to finish, or stop it, before changing the release info.")
             self._keep_text(job, text)
             self.save(job)
             return job
@@ -388,12 +409,12 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if job.status in ("new", "recording"):
-                raise VinylripError("Find tracks can start once the take's in.")
+                raise VinylripError("“ID tracks” can start once the recording's in.")
             if job.status not in ("recorded", *STOPPED) or job.stage != "analyse":
-                raise VinylripError("Find tracks has started already." if job.status in ACTIVE
-                                    else "The tracks have been found.")
+                raise VinylripError("ID'ing tracks has started already." if job.status in ACTIVE
+                                    else "The tracks have been ID'd.")
             if not job.tracklist:
-                raise VinylripError("Add the tracklist: paste it, or a link to the release.")
+                raise VinylripError("Add the release info: a link to the release, or its tracklist.")
             self._queue(job_id, "analyse")
             return self.get(job_id)
 
@@ -438,13 +459,20 @@ class JobManager:
         return self.get(job_id)
 
     def cancel(self, job_id: str) -> Job:
+        """Stop a rip that's waiting its turn or running. ID'ing stopped puts it back to `recorded`, its recording
+        and release info as they were, for “ID tracks” again; a make stopped is `cancelled`."""
         with self.lock:
             job = self.get(job_id)
-            if job.status == "queued":
-                return self.update(job_id, status="cancelled", error=None)
+            if job.status == "queued":              # (the worker takes it up only from queued, with the lock)
+                return self.update(job_id, status=self._stopped(job), error=None)
             if job.status in ACTIVE and job_id in self.cancels:
                 self.cancels[job_id].set()
             return job
+
+    @staticmethod
+    def _stopped(job: Job) -> str:
+        """The status of a rip stopped by `cancel`: ID'ing stopped is as if it hadn't started."""
+        return "recorded" if job.stage == "analyse" else "cancelled"
 
     def edit(self, job_id: str, change, stale: bool = True) -> Plan:
         """Apply `change(plan)` to a rip that isn't running, and save it. Editing a finished rip puts it
@@ -482,6 +510,10 @@ class JobManager:
         with self.lock:
             self.update(job_id, status="queued", stage=stage, step=None, fraction=None, track=None, overall=None,
                         error=None)
+            # A new run starts here in the log, so the page doesn't read the last one's tracks as made while this
+            # one waits its turn, or if it's stopped (or vinylrip quit) before it starts. (`_run` marks it again.)
+            with self.events_file(job_id).open("a") as f:
+                f.write(json.dumps(dataclasses.asdict(events.Event("stage", stage)), ensure_ascii=False) + "\n")
             self.cancels[job_id] = threading.Event()
         self.todo.put(job_id)
 
@@ -509,8 +541,9 @@ class JobManager:
                 self.running = None
 
     def _next(self, job_id: str) -> Job | None:
-        """The job to run, once no take is recording, and marked as running (with the lock, so a take can't
-        start in between: see Recorder.start), or None if it isn't waiting to run any more."""
+        """The job to run, once no take is recording, and marked as running, its status too (with the lock, so a
+        take can't start in between, see Recorder.start, and a cancel sees it either queued or running), or None
+        if it isn't waiting to run any more."""
         while True:
             with self.lock:
                 if not self.hold():
@@ -521,7 +554,7 @@ class JobManager:
                     if job.status != "queued":
                         return None
                     self.running = job_id
-                    return job
+                    return self.update(job_id, status="analysing" if job.stage == "analyse" else "rendering")
             time.sleep(0.25)
 
     def _run(self, job: Job) -> None:
@@ -547,7 +580,6 @@ class JobManager:
                 self.update(job.id, fraction=e.fraction)
 
         sink(events.Event("stage", job.stage))
-        self.update(job.id, status="analysing" if job.stage == "analyse" else "rendering")
         try:
             with events.listening(sink, cancel):
                 if job.stage == "analyse":
@@ -567,10 +599,10 @@ class JobManager:
                     self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None,
                                 out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
-                    words = plan.options.output.words
-                    self.notify("made", f"{words[0].upper()}{words[1:]} made: {self.name(job.id)}")
+                    self.notify("made", f"Files made: {self.name(job.id)}")
         except events.Cancelled:
-            self.update(job.id, status="cancelled", error=None)
+            cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
+            self.update(job.id, status=self._stopped(job), error=None, **cleared)
             sink(events.Event("log", "Stopped."))
         except VinylripError as e:
             self.update(job.id, status="failed", error=str(e))
@@ -582,20 +614,20 @@ class JobManager:
             self._failed(job)
 
     def _failed(self, job: Job) -> None:
-        what = "Find tracks" if job.stage == "analyse" else "Making the files"
+        what = "ID'ing tracks" if job.stage == "analyse" else "Making the files"
         self.notify("failed", f"{what} failed: {self.name(job.id)}")
 
     def name(self, job_id: str) -> str:
-        """The rip's name, as the page gives it: "Artist – Album" once known, else when it was started."""
+        """The rip's name, as the page gives it: "Artist – Album" once known, else when it was recorded."""
         job = self.get(job_id)
-        return rip_name(job.title, job.created)
+        return rip_name(job.title, job.recorded or job.created)
 
     def options(self, job: Job) -> Options:
         s = job.settings
         spec, loud = s.specs()
         if job.screenshot and not job.tracklist:
-            raise VinylripError("This rip's tracklist is a screenshot, which vinylrip doesn't read any more. "
-                                "Start a new rip with the tracklist as text or a release link.")
+            raise VinylripError("This rip's release info is a screenshot, which vinylrip doesn't read any more. "
+                                "Start a new rip with a release link, or the tracklist as text.")
         return Options(
             audio=(self.inbox / job.recording).resolve(),
             tracklist_file=self.source(job, job.tracklist) if job.tracklist else None,
@@ -609,7 +641,10 @@ class JobManager:
         first = rels[0] if rels else None
         title = (f"{first.artist} – {first.album}" if first and first.album else
                  first.artist if first else plan.recording.name)
+        album = first.album if first and first.album else None
         if len(rels) > 1:
             title += f" + {len(rels) - 1} more"
-        return {"title": title, "art_url": cover_url(job_id, 0, first) if first else None,
+            album = album and f"{album} + {len(rels) - 1} more"
+        return {"title": title, "artist": first.artist if first else None, "album": album,
+                "art_url": cover_url(job_id, 0, first) if first else None,
                 "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}

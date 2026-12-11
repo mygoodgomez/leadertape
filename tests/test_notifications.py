@@ -88,7 +88,7 @@ def test_find_tracks_and_make_files_notify(client, sent):
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     assert heard(sent) == [f"Ready to review: {TITLE}"]
     make_files(client, job_id)
-    assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"MP3s made: {TITLE}"]
+    assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"Files made: {TITLE}"]
 
 
 def test_a_switch_off_stops_only_its_kind(client, sent):
@@ -99,7 +99,7 @@ def test_a_switch_off_stops_only_its_kind(client, sent):
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     assert heard(sent, timeout=1) == []
     make_files(client, job_id)
-    assert heard(sent) == [f"MP3s made: {TITLE}"]
+    assert heard(sent) == [f"Files made: {TITLE}"]
 
 
 @pytest.mark.cold_cache
@@ -109,13 +109,13 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
     monkeypatch.setattr("vinylrip.pipeline.analyse", broken)
     job = wait(client, start(client), ("failed",))
     assert job["error"] == "TEST broken"
-    assert len(heard(sent)) == 1 and sent[0].startswith("Find tracks failed: Rip of ")     # no title before the tracks
+    assert len(heard(sent)) == 1 and sent[0].startswith("ID'ing tracks failed: Recording, ")     # no title before the tracks
 
     def bug(*a, **k):
         raise ZeroDivisionError("TEST bug")
     monkeypatch.setattr("vinylrip.pipeline.analyse", bug)
     wait(client, start(client), ("failed",))
-    assert len(heard(sent, 2)) == 2 and sent[1].startswith("Find tracks failed: ")           # a bug looks the same from afar
+    assert len(heard(sent, 2)) == 2 and sent[1].startswith("ID'ing tracks failed: ")           # a bug looks the same from afar
 
     def slowly(*a, **k):
         for _ in range(200):
@@ -125,7 +125,7 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
     job_id = start(client)
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
-    assert wait(client, job_id, ("cancelled", "failed"))["status"] == "cancelled"
+    assert wait(client, job_id, ("recorded", "cancelled", "failed"))["status"] == "recorded"    # (ID'ing stopped)
     assert len(heard(sent, 3, timeout=1)) == 2
 
 
@@ -221,7 +221,7 @@ def test_a_take_whose_input_goes_away_notifies(client, sent, tmp_path):
     rip = client.post("/api/record", json={}).json()["job"]
     assert client.recorder.wait(60)["result"]["reason"] == "input_lost"
     name = client.get(f"/api/jobs/{rip}").json()
-    assert heard(sent) == [f"Recording stopped at 0:20: the input went away. Rip of {_when(name['created'])}"]
+    assert heard(sent) == [f"Recording stopped at 0:20: the interface went away. {_name(name['created'])}"]
 
 
 def test_check_level_losing_its_input_doesnt_notify(client, sent, tmp_path):
@@ -237,7 +237,7 @@ def test_a_take_that_stops_at_the_end_of_the_record_notifies(client, sent, tmp_p
     client.post("/api/record", json={"stop_at_end": True})
     result = client.recorder.wait(120)["result"]
     assert result["reason"] == "end"
-    assert len(heard(sent)) == 1 and sent[0].startswith("Needle's up: Rip of ") and sent[0].endswith(" recorded")
+    assert len(heard(sent)) == 1 and sent[0].startswith("Needle's up: Recording, ") and sent[0].endswith(" recorded")
 
 
 def test_a_take_stopped_with_stop_doesnt_notify(client, sent, tmp_path):
@@ -265,8 +265,8 @@ def test_a_recorder_that_dies_mid_take_notifies(client, sent, tmp_path, monkeypa
     script.chmod(0o755)
     monkeypatch.setattr("vinylrip.server.recorder.sys.executable", str(script))
     rip = client.post("/api/record", json={}).json()["job"]
-    assert len(heard(sent)) == 1 and sent[0].startswith("Recording stopped unexpectedly at 0:00: Rip of ")
-    assert "Nothing of the take was saved" in client.get(f"/api/jobs/{rip}").json()["take_problem"]
+    assert len(heard(sent)) == 1 and sent[0].startswith("Recording stopped unexpectedly at 0:00: Recording, ")
+    assert "Nothing of the recording was saved" in client.get(f"/api/jobs/{rip}").json()["take_problem"]
 
 
 def test_a_recorder_stuck_after_stop_doesnt_notify(client, sent, tmp_path, monkeypatch):
@@ -284,9 +284,23 @@ def test_a_recorder_stuck_after_stop_doesnt_notify(client, sent, tmp_path, monke
     assert heard(sent, timeout=2) == []
 
 
-def _when(created: str) -> str:
+def _name(created: str) -> str:
     from vinylrip.server.notices import rip_name
-    return rip_name(None, created).removeprefix("Rip of ")
+    return rip_name(None, created)
+
+
+def test_a_rip_with_no_release_is_named_after_when_it_was_recorded():
+    """As the page names it: "Recording, Today at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at
+    21:06"; a title, once there is one, wins."""
+    import datetime as dt
+    from vinylrip.server.notices import rip_name
+    now = dt.datetime.now().replace(hour=21, minute=6, second=0, microsecond=0)
+    assert rip_name(None, now.isoformat()) == "Recording, Today at 21:06"
+    assert rip_name(None, (now - dt.timedelta(days=1)).isoformat()) == "Recording, Yesterday at 21:06"
+    old = now - dt.timedelta(days=30)
+    assert rip_name(None, old.isoformat()) == f"Recording, {old.day} {old:%b} at 21:06"
+    assert rip_name("TEST Artist – TEST EP", now.isoformat()) == "TEST Artist – TEST EP"
+    assert rip_name(None, "not a time") == "A recording"
 
 
 def test_any_text_reaches_osascript_as_it_is(monkeypatch):

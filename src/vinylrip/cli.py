@@ -152,7 +152,21 @@ def serve(argv: list[str]) -> int:
     ap.add_argument("--no-notify", action="store_true", help="no macOS notifications, whatever Settings says")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on the home network, for a phone; prints a link and QR code to sign in with")
+    # For development: record FILE, played in real time, instead of an audio interface, to try recording
+    # without a turntable. `none`: there's no interface at all.
+    ap.add_argument("--fake-input", metavar="FILE", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    fake = None
+    if args.fake_input == "none":
+        fake = {"file": None}
+    elif args.fake_input:
+        from .audio import probe
+        file = Path(args.fake_input).expanduser().resolve()
+        try:
+            probe(file)
+        except (KeyError, ValueError):
+            ap.error(f"--fake-input: {file} isn't a recording that can be read")
+        fake = {"file": str(file), "speed": 1, "name": f"Pretend interface ({file.name})"}
     import threading
     import webbrowser
 
@@ -168,7 +182,7 @@ def serve(argv: list[str]) -> int:
         print(problem, file=sys.stderr)
     key = launch.lan_key() if args.lan else None
     app = create_app(args.folder.expanduser(), args.out.expanduser(), home=home, notify=not args.no_notify,
-                     lan_key=key)
+                     lan_key=key, fake_input=fake)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"vinylrip is running at {url}  (Ctrl-C to stop)", flush=True)
     if key:

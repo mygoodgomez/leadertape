@@ -4,7 +4,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed, help } from "./ui";
 
 /** View report, and the report it opens. */
 export function ReportButton({ jobId, onReveal }: { jobId: string; onReveal?: () => void }) {
@@ -14,17 +14,26 @@ export function ReportButton({ jobId, onReveal }: { jobId: string; onReveal?: ()
       <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={() => setOpen(true)}>
         <Brackets>View report</Brackets>
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Report" width="wide" footer={
-        <>
-          <a href={api.reportUrl(jobId)} download className={BRACKETED} title="The report as a Markdown file, as it is in the output folder">
-            <Brackets>Download Markdown</Brackets>
-          </a>
-          <Button onClick={() => setOpen(false)}>Close</Button>
-        </>
-      }>
-        <ReportBody jobId={jobId} onReveal={onReveal} />
-      </Modal>
+      <ReportModal jobId={jobId} open={open} onClose={() => setOpen(false)} onReveal={onReveal} />
     </>
+  );
+}
+
+/** The report, over the page, for a page with more than one way to open it. */
+export function ReportModal({ jobId, open, onClose, onReveal }: {
+  jobId: string; open: boolean; onClose: () => void; onReveal?: () => void;
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title="Report" width="wide" footer={
+      <>
+        <a href={api.reportUrl(jobId)} download className={BRACKETED} {...help("The report as a Markdown file, as it is in the output folder")}>
+          <Brackets>Download Markdown</Brackets>
+        </a>
+        <Button onClick={onClose}>Close</Button>
+      </>
+    }>
+      <ReportBody jobId={jobId} onReveal={onReveal} />
+    </Modal>
   );
 }
 
@@ -48,13 +57,13 @@ function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => 
         <p className="text-base font-medium break-words">{r.recording}</p>
         <p className="text-ink-2">
           Made as {r.making}{r.subfolders ? ", each format in its own folder" : ""}.
-          {r.as_recorded && " Level as recorded, with no gain."}
+          {r.as_recorded && " Volume as recorded, with no gain."}
         </p>
         <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-mute">
           <span className="min-w-0 break-all">{r.out_dir}</span>
           {onReveal && (
             <span className="hidden md:contents">
-              <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} title={`Open ${r.out_dir}`}>
+              <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} {...help(`Open ${r.out_dir}`)}>
                 <Brackets>Show in Finder</Brackets>
               </button>
             </span>
@@ -76,7 +85,7 @@ function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => 
 
       <Part title="Tracks"><Tracks report={r} /></Part>
 
-      {r.cleanup && <Part title="Cleanup and loudness"><Cleanup cleanup={r.cleanup} tracks={r.tracks} /></Part>}
+      {r.cleanup && <Part title="Cleanup and volume"><Cleanup cleanup={r.cleanup} tracks={r.tracks} /></Part>}
 
       {r.eq && <Part title="EQ"><p>{r.eq}, on every track.</p></Part>}
 
@@ -143,7 +152,7 @@ function Th({ children, right = false, tip, className }: { children: ReactNode; 
 function FileName({ t, bare = false }: { t: ReportTrack; bare?: boolean }) {
   const name = t.files[0] ? t.files[0].replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
   return (
-    <span className="flex min-w-0 items-center gap-2" title={[t.folder, ...t.files].filter(Boolean).join("\n")}>
+    <span className="flex min-w-0 items-center gap-2" {...help([t.folder, ...t.files].filter(Boolean).join("\n"))}>
       {t.folder && <span className="shrink-0 text-mute">{t.folder}/</span>}
       <span className="truncate">{name}</span>
       {!bare && t.formats.map((f) => <Chip key={f}>{f}</Chip>)}

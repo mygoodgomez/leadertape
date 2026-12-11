@@ -289,6 +289,11 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     rel = plan.releases[plan.items[0].release_id]
     assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
     assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
+    # The page lists it under its release, as a row that wasn't recorded; the heading has the catalogue number.
+    from vinylrip.server.app import summarise
+    page_rel = summarise(plan, "TEST")["releases"][0]
+    assert page_rel["missing"] == [{"position": "", "number": 0, "title": "Longer One", "length": 160.0}]
+    assert page_rel["catno"] == "TEST001"
     assert any("2 of its 3 tracks are on the recording" in n for n in plan.report.notes)
     assert "tracks" in {e.step for e in got if e.kind == "step"}
 
@@ -310,8 +315,8 @@ def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_pat
     assert {c.kind for _, c in plan.to_check()} <= {"release", "cut_off"}
     assert not plan.report.uncertain
     assert any(n.startswith("All 2 tracks of ") and n.endswith(
-        " – TEST Comp were kept. If only some of the tracks were recorded, add a Tracks: line to the Tracklist "
-        "(such as Tracks: A1, B2) and rip again.") for n in plan.notes())
+        " – TEST Comp were kept. If only some of the tracks were recorded, add a Tracks: line to the release "
+        "info (such as Tracks: A1, B2) and rip again.") for n in plan.notes())
     assert "TEST Comp has no preview audio, so its tracks were placed by the gaps between them." in plan.notes()
 
 

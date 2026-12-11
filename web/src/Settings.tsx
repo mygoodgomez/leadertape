@@ -1,153 +1,287 @@
-// Settings: the web app's defaults for new rips (cleanup, level, what's made), the input to record from, which
-// notifications are sent, the Discogs token, and where files go.
+// Settings, in six panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
+// own switches), Recording (the interface, its live meter, and auto-stop), Cleanup and Output (the defaults for
+// new rips), Notifications, and the Discogs token. A change is saved as it's made.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
+import { host, type AppSwitch } from "./host";
+import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
+import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
-import { InputPicker, useInputs } from "./Record";
+import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Icon, Section, Segmented, Spinner, Switch } from "./ui";
+import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help } from "./ui";
 
-export function SettingsPage() {
+const PANES = [
+  { id: "general", label: "General" },
+  { id: "recording", label: "Recording" },
+  { id: "cleanup", label: "Cleanup" },
+  { id: "output", label: "Output" },
+  { id: "notifications", label: "Notifications" },
+  { id: "discogs", label: "Discogs" },
+] as const;
+type Pane = (typeof PANES)[number]["id"];
+
+type Save = (change: Partial<AppSettings> & { discogs_token?: string }) => Promise<void>;
+
+/** `pane`: from the address (#/settings/recording); none, or one there isn't, is General. */
+export function SettingsPage({ pane: asked }: { pane: string | null }) {
+  const pane: Pane = PANES.find((p) => p.id === asked)?.id ?? "general";
   const [s, setS] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [token, setToken] = useState("");
+  const shown = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
     api.settings().then(setS).catch((e) => setError(problem(e)));
+    return () => clearTimeout(shown.current);
   }, []);
 
-  async function save(change: Partial<AppSettings> & { discogs_token?: string }) {
+  const save: Save = async (change) => {
     if (!s) return;
     setError(null);
     setSaved(false);
     try {
       setS(await api.saveSettings(change));     // the server keeps what isn't given
       setSaved(true);
-      setTimeout(() => setSaved(false), 1500);
+      clearTimeout(shown.current);
+      shown.current = setTimeout(() => setSaved(false), 1500);
     } catch (e) {
       setError(problem(e));
     }
-  }
+  };
 
   return (
     <>
-      <div className="flex items-end justify-between border-b border-ink pb-2">
+      <div className="flex items-center gap-5">
         <h1 className="text-lg font-bold tracking-tight">Settings</h1>
-        <span className="text-xs" aria-live="polite">{saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}</span>
+        <Tabs label="Settings" current={pane} tabs={PANES.map((p) => ({ ...p, href: `#/settings/${p.id}` }))} />
+        <span className="ml-auto text-xs" aria-live="polite">
+          {saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}
+        </span>
       </div>
       {error && <p className="mt-4 text-sm text-accent-ink">{error}</p>}
-      <Appearance />
-      {!s ? <div className="mt-16 flex justify-center text-mute"><Spinner /></div> : (
-        <>
-          <Section title="New Rips Cleanup">
-            <div className="space-y-6">
-              <Row label="Cleanup">
-                <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
-                  options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
-                    { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
-              </Row>
-              <Row label="Level" hint={LEVEL_OPTIONS.find((o) => o.value === levelOf(s.loud, s.output))!.hint}>
-                <div className="flex flex-col items-start gap-2">
-                  <Segmented label="Default level" value={levelOf(s.loud, s.output)} options={LEVEL_OPTIONS}
-                    onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
-                      : { loud: false, output: { ...s.output, level: v } })} />
-                  {s.loud && (
-                    <div className="flex flex-wrap gap-3">
-                      <NumberField label="Target LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
-                      <NumberField label="Max limiting dB" value={s.loud_max_gr_db} min={0} max={12}
-                        onCommit={(v) => save({ loud_max_gr_db: v })} />
-                    </div>
-                  )}
-                </div>
-              </Row>
-            </div>
-          </Section>
-
-          <Section title="Output Format">
-            <OutputFields value={s.output} onChange={(output) => save({ output })} labels="sm:grid-cols-[9rem_1fr]" />
-            <p className="mt-4 text-xs text-mute">Each rip can be changed in its review, under Output format. Changing these doesn&apos;t change rips already started.</p>
-          </Section>
-
-          <Recording s={s} onChange={(c) => save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })} />
-
-          <Notifications s={s} onChange={(notify) => save({ notify })} />
-
-          <Section title="Discogs">
-            <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
-              {s.discogs_from_env ? (
-                <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
-              ) : s.discogs_token_set ? (
-                <div className="flex items-center gap-3 pt-0.5">
-                  <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
-                  <Button variant="ghost" className="h-8 text-xs" onClick={() => save({ discogs_token: "" })}>Remove</Button>
-                </div>
-              ) : (
-                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
-                  <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
-                    aria-label="Discogs token"
-                    className="h-8 min-w-0 flex-1 border border-line-strong bg-paper px-2.5 text-sm placeholder:text-faint hover:border-ink focus:border-ink focus:outline-none" />
-                  <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
-                </form>
-              )}
-            </Row>
-          </Section>
-
-          <Section title="Folders">
-            <div className="space-y-3">
-              <Folder label="To process" path={s.inbox} onOpen={() => api.openFolder("inbox")} />
-              <Folder label="Output" path={s.output_folder} onOpen={() => api.openFolder("output")} />
-            </div>
-            <p className="mt-4 border-t border-dotted border-line-strong pt-3 text-xs text-mute">To use other folders, start vinylrip with <code className="font-mono">--folder</code> and <code className="font-mono">--out</code>.</p>
-          </Section>
-        </>
-      )}
+      <div className="mt-5 flex flex-col gap-5 [&>section]:mt-0">
+        {pane === "general" ? <General />          // (needs none of the server's settings)
+          : !s ? <div className="mt-11 flex justify-center text-mute"><Spinner /></div>
+          : pane === "recording" ? <Recording s={s} save={save} />
+          : pane === "cleanup" ? <Cleanup s={s} save={save} />
+          : pane === "output" ? <Output s={s} save={save} />
+          : pane === "notifications" ? <Notifications s={s} onChange={(notify) => save({ notify })} />
+          : <Discogs s={s} save={save} />}
+      </div>
     </>
   );
 }
 
-/** Light or dark, for this browser only: it doesn't wait for the server's settings, and needs none of them. */
-function Appearance() {
+// --- General ------------------------------------------------------------------------------------------
+
+/** Light or dark, for this browser only: it doesn't wait for the server's settings, and needs none of them. In
+ * the Mac app, the app's own switches too. */
+function General() {
   const { choice, system } = useTheme();
   return (
-    <Section title="Appearance">
-      <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is.` : undefined}>
-        <Segmented label="Theme" value={choice} onChange={setTheme}
-          options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
-      </Row>
+    <>
+      <Section title="Appearance">
+        <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is.` : undefined}>
+          <Segmented label="Theme" value={choice} onChange={setTheme}
+            options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+        </Row>
+      </Section>
+      {host.native && <TheApp />}
+    </>
+  );
+}
+
+/** What only the Mac app can do. Never shown in a browser. */
+function TheApp() {
+  return (
+    <Section title="The app">
+      <div className="space-y-5">
+        <Row label="At login"><AppSwitchRow name="open_at_login" label="Open vinylrip at login" /></Row>
+        <Row label="Menu bar" hint="The time and the levels, with “Stop”, while a record plays.">
+          <AppSwitchRow name="menu_bar" label="Show the recording in the menu bar" />
+        </Row>
+        <Row label="Dock"><AppSwitchRow name="dock_progress" label="Show progress on the Dock icon" /></Row>
+      </div>
     </Section>
   );
 }
 
-/** The input the Record page starts with (it remembers the last one recorded from). */
-function Recording({ s, onChange }: { s: AppSettings; onChange: (c: { device: string | null; hostapi: string | null; first: number; rate: number | null }) => void }) {
-  const { devices, why, reload } = useInputs();
-  const value = { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
+function AppSwitchRow({ name, label }: { name: AppSwitch; label: string }) {
+  const [on, setOn] = useState(() => host.appSwitch(name));
   return (
-    <Section title="Recording">
-      <Row label="Input" hint="What Record records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV in the to-process folder.">
-        {devices === null ? <Spinner /> : devices.length === 0 ? (
-          <p className="pt-1.5 text-sm text-mute">{why ?? "No audio input found."} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
-        ) : (
-          <>
-            <InputPicker devices={devices} value={value} onChange={onChange} />
-            {s.record_device && !devices.some((d) => d.name === s.record_device) && (
-              <p className="mt-1.5 text-xs text-accent-ink">“{s.record_device}” isn't plugged in now.</p>
+    <SwitchLine label={label} checked={on} onChange={(v) => {
+      setOn(v);
+      host.setAppSwitch(name, v);
+    }} />
+  );
+}
+
+// --- Recording ----------------------------------------------------------------------------------------
+
+/** How long after the music auto-stop waits: the choices (the server takes 30 s to 5 minutes). Not under 30 s:
+ * a quiet passage can be taken for the run-out, and a shorter wait would stop a side partway through. */
+const STOP_AFTER = [
+  { value: 30, label: "30 seconds" }, { value: 60, label: "1 minute" }, { value: 120, label: "2 minutes" },
+  { value: 300, label: "5 minutes" },
+];
+
+/** What "Record" records from (as New rip picks it: the interface kept here if it's plugged in, else the Mac's
+ * default), with its live meter while this pane is open (see listening.ts), and auto-stop. */
+function Recording({ s, save }: { s: AppSettings; save: Save }) {
+  const { devices, why, reload } = useInputs();
+  const { status, meters, setStatus, resetClips } = useTake();
+  const kept = savedChoice(s);
+  const will = devices ? willRecordFrom(devices, kept) : null;
+  const choice = will?.choice ?? null;
+  const dev = will?.dev;
+  const recordPressed = useRef(false);                 // (Settings has no Record)
+  const live = useLiveCheck({ status, setStatus, devices, kept, choice, dev, recordPressed });
+  const choose = (c: InputChoice) => {
+    save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })
+      .then(choiceKept);                               // (the sidebar's foot shows it)
+  };
+  const reloadAll = () => {
+    reload();
+    if (live.listen) live.start();
+  };
+  const stopAfter = STOP_AFTER.some((o) => o.value === s.record_stop_after_s) ? STOP_AFTER
+    : [...STOP_AFTER, { value: s.record_stop_after_s, label: `${s.record_stop_after_s} seconds` }]
+      .sort((a, b) => a.value - b.value);
+
+  return (
+    <>
+      <Section title="Recording">
+        {live.error && <div className="mb-5"><Callout tone="red" title={live.error} onDismiss={live.dismiss} /></div>}
+        {devices === null || !status ? <LoadingInterfaces className="h-8" />
+          : devices.length === 0 || !choice ? (
+            <Callout title="No audio interface found">
+              {why && <p className="mb-2 text-mute">{why}</p>}
+              <p className="flex flex-wrap items-center gap-x-2">
+                Plug the interface in, then refresh the list
+                <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
+                  {...help("List the interfaces again")}>
+                  <Icon name="reset" className="size-3.5" />
+                </Button>
+              </p>
+            </Callout>
+          ) : (
+            <div className="space-y-5">
+              <Row label="Interface" hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
+                <div className="flex max-w-xl items-start gap-2">
+                  <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
+                    fallback={!keptIsHere(devices, kept)} /></div>
+                  <button type="button" onClick={reloadAll} aria-label="Refresh the list"
+                    {...help("List the interfaces again (one just plugged in)")}
+                    className="grid size-8 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
+                    <Icon name="reset" className="size-3.5" />
+                  </button>
+                </div>
+                {kept.device && !keptIsHere(devices, kept) && (
+                  <p className="mt-1.5 text-xs text-accent-ink">
+                    “{kept.device}” isn't plugged in now: “Record” records from “{dev?.name}”.
+                  </p>
+                )}
+              </Row>
+              <Row label="Level" hint="vinylrip can't change the interface's gain: turn its knob.">
+                <div className="max-w-xl">
+                  <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)}
+                    meters={live.ours ? meters : []} onResetClips={resetClips} />
+                  <div className="mt-3">
+                    <CheckLine status={status} live={live} kept={null} onMeasureAgain={() => {
+                      resetClips();
+                      api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                    }} />
+                  </div>
+                </div>
+              </Row>
+            </div>
+          )}
+      </Section>
+
+      <Section title="The end of the record">
+        <div className="space-y-5">
+          <Row label="Auto-stop" hint="Off unless you turn it on. When it's off, the recording runs until you press “Stop”.">
+            <SwitchLine label="Auto-stop recording when the record ends" checked={s.record_stop_at_end}
+              onChange={(v) => save({ record_stop_at_end: v })} />
+          </Row>
+          <Row label="After" hint="How long the needle sits in the run-out groove before the recording stops. From 10 seconds to 5 minutes. Flipping the record within that time carries the recording on.">
+            <div className="flex items-center gap-3">
+              <Select label="Auto-stop after" className="w-40" value={s.record_stop_after_s} options={stopAfter}
+                disabled={!s.record_stop_at_end} onChange={(v) => save({ record_stop_after_s: v })} />
+              <span className={cx("text-sm text-ink-2", !s.record_stop_at_end && "opacity-50")}>of run-out groove</span>
+            </div>
+          </Row>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+// --- Cleanup and Output: the defaults for new rips ------------------------------------------------------
+
+function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
+  const level = levelOf(s.loud, s.output);
+  const presetRumble = s.clean !== "none";             // every preset but Off has the rumble filter on
+  const rumble = s.derumble ?? presetRumble;
+  return (
+    <Section title="New rips cleanup">
+      <div className="space-y-5">
+        <Row label="Cleanup" hint="Clicks, crackle and hiss. Each rip can be changed in its review.">
+          <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
+            options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
+              { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
+        </Row>
+        <Row label="Low end">
+          <div className="flex flex-col gap-2 pt-1">
+            {/* Left as the preset has it, the filter follows the preset; changed, it's kept as it is. */}
+            <SwitchLine tight label="Rumble filter" checked={rumble}
+              title="Cuts everything below 20 Hz: the turntable's rumble and warps, which you feel more than hear. The kick and bass are left as they were."
+              onChange={(v) => save({ derumble: v === presetRumble ? null : v })} />
+            <SwitchLine tight label={`Mono bass below ${s.mono_bass ?? 100} Hz`} checked={s.mono_bass !== null}
+              title="Makes the bass mono: a warped record moves the stylus up and down, which comes out as bass that differs between left and right."
+              onChange={(v) => save({ mono_bass: v ? 100 : null })} />
+          </div>
+        </Row>
+        <Row label="Volume" hint={LEVEL_OPTIONS.find((o) => o.value === level)!.hint}>
+          <div className="flex flex-col items-start gap-2">
+            <Segmented label="Default volume" value={level} options={LEVEL_OPTIONS}
+              onChange={(v: LevelChoice) => save(v === "loudness" ? { loud: true }
+                : { loud: false, output: { ...s.output, level: v } })} />
+            {s.loud && (
+              <div className="flex flex-wrap gap-3">
+                <NumberField label="Target LUFS" value={s.loud_target} min={-20} max={-5} onCommit={(v) => save({ loud_target: v })} />
+                <NumberField label="Max limiting dB" value={s.loud_max_gr_db} min={0} max={12}
+                  onCommit={(v) => save({ loud_max_gr_db: v })} />
+              </div>
             )}
-          </>
-        )}
-      </Row>
+          </div>
+        </Row>
+      </div>
     </Section>
   );
 }
+
+function Output({ s, save }: { s: AppSettings; save: Save }) {
+  return (
+    <>
+      <Section title="Output format">
+        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
+      </Section>
+      <p className="text-xs text-mute">Each rip can be changed in its review. Changing these doesn&apos;t change rips already started.</p>
+    </>
+  );
+}
+
+// --- Notifications ------------------------------------------------------------------------------------
 
 const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; example: string }[] = [
-  { kind: "review", label: "Ready to review", example: "When Find tracks finishes: “Ready to review: Artist – Album”" },
-  { kind: "made", label: "Files made", example: "When Make files finishes: “AIFFs made: Artist – Album”" },
-  { kind: "failed", label: "Something failed", example: "When Find tracks or Make files stops with an error: “Find tracks failed: Artist – Album”" },
-  { kind: "take_stopped", label: "A take stopped by itself", example: "When the input goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the input went away.”" },
-  { kind: "take_end", label: "A take reached the end of the record", example: "With Stop by itself when the record ends: “Needle's up: Artist – Album, 21:40 recorded”" },
+  { kind: "review", label: "Ready to review", example: "When “ID tracks” finishes: “Ready to review: Artist – Album”" },
+  { kind: "made", label: "Files made", example: "When making the files finishes: “Files made: Artist – Album”" },
+  { kind: "failed", label: "Something failed", example: "When “ID tracks” or making the files stops with an error: “ID'ing tracks failed: Artist – Album”" },
+  { kind: "take_stopped", label: "A recording stopped by itself", example: "When the interface goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the interface went away.”" },
+  { kind: "take_end", label: "A recording reached the end of the record", example: "With “Auto-stop recording when the record ends”: “Needle's up: Artist – Album, 21:40 recorded”" },
 ];
 
 /** Which macOS notifications the server sends: none, or (with Show system notifications on) those switched on.
@@ -169,12 +303,10 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
 
   return (
     <Section title="Notifications">
-      <div className="space-y-6">
+      <div className="space-y-5">
         <Row label="Show" hint={flag ? undefined : on ? undefined : "Off: vinylrip shows no system notifications. Switch them on to choose which."}>
-          <label className={flag ? "flex min-h-8 items-center gap-2 text-sm text-mute" : "flex min-h-8 items-center gap-2 text-sm"}>
-            <Switch label="Show system notifications" checked={on && !flag} disabled={flag} onChange={(v) => onChange({ ...s.notify, on: v })} />
-            Show system notifications
-          </label>
+          <SwitchLine label="Show system notifications" checked={on && !flag} disabled={flag}
+            onChange={(v) => onChange({ ...s.notify, on: v })} />
           {flag && <p className="mt-1.5 text-xs text-ink-2">Off: vinylrip was started with <code className="font-mono">--no-notify</code>.</p>}
         </Row>
         {on && !flag && (
@@ -183,17 +315,17 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
               <ul className="space-y-3">
                 {NOTICES.map(({ kind, label, example }) => (
                   <li key={kind}>
-                    <label className="flex items-center gap-2 text-sm">
+                    <label className="flex items-center gap-2.5 text-sm">
                       <Switch label={label} checked={s.notify[kind]} onChange={(v) => onChange({ ...s.notify, [kind]: v })} />
                       {label}
                     </label>
-                    <p className="mt-1 ml-11 text-xs text-mute">{example}</p>
+                    <p className="mt-1 ml-[2.875rem] text-xs text-mute">{example}</p>
                   </li>
                 ))}
               </ul>
             </Row>
             <Row label="Test" hint={test.said ?? "Sends one now, whichever are switched on, to check that macOS shows them."}>
-              <Button variant="secondary" className="h-8 text-xs" busy={test.sending} disabled={test.sending} onClick={sendTest}>
+              <Button variant="secondary" busy={test.sending} disabled={test.sending} onClick={sendTest}>
                 Send a test notification
               </Button>
             </Row>
@@ -204,25 +336,58 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+// --- Discogs ------------------------------------------------------------------------------------------
+
+function Discogs({ s, save }: { s: AppSettings; save: Save }) {
+  const [token, setToken] = useState("");
   return (
-    <div className="grid gap-2 sm:grid-cols-[9rem_1fr] sm:items-start">
-      <div className="pt-1.5 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
-      <div>
+    <Section title="Discogs">
+      <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
+        {s.discogs_from_env ? (
+          <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
+        ) : s.discogs_token_set ? (
+          <div className="flex items-center gap-3 pt-0.5">
+            <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
+            <Button variant="ghost" className="h-8 text-xs" onClick={() => save({ discogs_token: "" })}>Remove</Button>
+          </div>
+        ) : (
+          <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
+            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
+              aria-label="Discogs token"
+              className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-faint focus:bg-paper focus:outline-none" />
+            <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
+          </form>
+        )}
+      </Row>
+    </Section>
+  );
+}
+
+// --- parts --------------------------------------------------------------------------------------------
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2">
+      <div className="pt-2 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
+      <div className="min-w-0">
         {children}
-        {hint && <p className="mt-1.5 text-xs text-mute">{hint}</p>}
+        {hint && <p className="mt-1.5 max-w-xl text-xs text-mute">{hint}</p>}
       </div>
     </div>
   );
 }
 
-function Folder({ label, path, onOpen }: { label: string; path: string; onOpen: () => void }) {
+/** A switch and what it switches, on a line as tall as a button (`tight`: one of a list, closer together). */
+function SwitchLine({ label, checked, onChange, disabled, title, tight = false }: {
+  label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string; tight?: boolean;
+}) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="w-[9rem] shrink-0 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
-      <code className="min-w-0 flex-1 truncate border border-dashed border-line-strong bg-paper px-2 py-1 font-mono text-xs" title={path}>{path}</code>
-      <Button variant="ghost" className="h-7 text-xs" onClick={onOpen}><Icon name="folder" className="size-3.5" /> Open</Button>
-    </div>
+    <label className={cx("flex items-center gap-2.5 text-sm", tight ? "min-h-6" : "min-h-8", disabled && "text-mute")}
+      {...help(title, true)}>
+      <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
+      {/* Dotted, as a label with an explanation is everywhere. */}
+      <span className={cx(title && "cursor-help underline decoration-line-strong decoration-dotted underline-offset-4")}>{label}</span>
+    </label>
   );
 }
 

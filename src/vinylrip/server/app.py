@@ -30,20 +30,24 @@ from fastapi.staticfiles import StaticFiles
 from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
 from ..inputs import format_time
 from ..plan import Plan, relative
+from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
+from .found import Found
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, YOUR_TURN, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
+RECENT = 8                  # rips the sidebar lists under Recent
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
 MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
 
 
 class PreviewCache:
-    """Listening slices, kept in each rip's folder (the newest 40), keyed by everything that shapes them."""
+    """Listening slices, kept in each rip's folder (the newest 40; before the tracks are ID'd, the recording's,
+    apart), keyed by everything that shapes them."""
 
     def __init__(self, jobs: JobManager):
         self.jobs = jobs
@@ -65,8 +69,27 @@ class PreviewCache:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
                                              plan.gap, gain, clean.clicks.VERSION]))
-        folder = self.jobs.folder(job_id) / "previews"
-        folder.mkdir(exist_ok=True)
+        return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
+
+    def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
+        """start..end (s) of a recording whose tracks aren't ID'd yet, as it is, as a 16-bit WAV."""
+        from .. import preview
+        start, end = round(max(0.0, start), 3), round(end, 3)
+        if not 0 < end - start <= preview.MAX_SECONDS:
+            raise VinylripError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")
+        stat = src.stat()
+        key = inputs.sha256_text(json.dumps(["recording", src.name, stat.st_size, stat.st_mtime_ns, start, end]))
+        # Kept apart from the review's slices, and fewer: playing on asks for one after another.
+        return self._kept(job_id, key, lambda tmp: audio.run_ffmpeg(
+            ["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-map", "0:a:0",
+             "-c:a", "pcm_s16le", str(tmp)]), where="previews/recording", keep=6)
+
+    def _kept(self, job_id: str, key: str, write: Callable[[Path], object], where: str = "previews",
+              keep: int = 40) -> Path:
+        """The slice named `key` in the rip's folder `where`, written by `write` (to the path it's given) if it
+        isn't there yet. The newest `keep` there are kept."""
+        folder = self.jobs.folder(job_id) / where
+        folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{key}.wav"
         # Switching back and forth between Original, Cleaned and Removed can ask for a slice again while
         # it's still being made: the second request waits for the first instead of writing the same file.
@@ -77,12 +100,12 @@ class PreviewCache:
                 if not dest.exists():
                     tmp = folder / f".{key}.{secrets.token_hex(4)}.tmp.wav"
                     try:
-                        preview.preview(plan, start, end, variant, tmp, gain=gain)
+                        write(tmp)
                         tmp.replace(dest)
                     finally:
                         tmp.unlink(missing_ok=True)
                     kept = [p for p in folder.glob("*.wav") if not p.name.startswith(".")]
-                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-40]:
+                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-keep]:
                         old.unlink(missing_ok=True)
         finally:
             with self.lock:
@@ -93,17 +116,24 @@ class PreviewCache:
 def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
-               fake_input: dict | None = None) -> FastAPI:
+               fake_input: dict | None = None, watch_folder: bool = True) -> FastAPI:
     """`notify`: false under --no-notify, when no notification is sent, whatever Settings says.
-    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
+    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput).
+    `watch_folder`: false, a recording found in the to-process folder doesn't become a rip by itself (see
+    found.py): for the tests, most of which put a file there and make its rip themselves."""
     home = home or paths.home()
     inbox.mkdir(parents=True, exist_ok=True)
     defaults_file = home / "settings.json"
 
     def defaults() -> schemas.Defaults:
         try:
-            return schemas.Defaults(**json.loads(defaults_file.read_text()))
-        except (OSError, ValueError, TypeError):
+            kept = json.loads(defaults_file.read_text())
+            # Auto-stop's wait could be as short as 10 s until it was made 30 s at least: kept shorter, it's 30 s
+            # now, rather than the file not being read and every setting going back to how it starts.
+            if isinstance(after := kept.get("record_stop_after_s"), (int, float)) and after < 30:
+                kept["record_stop_after_s"] = 30
+            return schemas.Defaults(**kept)
+        except (OSError, ValueError, TypeError, AttributeError):
             return schemas.Defaults()
 
     def wants(kind: str) -> bool:
@@ -117,13 +147,14 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     def rip_settings() -> Settings:
         d = defaults()
-        return Settings(clean=d.clean, loud=d.loud, loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db,
-                        output=d.output.spec())
+        return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
+                        loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
 
-    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)
+    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)     # (settles a take left over, first)
+    found = Found(jobs, recorder, rip_settings)
     app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
-                  on_shutdown=[recorder.close])
-    app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
+                  on_startup=[found.start] if watch_folder else [], on_shutdown=[found.stop, recorder.close])
+    app.state.jobs, app.state.token, app.state.recorder, app.state.found = jobs, token, recorder, found
     # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
     # request to finish before it stops, and a page left open would otherwise keep it running.
     stopping = app.state.stopping = threading.Event()
@@ -182,17 +213,21 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/activity")
     def activity(rip: str | None = None) -> schemas.Activity:
-        """What's happening anywhere, for the menu bar: the take recording, the rip running, and (given its
-        id) the rip open in the page's tab, which may have changed or gone."""
-        def job(job_id: str | None) -> dict | None:
-            try:
-                return dataclasses.asdict(jobs.get(job_id)) if job_id else None
-            except KeyError:
-                return None
+        """What's happening anywhere, for the title bar, and the rips for the sidebar: the recording being
+        made, the rip running, how many rips there are and how many wait on you, and the newest few. Given its
+        id, the rip on screen too, so its page sees a change made elsewhere (or that it's gone)."""
         with recorder.lock:
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
-        return {"take": take, "running": job(jobs.running), "open": job(rip)}
+        running = jobs.running
+        every = jobs.list()
+        by_id = {j.id: j for j in every}
+
+        def job(job_id: str | None) -> dict | None:
+            return dataclasses.asdict(by_id[job_id]) if job_id in by_id else None
+        recent = [{k: getattr(j, k) for k in schemas.RipSummary.model_fields} for j in every[:RECENT]]
+        return {"take": take, "running": job(running), "rips": len(every),
+                "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip)}
 
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:
@@ -211,6 +246,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         d = schemas.Defaults(**{**now, **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise VinylripError("Unknown cleanup preset.")
+        clean.check_mono_bass(d.mono_bass)
         if not -20 <= d.loud_target <= -5:
             raise VinylripError("The loudness target must be between -20 and -5 LUFS.")
         if not 0 <= d.loud_max_gr_db <= 12:
@@ -278,13 +314,14 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.post("/api/inbox")
     async def upload(files: list[UploadFile] = File(...)) -> schemas.Saved:
         """Save files to the to-process folder. A file that's already there (the same contents) isn't
-        copied again: its existing name is returned. Another file with a taken name gets ' (2)' etc."""
+        copied again: its existing name is returned. Another file with a taken name gets ' (2)' etc. A recording
+        saved isn't made a rip by itself for a while (see found.py): the page makes its rip."""
         saved, already = [], []
         for f in files:
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
-                raise VinylripError(f"{name}: screenshots aren't read any more. Paste the tracklist, or a link to the "
-                                    "release on Bandcamp, Apple Music or Discogs.")
+                raise VinylripError(f"{name}: screenshots aren't read any more. Paste a link to the release on "
+                                    "Bandcamp, Apple Music or Discogs, or its tracklist.")
             inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
@@ -297,6 +334,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                         out.write(chunk)
                 same = inputs.same_file(part, inbox)
                 if same is not None:
+                    found.hold(same.name)
                     saved.append(same.name)
                     already.append(same.name)
                     continue
@@ -304,6 +342,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 while dest.exists():
                     dest = inbox / f"{Path(name).stem} ({n}){Path(name).suffix}"
                     n += 1
+                found.hold(dest.name)
                 part.replace(dest)
             finally:
                 part.unlink(missing_ok=True)
@@ -330,15 +369,41 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "Not in the to-process folder.")
         return FileResponse(p, media_type="text/plain; charset=utf-8")
 
+    def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
+        return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
+                for b in t.blocks for r in b.rows]
+
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
-        """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added."""
+        """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added. When an
+        answer would settle it, the question, each answer that gets past it as the text it makes, and the tracks
+        as read so far."""
         try:
             t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
-            return {"readable": False, "tracks": 0, "releases": [], "notes": [], "problem": str(e)}
-        return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "notes": t.notes,
-                "problem": ""}
+            question, tracks = None, []
+            if q := e.question:
+                answers = []
+                for a in q.answers:
+                    text = tracklist.answered(body.text, a)
+                    try:
+                        read = tracklist.parse(text)
+                    except tracklist.Unreadable as then:
+                        # Offered only if it settles this question: what it leads to is another question, at most.
+                        if then.question and then.question.ask != q.ask:
+                            answers.append({"label": a.label, "text": text})
+                        continue
+                    answers.append({"label": a.label, "text": text})
+                    tracks = tracks or tracks_listed(read)
+                if answers:
+                    question = {"ask": q.ask, "why": q.why, "answers": answers}
+            return {"readable": False, "tracks": 0, "releases": [], "read": [], "notes": [], "problem": str(e),
+                    "question": question, "listed": tracks}
+        read = [{"artist": b.artist, "album": b.album, "label": b.label, "catno": b.catno, "year": b.year,
+                 "read": tracklist.what(b) if b.link and not b.rows else f"read as {tracklist.what(b)}"}
+                for b in t.blocks]
+        return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "read": read,
+                "notes": t.notes, "problem": "", "question": None, "listed": tracks_listed(t)}
 
     # --- jobs -------------------------------------------------------------------------------------
 
@@ -352,11 +417,14 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         inbox_file(body.recording, inputs.AUDIO_EXTS)
         if body.tracklist:
             inbox_file(body.tracklist, TEXT_EXTS)
-        given = body.model_dump(include=body.model_fields_set & {"clean", "loud", "loud_target", "loud_max_gr_db"})
+        given = body.model_dump(include=body.model_fields_set & {"clean", "derumble", "mono_bass", "loud",
+                                                                 "loud_target", "loud_max_gr_db"})
         if "output" in body.model_fields_set:
             given["output"] = body.output.spec()
         settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
-        return dataclasses.asdict(jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text))
+        job = jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text)
+        found.let_go(body.recording)
+        return dataclasses.asdict(job)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> schemas.Job:
@@ -514,6 +582,26 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "No such file.")
         return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"))
 
+    @app.get("/api/jobs/{job_id}/files/{name}/peaks")
+    def job_file_peaks(job_id: str, name: str):
+        """A made file's waveform, in the form /peaks gives the recording's, from the file's start. A track's
+        formats share one, kept in the plan's cache until any of the track's files is made again."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "Nothing made yet.")
+        allowed = {f.name: (i, f) for i, it in enumerate(plan.items) for f in it.files.values()}
+        i, p = allowed.get(name, (None, None))
+        if p is None or not p.exists():
+            raise HTTPException(404, "No such file.")
+        track = [f for f in plan.items[i].files.values() if f.exists()]
+        peaks = pipeline.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
+        data, noise = pipeline.waveform_for_page(peaks, [])
+        return Response(data, media_type="application/octet-stream", headers={
+            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": "0",
+            "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
+            "Cache-Control": "no-cache"})
+
     @app.get("/api/jobs/{job_id}/made/{index}")
     def made_now(job_id: str, index: int):
         """Track `index`'s file (the one a browser is likeliest to play), as soon as it's made, while the rest are
@@ -623,30 +711,60 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             raise HTTPException(404, "The tracks haven't been found yet.")
         return listening_spots(plan)
 
+    @app.get("/api/jobs/{job_id}/recording")
+    def recording_info(job_id: str) -> schemas.RecordingInfo:
+        """How long the rip's recording is, and its sample rate and bit depth, once it's in."""
+        job = job_or_404(job_id)
+        src = inbox / job.recording if job.recording else None
+        if job.status in ("new", "recording") or src is None or not src.is_file():
+            raise HTTPException(404, "The recording isn't in yet.")
+        try:
+            info = audio.probe(src)
+        except Exception as e:  # noqa: BLE001  (an unreadable file: ID tracks says why)
+            raise HTTPException(404, "The recording can't be read.") from e
+        return {"duration": info["duration"], "sample_rate": info["sample_rate"], "bits": info["bits"],
+                "channels": info["channels"]}
+
     @app.get("/api/jobs/{job_id}/peaks")
     def peaks(job_id: str):
         """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
-        PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level."""
-        job_or_404(job_id)
+        PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level. Before the
+        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks)."""
+        job = job_or_404(job_id)
         plan = jobs.plan(job_id)
-        if plan is None or not plan.peaks_file or not plan.peaks_file.exists():
-            raise HTTPException(404, "No waveform yet.")
         import numpy as np
-        segs = [it.segment for it in plan.items]
-        gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
-        data, noise = pipeline.waveform_for_page(np.load(plan.peaks_file), gaps)
+        if plan is None:
+            src = inbox / job.recording if job.recording else None
+            if job.status in ("new", "recording") or src is None or not src.is_file():
+                raise HTTPException(404, "No waveform yet.")
+            offset = inputs.parse_time(job.settings.start)
+            peaks_file, gaps = pipeline.recording_peaks(src, offset), []
+        elif plan.peaks_file and plan.peaks_file.exists():
+            segs = [it.segment for it in plan.items]
+            gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
+            peaks_file, offset = plan.peaks_file, plan.offset
+        else:
+            raise HTTPException(404, "No waveform yet.")
+        data, noise = pipeline.waveform_for_page(np.load(peaks_file), gaps)
         return Response(data, media_type="application/octet-stream", headers={
-            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(plan.offset),
+            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(offset),
             "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
             "Cache-Control": "no-cache"})
 
     @app.get("/api/jobs/{job_id}/audio")
     def listen(job_id: str, start: float, end: float, variant: schemas.Variant = "original"):
-        """A stretch of the recording as a WAV, at the gain its track's files will get."""
-        job_or_404(job_id)
+        """A stretch of the recording as a WAV, at the gain its track's files will get. Before the tracks are
+        ID'd, once the recording is in, the recording as it is."""
+        job = job_or_404(job_id)
         plan = jobs.plan(job_id)
         if plan is None:
-            raise HTTPException(404, "The tracks haven't been found yet.")
+            src = inbox / job.recording if job.recording else None
+            if job.status in ("new", "recording") or src is None or not src.is_file():
+                raise HTTPException(404, "The recording isn't in yet.")
+            if variant != "original":
+                raise VinylripError("Until the tracks are ID'd, the recording can only be heard as it is.")
+            return FileResponse(previews.recording(job_id, src, start, end), media_type="audio/wav",
+                                headers={"Cache-Control": "no-store"})
         return FileResponse(previews.get(job_id, plan, start, end, variant), media_type="audio/wav",
                             headers={"Cache-Control": "no-store"})
 
@@ -656,25 +774,35 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     # --- recording ----------------------------------------------------------------------------------
 
+    listed: list[dict] = []                    # the last list of interfaces, for while the recorder's busy
+
     @app.get("/api/record/inputs")
     def record_inputs() -> schemas.InputDevices:
-        """The audio inputs there are now, asked of a recorder process of its own (see record_worker)."""
+        """The audio inputs there are now, asked of a recorder process of its own (see record_worker). While
+        something records or checks the level, the last answer: the interface is busy, and asking again would
+        start a process beside the one recording for no news (a change shows in the recording itself)."""
         if fake_input is not None:
+            if not fake_input.get("file"):     # --fake-input none
+                return {"devices": [], "problem": None}
             info = audio.probe(Path(fake_input["file"]))
-            return {"devices": [{"name": "Test input", "hostapi": "Test", "channels": info["channels"],
-                                 "default_rate": info["sample_rate"], "rates": [info["sample_rate"]], "default": True}],
+            return {"devices": [{"name": fake_input.get("name", FAKE_NAME), "hostapi": "Test",
+                                 "channels": info["channels"], "default_rate": info["sample_rate"],
+                                 "rates": [info["sample_rate"]], "default": True}],
                     "problem": None}
+        if listed and recorder.busy and recorder.mode == "record":
+            return listed[-1]
         try:
             r = subprocess.run([sys.executable, "-m", "vinylrip.record_worker", "--devices"], capture_output=True,
                                text=True, timeout=20)
             found = json.loads(r.stdout)
         except subprocess.TimeoutExpired:
-            return {"devices": [], "problem": "The audio inputs didn't answer."}
+            return {"devices": [], "problem": "The audio interfaces didn't answer."}
         except ValueError:                     # it crashed before saying anything: its traceback says why
-            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio inputs couldn't be listed."}
+            return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio interfaces couldn't be listed."}
         if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
             return {"devices": [], "problem": found["error"]}
-        return {"devices": found, "problem": None}
+        listed[:] = [{"devices": found, "problem": None}]
+        return listed[-1]
 
     @app.get("/api/record")
     def record_status() -> schemas.RecordStatus:
@@ -683,21 +811,31 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
         """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
-        `job`'s, waiting for its take. The input and rate are remembered in Settings."""
+        `job`'s, waiting for its take. Record remembers the input and rate in Settings (a check doesn't: it only
+        listens); auto-stop, left out, is as Settings says."""
         if body.job:
             job_or_404(body.job)
         d = defaults().model_dump()
-        d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
-                 record_rate=body.rate)
-        home.mkdir(parents=True, exist_ok=True)
-        defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
+        stop_at_end = d["record_stop_at_end"] if body.stop_at_end is None else body.stop_at_end
+        stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
+        if body.mode == "record":                # (a check, listening, saves nothing)
+            d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
+                     record_rate=body.rate)
+            home.mkdir(parents=True, exist_ok=True)
+            defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
-                              stop_at_end=body.stop_at_end, tracklist_text=body.tracklist_text, job=body.job)
+                              stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
+                              job=body.job)
 
     @app.post("/api/record/stop")
     def record_stop() -> schemas.RecordStatus:
         """Stop: the take goes into the to-process folder (and, if its rip has a tracklist, Find tracks starts)."""
         return recorder.stop()
+
+    @app.post("/api/record/stop-check")
+    def record_stop_check() -> schemas.RecordStatus:
+        """Stop checking the level, as New rip does when it's left: only a check, never a take being recorded."""
+        return recorder.stop_check()
 
     @app.post("/api/record/discard")
     def record_discard() -> schemas.RecordStatus:
@@ -728,22 +866,23 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
             return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
         async def gen():
-            snap = recorder.snapshot()
-            seq = snap["seq"]
-            yield sse("snapshot", snap)
-            while True:
-                if stopping.is_set() or await request.is_disconnected():
-                    return
-                new = recorder.since(seq)
-                if new is None:
-                    snap = recorder.snapshot()
-                    seq = snap["seq"]
-                    yield sse("snapshot", snap)
-                else:
-                    for n, name, data in new:
-                        seq = n
-                        yield sse(name, {k: v for k, v in data.items() if k != "t"})
-                await asyncio.sleep(0.1)
+            with recorder.watched():             # (a check stops once no page watches: see Recorder.watched)
+                snap = recorder.snapshot()
+                seq = snap["seq"]
+                yield sse("snapshot", snap)
+                while True:
+                    if stopping.is_set() or await request.is_disconnected():
+                        return
+                    new = recorder.since(seq)
+                    if new is None:
+                        snap = recorder.snapshot()
+                        seq = snap["seq"]
+                        yield sse("snapshot", snap)
+                    else:
+                        for n, name, data in new:
+                            seq = n
+                            yield sse(name, {k: v for k, v in data.items() if k != "t"})
+                    await asyncio.sleep(0.1)
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -783,6 +922,24 @@ def first_file(plan: Plan) -> str | None:
     return relative(files[0][plan.options.output.formats[0]], plan.options.out_root) if files else None
 
 
+def made_size(files) -> int:
+    """How big these files are together (bytes): one deleted since it was looked for counts for nothing."""
+    total = 0
+    for f in files:
+        try:
+            total += f.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def missing_tracks(plan: Plan, key: str, rel) -> list[dict]:
+    """Release `key`'s tracks that aren't on the recording, in the release's order."""
+    on = {id(it.track) for it in plan.items if it.release_id == key and it.track}
+    return [{"position": t.position, "number": t.number, "title": t.title, "length": t.duration}
+            for t in rel.tracks if id(t) not in on]
+
+
 def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
@@ -793,6 +950,9 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "art_full_url": cover_url(job_id, n, rel, full=True),
             "cover": rel.art_file.name if rel.art_file else None, "source": rel.source, "source_url": rel.source_url,
             "total": rel.total,
+            "catno": next((output.label_and_catno(rel.label, it.catno)[1] or None for it in plan.items
+                           if it.release_id == key), None),
+            "missing": missing_tracks(plan, key, rel),
         })
     checks = plan.to_check()
     tracks = []
@@ -814,6 +974,7 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
             "found_by_preview": it.found_at is not None,
             "has_preview": bool(it.track and it.track.clip_url),
             "file": it.files[play].name if play else None, "format": play,
+            "size": made_size(it.files[key] for key in there),
             "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
             "cleaned": it.cleaned,
             "clean_stats": dataclasses.asdict(it.clean_stats) if it.clean_stats else None,

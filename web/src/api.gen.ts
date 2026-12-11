@@ -6,7 +6,7 @@ export type Stage = "analyse" | "render";
 export type Preset = "none" | "light" | "standard" | "heavy";
 export type Level = "gentle" | "normal" | "strong";
 export type Variant = "original" | "cleaned" | "removed";
-export type EventKind = "stage" | "step" | "log" | "warning" | "error";
+export type EventKind = "stage" | "step" | "log" | "warning" | "error" | "made";
 export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
 export type Mp3Quality = "320" | "256" | "192" | "v0";
 export type SampleRate = "source" | "44100" | "48000" | "max48";
@@ -16,15 +16,25 @@ export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out
 export type AdviceLevel = "restart" | "fix" | "info";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
-/** What's happening anywhere, for the menu bar. */
+/** What's happening anywhere, for the title bar and the sidebar: one request for both. */
 export interface Activity {
   take: TakeNow | null;
   running: Job | null;
+  rips: number;
+  to_review: number;
+  recent: RipSummary[];
   open: Job | null;
+}
+
+export interface Answer {
+  label: string;
+  text: string;
 }
 
 export interface AppSettings {
   clean: "none" | "light" | "standard" | "heavy";
+  derumble: boolean | null;
+  mono_bass: number | null;
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
@@ -34,6 +44,8 @@ export interface AppSettings {
   record_hostapi: string | null;
   record_first: number;
   record_rate: number | null;
+  record_stop_at_end: boolean;
+  record_stop_after_s: number;
   notify: NotifySettings;
   notify_off_by_flag: boolean;
   discogs_token_set: boolean;
@@ -142,6 +154,8 @@ export interface Job {
   stage: "analyse" | "render";
   error: string | null;
   title: string | null;
+  artist: string | null;
+  album: string | null;
   art_url: string | null;
   tracks: number;
   to_check: number;
@@ -150,6 +164,7 @@ export interface Job {
   recorded_here: boolean;
   length: number | null;
   take_problem: string | null;
+  recorded: string | null;
   updated: string;
   version: number;
 }
@@ -158,10 +173,20 @@ export interface Job {
 export interface JobSettings {
   start: string;
   clean: "none" | "light" | "standard" | "heavy";
+  derumble: boolean | null;
+  mono_bass: number | null;
   loud: boolean;
   loud_target: number;
   loud_max_gr_db: number;
   output: OutputSettings;
+}
+
+/** A track as the release info lists it (a link's own tracks aren't known until it's looked up). */
+export interface ListedTrack {
+  position: string;
+  title: string;
+  artist: string;
+  time: string;
 }
 
 export interface LoudEdit {
@@ -173,6 +198,14 @@ export interface LoudSettings {
   target_lufs: number;
   ceiling_dbtp: number;
   max_gr_db: number;
+}
+
+/** A track on a release that isn't on the recording. */
+export interface MissingTrack {
+  position: string;
+  number: number;
+  title: string;
+  length: number | null;
 }
 
 /** Where a made-up track's first file would go (from the output folder), or what's wrong with the settings. */
@@ -187,6 +220,8 @@ export interface NewJob {
   tracklist_text?: string | null;
   start?: string;
   clean?: "none" | "light" | "standard" | "heavy";
+  derumble?: boolean | null;
+  mono_bass?: number | null;
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;
@@ -299,6 +334,8 @@ export interface PlanRelease {
   source: string;
   source_url: string | null;
   total: number;
+  catno: string | null;
+  missing: MissingTrack[];
 }
 
 export interface PlanSettings {
@@ -325,6 +362,7 @@ export interface PlanTrack {
   has_preview: boolean;
   file: string | null;
   format: "mp3" | "aiff" | "wav" | "flac" | "alac" | null;
+  size: number;
   lufs: number | null;
   true_peak: number | null;
   gain: number | null;
@@ -345,13 +383,15 @@ export interface PlanTrack {
 
 /** One line of the progress stream (/api/jobs/{id}/events, as `progress` events). */
 export interface ProgressEvent {
-  kind: "stage" | "step" | "log" | "warning" | "error";
+  kind: "stage" | "step" | "log" | "warning" | "error" | "made";
   text: string;
   step: string | null;
   fraction: number | null;
   at: number;
   track?: number | null;
   overall?: number | null;
+  lufs?: number | null;
+  clicks?: number | null;
 }
 
 /** Advice while recording (see vinylrip.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */
@@ -399,6 +439,7 @@ export interface RecordSnapshot {
   peak_hold: number | null;
   gain_advice: string | null;
   stop_at_end: boolean;
+  stop_after_s: number;
   job: string | null;
   error: string | null;
   result: RecordResult | null;
@@ -412,7 +453,8 @@ export interface RecordStart {
   hostapi?: string | null;
   first?: number;
   rate?: number | null;
-  stop_at_end?: boolean;
+  stop_at_end?: boolean | null;
+  stop_after_s?: number | null;
   job?: string | null;
   tracklist_text?: string | null;
 }
@@ -433,6 +475,7 @@ export interface RecordStatus {
   peak_hold: number | null;
   gain_advice: string | null;
   stop_at_end: boolean;
+  stop_after_s: number;
   job: string | null;
   error: string | null;
   result: RecordResult | null;
@@ -442,6 +485,24 @@ export interface RecordWave {
   points: number[];
   per: number;
   frames: number;
+}
+
+/** A rip's recording, once it's in. */
+export interface RecordingInfo {
+  duration: number;
+  sample_rate: number;
+  bits: number | null;
+  channels: number;
+}
+
+/** A release as the release info gives it, before anything is looked up. */
+export interface ReleaseRead {
+  artist: string;
+  album: string;
+  label: string;
+  catno: string;
+  year: string;
+  read: string;
 }
 
 /** The report from the last time the files were made, as the Markdown file says it (see vinylrip.reporting). */
@@ -505,6 +566,18 @@ export interface ReportTrack {
   true_peak: number | null;
 }
 
+/** A rip as the sidebar lists it: enough for its cover, name and status chip. */
+export interface RipSummary {
+  id: string;
+  created: string;
+  title: string | null;
+  art_url: string | null;
+  status: "new" | "recording" | "recorded" | "queued" | "analysing" | "review" | "rendering" | "done" | "failed" | "cancelled" | "interrupted";
+  tracklist: string | null;
+  take_problem: string | null;
+  recorded: string | null;
+}
+
 export interface RipTracklist {
   text: string | null;
 }
@@ -516,6 +589,8 @@ export interface Saved {
 
 export interface SettingsEdit {
   clean?: "none" | "light" | "standard" | "heavy";
+  derumble?: boolean | null;
+  mono_bass?: number | null;
   loud?: boolean;
   loud_target?: number;
   loud_max_gr_db?: number;
@@ -524,6 +599,8 @@ export interface SettingsEdit {
   record_hostapi?: string | null;
   record_first?: number;
   record_rate?: number | null;
+  record_stop_at_end?: boolean;
+  record_stop_after_s?: number;
   notify?: NotifyEdit;
   discogs_token?: string | null;
 }
@@ -564,12 +641,22 @@ export interface TracklistCheck {
   readable: boolean;
   tracks: number;
   releases: string[];
+  read: ReleaseRead[];
   notes: string[];
   problem: string;
+  question: TracklistQuestion | null;
+  listed: ListedTrack[];
 }
 
 export interface TracklistEdit {
   text?: string | null;
+}
+
+/** What the release info leaves open, when choosing an answer settles it. */
+export interface TracklistQuestion {
+  ask: string;
+  why: string;
+  answers: Answer[];
 }
 
 export interface TracklistText {

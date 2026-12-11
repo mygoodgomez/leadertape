@@ -5,21 +5,23 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
   Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
-  NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordStart, RecordStatus, Report, RipTracklist, SettingsEdit, Status,
-  SystemInfo,
+  NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
+  SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, Split, Status, TracklistCheck, Variant,
+  RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
+  Split, Status, TracklistCheck, TracklistQuestion, Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
 
 export const ACTIVE: Status[] = ["queued", "analysing", "rendering"];       // the worker's
 export const STOPPED: Status[] = ["failed", "cancelled", "interrupted"];    // didn't finish: can be tried again
+export const YOUR_TURN: Status[] = ["recorded", "review"];                  // waits on you (the server's YOUR_TURN)
 
 export interface Peaks {
   data: Int8Array;      // min, max, min, max…, each a level in dB: 0 is −rangeDb or less, ±127 full scale
@@ -89,6 +91,19 @@ async function handle<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Peaks as /peaks and a file's /peaks send them: the pairs in the body, the rest in headers. */
+async function readPeaks(url: string, missing: string): Promise<Peaks> {
+  const res = await fetch(url);
+  if (!res.ok) throw new ApiError(missing);
+  return {
+    data: new Int8Array(await res.arrayBuffer()),
+    perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
+    offset: Number(res.headers.get("x-peaks-offset") ?? 0),
+    rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
+    noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
+  };
+}
+
 export const api = {
   system: () => call<System>("GET", "/api/system"),
   /** What's happening anywhere, and the open rip (`rip`), for the menu bar. */
@@ -128,17 +143,12 @@ export const api = {
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
-  async peaks(id: string): Promise<Peaks> {
-    const res = await fetch(`/api/jobs/${id}/peaks`);
-    if (!res.ok) throw new ApiError("No waveform for this rip.");
-    return {
-      data: new Int8Array(await res.arrayBuffer()),
-      perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
-      offset: Number(res.headers.get("x-peaks-offset") ?? 0),
-      rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
-      noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
-    };
-  },
+  peaks: (id: string) => readPeaks(`/api/jobs/${id}/peaks`, "No waveform for this rip."),
+  /** How long the rip's recording is, its sample rate and bit depth, once it's in. */
+  recording: (id: string) => call<RecordingInfo>("GET", `/api/jobs/${id}/recording`),
+  /** A made file's waveform, from the file's start (offset 0). A track's formats share one. */
+  filePeaks: (id: string, name: string) =>
+    readPeaks(`/api/jobs/${id}/files/${encodeURIComponent(name)}/peaks`, `No waveform for ${name}.`),
   /** `version` changes whenever the settings that shape the audio do, so the player fetches it again. */
   audioUrl: (id: string, start: number, end: number, variant: Variant = "original", version = "") =>
     `/api/jobs/${id}/audio?start=${start.toFixed(3)}&end=${end.toFixed(3)}&variant=${variant}&v=${encodeURIComponent(version)}`,
@@ -163,6 +173,10 @@ export const api = {
   recordStatus: () => call<RecordStatus>("GET", "/api/record"),
   record: (body: RecordStart) => call<RecordStatus>("POST", "/api/record", body),
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
+  /** Stop checking the level (New rip's live meter), and never a take being recorded. Sent even as the page
+   * closes (`keepalive`), so the interface isn't left listening. */
+  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-vinylrip-token": token } })
+    .then((res) => handle<RecordStatus>(res)),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),

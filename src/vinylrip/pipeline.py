@@ -8,7 +8,10 @@ the web app shows the plan for review in between.
 import contextlib
 import copy
 import hashlib
+import json
 import subprocess
+import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -48,7 +51,7 @@ def tracklist_text(opts: Options) -> str:
     if opts.tracklist_text is not None:
         return opts.tracklist_text
     if opts.tracklist_file is None:
-        raise VinylripError("No tracklist: give one as text, a file or a link.")
+        raise VinylripError("No release info: give a link to the release, or its tracklist as text or a file.")
     return opts.tracklist_file.read_text()
 
 
@@ -88,25 +91,17 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     date = inputs.recording_date(src)
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
     log("Checksumming the recording…", step="checksum")
-    checksum = inputs.sha256(src)
+    checksum = recording_checksum(src)
     cache = paths.cache() / checksum[:16]
     cache.mkdir(parents=True, exist_ok=True)
 
     # 2. Analysis copy and reference clips
     log("Analysing the recording…", step="analyse")
-    env_path = cache / f"analysis-{opts.start:.3f}.npy"
-    if env_path.exists() and not opts.refresh:
-        x = np.load(env_path)
-    else:
-        x = audio.decode_mono(src, start=opts.start)
-        np.save(env_path, x)
+    x, env_path, peaks_file = analysis_copy(src, cache, opts.start, opts.refresh)
     db = audio.level_db(x)
     sound = audio.sound_db(x)           # for where tracks start and end: without rumble, clicks and pops
     upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
     feats = matching.features(x)
-    peaks_file = cache / f"peaks-{opts.start:.3f}.npy"
-    if not peaks_file.exists() or opts.refresh:
-        np.save(peaks_file, waveform_peaks(x))
     del x
 
     log("Matching each track against its preview…", step="match")
@@ -261,7 +256,8 @@ def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, repo
         name = f"{g.release.artist} – {g.release.album}"
         if not choice.evidence and len(g.items) > 1:
             report.notes.append(f"All {len(g.items)} tracks of {name} were kept. If only some of the tracks were "
-                                "recorded, add a Tracks: line to the Tracklist (such as Tracks: A1, B2) and rip again.")
+                                "recorded, add a Tracks: line to the release info (such as Tracks: A1, B2) and rip "
+                                "again.")
         elif len(on) < len(g.items):
             report.notes.append(f"{name}: {len(on)} of its {len(g.items)} tracks are on the recording, going by "
                                 + ("their previews and lengths" if any(it.found_at is not None for it in g.items)
@@ -284,6 +280,95 @@ def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, repo
 
 def label(it: Item) -> str:
     return f"{it.track.position} {it.title}" if it.track and it.track.position else f"“{it.title}”"
+
+
+_checksums: dict[tuple[Path, int, int], str] = {}     # (recording, size, mtime) → its checksum, in this process
+_busy: dict[Path, threading.Lock] = {}                 # a recording or analysis copy being read or made → its lock
+_busy_lock = threading.Lock()
+
+
+@contextmanager
+def one_at_a_time(key: Path) -> Iterator[None]:
+    """Only one thread at a time works on `key`: the others wait, then find its result made."""
+    with _busy_lock:
+        lock = _busy.setdefault(key, threading.Lock())
+    with lock:
+        yield
+
+
+def recording_checksum(src: Path) -> str:
+    """The recording's sha256, which names its cache. Read once while it stays the same size and age, so asking
+    for its waveform before Find tracks, and Find tracks after, don't each read the whole file."""
+    src = src.resolve()
+    with one_at_a_time(src):
+        st = src.stat()
+        key = (src, st.st_size, st.st_mtime_ns)
+        if key not in _checksums:
+            _checksums[key] = inputs.sha256(src)
+        return _checksums[key]
+
+
+def save_whole(path: Path, write) -> None:
+    """`write(f)` into a file that becomes `path` only once it's all written: a reader never finds half a file."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            write(f)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    tmp.replace(path)
+
+
+def save_array(path: Path, x: np.ndarray) -> None:
+    """np.save, all at once (see save_whole)."""
+    save_whole(path, lambda f: np.save(f, x))
+
+
+def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
+                  peaks_only: bool = False) -> tuple[np.ndarray | None, Path, Path]:
+    """The recording's analysis copy (mono, ANALYSIS_SR, from `start`) and its waveform's peaks, made from it,
+    kept in its `cache`: (the copy, its file, the peaks' file). Made once, one at a time, so the waveform asked
+    for before Find tracks is the one Find tracks keeps, and isn't made twice. `peaks_only`: the copy isn't
+    wanted (None), only the peaks' file, made if it isn't there."""
+    env_path = cache / f"analysis-{start:.3f}.npy"
+    peaks_file = cache / f"peaks-{start:.3f}.npy"
+    with one_at_a_time(env_path):
+        if peaks_only and peaks_file.exists() and not refresh:
+            return None, env_path, peaks_file
+        if env_path.exists() and not refresh:
+            x = np.load(env_path)
+        else:
+            x = audio.decode_mono(src, start=start)
+            save_array(env_path, x)
+        if not peaks_file.exists() or refresh:
+            save_array(peaks_file, waveform_peaks(x))
+    return x, env_path, peaks_file
+
+
+def recording_peaks(src: Path, start: float = 0.0) -> Path:
+    """The file of the waveform's peaks of a recording whose tracks aren't found yet: the ones `analyse` keeps,
+    made by it the same way and kept in the same place, so the waveform doesn't change when the tracks are found
+    and Find tracks doesn't make them again. Made on the first ask, which for a long recording takes a while."""
+    cache = paths.cache() / recording_checksum(src)[:16]
+    cache.mkdir(parents=True, exist_ok=True)
+    return analysis_copy(src.resolve(), cache, start, peaks_only=True)[2]
+
+
+def made_peaks(src: Path, track: list[Path], kept: Path) -> np.ndarray:
+    """The waveform's peaks of `src`, a made file, kept in `kept` with a stamp of every file of its track (`track`)
+    as they are now: a track's formats share them, and a file made again (a new time) has them worked out again.
+    The stamp is taken before the file is read, so a file read while it was still being written is read again."""
+    stamp = inputs.sha256_text(json.dumps(sorted((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in track)))
+    with one_at_a_time(kept):
+        if kept.exists():
+            with contextlib.suppress(OSError, ValueError, KeyError), np.load(kept) as saved:
+                if str(saved["stamp"]) == stamp:
+                    return saved["peaks"]
+        peaks = waveform_peaks(audio.decode_mono(src))
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        save_whole(kept, lambda f: np.savez(f, peaks=peaks, stamp=np.array(stamp)))
+        return peaks
 
 
 def waveform_peaks(x: np.ndarray, sr: int = audio.ANALYSIS_SR) -> np.ndarray:
@@ -383,7 +468,12 @@ def render(plan: Plan) -> Path:
                          report, pos - 1, tags)
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
-        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
+        # The page shows each track as made, with its loudness and (with click or crackle repair) the clicks.
+        repaired = it.clean_stats and (opts.clean.declick or opts.clean.decrackle)
+        clicks = round(it.clean_stats.repairs_per_min * (end - start) / 60) if repaired else None
+        events.emit("made", f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, "
+                    f"gain {it.gain:+.2f} dB{extra})", track=pos, lufs=it.out_lufs, clicks=clicks,
+                    check=False)        # the file's there: a stop now still says so (the next track checks)
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()
@@ -706,7 +796,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
         if rel:
             log(f"  Found on {cat.label}: {rel.source_url}")
             return rel if cat.own_album else keep_screen_album(rel, first)
-    hint = "Add its Bandcamp, Apple Music or Discogs link to the tracklist to fill in the rest."
+    hint = "Add its Bandcamp, Apple Music or Discogs link to the release info to fill in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets vinylrip find "

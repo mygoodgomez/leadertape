@@ -3,14 +3,22 @@
 // rip. The recording happens in the server (see src/vinylrip/server/recorder.py), so it carries on if this page
 // is closed, and a phone (with --lan) can be the remote at the turntable.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { refreshActivity, useActivity } from "./activity";
+import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { refreshActivity, takeTold, useActivity, useTakeSeconds } from "./activity";
+import { ActionBar } from "./frame";
+import { useLiveCheck, type Listening } from "./listening";
+import { choiceKept, findDevice, keptIsHere, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import {
   api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
 } from "./api";
 import { useTheme } from "./theme";
-import { Button, Callout, Icon, Label, Section, Spinner, colours, CANVAS_FONT, cx, duration, num } from "./ui";
+import { hatch, setup, useWidth } from "./Waveform";
+import { ReleaseInfoField, sendable, type useRipTracklist } from "./Tracklist";
+import {
+  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
+  colours, cx, duration, num, size, when, help, Tip,
+} from "./ui";
 
 const STATES: Record<LiveState, string> = {
   waiting: "Waiting for the needle",
@@ -24,23 +32,28 @@ const STATES: Record<LiveState, string> = {
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
 const TARGET: [number, number] = [-12, -6];   // where the loudest parts should peak (levels.TARGET)
 const HOLD_MS = 2000;                 // how long a meter holds its peak
-const WAVE_POINTS = 3000;             // as the server's Wave: past this, two points become one
 const FRAME_S = 0.05;                 // a meter frame
 const BYTES_PER_SAMPLE = 3;           // 24-bit
+// The waveform shows the last WINDOW_S of the take. New audio is drawn at Now, NOW_AT of the way across, and slides
+// left; what's right of Now stays empty.
+const WINDOW_S = 6 * 60;
+const NOW_AT = 0.84;
+const WINDOW_FRAMES = WINDOW_S / FRAME_S;
 
 // --- the take, as the server tells it ----------------------------------------------------------------
 
-/** The take's waveform, kept as the server keeps it (recorder.Wave), from the frames it sends. */
-function addToWave(w: RecordWave, peak: number) {
-  if (w.frames % w.per === 0) w.points.push(peak);
-  else w.points[w.points.length - 1] = Math.max(w.points[w.points.length - 1], peak);
-  w.frames += 1;
-  if (w.points.length > WAVE_POINTS) {
-    const halved: number[] = [];
-    for (let i = 0; i < w.points.length; i += 2) halved.push(Math.max(...w.points.slice(i, i + 2)));
-    w.points = halved;
-    w.per *= 2;
+/** The last six minutes of the take at the meters' rate, each frame's peak (dBFS, the louder channel), from the
+ * frames the server sends: frame f is at `peaks[f % WINDOW_FRAMES]`, for the last WINDOW_FRAMES of `frames`. */
+interface Recent { peaks: Float32Array; frames: number }
+
+/** The last six minutes, from the whole take's waveform the server keeps (recorder.Wave, each point `per` frames):
+ * as fine as it is, until the frames that follow come one by one. */
+function recentOf(w: RecordWave): Recent {
+  const r: Recent = { peaks: new Float32Array(WINDOW_FRAMES).fill(-Infinity), frames: w.frames };
+  for (let f = Math.max(0, w.frames - WINDOW_FRAMES); f < w.frames; f++) {
+    r.peaks[f % WINDOW_FRAMES] = w.points[Math.floor(f / w.per)] ?? -Infinity;
   }
+  return r;
 }
 
 interface Channel { level: number; hold: number; holdAt: number; clip: boolean }
@@ -55,28 +68,29 @@ function nextMeters(prev: Channel[], m: RecordMeter): Channel[] {
   });
 }
 
-/** The take: its status, waveform and meters, live from /api/record/events. */
-function useTake() {
+/** The take: its status, its last six minutes and the meters, live from /api/record/events. The recording's time
+ * goes to the activity too (`takeTold`), so every clock on the page counts from the same moment. */
+export function useTake() {
   const [status, setStatus] = useState<RecordStatus | null>(null);
   const [meters, setMeters] = useState<Channel[]>([]);
-  const wave = useRef<RecordWave>({ points: [], per: 1, frames: 0 });
-  const [, setDrawn] = useState(0);
+  const recent = useRef<Recent>(recentOf({ points: [], per: 1, frames: 0 }));
 
   useEffect(() => {
     const es = new EventSource("/api/record/events");
     es.onopen = () => setOnline(true);
     es.addEventListener("snapshot", (e) => {
-      const { wave: w, seq: _seq, ...rest } = JSON.parse((e as MessageEvent).data) as RecordSnapshot;
-      wave.current = { ...w, points: [...w.points] };
+      const { wave, seq: _seq, ...rest } = JSON.parse((e as MessageEvent).data) as RecordSnapshot;
+      recent.current = recentOf(wave);
+      takeTold(rest);
       setStatus(rest);
-      setDrawn((n) => n + 1);
     });
     es.addEventListener("status", (e) => {
       const s = JSON.parse((e as MessageEvent).data) as RecordStatus;
       if (s.phase === "starting") {                     // a new take: a new waveform and meters
-        wave.current = { points: [], per: 1, frames: 0 };
+        recent.current = recentOf({ points: [], per: 1, frames: 0 });
         setMeters([]);
       }
+      takeTold(s);
       setStatus(s);
     });
     es.addEventListener("messages", (e) => {
@@ -85,9 +99,9 @@ function useTake() {
     });
     es.addEventListener("meter", (e) => {
       const m = JSON.parse((e as MessageEvent).data) as RecordMeter;
-      m.peaks.forEach((p) => addToWave(wave.current, Math.max(...p)));
+      const r = recent.current;
+      for (const p of m.peaks) r.peaks[r.frames++ % WINDOW_FRAMES] = Math.max(...p);
       setMeters((prev) => nextMeters(prev, m));
-      setDrawn((n) => n + 1);
     });
     es.onerror = () => {
       if (es.readyState === EventSource.CONNECTING) setOnline(false);
@@ -95,76 +109,51 @@ function useTake() {
     return () => es.close();
   }, []);
 
-  return { status, meters, wave: wave.current, setStatus, resetClips: () => setMeters((ms) => ms.map((c) => ({ ...c, clip: false }))) };
+  return { status, meters, recent, setStatus, resetClips: () => setMeters((ms) => ms.map((c) => ({ ...c, clip: false }))) };
 }
 
 // --- choosing the input ------------------------------------------------------------------------------
 
-interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
 
-/** The inputs there are now (asked afresh, so an interface just plugged in shows). */
+/** The interfaces there are now (asked afresh, so an interface just plugged in shows; see interfaces.ts). */
 export function useInputs() {
-  const [devices, setDevices] = useState<InputDevice[] | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
-  const load = () => {
-    setDevices(null);
-    api.inputs().then((r) => { setDevices(r.devices); setWhy(r.problem); }).catch((e) => { setDevices([]); setWhy(problem(e)); });
-  };
-  useEffect(load, []);
-  return { devices, why, reload: load };
+  return useInterfaces({ fresh: true });
 }
 
-function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
-  return devices.find((d) => d.name === c.device && (!c.hostapi || d.hostapi === c.hostapi))
-    ?? (c.device === null ? devices.find((d) => d.default) : undefined);
-}
 
-function khz(rate: number) {
-  return `${num(rate / 1000, rate % 1000 ? 1 : 0)} kHz`;
-}
-
-const SELECT = "select h-8 min-w-0 border border-ink bg-panel pl-2 text-sm hover:bg-ink/[0.04] focus:outline-none disabled:opacity-50";
-
-/** The interface, which pair of its inputs, and the sample rate. */
-export function InputPicker({ devices, value, onChange, disabled = false }: {
-  devices: InputDevice[]; value: InputChoice; onChange: (c: InputChoice) => void; disabled?: boolean;
+/** The interface, which pair of its inputs, and the sample rate, side by side. `fallback`: the interface shown is
+ * only the one "Record" falls back on (none kept, or the kept one unplugged), so choosing it keeps it. */
+export function InputPicker({ devices, value, onChange, disabled = false, fallback = false }: {
+  devices: InputDevice[]; value: InputChoice; onChange: (c: InputChoice) => void; disabled?: boolean; fallback?: boolean;
 }) {
   const dev = findDevice(devices, value);
   const pairs = dev ? Math.max(1, Math.floor(dev.channels / 2)) : 1;
   const key = (d: InputDevice) => `${d.hostapi}\u0000${d.name}`;
+  const twice = (d: InputDevice) => devices.filter((x) => x.name === d.name).length > 1;
+  const inputs = dev?.channels === 1 ? [{ value: 1, label: "Input 1" }]
+    : Array.from({ length: pairs }, (_, k) => 2 * k + 1).map((f) => ({ value: f, label: `Inputs ${f}–${f + 1}` }));
+  const rates = dev ? [
+    { value: 0, label: `${khz(dev.default_rate)}, as the interface is set`, short: khz(dev.default_rate) },
+    ...dev.rates.filter((r) => r !== dev.default_rate).map((r) => ({ value: r, label: khz(r) })),
+  ] : [];
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Audio input" className={cx(SELECT, "flex-1")} disabled={disabled}
-          value={dev ? key(dev) : ""}
-          onChange={(e) => {
-            const d = devices.find((x) => key(x) === e.target.value);
+    <div className="space-y-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,9rem)] gap-2">
+        <Select label="Interface" disabled={disabled} value={dev ? key(dev) : null} placeholder="Choose the audio interface" repick={fallback}
+          options={devices.map((d) => ({
+            value: key(d), label: twice(d) ? `${d.name} · ${d.hostapi}` : d.name,
+            note: d.default ? "the Mac's default input" : undefined,
+          }))}
+          onChange={(k) => {
+            const d = devices.find((x) => key(x) === k);
             if (d) onChange({ device: d.name, hostapi: d.hostapi, first: 1, rate: null });
-          }}>
-          {!dev && <option value="">Choose the audio interface</option>}
-          {devices.map((d) => (
-            <option key={key(d)} value={key(d)}>
-              {d.name}{d.default ? " (the Mac's default input)" : ""}{devices.filter((x) => x.name === d.name).length > 1 ? ` · ${d.hostapi}` : ""}
-            </option>
-          ))}
-        </select>
-        {dev && dev.channels > 2 && (
-          <select aria-label="Inputs" className={SELECT} disabled={disabled} value={value.first}
-            onChange={(e) => onChange({ ...value, first: Number(e.target.value) })}>
-            {Array.from({ length: pairs }, (_, k) => 2 * k + 1).map((f) => (
-              <option key={f} value={f}>Inputs {f}–{f + 1}</option>
-            ))}
-          </select>
-        )}
-        {dev && (
-          <select aria-label="Sample rate" className={SELECT} disabled={disabled} value={value.rate ?? ""}
-            onChange={(e) => onChange({ ...value, rate: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">{khz(dev.default_rate)}, as the interface is set</option>
-            {dev.rates.filter((r) => r !== dev.default_rate).map((r) => <option key={r} value={r}>{khz(r)}</option>)}
-          </select>
-        )}
+          }} />
+        <Select label="Inputs" disabled={disabled || !dev} value={dev ? value.first : null} options={inputs}
+          onChange={(first) => onChange({ ...value, first })} />
+        <Select label="Sample rate" disabled={disabled || !dev} value={dev ? value.rate ?? 0 : null} options={rates}
+          onChange={(r) => onChange({ ...value, rate: r || null })} />
       </div>
-      {dev && dev.channels === 1 && <p className="text-xs text-mute">This input is mono: it records one channel.</p>}
+      {dev && dev.channels === 1 && <p className="text-xs text-mute">This interface has one input: it records one channel.</p>}
       {dev && value.rate !== null && value.rate !== dev.default_rate && (
         <p className="text-xs text-mute">
           The interface is set to {khz(dev.default_rate)}. Recording at {khz(value.rate)} sets it to that, for every app using it, until it's set back (in Audio MIDI Setup).
@@ -188,13 +177,14 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
     <div className="flex items-center gap-2">
       <span className="w-3 text-xs text-mute">{label}</span>
       <div className="relative h-4 flex-1 border border-ink bg-paper">
-        <div aria-hidden className="absolute inset-y-0 border-x border-dashed border-line-strong bg-ink/[0.04]"
+        <div aria-hidden className="absolute inset-y-0 border-x border-dashed border-accent bg-accent-soft"
           style={{ left: `${pos(TARGET[0]) * 100}%`, width: `${(pos(TARGET[1]) - pos(TARGET[0])) * 100}%` }} />
-        <div className="absolute inset-y-0 left-0 bg-ink transition-[width] duration-100 ease-linear" style={{ width: `${level * 100}%` }} />
+        <div className="absolute inset-y-px left-px transition-[width] duration-100 ease-linear"
+          style={{ width: `calc(${level * 100}% - 2px)`, backgroundImage: "repeating-linear-gradient(to right, var(--ink) 0 3px, transparent 3px 5px)" }} />
         {hold !== null && hold > 0 && <div className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: `calc(${hold * 100}% - 1px)` }} />}
       </div>
       <span className="tabular w-12 text-right text-xs">{ch && Number.isFinite(ch.hold) && ch.hold > FLOOR_DB ? num(ch.hold) : "−∞"}</span>
-      <button type="button" onClick={onResetClip} title={ch?.clip ? "It reached the top: clipped. Click to reset." : "Lights when it clips"}
+      <button type="button" onClick={onResetClip} {...help(ch?.clip ? "It reached the top: clipped. Click to reset." : "Lights when it clips")}
         aria-label={`${label} clip light${ch?.clip ? ": clipped" : ""}`}
         className={cx("size-4 shrink-0 border", ch?.clip ? "border-clip bg-clip" : "border-line-strong bg-panel")} />
     </div>
@@ -202,23 +192,22 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
 }
 
 function Scale() {
-  const marks = [-60, -48, -36, -24, -12, -6, -3, 0];
-  // On a phone the scale is too narrow for −48 and −3 beside their neighbours.
-  const wide = new Set([-48, -3]);
+  const marks = [-60, -48, -36, -24, -12, -6, 0];
   return (
     <div className="flex items-center gap-2" aria-hidden>
       <span className="w-3" />
       <div className="relative h-3 flex-1 text-[0.6rem] text-mute">
         {marks.map((m) => (
-          <span key={m} className={`tabular absolute -translate-x-1/2 ${wide.has(m) ? "max-sm:hidden" : ""}`} style={{ left: `${pos(m) * 100}%` }}>{m === 0 ? "0" : num(m, 0)}</span>
+          <span key={m} className={cx("tabular absolute -translate-x-1/2", TARGET.includes(m) && "font-bold text-accent-ink")}
+            style={{ left: `${pos(m) * 100}%` }}>{m === 0 ? "0" : num(m, 0)}</span>
         ))}
       </div>
-      <span className="w-12" /><span className="size-4" />
+      <span className="w-12 text-[0.6rem] tracking-[0.1em] text-mute">dBFS</span><span className="size-4" />
     </div>
   );
 }
 
-function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
+export function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
   const labels = channels === 1 ? ["M"] : ["L", "R"];
   return (
     <div className="space-y-1.5">
@@ -228,109 +217,201 @@ function Meters({ channels, meters, onResetClips }: { channels: number; meters: 
   );
 }
 
-// (min) between the waveform's time marks: every minute for the first 10, then every 5 up to 50, then every 10.
-// A narrow screen skips on to the next step instead of crowding them.
-const MARK_STEPS = [1, 5, 10, 30, 60];
-const markEvery = (minutes: number) => (minutes <= 10 ? 1 : minutes <= 50 ? 5 : 10);
-const MARK_GAP_PX = 56;
-const AXIS_H = 14;
+const AXIS_H = 22;                    // (px) under the waveform: each minute's time
 
-/** What's been recorded so far, the whole take across the width (at least two minutes of it), with a mark
- * every minute (every 5 once it passes 10 minutes, every 10 once it passes 50) and the minutes under it. The
- * time recorded is the big one above. */
-function TakeWave({ wave, height = 96 }: { wave: RecordWave; height?: number }) {
-  useTheme();   // redrawn (it draws on every render) in the page's colours when light or dark changes
+/** The last six minutes of the take, drawn as the rip's waveform is: the loudest peak in each pixel's time, solid in
+ * proportion to full scale, with the quiet detail (the meters' dB scale) behind it in hairlines. The newest audio is
+ * at the Now line ("End" once it's stopped) and slides left; until six minutes have passed, it starts at a dashed
+ * "Record pressed". Each minute's time under it. Drawn in an animation frame when there's something new (so not
+ * while the tab is hidden), and never because something else on the page changed. */
+const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
+  recent: RefObject<Recent>; ended: boolean; height?: number;
+}) {
+  const theme = useTheme();     // redrawn in the page's colours when light or dark changes
   const ref = useRef<HTMLCanvasElement>(null);
+  const pressedLabel = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
+  const now = Math.floor(width * NOW_AT);                   // (px) Now: the audio is drawn in the columns left of it
+
   useEffect(() => {
-    const canvas = ref.current, el = box.current;
-    if (!canvas || !el) return;
-    const width = el.clientWidth;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round((height + AXIS_H) * dpr);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height + AXIS_H}px`;
-    const ctx = canvas.getContext("2d")!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const c = colours();
-    ctx.clearRect(0, 0, width, height + AXIS_H);
-    ctx.fillStyle = c.paper;
-    ctx.fillRect(0, 0, width, height);
-    const mid = height / 2;
-    const span = Math.max(wave.frames, 120 / FRAME_S) / wave.per;        // points across the width
-    const step = width / span;
-    const pxPerMin = (60 / FRAME_S / wave.per) * step;
-    const least = markEvery(wave.frames * FRAME_S / 60);
-    const every = MARK_STEPS.find((m) => m >= least && m * pxPerMin >= MARK_GAP_PX) ?? 60;
-    ctx.font = CANVAS_FONT;
-    ctx.textBaseline = "top";
-    let labelEnd = -Infinity;                                 // where the last label drawn ends
-    for (let m = every; m * pxPerMin < width; m += every) {   // under the waveform, so they're never hidden by it
-      const x = Math.round(m * pxPerMin) + 0.5;
-      ctx.fillStyle = c.line;
-      ctx.fillRect(x - 0.5, 0, 1, height);
+    let frame = 0, drawn = -1;
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      const canvas = ref.current, r = recent.current;
+      if (!canvas || !width || r.frames === drawn) return;
+      drawn = r.frames;
+      const full = height + AXIS_H, dpr = window.devicePixelRatio || 1;
+      let ctx: CanvasRenderingContext2D;
+      if (canvas.width === Math.round(width * dpr) && canvas.height === Math.round(full * dpr)) {
+        ctx = canvas.getContext("2d")!;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, full);
+      } else ctx = setup(canvas, width, full);
+      const c = colours();
+      const perPx = WINDOW_S / now;                         // (s) a pixel's time
+      const total = r.frames * FRAME_S;                     // (s) recorded
+      const xOf = (t: number) => now - (total - t) / perPx;
+      const mid = height / 2, half = mid - 6;
+
+      ctx.font = CANVAS_FONT;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      for (let m = Math.max(0, Math.ceil((total - WINDOW_S) / 60)); m * 60 <= total; m++) {
+        const x = Math.round(xOf(m * 60));
+        if (x < 0) continue;
+        ctx.fillStyle = c.line;                             // a hairline at each minute, and its time under it
+        ctx.fillRect(x, 0, 1, height);
+        ctx.fillStyle = c.lineStrong;
+        ctx.fillRect(x, height, 1, 4);
+        if (x >= 16 && x <= now - 16) {
+          ctx.fillStyle = c.mute;
+          ctx.fillText(duration(m * 60), x, height + 7);
+        }
+      }
       ctx.fillStyle = c.lineStrong;
-      ctx.fillRect(x - 0.5, height, 1, 4);
-      // The label, unless it would run into the one before (the newest mark, at the right edge, until there's room).
-      const label = m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60}` : `${m / 60} h`;
-      const w = ctx.measureText(label).width;
-      const at = Math.min(x + 3, width - w);
-      if (at < labelEnd + 6) continue;
-      ctx.fillStyle = c.mute;
-      ctx.fillText(label, at, height + 3);
-      labelEnd = at + w;
-    }
-    ctx.strokeStyle = c.line;
-    ctx.setLineDash([2, 3]);
-    for (const db of TARGET) {                            // the band the loudest parts should peak in
-      const y = pos(db) * (mid - 2);
-      ctx.beginPath(); ctx.moveTo(0, mid - y); ctx.lineTo(width, mid - y); ctx.moveTo(0, mid + y); ctx.lineTo(width, mid + y); ctx.stroke();
-    }
-    ctx.setLineDash([]);
-    ctx.fillStyle = c.ink;
-    wave.points.forEach((p, i) => {
-      const h = Math.max(0.5, pos(p) * (mid - 2));
-      ctx.fillRect(i * step, mid - h, Math.max(step, 1), 2 * h);
-    });
-    ctx.strokeStyle = c.ink;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
-  });
-  return <div ref={box}><canvas ref={ref} className="block" aria-label="The take's waveform" /></div>;
-}
+      ctx.fillRect(0, height, width, 1);
+      ctx.strokeStyle = c.line;                             // the band the loudest parts should peak in
+      ctx.setLineDash([2, 3]);
+      for (const db of TARGET) {
+        const y = pos(db) * half;
+        ctx.beginPath(); ctx.moveTo(0, mid - y); ctx.lineTo(now, mid - y); ctx.moveTo(0, mid + y); ctx.lineTo(now, mid + y); ctx.stroke();
+      }
+      // Each column: the loudest of the frames in its time.
+      const detail = hatch(ctx, c.ink);
+      const first = Math.max(0, r.frames - WINDOW_FRAMES);
+      for (let x = 0; x < now; x++) {
+        const end = Math.floor((total - (now - x - 1) * perPx) / FRAME_S);   // (frames) the column's time
+        if (end <= first) continue;                         // before Record was pressed, or six minutes ago
+        const a = Math.max(first, Math.floor((total - (now - x) * perPx) / FRAME_S));
+        const b = Math.min(r.frames, Math.max(a + 1, end));
+        let peak = -Infinity;
+        for (let f = a; f < b; f++) peak = Math.max(peak, r.peaks[f % WINDOW_FRAMES]);
+        if (!Number.isFinite(peak)) continue;
+        const quiet = Math.max(0.5, pos(peak) * half);
+        const loud = Math.max(0.5, Math.min(1, 10 ** (peak / 20)) * half);
+        ctx.fillStyle = detail;
+        ctx.fillRect(x, mid - quiet, 1, 2 * quiet);
+        ctx.fillStyle = c.ink;
+        ctx.fillRect(x, mid - loud, 1, 2 * loud);
+      }
+      const pressed = Math.round(xOf(0));                   // Record pressed, until it's slid out of view
+      const label = pressedLabel.current;
+      if (pressed > 0) {
+        ctx.strokeStyle = c.mute;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(pressed + 0.5, 0); ctx.lineTo(pressed + 0.5, height); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      if (label) {
+        label.hidden = pressed <= 0;
+        label.style.left = `${pressed}px`;
+        label.style.transform = pressed < 120 ? "none" : "translateX(-100%)";
+      }
+      ctx.fillStyle = c.accent;                             // Now
+      ctx.fillRect(now, 0, 1, height);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [recent, width, height, now, theme]);
+
+  return (
+    <div ref={box} className="relative">
+      <canvas ref={ref} className="block" aria-label="The recording's waveform" style={{ height: height + AXIS_H }} />
+      <span ref={pressedLabel} hidden className="absolute bottom-[30px] px-2 text-[0.62rem] tracking-[0.15em] whitespace-nowrap text-ink-2 uppercase">
+        Record pressed
+      </span>
+      <span className="absolute top-2 pl-2 text-[0.62rem] font-medium tracking-[0.15em] text-accent-ink uppercase" style={{ left: now }}>
+        {ended ? "End" : "Now"}
+      </span>
+    </div>
+  );
+});
 
 // --- advice ------------------------------------------------------------------------------------------
 
-function Advice({ messages, onDismiss, onStop }: { messages: RecordMessage[]; onDismiss: (id: string) => void; onStop: () => void }) {
-  const restart = messages.filter((m) => m.level === "restart");
-  const fix = messages.filter((m) => m.level === "fix");
-  const info = messages.filter((m) => m.level === "info");
-  const line = (m: RecordMessage, className?: string) => (
-    <li key={m.id} className={cx("flex items-start gap-2", className)}>
-      <span className="min-w-0 flex-1">{m.text}</span>
-      {m.id === "needle_up" && <Button variant="ghost" className="h-6 text-xs" onClick={onStop}>Stop</Button>}
-      <button type="button" onClick={() => onDismiss(m.id)} aria-label="Dismiss" title="Dismiss"
-        className="grid size-6 shrink-0 place-items-center text-faint hover:text-accent-ink"><Icon name="close" className="size-3" /></button>
-    </li>
-  );
+/** Auto-stop, said: "It stops by itself 1 minute after the music ended." (as live.Take counts it: from when the
+ * music ended, not from now). */
+function autoStop(status: RecordStatus) {
+  return status.stop_at_end ? ` The recording will stop by itself ${inWords(status.stop_after_s)} after the music ends.` : "";
+}
+
+function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => void }) {
   return (
-    <div aria-live="polite" className="space-y-3">
+    <button type="button" onClick={() => onDismiss(id)} aria-label="Dismiss" {...help("Dismiss")}
+      className="grid size-5 shrink-0 place-items-center text-faint hover:text-accent-ink"><Icon name="close" className="size-3" /></button>
+  );
+}
+
+/** What can't wait, at the top of the Recording box where it's seen at once: the record has ended (with Stop now
+ * and the auto-stop settings), and what means starting the side again. Each dismissable. While it records. */
+function Alerts({ status, onDismiss, onStop }: {
+  status: RecordStatus; onDismiss: (id: string) => void; onStop: () => void;
+}) {
+  const runOut = status.messages.find((m) => m.id === "run_out");
+  const restart = status.messages.filter((m) => m.level === "restart");
+  if (!runOut && !restart.length) return null;
+  return (
+    <div aria-live="polite" className="space-y-3 px-5 pt-4">
+      {runOut && (
+        <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)}>
+          <p>{runOut.text}</p>
+          <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            <Button variant="ghost" className="-ml-1.5 h-6" onClick={onStop}>Stop now</Button>
+            <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
+          </p>
+        </Callout>
+      )}
       {restart.length > 0 && (
         <div className="border border-accent bg-panel">
           <div className="flex items-center gap-2 border-b border-dashed border-accent px-3 py-1.5 text-xs font-medium tracking-[0.15em] text-accent-ink uppercase">
             <Icon name="alert" className="size-3.5" /> Start the side again
           </div>
-          <ul className="space-y-2 px-3 py-2.5 text-sm text-accent-ink">{restart.map((m) => line(m))}</ul>
+          <ul className="space-y-2 px-3 py-2.5 text-sm text-accent-ink">
+            {restart.map((m) => (
+              <li key={m.id} className="flex items-start gap-2">
+                <span className="min-w-0 flex-1">{m.text}</span><Dismiss id={m.id} onDismiss={onDismiss} />
+              </li>
+            ))}
+          </ul>
         </div>
       )}
-      {info.length > 0 && <ul className="space-y-1.5 text-sm">{info.map((m) => line(m))}</ul>}
+    </div>
+  );
+}
+
+/** The rest of the recorder's advice, each line with a warning (or a tick, when there's nothing to put right), each
+ * dismissable: what to fix before the next record, and what's just so. Once it's stopping, only those. */
+function Notes({ status, recording, onDismiss, onStop }: {
+  status: RecordStatus; recording: boolean; onDismiss: (id: string) => void; onStop: () => void;
+}) {
+  const messages = status.messages;
+  const restart = messages.filter((m) => m.level === "restart");
+  const fix = messages.filter((m) => m.level === "fix");
+  const info = messages.filter((m) => m.level === "info" && m.id !== "run_out");
+  const line = (m: RecordMessage) => (
+    <li key={m.id} className="flex items-start gap-2">
+      <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">{m.text}</span>
+      {m.id === "needle_up" && recording && <Button variant="ghost" className="-my-1 h-6 text-xs" onClick={onStop}>Stop now</Button>}
+      <Dismiss id={m.id} onDismiss={onDismiss} />
+    </li>
+  );
+  return (
+    <div aria-live="polite" className="space-y-4">
       {fix.length > 0 && (
-        <div className="border border-dashed border-line-strong">
-          <div className="px-3 pt-2 text-[0.68rem] tracking-[0.15em] text-mute uppercase">To fix before the next record</div>
-          <ul className="space-y-1.5 px-3 py-2 text-xs text-ink-2">{fix.map((m) => line(m))}</ul>
+        <div>
+          <Label className="mb-2">To fix before the next record</Label>
+          <ul className="space-y-2 text-sm text-accent-ink">{fix.map(line)}</ul>
         </div>
       )}
+      <ul className="space-y-2 text-sm">
+        {info.map(line)}
+        {!restart.length && !fix.length && (
+          <li className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Nothing to put right so far</li>
+        )}
+      </ul>
+      {recording && <p className="text-sm text-mute">Flip the record when this side ends.{autoStop(status)}</p>}
     </div>
   );
 }
@@ -344,19 +425,25 @@ const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
 function useInputChoice() {
   const { devices, why, reload } = useInputs();
   const [choice, setChoice] = useState<InputChoice | null>(null);
+  const [kept, setKept] = useState<InputChoice | null>(null);       // as Settings keeps it
   useEffect(() => {
-    api.settings().then((s) => setChoice((c) => c ?? {
-      device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate,
-    })).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
+    api.settings().then((s) => {
+      setKept(savedChoice(s));
+      setChoice((c) => c ?? savedChoice(s));
+    }).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
   }, []);
   const dev = devices && choice ? findDevice(devices, choice) : undefined;
   useEffect(() => {
-    if (devices?.length && choice && !dev) {
-      const d = devices.find((x) => x.default) ?? devices[0];
-      setChoice({ device: d.name, hostapi: d.hostapi, first: 1, rate: null });
-    }
+    if (devices?.length && choice && !dev) setChoice(willRecordFrom(devices, choice)!.choice);
   }, [devices, choice, dev]);
-  return { devices, why, reload, choice, setChoice, dev };
+  /** Chosen, and kept in Settings at once (as Settings' own picker does). */
+  const choose = (c: InputChoice) => {
+    setChoice(c);
+    setKept(c);
+    api.saveSettings({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })
+      .then(choiceKept).catch(() => {});
+  };
+  return { devices, why, reload, choice, setChoice, choose, kept, dev };
 }
 
 /** "Scarlett 2i2 · inputs 1–2 · 48 kHz" */
@@ -364,8 +451,8 @@ function inputLine(dev: InputDevice, c: InputChoice) {
   return [dev.name, dev.channels > 2 && `inputs ${c.first}–${c.first + 1}`, khz(c.rate ?? dev.default_rate)].filter(Boolean).join(" · ");
 }
 
-/** Set up and press Record, for a new rip (`rip` not given: New rip) or a rip waiting for its take. The input
- * doesn't listen until Record, or Check level. `tracklist` is the tracklist's field; a new rip's text goes with
+/** Set up and press Record, for a rip waiting for its take (New rip has RecordItNow, below). The input doesn't
+ * listen until Record, or Check level. (`rip` not given: a new rip, as New rip was before its live meter.) `tracklist` is the tracklist's field; a new rip's text goes with
  * Record. Record waits while a rip's files are made (the two never run at once), or another take records. */
 export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, onRecording }: {
   rip?: Job; tracklist: ReactNode; tracklistText: string | null; tracklistProblem: string | null;
@@ -375,7 +462,6 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const { devices, why, reload, choice, setChoice, dev } = useInputChoice();
   const activity = useActivity();
   const [changing, setChanging] = useState(false);
-  const [stopAtEnd, setStopAtEnd] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -397,7 +483,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const start = async (mode: "check" | "record") => {
     const s = await act(mode, () => api.record({
       mode, device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-      rate: choice?.rate ?? null, stop_at_end: stopAtEnd, job: rip?.id ?? null,
+      rate: choice?.rate ?? null, job: rip?.id ?? null,     // auto-stop: as Settings says
       tracklist_text: mode === "record" && !rip ? tracklistText : null,
     }));
     if (s?.job && mode === "record") {
@@ -413,7 +499,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const elsewhere = status.mode === "record" && phase !== "idle" ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
-    : making ? `Ready when the ${making.files_word} are made.`
+    : making ? "Recording waits while the files are made."
     : !dev ? "Choose the audio interface first." : tracklistProblem;
   const rate = choice?.rate ?? dev?.default_rate ?? 48000;
   const diskLeft = status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE);
@@ -427,14 +513,14 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
       )}
       <div className="space-y-6">
         <div>
-          <Label className="mb-2">Input</Label>
-          {devices === null || choice === null ? <div className="flex h-8 items-center text-mute"><Spinner /></div>
+          <Label className="mb-2">Interface</Label>
+          {devices === null || choice === null ? <LoadingInterfaces className="h-8" />
             : devices.length === 0 ? (
-              <p className="text-sm text-accent-ink">{why ?? "No audio input found. Plug the interface in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+              <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
             ) : changing || !dev ? (
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={checking} /></div>
-                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} title="List the inputs again (an interface just plugged in)"><Icon name="reset" className="size-3.5" /></Button>
+                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
                 {dev && <Button variant="ghost" className="text-xs" onClick={() => setChanging(false)}>Done</Button>}
               </div>
             ) : (
@@ -454,11 +540,11 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
                   {status.gain_advice ?? "Play the loudest part of the record…"}
                 </p>
                 <button type="button" className={cx(LINK, "text-xs")} onClick={() => { resetClips(); act("hold", async () => { await api.resetHold(); return api.recordStatus(); }); }}>Measure again</button>
-                <button type="button" className={cx(LINK, "text-xs")} onClick={() => act("stop", api.stopRecording)}>Stop checking</button>
+                <button type="button" className={cx(LINK, "text-xs")} onClick={() => act("stop", api.stopCheck)}>Stop checking</button>
               </>
             ) : (
               <p className="text-xs text-mute">
-                The input listens once you press Record. <button type="button" className={LINK} disabled={!dev || phase !== "idle"}
+                The interface listens once you press “Record”. <button type="button" className={LINK} disabled={!dev || phase !== "idle"}
                   onClick={() => start("check")}>Check level</button>{busy === "check" && <Spinner />} first, if the gain wants setting (nothing is saved).
               </p>
             )}
@@ -467,18 +553,13 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </div>
 
         <div>
-          <Label className="mb-2">Tracklist <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), Find tracks starts at Stop</span></Label>
+          <Label className="mb-2">Release info <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), “ID tracks” starts at “Stop”</span></Label>
           {tracklist}
         </div>
-
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="check" checked={stopAtEnd} onChange={(e) => setStopAtEnd(e.target.checked)} />
-          Stop by itself when the record ends <span className="text-xs text-mute">(the needle up for 2 minutes after the music)</span>
-        </label>
       </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dotted border-line-strong pt-4">
-        <span title={waitFor ?? undefined}>
+        <span {...help(waitFor ?? undefined)}>
           <Button variant="primary" onClick={() => start("record")} busy={busy === "record"}
             disabled={!!waitFor || !(phase === "idle" || phase === "checking")}>
             <span aria-hidden className="size-2.5 bg-clip" /> Record
@@ -486,21 +567,198 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </span>
         <p className="min-w-0 flex-1 text-xs text-mute">
           {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-            : waitFor ?? "Press Record, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}
+            : waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}
         </p>
       </div>
     </Section>
   );
 }
 
+// --- New rip: the live meter and Record -------------------------------------------------------------
+
+/** What the live meter says under it: the advice for the loudest peak held, or why it isn't listening. */
+export function CheckLine({ status, live, kept, onMeasureAgain }: {
+  status: RecordStatus; live: Listening; kept: InputChoice | null; onMeasureAgain: () => void;
+}) {
+  const quiet = "text-mute";
+  const button = cx(LINK, "text-xs");
+  if (!live.ours) {
+    const asked = status.mode === "check" && status.phase === "starting" || live.pending;
+    return (
+      <p className={cx("text-sm", quiet)}>
+        {status.mode === "record" && status.phase !== "idle" ? "The interface is recording."
+          : !live.listen ? <>
+              {kept?.device ? `“${kept.device}” isn't plugged in now. ` : ""}Not listening.{" "}
+              <button type="button" className={button} onClick={live.start}>Listen</button>
+            </>
+          : asked ? <>Listening to the interface<Spinner /></>
+          : live.elsewhere ? `Another window is listening to “${live.elsewhere}”.`
+          : <>Not listening. <button type="button" className={button} onClick={live.start}>Listen again</button></>}
+      </p>
+    );
+  }
+  const advice = status.gain_advice;
+  const right = advice?.startsWith("The level's right");
+  return (
+    <p className="flex items-baseline gap-2 text-sm" aria-live="polite">
+      {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
+      <span className="min-w-0 flex-1 leading-6">
+        {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
+        <Tip tip={advice && !right ? "vinylrip can't change the interface's gain: turn its knob by about that much." : undefined}
+          className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
+        <span className={quiet}>The meter holds the peak; clicks don't count.</span>{" "}
+        <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>{" "}
+        <button type="button" className={cx(button, "text-mute")} onClick={live.stop}>Stop listening</button>
+      </span>
+    </p>
+  );
+}
+
+/** New rip's "Record it now": the interface, its inputs and rate (a change is kept in Settings at once), and the
+ * live meter (see listening.ts), with "Record" (and what happens at "Stop") in the action bar. The release info
+ * typed below goes with Record (`tracklistText`, unless it can't be read: `tracklistProblem`). Record waits while a
+ * rip's files are made, or another rip records. */
+export function RecordItNow({ tracklistText, tracklistProblem, onRecording, className }: {
+  tracklistText: string | null; tracklistProblem: string | null; onRecording: (job: string) => void; className?: string;
+}) {
+  const { status, meters, setStatus, resetClips } = useTake();
+  const { devices, why, reload, choice, choose, kept, dev } = useInputChoice();
+  const activity = useActivity();
+  const recordPressed = useRef(false);
+  const live = useLiveCheck({ status, setStatus, devices, kept, choice, dev, recordPressed });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const record = async () => {
+    recordPressed.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const s = await api.record({
+        mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
+        rate: choice?.rate ?? null, job: null, tracklist_text: tracklistText,       // auto-stop: as Settings says
+      });
+      setStatus(s);
+      if (s.job) {
+        refreshActivity();
+        choiceKept();                                  // (Record keeps the choice)
+        onRecording(s.job);
+      }
+    } catch (e) {
+      setError(problem(e));
+      recordPressed.current = false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const phase = status?.phase;
+  const elsewhere = status?.mode === "record" && phase !== "idle" ? status.job : undefined;
+  const making = activity?.running?.status === "rendering" ? activity.running : null;
+  const waitFor = elsewhere !== undefined ? "Another rip is recording."
+    : making ? "Recording waits while the files are made."
+    : !dev ? "Choose the audio interface first."
+    : tracklistProblem ? "The release info can't be read: fix it, or empty the box." : null;
+  const rate = choice?.rate ?? dev?.default_rate ?? 48000;
+  const diskLeft = status ? status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE) : null;
+  const problemNow = error ?? live.error;
+  const reloadAll = () => {
+    reload();
+    if (live.listen) live.start();
+  };
+
+  return (
+    <>
+      <Section title="Record it now" aside={diskLeft !== null && <DiskLeft seconds={diskLeft} />} className={className}>
+        {problemNow && <div className="mb-5"><Callout tone="red" title={problemNow}
+          onDismiss={() => (error ? setError(null) : live.dismiss())} /></div>}
+        {/* What went wrong with the last take, said once (Record may have said it already). */}
+        {status?.error && phase === "idle" && status.error !== problemNow && (
+          <div className="mb-5"><Callout tone="red" title={status.error}
+            onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
+        )}
+        {!status || devices === null || choice === null ? <LoadingInterfaces className="h-8" />
+          : devices.length === 0 ? (
+            <Callout title="No audio interface found">
+              {why && <p className="mb-2 text-mute">{why}</p>}
+              <p className="flex flex-wrap items-center gap-x-2">
+                Plug the interface in, then refresh the list
+                <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
+                  {...help("List the interfaces again")}>
+                  <Icon name="reset" className="size-3.5" />
+                </Button>
+              </p>
+            </Callout>
+          ) : (
+            <>
+              <div className="mb-2 flex items-center justify-between">
+                <Label>Interface</Label>
+                <button type="button" onClick={reloadAll} aria-label="Refresh the list"
+                  {...help("List the interfaces again (one just plugged in)")}
+                  className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
+                  <Icon name="reset" className="size-3.5" />
+                </button>
+              </div>
+              <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
+                fallback={!kept || !keptIsHere(devices, kept)} />
+              <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
+              <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
+                onResetClips={resetClips} />
+              <div className="mt-3">
+                <CheckLine status={status} live={live} kept={kept} onMeasureAgain={() => {
+                  resetClips();
+                  api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                }} />
+              </div>
+            </>
+          )}
+        {/* Record, in its box: what happens at Stop beside it. */}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-dashed border-line-strong pt-4">
+          <p className="mr-auto min-w-0 text-sm text-ink-2">
+            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+              : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
+          </p>
+          <span {...help(waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music.")}>
+            <Button variant="accent" onClick={record} busy={busy}
+              disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
+              {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+            </Button>
+          </span>
+        </div>
+      </Section>
+    </>
+  );
+}
+
 // --- recording ---------------------------------------------------------------------------------------
 
-/** The rip's take as it records: the time, what's happening, the meters and waveform, advice, its tracklist
- * (Find tracks starts with it at Stop), and Stop or Start again. `beforeStop`: the tracklist typed, sent. */
-export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
-  rip: Job; tracklist: ReactNode; hasTracklist: boolean; beforeStop: () => Promise<void>;
-}) {
-  const { status, meters, wave, setStatus, resetClips } = useTake();
+/** "21:40 recorded", counting on between the server's answers: the rip's header line while it records. */
+export function RecordedSoFar({ job }: { job: Job }) {
+  const activity = useActivity();
+  const seconds = useTakeSeconds(activity);
+  return <>{activity?.take?.job === job.id && seconds !== null ? `${duration(seconds)} recorded` : "Recording"}</>;
+}
+
+/** The big clock: "02:10", "1:02:10". */
+function clock(seconds: number) {
+  const t = duration(seconds);
+  return t.length === 4 ? `0${t}` : t;
+}
+
+/** REC, filled from the needle dropping until the side has finished, outlined while it waits for the needle, sits in
+ * the run-out or is lifted (still recording). */
+function RecLight({ state }: { state: LiveState | null }) {
+  const down = !!state && ["lead_in", "playing", "between"].includes(state);
+  return <Chip look={down ? "live" : "waiting"}>{down && <span aria-hidden className="size-1.5 rounded-full bg-current" />}REC</Chip>;
+}
+
+/** The rip's take as it records: the time, what's happening, the meters, the last six minutes of waveform, its
+ * release info (“ID tracks” starts with it at “Stop”) and the recorder's notes; in the action bar, “Stop” and
+ * “Start again”. `tracklist`: the rip's release info, sent before “Stop”. */
+export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: ReturnType<typeof useRipTracklist> }) {
+  const { status, meters, recent, setStatus, resetClips } = useTake();
+  const activity = useActivity();
+  const told = useTakeSeconds(activity);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ending, setEnding] = useState<"stop" | "discard" | null>(null);    // what the take ended with, here
@@ -517,56 +775,90 @@ export function RecordingStage({ rip, tracklist, hasTracklist, beforeStop }: {
       setBusy(null);
     }
   }
-  const stop = () => act("stop", async () => { await beforeStop(); return api.stopRecording(); });
+  const stop = () => act("stop", async () => { await tracklist.flush(); return api.stopRecording(); });
 
   // Between the take ending and the rip saying so: a moment.
   if (!status || status.job !== rip.id || status.phase === "idle") {
     return <div className="mt-16 flex justify-center gap-2 text-sm text-mute">
-      {ending === "discard" ? "Moving the take to the Trash" : "Saving the recording"}<Spinner /></div>;
+      {ending === "discard" ? "Moving the recording to the Trash" : "Saving the recording"}<Spinner /></div>;
   }
   const phase = status.phase;
+  const recording = phase === "recording";
+  const saving = phase === "stopping" || phase === "saving";
+  const given = tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
+  const unreadable = tracklist.text.trim() !== "" && tracklist.check !== null && !tracklist.check.readable;
+  const seconds = activity?.take?.job === rip.id && told !== null ? told : status.seconds;   // as the title bar says
+  const channels = status.channels ?? 2;
+  const bytes = status.seconds * (status.rate ?? 0) * Math.min(2, channels) * BYTES_PER_SAMPLE;
+
   return (
-    <Section title="Recording" aside={phase === "saving" ? "Saving" : phase === "stopping" ? "Stopping" : undefined}>
-      {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-        <div className="tabular text-3xl font-bold tracking-tight">{duration(status.seconds)}</div>
-        <div className="text-sm" aria-live="polite">
-          {phase === "recording" && status.state ? STATES[status.state] : phase === "saving" ? <>Saving the recording<Spinner /></> : <>Stopping<Spinner /></>}
+    <>
+      <Section title="Recording" bodyClassName=""
+        aside={saving ? "Saving" : status.disk_seconds !== null && <DiskLeft seconds={status.disk_seconds} />}>
+        {error && <div className="px-5 pt-4"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+        {recording && <Alerts status={status} onStop={stop} onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} />}
+        <div className="flex items-center gap-x-10 gap-y-4 px-5 py-4">
+          <div className="shrink-0">
+            <div className={cx("tabular text-7xl leading-none font-medium tracking-tight", saving && "text-mute")}>{clock(seconds)}</div>
+            <div className="mt-4 flex items-center gap-3 text-sm" aria-live="polite">
+              {saving ? <StatusChip job={rip} saving /> : <RecLight state={status.state} />}
+              {recording ? <span>{status.state ? STATES[status.state] : "Starting"}</span>
+                : phase === "saving" ? <span>Saving the recording <span className="text-mute">{size(bytes)}, 24-bit</span></span>
+                : <span>Stopping</span>}
+            </div>
+            <p className="mt-2 text-xs text-mute">{status.device} · {khz(status.rate ?? 0)}</p>
+          </div>
+          <div className="min-w-0 flex-1">
+            <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
+          </div>
         </div>
-        {status.disk_seconds !== null && <DiskLeft seconds={status.disk_seconds} />}
+        <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
+      </Section>
+
+      <div className="mt-6 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
+        <Section title="Release info">
+          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded}
+            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."} />
+          {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
+          {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
+          {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
+        </Section>
+        <Section title="Notes">
+          <Notes status={status} recording={recording} onStop={stop}
+            onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} />
+        </Section>
       </div>
-      <p className="mt-1 text-xs text-mute">{status.device} · {khz(status.rate ?? 0)}</p>
-      <div className="mt-4"><Meters channels={status.channels ?? 2} meters={meters} onResetClips={resetClips} /></div>
-      <div className="mt-4"><TakeWave wave={wave} /></div>
-      {status.messages.length > 0 && <div className="mt-4"><Advice messages={status.messages}
-        onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} onStop={stop} /></div>}
-      <div className="mt-5">
-        <Label className="mb-2">Tracklist <span className="normal-case tracking-normal text-faint">· Find tracks starts with it at Stop</span></Label>
-        {tracklist}
-      </div>
-      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
-        <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={phase !== "recording"}>
-          <span aria-hidden className="size-2.5 bg-current" /> Stop
-        </Button>
-        <Button variant="danger" disabled={phase !== "recording"} busy={busy === "discard"}
-          title="The take goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again"
-          onClick={() => act("discard", api.discardTake)}>Start again</Button>
-        <p className="ml-auto text-xs text-mute">
-          {hasTracklist ? "At Stop, Find tracks starts." : "At Stop, the rip asks what it was."}
-          {status.stop_at_end && " It stops by itself once the needle's been up 2 minutes after the music."}
+
+      <ActionBar>
+        <p className="mr-auto min-w-0 truncate text-[0.68rem] tracking-[0.18em] text-mute uppercase">
+          Recording <span className="text-faint">//</span> {when(rip.created, true)}
         </p>
-      </div>
-    </Section>
+        <Button variant="danger" disabled={!recording} busy={busy === "discard"}
+          {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}
+          onClick={() => act("discard", api.discardTake)}>Start again</Button>
+        <Button variant="accent" onClick={stop} busy={busy === "stop"} disabled={!recording}
+          {...help(given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}>
+          {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
+        </Button>
+      </ActionBar>
+    </>
   );
 }
 
+/** Auto-stop's time, in words: "10 seconds", "1 minute", "5 minutes". */
+function inWords(seconds: number) {
+  const [n, unit] = seconds % 60 ? [seconds, "second"] : [seconds / 60, "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** "41 hours of disk space", "1 h 20 min of disk space", "25 min of disk space" (in orange, under half an hour). */
 function DiskLeft({ seconds }: { seconds: number }) {
   const low = seconds < 30 * 60;
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
   return (
     <span className={cx("tabular text-xs", low ? "text-accent-ink" : "text-mute")}
-      title="How long it can record before the disk is full (24-bit). It stops before then, keeping what's recorded.">
-      {h ? `${h} h ${m} min` : `${m} min`} of disk left
+      {...help("How long it can record before the disk is full (24-bit). It stops before then, keeping what's recorded.", true)}>
+      {h >= 10 ? `${h} hours` : h ? `${h} h ${m} min` : `${m} min`} of disk space
     </span>
   );
 }

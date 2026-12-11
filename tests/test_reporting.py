@@ -58,13 +58,24 @@ def test_the_markdown_of_everything_at_once():
     assert ("| TEST Artist - First.mp3 | -41 dB | 12 | 8% | -0.4 dB | +0.0 dB | -13.1 → -9.5 | +3.6 dB | "
             "≈1.2 dB (ffmpeg alimiter) (cap reached) | -1.0 dBTP |") in text
     assert "| Second | not cleaned |  |  |  |  | -13.1 → -9.5 | +3.6 dB | none | -1.0 dBTP |" in text
-    order = ["## Cleanup and loudness", "## EQ", "- EQ: bell +2.0 dB at 3.0 kHz (Q 1.0), on every track",
+    order = ["## Cleanup and volume", "## EQ", "- EQ: bell +2.0 dB at 3.0 kHz (Q 1.0), on every track",
              "## Check these", "## Track changes to check", "## Notes",
              "## Tracks on these releases that weren't recorded", "- B2 Third", "Started at 0:00.500",
              reporting.UNMODIFIED]
     at = [text.index(s) for s in order]
     assert at == sorted(at)
     assert reporting.ALL_CLEAR not in text
+
+
+def test_a_rip_made_with_a_limiter_no_longer_used_still_has_its_report(job):
+    """Rips made before 7 Dec 2026 were limited by the limiter plugin (or pedalboard's limiter), and their plans say so: their
+    reports name it, as one from a limiter vinylrip doesn't know names it as saved, rather than failing."""
+    plan = pipeline.analyse(job, offline())
+    for it, limiter in zip(plan.items, ("plugin", "something else")):
+        it.limiter, it.limiting_db = limiter, 1.5
+    r = reporting.gather(plan, dry_run=False)
+    assert [t.limiter for t in r.tracks] == ["a limiter plugin", "something else"]
+    assert reporting.markdown(r).startswith("# vinylrip: ")      # and it writes out
 
 
 def test_a_dry_run_lists_the_planned_files(job):

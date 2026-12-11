@@ -180,9 +180,19 @@ def server(offline_rip, tmp_path):
     inbox.mkdir()
     shutil.copy(rec, inbox / "TEST 1-Audio 0001 [2026-12-03 121950].aif")
     (inbox / "TEST tracklist.txt").write_text(PAGE)
+    # The tests make the recording's rip themselves, so it isn't made a rip by itself (watch_folder: see found.py).
+    # New rip listens to the interface while it's open: a pretend one, playing the recording, never this Mac's.
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline())
+                     services=lambda opts: offline(), watch_folder=False, fake_input={"file": str(rec), "speed": 1})
     yield from serve(app)
+
+
+served = {}        # each server's app, by its address, for a test that puts a rip where no button can
+
+
+def live_jobs(server):
+    """The rips of the server at `server` (an address `serve` gave), as the server has them."""
+    return served[server].state.jobs
 
 
 def serve(app):
@@ -197,7 +207,10 @@ def serve(app):
             pytest.fail("the server didn't start")
         time.sleep(0.05)
     port = srv.servers[0].sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}/"
+    url = f"http://127.0.0.1:{port}/"
+    served[url] = app
+    yield url
+    served.pop(url, None)
     srv.should_exit = True
     thread.join(5)
     stop_jobs(app.state.jobs)
@@ -216,7 +229,8 @@ def record_server(tmp_path, monkeypatch):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
                     "-c:a", "pcm_f32le", str(take)], input=x.astype("float32").tobytes(), check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6})
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6},
+                     watch_folder=False)
     yield from serve(app)
 
 
@@ -230,7 +244,8 @@ def unplugged_server(tmp_path):
                     "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), *T.side(music_secs=30)).astype("float32").tobytes(),
                    check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0})
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0},
+                     watch_folder=False)
     yield from serve(app)
 
 
@@ -263,9 +278,9 @@ def shoot(page, name):
     Path(folder).mkdir(parents=True, exist_ok=True)
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
-        for label, width in (("desktop", 1200), ("phone", 390)):
-            resize(page, width)
-            page.screenshot(path=f"{folder}/{name}-{label}-{scheme}.png", full_page=True)
+        for width, height in ((1320, 840), (1100, 700)):        # the Mac layout plan's two windows
+            resize(page, width, height)
+            page.screenshot(path=f"{folder}/{name}-{width}x{height}-{scheme}.png")
     page.set_viewport_size({"width": 1200, "height": 900})
     page.emulate_media(color_scheme="light")
 
@@ -297,6 +312,13 @@ def two_lines(choice, *fields) -> bool:
 RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s to-process folder
 
 
+def choose(page, path) -> None:
+    """New rip's “Choose a file”, and `path` chosen in the file dialog."""
+    with page.expect_file_chooser() as dialog:
+        page.get_by_role("button", name="Choose a file").click()
+    dialog.value.set_files(path)
+
+
 def until(page, server, job: str, status: str, timeout: float) -> None:
     """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
     deadline = time.monotonic() + timeout
@@ -321,12 +343,23 @@ def found(page, server, **edit) -> tuple[str, dict]:
     return job, headers
 
 
+def in_review(page):
+    """The review's Tracks box, there once a rip is ready to review (the review has no header, so no chip)."""
+    return page.get_by_role("main").get_by_role("heading", name="Tracks", exact=True)
+
+
+def pick(page, box, option: str) -> None:
+    """Choose `option` from a pop-up list (`Select`), as a person does: open it, click the option."""
+    box.click()
+    page.get_by_role("listbox").get_by_role("option", name=option, exact=True).click()
+
+
 def analysed(page, server, **edit) -> str:
     """The page open on a rip ready to review, got to by the API (see `found`). Returns its plan's address."""
     from playwright.sync_api import expect
     job, _ = found(page, server, **edit)
     page.goto(f"{server}#/rip/{job}")
-    expect(page.get_by_text("Ready to review")).to_be_visible()
+    expect(in_review(page)).to_be_visible()
     return f"{server}api/jobs/{job}/plan"
 
 
@@ -338,40 +371,73 @@ def made(page, server, **edit) -> str:
     assert r.ok, r.text()
     until(page, server, job, "done", timeout=120)
     page.goto(f"{server}#/rip/{job}")
-    expect(page.get_by_text("2 MP3s made in")).to_be_visible()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2)
     return f"{server}api/jobs/{job}/plan"
 
 
-def test_rip_in_the_browser(server, page):
-    """The whole way, by clicking: a recording ripped, its tracklist given, Find tracks, Make MP3s, the MP3s made.
+def files_box(page):
+    """Done's "Files" box: a row per file."""
+    return page.locator("section", has=page.get_by_role("heading", name="Files", exact=True))
+
+
+def test_rip_in_the_browser(server, tmp_path, page):
+    """The whole way, by clicking: a recording ripped, its release info given, ID tracks, Make MP3s, the MP3s made.
     The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
     from playwright.sync_api import expect
     page.goto(server)
-    page.get_by_role("button", name="2 files waiting in to-process").click()
-    page.get_by_role("button", name=f"Rip {RECORDING}").click()
-    expect(page.get_by_role("heading", name="What was it?")).to_be_visible()
+    choose(page, tmp_path / "inbox" / RECORDING)              # (already in the to-process folder: that one is used)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
-        page.get_by_label("Tracklist or release link").fill(PAGE)
-    page.get_by_role("button", name="Find tracks", exact=True).click()
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+        page.get_by_label("Release info").fill(PAGE)
+    page.get_by_role("button", name="ID tracks", exact=True).click()
+    expect(in_review(page)).to_be_visible(timeout=60_000)
+    # The release's track that isn't on the recording is listed under it too, as not recorded.
+    missing = page.locator('[data-tip="Not on the recording"]')
+    expect(missing).to_have_count(1)
+    expect(missing).to_contain_text(re.compile(r"Longer One.*2:40.*No"))
+    box = missing.bounding_box()
+    x = box["x"] + box["width"] * 0.6
+    page.mouse.move(x, box["y"] + box["height"] / 2)
+    expect(page.get_by_role("tooltip")).to_have_text("Not on the recording")
+    assert abs(tail_at(page) - x) <= 2                          # under the pointer, not at the row's start
+    page.mouse.move(*AWAY)
     page.get_by_role("button", name="Make MP3s").click()
-    expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
+    expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
     expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible()
 
 
-def test_the_tracklist_box_on_new_rip_in_the_browser(server, page):
-    """What the box reads from a file waiting in the to-process folder, what it can't read, and its guide."""
+def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
+    """New rip's two steps: the recording (made now, or a file) and its release info, for either. What the box reads
+    from a .txt chosen, what it can't read, and its guide."""
     from playwright.sync_api import expect
     page.goto(server)
 
-    # New rip: Record, or a file. The files waiting in the to-process folder are out of the way until wanted.
-    expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
+    # New rip: Record, or a file; then the release info. Empty, the box shows the three ways to give it.
+    expect(page.get_by_role("heading", name="Recording // make one now, or use one you already have")).to_be_visible()
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    expect(page.get_by_text("WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Release info // Tell us what's in your recording")).to_be_visible()
+    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
+    expect(page.get_by_text("e.g. https://octoocta.bandcamp.com/album/resonant-body", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile(r"^e\.g\.\s+DJ Koze – Pick Up\s+A\s+Pick Up \(12\" Extended Disco Version\)\s+10:01"))).to_be_visible()
     expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
-    page.get_by_role("button", name="2 files waiting in to-process").click()
-    page.get_by_role("button", name="Use TEST tracklist.txt").click()
-    box = page.get_by_label("Tracklist or release link")
+    expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
+    shoot(page, "1-home-empty")
+    # A .txt chosen (or dropped) goes in the box; filled, the box shows what it read and the tracks it lists.
+    choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
+    box = page.get_by_label("Release info")
     expect(box).to_have_value(PAGE)
-    expect(page.get_by_text("TEST Artist – TEST EP: 3 tracks (the whole release; the recording shows which are on it)")).to_be_visible()
+    expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()                  # the release, in parts
+    expect(page.get_by_text("TEST Artist", exact=True)).to_be_visible()
+    expect(page.get_by_text("TEST Label // TEST001", exact=True)).to_be_visible()
+    whole = "read as 3 tracks (the whole release; the recording shows which are on it)"
+    expect(page.get_by_text(whole)).to_be_visible()
+    expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
+        [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
+    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_hidden()
+    expect(page.get_by_text("When recording stops, the app will ID the tracks.")).to_be_visible()
     shoot(page, "1-home")
     # What it can't read, it says what to add.
     box.fill("1. First\n2. Second")
@@ -379,55 +445,124 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, page):
     box.fill("https://www.discogs.com/release/123-TEST")
     expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
     box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
-    expect(page.get_by_text("TEST Artist – TEST EP: 2 tracks")).to_be_visible()
+    expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
+    expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
+    expect(page.get_by_text("TEST Artist", exact=True)).to_be_visible()
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
-    # Empty, the box offers what vinylrip reads, in a modal over the page.
+    # By its label, the guide to what vinylrip reads, in a modal over the page.
     box.fill("")
-    page.get_by_role("button", name="what vinylrip reads").click()
-    guide = page.get_by_role("dialog", name="The tracklist")
+    page.get_by_role("button", name="How to type it").click()
+    guide = page.get_by_role("dialog", name="Release Info input")
     expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
     expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
     shoot(page, "1b2-home-tracklist-guide")
     page.keyboard.press("Escape")
     expect(guide).to_be_hidden()
-    expect(page.get_by_role("button", name="what vinylrip reads")).to_be_focused()
+    expect(page.get_by_role("button", name="How to type it")).to_be_focused()
 
 
 @pytest.mark.cold_cache
-def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, page):
+def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_path, page):
     """Ripped with the box empty, the rip asks for its tracklist, keeps it as it's typed, and finds the tracks.
     (Its cache starts empty, so that "Analysing the audio" is there to be seen.)"""
     from playwright.sync_api import expect
     page.goto(server)
-    page.get_by_role("button", name="2 files waiting in to-process").click()
     # A recording ripped with the box empty is a rip at once, asking what it was.
-    page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
+    choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
-    expect(page.get_by_role("heading", name="What was it?")).to_be_visible()
-    expect(page.get_by_text("Needs a tracklist")).to_be_visible()
+    expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("Needs release info")).to_be_visible()
     stages = page.get_by_role("list", name="Stages")
-    expect(stages.locator("[aria-current=step]")).to_have_text("Tracklist")
+    expect(stages.locator("[aria-current=step]")).to_have_text("Release info")
     expect(stages).not_to_contain_text("Record")                 # not recorded here
-    find = page.get_by_role("button", name="Find tracks", exact=True)
+    # The recording, whole, in its own box: how long and what it is, and its waveform, which plays.
+    recording = page.locator("section", has=page.get_by_role("heading", name="Recording", exact=True))
+    expect(recording.get_by_role("heading")).to_have_text("Recording")
+    expect(recording).to_contain_text(re.compile(r"1:01 // [\d.]+ kHz"))
+    page.wait_for_function(f"(inks) => ({INKS})(inks).some((c) => c.light)", arg=[LIGHT_INK, DARK_INK], polling=100,
+                           timeout=15_000)
+    with page.expect_response(lambda r: "/audio?" in r.url and r.ok):
+        recording.get_by_role("button", name="Play").click()
+    expect(recording.get_by_role("button", name="Pause")).to_be_visible(timeout=15_000)
+    recording.get_by_role("button", name="Pause").click()
+    find = page.get_by_role("button", name="ID tracks", exact=True)
     expect(find).to_be_disabled()
-    box = page.get_by_label("Tracklist or release link")
+    expect(page.get_by_text("Paste a link to the release, or its tracklist, first.")).to_be_visible()
+    expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
+    expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
+    shoot(page, "1c-needs-release-info")
+    # Delete rip asks first; Esc leaves the rip as it is.
+    page.get_by_role("button", name="Delete rip").click()
+    expect(page.get_by_role("dialog", name="Delete rip")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog", name="Delete rip")).to_be_hidden()
+    expect(find).to_be_disabled()                                              # still the rip's page
+    box = page.get_by_label("Release info")
     box.fill("1. First\n2. Second")
     expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
+    expect(page.get_by_text("Nothing starts until the release info reads cleanly.")).to_be_visible()
     expect(find).to_be_disabled()
+    # A name on its own: it asks whether it's the artist or the album, showing the tracks as read so far.
+    box.fill("TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    question = page.get_by_text("Is “TEST Name” the artist or the album?")
+    expect(question).to_be_visible()
+    expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_count(2)
+    expect(find).to_be_disabled()
+    expect(page.get_by_role("button", name="The album")).to_have_count(0)      # the tracks name no artist
+    shoot(page, "1c2-release-info-asks")
+    page.get_by_role("button", name="The artist").click()
+    expect(box).to_have_value("Artist: TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    expect(question).to_be_hidden()
+    expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
         box.fill(PAGE)                                            # saved a moment after it's typed
     expect(find).to_be_enabled()
     shoot(page, "1c-what-was-it")
     page.reload()                                                 # kept on the rip as it's typed
-    expect(page.get_by_label("Tracklist or release link")).to_have_value(PAGE)
-    page.get_by_role("button", name="Find tracks", exact=True).click()
+    expect(page.get_by_label("Release info")).to_have_value(PAGE)
+    page.get_by_role("button", name="ID tracks", exact=True).click()
 
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(in_review(page)).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
     shoot(page, "2-review")
+
+
+def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page):
+    """While a record plays, a rip with its release info waits its turn: its page shows its recording and what
+    it's waiting for. Cancel puts it back as it was before “ID tracks”, its release info kept, ready to start
+    again."""
+    from playwright.sync_api import expect
+    html = page.request.get(record_server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(record_server + "api/record", headers=headers,
+                          data={"device": "Test input", "hostapi": "Test"})
+    assert r.ok, r.text()
+    try:
+        shutil.copy(tmp_path / "take.wav", tmp_path / "inbox" / "TEST other.wav")
+        r = page.request.post(record_server + "api/jobs", headers=headers,
+                              data={"recording": "TEST other.wav", "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        job = r.json()["id"]
+        assert r.json()["status"] == "queued"
+        page.goto(f"{record_server}#/rip/{job}")
+        expect(page.get_by_role("main").get_by_text("Waiting", exact=True).first).to_be_visible()
+        expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
+        waiting = "Waiting for the recording to stop: nothing else runs while a record plays."
+        expect(page.get_by_text(waiting)).to_be_visible()
+        expect(page.get_by_text("“ID tracks” starts by itself when the recording stops.")).to_be_visible()
+        shoot(page, "1d-waiting")
+        page.get_by_role("button", name="Cancel").click()
+        expect(page.get_by_role("main").get_by_text("Recorded", exact=True)).to_be_visible()
+        assert page.request.get(f"{record_server}api/jobs/{job}").json()["status"] == "recorded"
+        expect(page.get_by_label("Release info")).to_have_value(PAGE)
+        expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_enabled()
+        shoot(page, "1e-recorded")
+    finally:
+        page.request.post(record_server + "api/record/discard", headers=headers)
+        until_idle(page, record_server, 10)
 
 
 def test_review_by_keyboard_in_the_browser(server, page):
@@ -453,16 +588,17 @@ def test_review_by_keyboard_in_the_browser(server, page):
 
     # With no track change to check, it opens on the first track's in point, 20 seconds around it and
     # selected: play there, nudge it with the keyboard, then undo the nudge.
-    expect(page.get_by_title("Seconds in view")).to_have_text("20s")
+    expect(page.locator('[data-tip="Seconds in view"]')).to_have_text("20s")
     page.get_by_role("button", name="Play", exact=True).click()
-    page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=15_000)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
     page.keyboard.press("Space")
     page.keyboard.press("Shift+ArrowLeft")
-    # After ⌘Z, wait for the undo's answer, then for the title bar to show there's nothing left to undo.
-    # (The title bar alone can't say the undo is done: "Saved · ⌘Z undoes" goes while a slow save says
-    # "Saving", and the page can redraw the bar with the history empty while the undo is still on its way.)
-    saved = page.get_by_text("Saved · ⌘Z undoes")
-    idle = page.get_by_text("Drag in/out points to adjust")
+    # After ⌘Z, wait for the undo's answer, then for the title bar to show there's nothing left to undo (the
+    # recording's length and rate again, in place of "Saved · Undo with ⌘Z"). (The title bar alone can't say the
+    # undo is done: "Saved · Undo with ⌘Z" goes while a slow save says "Saving", and the page can redraw the bar
+    # with the history empty while the undo is still on its way.)
+    saved = page.get_by_text("Saved · Undo with ⌘Z")
+    idle = page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
 
     def undo(timeout):
@@ -534,15 +670,15 @@ def test_cleanup_in_the_browser(server, page):
     # removes, then add hiss reduction.
     removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
     expect(removed).to_be_disabled()
-    page.get_by_role("radiogroup", name="Click repair").get_by_role("radio", name="Normal").click()
+    pick(page, page.get_by_role("combobox", name="Click repair"), "Normal")
     expect(removed).to_be_enabled(timeout=10_000)
     removed.click()
     page.get_by_role("button", name="Play", exact=True).click()
-    page.wait_for_function("() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pause'))", timeout=30_000)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=30_000)
     page.keyboard.press("Space")
-    page.get_by_role("radiogroup", name="Hiss reduction").get_by_role("radio", name="6 dB").click()
-    expect(page.get_by_role("radiogroup", name="Hiss reduction").get_by_role("radio", name="6 dB")).to_have_attribute(
-        "aria-checked", "true", timeout=10_000)
+    hiss = page.get_by_role("combobox", name="Hiss reduction")
+    pick(page, hiss, "6 dB")
+    expect(hiss).to_have_text("6 dB", timeout=10_000)
     # Switching while a stretch is still loading plays the one asked for last, not the one loading.
     what = page.get_by_role("radiogroup", name="What to hear")
     what.get_by_role("radio", name="Original").click()
@@ -564,68 +700,92 @@ def test_cleanup_in_the_browser(server, page):
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
     expect(what.get_by_role("radio", name="Original")).to_have_attribute("aria-checked", "true")
     page.keyboard.press("Space")
-    # Which tracks get cleaned is a column of the track list.
-    expect(page.get_by_role("checkbox", name="Clean “First”")).to_be_checked()
+    # Whether a track is cleaned is in the track, opened under its row.
+    page.get_by_role("button", name="Track 1: First").click()
+    expect(page.get_by_role("switch", name="Clean “First”")).to_have_attribute("aria-checked", "true")
     shoot(page, "2c-review-cleanup")
 
 
 def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
-    """Loudness's fields stay inside the Cleanup box, and the box keeps its height, at each width."""
+    """The Cleanup box is in the inspector, 300 px wide whatever the window: Loudness's fields stay inside it, on
+    one line under the choice, and nothing in the inspector is wider than it, at each width. The box keeps its
+    height and the EQ under it stays put, whichever volume is chosen."""
     from playwright.sync_api import expect
     analysed(page, server)
-    # Loudness's two fields stay inside the Cleanup box, so clear of the EQ beside it, at every width.
     cleanup = page.locator("#cleanup")
-    # A quick save doesn't blink the waveform's title bar to "Saving" and back.
+    inspector = page.get_by_role("complementary", name="Inspector")
+    expect(cleanup).to_be_visible()
+    # A quick save doesn't blink the waveform's title bar to "Saving" and back. (The chip `analysed` waits for can
+    # come before the waveform's box, so the box is waited for too: the script needs its heading.)
+    expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
     page.evaluate("""() => { window.barSaw = [];
       const bar = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Recording').parentElement;
       new MutationObserver(() => window.barSaw.push(bar.textContent)).observe(bar, { subtree: true, childList: true, characterData: true }); }""")
-    cleanup.get_by_role("radio", name="Loudness").click()
+    volume = cleanup.get_by_role("combobox", name="Volume")
+    # Where the EQ's box is in the inspector, however far the inspector is scrolled.
+    eq_at = lambda: page.locator("#eq").evaluate(
+        "(el) => el.getBoundingClientRect().top - el.closest('aside').getBoundingClientRect().top + el.closest('aside').scrollTop")
+    widths, tall, eq_y = (1024, 1100, 1200, 1320, 1440, 1920), {}, {}
+    for width in widths:
+        resize(page, width)
+        tall[width], eq_y[width] = cleanup.bounding_box()["height"], eq_at()
+    pick(page, volume, "Loudness")
     lufs = cleanup.get_by_label("LUFS")
     expect(lufs).to_be_visible(timeout=10_000)
     assert not [t for t in page.evaluate("window.barSaw") if "Saving" in t]
-    # The box is as tall either way (the EQ beside it sets that), so choosing doesn't move the page.
-    widths, tall = (1024, 1200, 1280, 1440, 1920), {}
     for width in widths:
         resize(page, width)
+        assert inspector.bounding_box()["width"] == 300, width
         box, field = cleanup.bounding_box(), cleanup.get_by_label("Max limit dB").bounding_box()
         assert field["x"] + field["width"] <= box["x"] + box["width"], width
-        assert two_lines(cleanup.get_by_role("radiogroup", name="Level"), lufs, cleanup.get_by_label("Max limit dB")), width
-        tall[width] = box["height"]
+        assert two_lines(volume, lufs, cleanup.get_by_label("Max limit dB")), width
+        assert inspector.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
+        # Choosing Loudness doesn't move the page: the box is as tall, and the EQ where it was.
+        assert box["height"] == tall[width] == tall[widths[0]], width
+        assert eq_at() == eq_y[width], width
     page.set_viewport_size({"width": 1200, "height": 900})
     shoot(page, "2d-review-loudness")
-    cleanup.get_by_role("radio", name="Peak −1 dB").click()
+    # Back to Peak −1 dB, the box is as it was at every width: the inspector is the same width at each.
+    pick(page, volume, "Peak −1 dB")
     expect(lufs).to_be_hidden(timeout=10_000)
     for width in widths:
         resize(page, width)
-        assert cleanup.bounding_box()["height"] == tall[width], width
+        assert cleanup.bounding_box()["height"] == tall[width] == tall[widths[0]], width
+        assert eq_at() == eq_y[width], width
     page.set_viewport_size({"width": 1200, "height": 900})
 
 
 def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     from playwright.sync_api import expect
-    analysed(page, server)
-    # Output, at the foot: closed, a line on what's made and the first file; open, the fields, for this rip.
+    plan_url = analysed(page, server)
+    making = lambda: page.request.get(plan_url).json()["making"]
+    # Output, in the inspector, edited in place: one format, what goes with it, and what the names make.
     out = page.locator("#output")
-    summary = out.get_by_role("button", name="MP3 (320 kbps)")
-    expect(summary).to_have_attribute("aria-expanded", "false")
-    expect(out.get_by_text("Output format", exact=True)).to_be_visible()
-    expect(summary).to_contain_text("Folder & file name: Vinyl Rips 2026-12-03/TEST Artist - First.mp3")
-    expect(out.get_by_role("radiogroup", name="Format")).to_have_count(0)
+    expect(out.get_by_text("Output", exact=True)).to_be_visible()
+    fmt = out.get_by_role("combobox", name="Format")
+    expect(fmt).to_have_text("MP3")
+    expect(out).to_contain_text("Makes: MP3 (320 kbps)")
+    expect(out).to_contain_text("First file: Vinyl Rips 2026-12-03/TEST Artist - First.mp3")
     shoot(page, "2e-review-output")
-    summary.click()
-    fmt = out.get_by_role("radiogroup", name="Format")
-    fmt.get_by_role("radio", name="AIFF").click()
-    expect(out.get_by_role("button", name="AIFF (24-bit, the recording's rate)")).to_have_attribute("aria-expanded", "true")
-    expect(out.get_by_role("button", name="AIFF")).to_contain_text("TEST Artist - First.aiff")
-    mp3 = out.get_by_role("radiogroup", name="MP3 quality")
+    # Each choice is saved, and comes back in the plan: what it makes says so once it has.
+    pick(page, fmt, "AIFF")
+    expect(out).to_contain_text("Makes: AIFF (24-bit, the recording's rate)")
+    expect(fmt).to_have_text("AIFF")
+    expect(out).to_contain_text("TEST Artist - First.aiff")
+    expect(out.get_by_role("combobox", name="Bit depth")).to_have_text("24-bit")
+    assert making() == "AIFF (24-bit, the recording's rate)"
+    mp3 = out.get_by_role("combobox", name="MP3 quality")
     expect(mp3).to_have_count(0)                     # only for MP3s
     shoot(page, "2f-review-output-open")
-    fmt.get_by_role("radio", name="MP3").click()
-    mp3.get_by_role("radio", name="192 kbps").click()
-    expect(out.get_by_role("button", name="MP3 (192 kbps)")).to_be_visible()
-    mp3.get_by_role("radio", name="320 kbps").click()
-    out.get_by_role("button", name="MP3 (320 kbps)").click()
-    expect(fmt).to_have_count(0)
+    pick(page, fmt, "MP3")
+    pick(page, mp3, "192 kbps")
+    expect(out).to_contain_text("Makes: MP3 (192 kbps)")
+    expect(mp3).to_have_text("192 kbps")
+    assert making() == "MP3 (192 kbps)"
+    pick(page, mp3, "320 kbps")
+    expect(out).to_contain_text("Makes: MP3 (320 kbps)")
+    expect(mp3).to_have_text("320 kbps")
+    expect(out.get_by_role("combobox", name="Bit depth")).to_have_count(0)
 
     # Correct a title; the MP3 is named after it.
     page.get_by_role("button", name="Track 2: Second").click()
@@ -635,42 +795,318 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     shoot(page, "2b-review-editing")
 
 
+def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
+    """The EQ's switch sends no EQ when off, and its bands again when on, even after a reload; a track's start typed
+    in its row is set there, said to be set by hand, and Auto (that edge) or Revert (both) puts it back where
+    vinylrip had it."""
+    from playwright.sync_api import expect
+    bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
+    plan_url = analysed(page, server, eq=bands)
+    plan = lambda: page.request.get(plan_url).json()
+    on = page.get_by_role("switch", name="EQ", exact=True)
+    expect(on).to_have_attribute("aria-checked", "true")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        on.click()
+    expect(on).to_have_attribute("aria-checked", "false")
+    assert plan()["settings"]["eq"] is None
+    page.reload()
+    expect(in_review(page)).to_be_visible()
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        on.click()
+    expect(on).to_have_attribute("aria-checked", "true")
+    eq = plan()["settings"]["eq"]
+    assert {k: eq[k] for k in bands} == bands
+
+    # A start typed in the track's row; Revert takes it back.
+    before = plan()["tracks"][1]["starts_at"]
+    page.get_by_role("button", name="Track 2: Second").click()
+    start = page.get_by_label("Start", exact=True)
+    expect(start).to_have_value(re.compile(r"^\d+:\d\d\.\d{3}$"))
+    start.fill(f"{int((before + 0.5) // 60)}:{(before + 0.5) % 60:06.3f}")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        start.press("Enter")
+    track = plan()["tracks"][1]
+    assert track["start_set"] and track["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
+    row = page.locator("#track-1")
+    expect(row.get_by_text("Set by hand", exact=True)).to_be_visible()     # the start; the end is auto-detected
+    expect(row.get_by_text("Auto-detected", exact=True)).to_be_visible()
+    shoot(page, "2g-review-a-track-open")
+    # Auto puts the one edge back on its own; Revert puts both back.
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        row.get_by_role("button", name="Start: back to auto-detected").click()
+    expect(row.get_by_text("Set by hand", exact=True)).to_have_count(0)
+    track = plan()["tracks"][1]
+    assert not track["start_set"] and track["starts_at"] == pytest.approx(before, abs=0.002)
+    start.fill(f"{int((before + 0.5) // 60)}:{(before + 0.5) % 60:06.3f}")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        start.press("Enter")
+    assert plan()["tracks"][1]["start_set"]
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        page.get_by_role("button", name="Revert", exact=True).click()
+    expect(page.get_by_role("button", name="Revert", exact=True)).to_be_hidden()
+    track = plan()["tracks"][1]
+    assert not track["start_set"] and track["starts_at"] == pytest.approx(before, abs=0.002)
+
+
 def test_making_the_files_in_the_browser(server, page):
-    """The checklist while they're made, and an MP3 played. Got to with the cleanup and the corrected title the tests
-    before this one leave the rip with: the cleanup also keeps the make going long enough to see the checklist."""
+    """A row per track while they're made, then Done: the files, played from there, and from the track list after
+    “Review again”. Got to with the cleanup and the corrected title the tests before this one leave the rip with:
+    the cleanup also keeps the make going long enough to see the rows."""
     from playwright.sync_api import expect
     analysed(page, server, cleanup={"declick": "normal", "dehiss": 6}, tags={1: {"title": "Second (Edit)"}})
     page.get_by_role("button", name="Make MP3s").click()
-    # While they're made, the tracks are a checklist, made a track at a time (each cleaned first).
-    making = page.locator("section", has=page.get_by_role("heading", name="Making MP3s"))
+    # While they're made, a row per track, made a track at a time (each cleaned first); recording waits.
+    making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
+    expect(page.get_by_text("Recording waits while the files are made.")).to_be_visible()
     expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible(timeout=120_000)
-    expect(page.get_by_text("2 MP3s made in")).to_be_visible()
-    expect(page.get_by_role("button", name="New rip")).to_be_visible()     # the next record, in the bar at the bottom
-    expect(page.get_by_text("Second (Edit)").first).to_be_visible()
-    # The MP3s play from the track list, which stays editable.
+    files = files_box(page)
+    expect(files.get_by_role("listitem")).to_have_count(2)
+    expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - Second (Edit).mp3")
+    expect(files.get_by_role("listitem").last).to_contain_text("LUFS")
+    expect(files.get_by_text(re.compile(r"Vinyl Rips 2026-\d\d-\d\d"))).to_be_visible()
+    expect(page.get_by_role("button", name="New rip")).to_have_count(0)     # not in the bar at the bottom (the sidebar's is a link)
+    # The files play from Done.
+    files.get_by_role("button", name="Play “First”").click()
+    page.wait_for_function("() => document.querySelector('audio[data-file]').currentTime > 0.2", timeout=10_000)
+    files.get_by_role("button", name="Pause “First”").click()
+    shoot(page, "3-done")
+    # And from the track list, which stays editable: “Review again”, and back.
+    page.get_by_role("button", name="Review again").click()
+    expect(page.get_by_text("2 files made in")).to_be_visible()
     page.get_by_role("button", name="Play MP3", exact=True).first.click()
     page.wait_for_function("() => document.querySelector('audio[data-mp3]').currentTime > 0.2", timeout=10_000)
     page.get_by_role("button", name="Pause MP3", exact=True).click()
-    shoot(page, "3-done")
+    page.get_by_role("button", name="Back to the files").click()
+    expect(files.get_by_role("listitem")).to_have_count(2)
+
+
+AUDIO = "document.querySelector('audio[data-file]')"
+
+
+def test_playing_a_made_file_in_the_browser(server, page):
+    """Done: playing a file opens its row on the file's waveform, where a click or a drag moves it; Space pauses and
+    plays it; playing another file closes it; and it stops at the end of the file, not going on to the next."""
+    from playwright.sync_api import expect
+    made(page, server)
+    files = files_box(page)
+    expect(files.get_by_role("slider")).to_have_count(0)
+    files.get_by_role("button", name="Play “First”").click()
+    wave = files.get_by_role("slider", name="Position in “First”")
+    expect(wave).to_be_visible()
+    expect(files.get_by_role("heading", name="Files").locator("..")).to_contain_text("2 files")
+    expect(files.get_by_text("drag in the waveform to move")).to_have_count(0)
+    page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
+    # The file's waveform, drawn from its peaks.
+    page.wait_for_function("""() => { const c = document.querySelector('[role=slider] canvas');
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; }""", timeout=10_000)
+    # A click three quarters of the way along plays from there.
+    box = wave.bounding_box()
+    y = box["y"] + box["height"] / 2
+    page.mouse.click(box["x"] + box["width"] * 0.75, y)
+    page.wait_for_function(f"() => {AUDIO}.currentTime > {AUDIO}.duration * 0.7", timeout=10_000)
+    expect(wave).to_have_attribute("aria-valuetext", re.compile(r"^0:(2[4-9]|3\d) of 0:3\d$"))
+    shoot(page, "3-done-a-file-playing")
+    # A drag back to near its start.
+    page.mouse.move(box["x"] + box["width"] * 0.5, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.25, y, steps=4)
+    page.mouse.move(box["x"] + 2, y, steps=4)
+    page.mouse.up()
+    page.wait_for_function(f"() => {AUDIO}.currentTime < {AUDIO}.duration * 0.2", timeout=10_000)
+    # Space pauses it, and plays it again from there.
+    page.keyboard.press("Space")
+    expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
+    assert page.evaluate(f"{AUDIO}.paused")
+    expect(wave).to_be_visible()                     # the row stays open while paused
+    page.keyboard.press("Space")
+    expect(files.get_by_role("button", name="Pause “First”")).to_be_visible()
+    page.wait_for_function(f"() => !{AUDIO}.paused", timeout=10_000)
+    # Another file: its row opens, and the first one's closes.
+    files.get_by_role("button", name="Play “Second”").click()
+    expect(files.get_by_role("slider")).to_have_count(1)
+    second = files.get_by_role("slider", name="Position in “Second”")
+    expect(second).to_be_visible()
+    expect(files.get_by_role("button", name="Play “First”")).to_be_visible()
+    # Moved to just before its end, it stops there.
+    page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
+    box = second.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.98, box["y"] + box["height"] / 2)
+    expect(files.get_by_role("button", name="Play “Second”")).to_be_visible(timeout=10_000)
+    assert page.evaluate(f"{AUDIO}.ended")
+    expect(second.locator("[data-playhead]")).to_be_hidden()          # played out: no line left at its end
+    expect(files.get_by_role("button", name="Pause “First”")).to_have_count(0)
+
+
+def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
+    """Stopped while the second track is made: where it got to, the first track made with its loudness and
+    clicks; then made again. And the same rip as if vinylrip had been quit there, or the make had failed."""
+    import threading
+    from playwright.sync_api import expect
+    from vinylrip import events, pipeline
+    # The second track waits to be made until the make is stopped (or a while has gone by), so it's stopped there.
+    go_on = threading.Event()
+    encode = pipeline.encode_track
+
+    def held(it, *a, **k):
+        if it.out_title == "Second":
+            deadline = time.monotonic() + 60           # (should the test fail before it lets go)
+            while not go_on.wait(0.05) and time.monotonic() < deadline:
+                events.checkpoint()
+        return encode(it, *a, **k)
+
+    monkeypatch.setattr(pipeline, "encode_track", held)
+    plan_url = analysed(page, server, cleanup={"declick": "normal"})
+    job = plan_url.split("/")[-2]
+    page.get_by_role("button", name="Make MP3s").click()
+    making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    first, second = making.get_by_role("listitem").first, making.get_by_role("listitem").nth(1)
+    expect(first).to_contain_text("Made", timeout=60_000)
+    expect(first).to_contain_text(re.compile(r"LUFS // \d+ clicks? repaired"))
+    # Held while it's made (after it's cleaned, which can take a while on a busy machine): ask the server when.
+    deadline = time.monotonic() + 60
+    while (now := page.request.get(f"{server}api/jobs/{job}").json())["step"] != "encode" or now["track"] != 2:
+        assert now["status"] == "rendering" and time.monotonic() < deadline, now
+        page.wait_for_timeout(100)
+    expect(second).to_contain_text("Making")
+    expect(making.get_by_text("Track 2 of 2")).to_be_visible()
+    shoot(page, "3m-making")
+    page.get_by_role("button", name="Stop", exact=True).click()
+    expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
+    got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
+    expect(got.get_by_text("1 of 2 made")).to_be_visible()
+    expect(got.get_by_role("listitem").first).to_contain_text(re.compile(r"LUFS // \d+ clicks? repaired"))
+    expect(got.get_by_role("listitem").nth(1)).to_contain_text("not made")
+    expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
+    shoot(page, "3s-stopped")
+    # “Review” shows the review, and back.
+    page.get_by_role("button", name="Review", exact=True).click()
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Back to where it got to").click()
+    expect(got).to_be_visible()
+
+    # As if vinylrip had been quit there (as it marks such a rip when it starts again): “Carry on”.
+    now = page.request.get(f"{server}api/jobs/{job}").json()
+    assert now["status"] == "cancelled" and now["track"] == 2
+    jobs = live_jobs(server)
+    jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+    page.reload()
+    expect(page.get_by_text("vinylrip was quit while the files were being made.")).to_be_visible()
+    expect(page.get_by_text("1 of 2 were finished. “Carry on” picks up where things left off.")).to_be_visible()
+    shoot(page, "3i-interrupted")
+    # And as if it had failed there.
+    jobs.update(job, status="failed", error="the disk filled up")
+    page.reload()
+    expect(page.get_by_text("Making the files failed: the disk filled up")).to_be_visible()
+    expect(page.get_by_role("button", name="Hide details")).to_be_visible()          # the log, open
+    box = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
+    shoot(page, "3f-failed")
+
+    # Made again, this time to the end.
+    go_on.set()
+    page.get_by_role("button", name="Try again").click()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
+
+
+def test_a_make_waiting_its_turn_in_the_browser(server, page):
+    """Made again, but waiting its turn (here, as while a record plays): none of its tracks is made yet, whatever
+    the last make made; stopped then, none were; and as if vinylrip had been quit then, none were finished."""
+    from playwright.sync_api import expect
+    plan_url = made(page, server)
+    job = plan_url.split("/")[-2]
+    jobs = live_jobs(server)
+    jobs.hold = lambda: True
+    try:
+        page.get_by_role("button", name="Review again").click()
+        page.locator("#release-0").get_by_role("button", name="Edit release info").click()
+        page.get_by_label("Genre").fill("Techno")
+        page.get_by_label("Genre").press("Enter")
+        # Not even for a moment, as the page goes from the last make to this one.
+        page.evaluate("""() => { window.sawMade = false;
+          new MutationObserver(() => { window.sawMade ||= [...document.querySelectorAll('section')].some((s) =>
+            s.querySelector('h2')?.textContent === 'Making files'
+            && [...s.querySelectorAll('li span')].some((x) => x.textContent === 'Made')); })
+            .observe(document.body, { subtree: true, childList: true, characterData: true }); }""")
+        page.get_by_role("button", name="Make MP3s again").click()
+        making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+        expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
+        expect(making.get_by_role("listitem")).to_have_count(2)
+        expect(making.get_by_role("listitem").filter(has_text="Waiting")).to_have_count(2)
+        expect(making.get_by_text("Made", exact=True)).to_have_count(0)
+        assert not page.evaluate("window.sawMade")
+        expect(making.get_by_role("button", name=re.compile("^Play"))).to_have_count(0)
+        expect(page.get_by_text("Recording waits while the files are made.")).to_be_hidden()
+        expect(page.get_by_text("You can close this page; it keeps going")).to_be_visible()
+        shoot(page, "3w-waiting")
+        page.get_by_role("button", name="Stop", exact=True).click()
+        expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
+        got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
+        expect(got.get_by_text("0 of 2 made")).to_be_visible()
+        expect(got.get_by_text("Made", exact=True)).to_have_count(0)
+        jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+        page.reload()
+        expect(page.get_by_text("0 of 2 were finished.", exact=False)).to_be_visible()
+    finally:
+        jobs.hold = lambda: False
+
+
+def test_stopped_while_iding_in_the_browser(server, page):
+    """ID'ing that was stopped, or that vinylrip was quit in the middle of, says so in its own words, over the
+    release info to try again with."""
+    from playwright.sync_api import expect
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    jobs = live_jobs(server)
+    jobs.update(job, status="cancelled", stage="analyse")
+    page.goto(f"{server}#/rip/{job}")
+    expect(page.get_by_text("You stopped the ID'ing. The recording and its release info are kept.")).to_be_visible()
+    expect(page.get_by_role("button", name="Try again")).to_be_visible()
+    jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+    page.reload()
+    quit_ = "vinylrip was quit while the tracks were being ID'd. “Carry on” starts that again."
+    expect(page.get_by_text(quit_)).to_be_visible()
+    expect(page.get_by_role("button", name="Carry on")).to_be_visible()
+    expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
 
 
 def test_files_out_of_date_after_an_edit_are_made_again_in_the_browser(server, page):
     from playwright.sync_api import expect
     made(page, server)
-    # Changing something after the MP3s are made says they're out of date.
+    # Changing something after the MP3s are made (in the review, again) says they're out of date.
+    page.get_by_role("button", name="Review again").click()
     page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
     page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style
     page.get_by_label("Genre").press("Enter")
-    expect(page.get_by_text("MP3s out of date")).to_be_visible(timeout=10_000)
+    expect(page.get_by_text("Files out of date")).to_be_visible(timeout=10_000)
     page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
-    expect(page.get_by_text("2 MP3s made in")).to_be_visible(timeout=120_000)
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
 
 
 def test_the_report_in_the_browser(server, page):
     """The report opens over the page: its keys, a click outside it, the download, and a phone's width."""
     from playwright.sync_api import expect
     made(page, server, tags={1: {"title": "Second (Edit)"}})
+    # On Done, from the bar at the bottom, and from the note on what the report has to check.
+    report = page.get_by_role("dialog", name="Report")
+    note = page.get_by_text(re.compile(r"^\d+ things? in the report:"))
+    expect(note).to_be_visible()
+    shoot(page, "3-done-a-note")
+    expect(page.get_by_role("button", name="View report")).to_have_count(2)       # the note's, and the bar's
+    for n, opener in enumerate(page.get_by_role("button", name="View report").all()):
+        opener.click()
+        expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
+        if not n:
+            shoot(page, "3a-report")
+        page.keyboard.press("Escape")
+        expect(report).to_be_hidden()
+        expect(opener).to_be_focused()
+    # And in the review again, beside the files made, with the review behind it.
+    page.get_by_role("button", name="Review again").click()
     # The report opens over the page, laid out, rather than as Markdown in a new tab.
     view = page.get_by_role("button", name="View report")
     view.click()
@@ -679,7 +1115,6 @@ def test_the_report_in_the_browser(server, page):
     expect(report.get_by_text("TEST Artist - Second (Edit)").first).to_be_visible()
     expect(report.get_by_text("Made as MP3 (320 kbps).")).to_be_visible()
     assert len(page.context.pages) == 1
-    shoot(page, "3a-report")
     # Its keys are its own: Space presses its button, rather than playing the recording behind it.
     report.get_by_role("button", name="Close").last.focus()
     page.keyboard.press(" ")
@@ -715,33 +1150,439 @@ def test_the_report_in_the_browser(server, page):
     report.get_by_role("button", name="Close").last.click()
     expect(report).to_be_hidden()
     page.keyboard.press("?")
-    expect(page.get_by_text("Previous or next in or out point")).to_be_visible()
+    expect(page.get_by_text("Previous or next start or end")).to_be_visible()
 
 
-def test_a_rips_tab_and_the_rips_page_in_the_browser(server, page):
+# Where the pointer can rest on no help balloon: the hairlines in the title bar, left of the name.
+AWAY = (300, 18)
+
+# Times, by the page's clock, when the pointer came onto a label with a help balloon and when a balloon opened.
+BALLOON_TIMES = """() => { window.balloonTimes = {};
+    document.addEventListener('pointerenter', (e) => {
+      if (e.target.hasAttribute?.('data-tip')) window.balloonTimes.entered = performance.now(); }, true);
+    document.addEventListener('toggle', (e) => {
+      if (e.newState === 'open') window.balloonTimes.opened = performance.now(); }, true); }"""
+
+
+def test_help_balloons_in_the_browser(server, page):
+    """A label's explanation comes up in a help balloon, not the browser's tooltip: a moment after the pointer
+    stops on it, at once when it's tabbed to. It goes on leaving, Escape or a scroll; it sits below the label,
+    or above it at the window's foot; and screen readers have it as the label's description all along."""
+    from playwright.sync_api import expect
+    resize(page, 1200, 700)
+    analysed(page, server)
+    balloon = page.get_by_role("tooltip")                     # only one showing: hidden ones aren't counted
+    rumble = page.get_by_text("Rumble filter", exact=True)
+    assert rumble.get_attribute("title") is None
+    expect(rumble).to_have_accessible_description(re.compile(r"^Cuts everything below 20 Hz: the low rumble"))
+    expect(balloon).to_have_count(0)
+    expect(page.locator("[title]")).to_have_count(0)            # no browser tooltip anywhere on the page
+    # Pointed at, after a moment (by the page's clock, so a busy machine can't make it look early).
+    page.evaluate(BALLOON_TIMES)
+    rumble.hover()
+    expect(balloon).to_have_text(re.compile(r"^Cuts everything below 20 Hz: the low rumble"))
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") >= 290
+    # Below the label, in the window, over the inspector's edge rather than clipped by it.
+    at, box = rumble.bounding_box(), balloon.bounding_box()
+    assert box["y"] >= at["y"] + at["height"]
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 1200
+    page.mouse.move(*AWAY)
+    expect(balloon).to_have_count(0)
+    # By the keyboard: at once, one at a time, and Escape puts it away, leaving the focus where it was.
+    clicks = page.get_by_text("Clicks", exact=True)
+    clicks.focus()
+    expect(balloon).to_have_text(re.compile(r"^Repairs clicks and pops"))
+    page.keyboard.press("Tab")                                  # to its control
+    expect(balloon).to_have_count(0)
+    page.keyboard.press("Tab")
+    crackle = page.get_by_text("Crackle", exact=True)
+    expect(crackle).to_be_focused()
+    expect(balloon).to_have_text(re.compile(r"^Repairs the many small ticks of crackle"))
+    page.keyboard.press("Escape")
+    expect(balloon).to_have_count(0)
+    expect(crackle).to_be_focused()
+    # A scroll puts it away: the label moves from under it.
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(balloon).to_have_count(1)
+    crackle.evaluate("""(el) => { let box = el.parentElement;
+        while (box.scrollHeight <= box.clientHeight) box = box.parentElement;
+        box.scrollBy(0, 40); }""")
+    expect(balloon).to_have_count(0)
+    # At the window's foot, above the label instead.
+    folder = page.get_by_text("Folder", exact=True)
+    folder.evaluate("(el) => el.scrollIntoView({ block: 'end' })")
+    folder.hover()
+    expect(balloon).to_have_text(re.compile(r"^Fields:"))
+    at, box = folder.bounding_box(), balloon.bounding_box()
+    assert box["y"] + box["height"] <= at["y"]
+    assert box["y"] >= 0
+
+
+def test_help_balloons_in_a_modal_in_the_browser(server, page):
+    """A help balloon in a modal shows over it (the report's columns), and Escape there puts the balloon away
+    before the modal, when it came up from the keyboard."""
     from playwright.sync_api import expect
     made(page, server)
-    # The open rip has a tab of its own, named after the record.
-    banner = page.get_by_role("banner")
-    expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_visible()
-    banner.get_by_role("link", name="Rips", exact=True).click()
+    expect(page.locator("[title]")).to_have_count(0)            # the Done page: no browser tooltip anywhere
+    page.get_by_role("button", name="View report").first.click()
+    report = page.get_by_role("dialog", name="Report")
+    expect(page.locator("[title]")).to_have_count(0)
+    balloon = page.get_by_role("tooltip")
+    starts = report.get_by_text("Starts at", exact=True)
+    starts.hover()
+    expect(balloon).to_have_text("Where the track starts in the recording")
+    assert balloon.evaluate("(el) => el.matches(':popover-open') && !!el.closest('dialog')")
+    page.mouse.move(*AWAY)
+    expect(balloon).to_have_count(0)
+    expect(report).to_be_visible()
+    starts.focus()
+    expect(balloon).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(balloon).to_have_count(0)
+    expect(report).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(report).to_be_hidden()
+
+
+def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
+    """What was the browser's tooltip is a help balloon everywhere, not only a label's. A button's comes up later
+    than a label's, so moving to a button to press it doesn't bring one up on the way; just after one has gone the
+    next comes up at once, so a row of them can be read along; a press puts it away; and a greyed-out button's says
+    why, though the button itself can't be pointed at in every browser."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(server)
+    balloon = page.get_by_role("tooltip")
+    record = page.get_by_role("button", name="Record", exact=True)
+    expect(record).to_be_enabled()
+    expect(page.locator("[title]")).to_have_count(0)
+    # Greyed out by release info that can't be read: its wrapper says why, after a button's wait.
+    page.get_by_label("Release info").fill("1. First 1:00")
+    expect(record).to_be_disabled()
+    page.evaluate(BALLOON_TIMES)
+    page.locator("[data-tip]", has=record).hover()
+    expect(balloon).to_have_text("The release info can't be read: fix it, or empty the box.")
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") >= 890
+    # Straight on to another: at once, as one has only just gone.
+    page.evaluate("() => { window.balloonTimes = {}; }")
+    refresh = page.get_by_role("button", name="Refresh the list")
+    refresh.hover()
+    expect(balloon).to_have_text("List the interfaces again (one just plugged in)")
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") < 890
+    # Pressed, it goes, and stays gone while the pointer's still on it.
+    refresh.click()
+    expect(balloon).to_have_count(0)
+    page.wait_for_timeout(1200)
+    expect(balloon).to_have_count(0)
+    # Settings too: a switch's explanation comes up as a label's does, sooner than a button's.
+    page.goto(server + "#/settings/output")
+    expect(page.get_by_role("heading", name="Settings")).to_be_visible()
+    expect(page.locator("[title]")).to_have_count(0)
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
+    expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
+    expect(page.locator("[title]")).to_have_count(0)
+    page.mouse.move(*AWAY)
+    page.wait_for_timeout(600)                                  # long after the last balloon went: no hurry
+    page.evaluate("() => { window.balloonTimes = {}; }")
+    page.get_by_text("Rumble filter", exact=True).hover()
+    expect(balloon).to_have_text(re.compile(r"^Cuts everything below 20 Hz: the turntable's rumble"))
+    page.wait_for_function("() => window.balloonTimes.opened")
+    assert 290 <= page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") < 890
+
+
+def tail_at(page) -> float:
+    """Where the showing help balloon's tail points, across the window (px): its tip is the tail's left edge."""
+    return page.get_by_role("tooltip").locator("svg").bounding_box()["x"]
+
+
+def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page):
+    """On something wide, a balloon's tail points where the pointer is, not at its start, and a button in a line
+    of advice brings up no balloon of the line's: the advice explains itself, the buttons are only buttons."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(record_server)
+    balloon = page.get_by_role("tooltip")
+    page.get_by_role("button", name="Listen", exact=True).click()
+    advice = page.get_by_text("It clipped: turn the input gain down by about 9 dB")
+    expect(advice).to_be_visible(timeout=15_000)
+    for name in ("Measure again", "Stop listening"):
+        page.mouse.move(*AWAY)
+        page.get_by_role("button", name=name).hover()
+        page.wait_for_timeout(1200)
+        expect(balloon).to_have_count(0)
+    page.mouse.move(*AWAY)
+    page.wait_for_timeout(600)
+    # Its first line (it may wrap onto a second).
+    line = advice.evaluate("(el) => { const r = el.getClientRects()[0]; return { x: r.left, y: r.top, width: r.width, height: r.height }; }")
+    x = line["x"] + line["width"] * 0.7
+    page.mouse.move(x, line["y"] + line["height"] / 2)
+    expect(balloon).to_have_text("vinylrip can't change the interface's gain: turn its knob by about that much.")
+    assert abs(tail_at(page) - x) <= 2
+    assert balloon.bounding_box()["y"] >= line["y"] + line["height"]           # under that line
+    box = advice.bounding_box()
+    # From the keyboard, there's no pointer: it points at the start.
+    page.mouse.move(*AWAY)
+    expect(balloon).to_have_count(0)
+    advice.focus()
+    expect(balloon).to_have_count(1)
+    assert box["x"] <= tail_at(page) <= box["x"] + 12
+    page.get_by_role("button", name="Stop listening").click()
+
+
+def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
+    from playwright.sync_api import expect
+    made(page, server)
+    # The rip is under Recent, with its chip, and counted; it's done, so it doesn't wait on you.
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    recent = sidebar.get_by_role("list", name="Recent").get_by_role("link",
+                                                                   name=re.compile(r"^TEST Artist – TEST EP"))
+    expect(recent).to_contain_text("Done")
+    expect(recent).to_have_attribute("aria-current", "page")                  # the rip on screen
+    expect(sidebar.get_by_role("link", name=re.compile(r"^Rips"))).to_have_text(re.compile(r"Rips\s*1$"))
+    expect(sidebar.get_by_role("link", name=re.compile(r"^To review"))).to_have_text(re.compile(r"To review\s*0$"))
+    sidebar.get_by_role("link", name=re.compile(r"^Rips")).click()
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
-    expect(page.get_by_text("Done", exact=True)).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("Done", exact=True)).to_be_visible()
+    expect(sidebar.get_by_role("link", name=re.compile(r"^Rips"))).to_have_attribute("aria-current", "page")
     shoot(page, "4-rips")
-    # The rip's files are no longer waiting.
-    banner.get_by_role("link", name="New rip").click()
-    expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
-    expect(page.get_by_label("Tracklist or release link")).to_have_value("")
-    expect(page.get_by_text("files waiting in to-process")).to_be_hidden()
-    # Closing the rip's tab leaves the rip under Rips.
-    banner.get_by_role("button", name="Close TEST Artist – TEST EP").click()
-    expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_hidden()
+    # To review lists only what waits on you: nothing here.
+    sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
+    expect(page.get_by_role("heading", name="To review")).to_be_visible()
+    expect(page.get_by_text("Nothing needs you.")).to_be_visible()
+    # New rip starts afresh.
+    sidebar.get_by_role("link", name="New rip").click()
+    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    expect(page.get_by_label("Release info")).to_have_value("")
+    # Recent opens the rip.
+    recent.click()
+    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    # Collapsed, the recent rips are their covers, each named after its rip, and open it.
+    page.get_by_role("banner").get_by_role("button", name="Sidebar").click()
+    expect(sidebar).to_have_attribute("data-state", "collapsed")
+    cover = sidebar.get_by_role("list", name="Recent").get_by_role("link", name="TEST Artist – TEST EP")
+    expect(cover).to_have_attribute("aria-current", "page")
+    expect(cover.locator("img, svg").first).to_be_visible()         # its cover, or the record drawn for none
+    sidebar.get_by_role("link", name="New rip").click()
+    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    cover.click()
+    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    shoot(page, "4-sidebar-collapsed-a-rip")
+
+
+def test_the_sidebar_toggle_in_the_browser(server, page):
+    """The toggle (or ⌃⌘S) collapses the sidebar to a strip of icons 30 px wide and makes it full again, and a reload
+    keeps it as it was left. Under 1100 px it's the strip, and the toggle opens it full over the page until a link in
+    it is followed."""
+    from playwright.sync_api import expect
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server)
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    toggle = page.get_by_role("banner").get_by_role("button", name="Sidebar")
+    main = page.get_by_role("main")
+    full = lambda: expect(sidebar).to_have_attribute("data-state", "full")
+    collapsed = lambda: expect(sidebar).to_have_attribute("data-state", "collapsed")
+    expect(sidebar).to_be_visible()
+    full()
+    assert sidebar.bounding_box()["width"] == 250
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    assert toggle.bounding_box()["x"] == 0                    # in a browser, no room kept for a window's buttons
+    # The mark is in the middle of the window.
+    mark = page.get_by_role("banner").get_by_role("link", name="vinylrip").bounding_box()
+    assert abs(mark["x"] + mark["width"] / 2 - 660) <= 1
+    toggle.click()
+    collapsed()
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    # Collapsed: 30 px of icons, each a square link by its name; no interface; the page takes the rest.
+    assert sidebar.bounding_box()["width"] == 31             # (and its border)
+    for name in ("New rip", "Rips", "To review", "Settings"):
+        box = sidebar.get_by_role("link", name=name, exact=True).bounding_box()
+        assert (box["width"], box["height"]) == (30, 31), name   # (and the line under it)
+    expect(sidebar.get_by_text("Interface")).to_have_count(0)
+    assert main.bounding_box()["x"] == 31
+    sidebar.get_by_role("link", name="Rips", exact=True).click()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    expect(sidebar.get_by_role("link", name="Rips", exact=True)).to_have_attribute("aria-current", "page")
+    shoot(page, "4-sidebar-collapsed")
+    page.reload()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    collapsed()
+    page.keyboard.press("Control+Meta+s")
+    full()
+    page.reload()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    full()
+    page.goto(server)
+    # Narrow: the strip, opened full over the page (which stays where it is), and closed again by following a link.
+    page.set_viewport_size({"width": 1000, "height": 700})
+    collapsed()
+    assert main.bounding_box()["x"] == 31
+    toggle.click()
+    full()
+    assert sidebar.bounding_box()["width"] == 250 and main.bounding_box()["x"] == 31
+    sidebar.get_by_role("link", name="Settings").click()
+    expect(page.get_by_role("heading", name="Appearance")).to_be_visible()
+    collapsed()
+    # The keyboard is on the page, not left in the sidebar.
+    expect(page.get_by_role("main")).to_be_focused()
+    # A click beside it closes it; so does a link to the page already open, and Escape, back to the toggle.
+    toggle.click()
+    full()
+    page.mouse.click(900, 400)
+    collapsed()
+    toggle.click()
+    sidebar.get_by_role("link", name="Settings").click()
+    collapsed()
+    toggle.click()
+    sidebar.get_by_role("link", name="New rip").focus()
+    page.keyboard.press("Escape")
+    collapsed()
+    expect(toggle).to_be_focused()
+    # ⌘, opens Settings from anywhere.
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server + "#/rips")
+    page.keyboard.press("Meta+Comma")
+    expect(page).to_have_url(re.compile(r"#/settings$"))
+
+
+def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
+    """A rip with no release info waits on you; so does one ready to review; one being made or done doesn't."""
+    from playwright.sync_api import expect
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    page.goto(server + "#/rips")
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    to_review = sidebar.get_by_role("link", name=re.compile(r"^To review"))
+    rips = sidebar.get_by_role("link", name=re.compile(r"^Rips"))
+    expect(rips).to_have_text(re.compile(r"Rips\s*0$"))
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    recent = sidebar.get_by_role("list", name="Recent").get_by_role("listitem")
+    expect(recent).to_have_count(1)
+    expect(recent).to_contain_text("Needs release info")
+    expect(rips).to_have_text(re.compile(r"Rips\s*1$"))
+    expect(to_review).to_have_text(re.compile(r"To review\s*1$"))
+    sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
+    # Named by when it was recorded (the time in its file's name), not when its rip was made.
+    expect(page.get_by_role("main").get_by_role("link", name=re.compile(r"Recording, .* at 12:19"))).to_be_visible()
+    r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": PAGE})
+    assert r.ok, r.text()
+    r = page.request.post(f"{server}api/jobs/{job}/find", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "review", timeout=60)
+    expect(recent).to_contain_text("Ready to review")
+    expect(to_review).to_have_text(re.compile(r"To review\s*1$"))
+    r = page.request.post(f"{server}api/jobs/{job}/render", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "done", timeout=120)
+    expect(recent).to_contain_text("Done")
+    expect(to_review).to_have_text(re.compile(r"To review\s*0$"))
+    expect(page.get_by_text("Nothing needs you.")).to_be_visible()
+
+
+def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
+    """Rips before the first one; then every rip, the newest waiting on you at the top; To review, each with its
+    next step; deleting from either, which puts the rip and its recording in the Trash."""
+    from playwright.sync_api import expect
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
+    opened = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: opened.append(Path(p).name))
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server + "#/rips")
+    main = page.get_by_role("main")
+    expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
+    expect(main.get_by_text("Put a record on and press “Record”.")).to_be_visible()
+    shoot(page, "5.3-rips-before-the-first-one")
+    main.get_by_role("button", name="New rip").click()
+    expect(page).to_have_url(re.compile(r"#/$"))
+
+    # One rip ready to review, then a recording with no release info: the newer, so it's the one at the top.
+    reviewed, headers = found(page, server)
+    other = "TEST 1-Audio 0002 [2026-12-03 124400].aif"
+    shutil.copy(tmp_path / "inbox" / RECORDING, tmp_path / "inbox" / other)
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": other})
+    assert r.ok, r.text()
+    unnamed = r.json()["id"]
+    page.goto(server + "#/rips")
+    turn = page.locator("section", has=page.get_by_role("heading", name="Your turn", exact=True))
+    expect(turn.get_by_role("heading", name=re.compile(r"^Recording, .* at 12:44"))).to_be_visible()
+    expect(turn.get_by_text("Needs release info")).to_be_visible()
+    expect(turn.get_by_text(re.compile(r"\d+ (seconds|minutes?) recorded"))).to_be_visible()
+    expect(turn.get_by_role("button", name="Listen")).to_be_hidden()         # nothing ID'd to listen to yet
+    rips = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
+    expect(rips).to_have_count(2)
+    expect(rips.nth(0)).to_contain_text("Needs release info")
+    expect(rips.nth(1).get_by_role("link")).to_contain_text("TEST EP")
+    expect(rips.nth(1).get_by_role("link")).to_contain_text("TEST Artist")
+    expect(rips.nth(1).get_by_role("link")).to_contain_text("Ready to review")
+    bar = page.locator("main + div")                                         # the action bar, under the page
+    expect(bar.get_by_text("2 rips", exact=True)).to_be_visible()
+    shoot(page, "5.1-rips")
+    bar.get_by_role("button", name="Show in Finder").click()
+    deadline = time.monotonic() + 10
+    while opened != ["out"]:
+        assert time.monotonic() < deadline, opened
+        page.wait_for_timeout(100)
+
+    # To review: both, each with its next step.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).click()
+    expect(page.get_by_role("heading", name="To review")).to_be_visible()
+    review = page.locator("section", has=page.get_by_role("heading", name="To review", exact=True))
+    rows = review.get_by_role("listitem")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0).get_by_role("button", name="Add release info")).to_be_visible()
+    expect(rows.nth(1).get_by_role("button", name="Review")).to_be_visible()
+    expect(rows.nth(1)).to_contain_text("2 tracks ID'd")
+    expect(main.get_by_text("Everything else is done, or working by itself.")).to_be_visible()
+    expect(bar.get_by_text("2 of 2 rips need you")).to_be_visible()
+    shoot(page, "5.2-rips-to-review")
+
+    # Deleted from the list, once it's been asked: Cancel keeps it; Delete puts the rip and its recording in the
+    # Trash, and the other is at the top now.
+    rows.nth(0).hover()
+    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    ask = page.get_by_role("dialog", name="Delete rip")
+    expect(ask.get_by_text(re.compile(r"^Delete Recording, .*\? The rip and its recording go to the Trash"))).to_be_visible()
+    shoot(page, "5.2b-delete-asks")
+    ask.get_by_role("button", name="Cancel").click()
+    expect(ask).to_be_hidden()
+    expect(rows).to_have_count(2)
+    assert not any(trash.iterdir())
+    rows.nth(0).hover()
+    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    ask.get_by_role("button", name="Delete", exact=True).click()
+    expect(rows).to_have_count(1)
+    assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other])
+    expect(turn.get_by_role("heading", name="TEST EP")).to_be_visible()
+    expect(turn.get_by_text("TEST Artist", exact=True)).to_be_visible()
+    turn.get_by_role("button", name="Listen").click()
+    expect(turn.get_by_role("button", name="Pause")).to_be_visible()
+    turn.get_by_role("button", name="Pause").click()
+    expect(turn.get_by_role("button", name="Listen")).to_be_visible()
+    turn.get_by_role("button", name="Review").click()
+    expect(page).to_have_url(re.compile(rf"#/rip/{reviewed}$"))
+
+    # Deleted from the grid: no rips again.
+    page.goto(server + "#/rips")
+    tile = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
+    tile.hover()
+    tile.get_by_role("button", name="Delete TEST Artist – TEST EP").click()
+    page.get_by_role("dialog", name="Delete rip").get_by_role("button", name="Delete", exact=True).click()
+    expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
+    assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other, reviewed, RECORDING])
 
 
 @pytest.mark.cold_cache
 def test_cover_in_the_browser(server, tmp_path, page):
-    """The header's cover opens Edit release info, where a cover is chosen with the file dialog or by dropping
-    it; ⌘Z and Revert put the release's own back. With two releases, each cover opens its own."""
+    """The cover on a release's heading in the tracks opens Edit release info, where a cover is chosen with the
+    file dialog or by dropping it; ⌘Z and Revert put the release's own back. With two releases, each cover opens
+    its own."""
     import base64
     import subprocess
     from playwright.sync_api import expect
@@ -753,16 +1594,16 @@ def test_cover_in_the_browser(server, tmp_path, page):
         return path
 
     page.goto(server)
-    page.get_by_role("button", name="2 files waiting in to-process").click()
-    page.get_by_role("button", name="Use TEST tracklist.txt").click()
-    page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
+    choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
+    expect(page.get_by_label("Release info")).to_have_value(PAGE)
+    choose(page, tmp_path / "inbox" / RECORDING)
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
     header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
     expect(header).to_have_count(0)                     # nothing to open yet
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(in_review(page)).to_be_visible(timeout=60_000)
 
     release = page.locator("#release-0")
-    expect(release.get_by_text("Cover", exact=True)).to_be_hidden()
+    expect(page.get_by_label("Choose a cover image")).to_have_count(0)     # its details closed
     header.click()
     expect(release.get_by_role("button", name="Done")).to_be_visible()
     expect(release.get_by_text("None yet")).to_be_visible()
@@ -803,7 +1644,7 @@ def test_cover_in_the_browser(server, tmp_path, page):
     page.get_by_label("Choose a cover image").set_input_files(notes)
     expect(release.get_by_text("TEST notes.jpg isn't an image vinylrip can read")).to_be_visible(timeout=10_000)
 
-    # Two releases: each cover in the header's grid opens its own.
+    # Two releases: each one's cover, on its heading, opens its own.
     token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
     r = page.request.post(server + "api/jobs", headers={"x-vinylrip-token": token}, data={
         "recording": "TEST 1-Audio 0001 [2026-12-03 121950].aif",
@@ -811,7 +1652,7 @@ def test_cover_in_the_browser(server, tmp_path, page):
                           "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:20\n"})
     assert r.ok, r.text()
     page.goto(f"{server}#/rip/{r.json()['id']}")
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(in_review(page)).to_be_visible(timeout=60_000)
     page.get_by_role("button", name="Edit the cover of TEST Other – TEST LP").click()
     expect(page.locator("#release-1").get_by_role("button", name="Done")).to_be_visible()
     expect(page.locator("#release-0").get_by_role("button", name="Edit release info")).to_be_visible()
@@ -820,19 +1661,25 @@ def test_cover_in_the_browser(server, tmp_path, page):
 def test_settings_and_offline(server, page):
     from playwright.sync_api import expect
     page.goto(server)
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
+    tabs = page.get_by_role("navigation", name="Settings")
+    expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
+    tabs.get_by_role("link", name="Cleanup").click()
+    expect(page).to_have_url(re.compile(r"#/settings/cleanup$"))
     expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
-    expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
     page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
     expect(page.get_by_text("Saved", exact=True)).to_be_visible()
     # Loudness's target and limit go on a line of their own, under the choice.
-    level = page.get_by_role("radiogroup", name="Default level")
+    level = page.get_by_role("radiogroup", name="Default volume")
     level.get_by_role("radio", name="Loudness").click()
     expect(page.get_by_label("Target LUFS")).to_be_visible()
     assert two_lines(level, page.get_by_label("Target LUFS"), page.get_by_label("Max limiting dB"))
     level.get_by_role("radio", name="Peak −1 dB").click()
     expect(page.get_by_label("Target LUFS")).to_be_hidden()
+    shoot(page, "5-settings-cleanup")
+    tabs.get_by_role("link", name="Output").click()
+    expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
     # One format at a time: choosing one replaces the other.
     fmt = page.get_by_role("radiogroup", name="Format")
     fmt.get_by_role("radio", name="AIFF").click()
@@ -843,13 +1690,37 @@ def test_settings_and_offline(server, page):
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings")
 
-    # New rips start with the saved default.
-    page.get_by_role("banner").get_by_role("link", name="New rip").click()
+    # Auto-stop, on the Recording pane: off to start with, its time greyed out until it's on.
+    tabs.get_by_role("link", name="Recording").click()
+    auto = page.get_by_role("switch", name="Auto-stop recording when the record ends")
+    after = page.get_by_role("combobox", name="Auto-stop after")
+    expect(auto).to_have_attribute("aria-checked", "false")
+    expect(after).to_have_text("1 minute")
+    expect(after).to_be_disabled()
+    after.scroll_into_view_if_needed()
+    shoot(page, "5-settings-auto-stop-off")
+    auto.click()
+    expect(auto).to_have_attribute("aria-checked", "true")
+    after.click()
+    # 30 seconds is the shortest: a quiet passage can be taken for the run-out.
+    expect(page.get_by_role("listbox", name="Auto-stop after").get_by_role("option")).to_have_text(
+        ["30 seconds", "1 minute", "2 minutes", "5 minutes"])
+    page.get_by_role("option", name="30 seconds").click()
+    expect(after).to_have_text("30 seconds")
+    page.reload()
+    expect(page.get_by_role("combobox", name="Auto-stop after")).to_have_text("30 seconds")
+    shoot(page, "5-settings-recording")
+
+    # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
+    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute("href", "#/settings/output")
+    expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
     page.route("**/api/**", lambda route: route.abort())
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
     expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_visible(timeout=10_000)
     shoot(page, "6-offline")
     expect(page.get_by_text("vinylrip isn't running")).to_have_count(1)   # the banner, not the page too
@@ -864,7 +1735,8 @@ def notifying_server(offline_rip, tmp_path, monkeypatch):
     sent: list[str] = []
     monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
-    app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline())
+    app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
+                     watch_folder=False, fake_input={"file": None})        # (no interface: see `server`)
     for url in serve(app):
         yield url, sent
 
@@ -873,7 +1745,8 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     from playwright.sync_api import expect
     url, sent = notifying_server
     page.goto(url)
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
     expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
     # Switched off, the notifications to choose from go; back on, they're as they were.
     show = page.get_by_role("switch", name="Show system notifications")
@@ -899,7 +1772,8 @@ def test_notifications_in_the_browser(notifying_server, server, page):
 
     # Started with --no-notify: the switches can't be changed, and it says why.
     page.goto(server)
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
     expect(page.get_by_text("Off: vinylrip was started with")).to_be_visible()
     expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
     expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
@@ -966,24 +1840,167 @@ def test_theme_in_the_browser(server, new_context):
     assert page.evaluate("localStorage.getItem('vinylrip-theme')") is None   # System is no choice kept
 
 
+def test_settings_panes_in_the_browser(server, page):
+    """Settings opens on the pane its address names (General when it names none, or one there isn't); the
+    sidebar's interface opens Recording. The Mac app's own switches never show in a browser. The rumble filter
+    follows the cleanup preset until it's changed; mono bass is 100 Hz when on."""
+    from playwright.sync_api import expect
+    tabs = page.get_by_role("navigation", name="Settings")
+    page.goto(server + "#/settings/recording")
+    expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("heading", name="The end of the record")).to_be_visible()
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_text("Not listening.")).to_be_visible()             # none kept yet: only when asked
+    page.goto(server + "#/settings/nothing-here")
+    expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
+    expect(page.get_by_role("heading", name="The app")).to_have_count(0)
+    expect(page.get_by_text("Open vinylrip at login")).to_have_count(0)
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
+    expect(page).to_have_url(re.compile(r"#/settings/recording$"))
+    expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
+
+    tabs.get_by_role("link", name="Cleanup").click()
+    cleanup = page.get_by_role("radiogroup", name="Default cleanup")
+    rumble = page.get_by_role("switch", name="Rumble filter")
+    mono = page.get_by_role("switch", name="Mono bass below 100 Hz")
+    saved = lambda: page.request.get(server + "api/settings").json()
+    expect(cleanup.get_by_role("radio", name="Off")).to_have_attribute("aria-checked", "true")
+    expect(rumble).to_have_attribute("aria-checked", "false")
+    cleanup.get_by_role("radio", name="Gentle").click()
+    expect(rumble).to_have_attribute("aria-checked", "true")                # as the preset says
+    assert saved()["derumble"] is None
+    rumble.click()
+    expect(rumble).to_have_attribute("aria-checked", "false")
+    cleanup.get_by_role("radio", name="Strong").click()
+    expect(cleanup.get_by_role("radio", name="Strong")).to_have_attribute("aria-checked", "true")
+    expect(rumble).to_have_attribute("aria-checked", "false")               # changed, it stays as it was left
+    assert saved()["derumble"] is False
+    expect(mono).to_have_attribute("aria-checked", "false")
+    mono.click()
+    expect(mono).to_have_attribute("aria-checked", "true")
+    assert saved()["mono_bass"] == 100
+    mono.click()
+    expect(mono).to_have_attribute("aria-checked", "false")
+    assert saved()["mono_bass"] is None
+    shoot(page, "5-settings-cleanup-low-end")
+    tabs.get_by_role("link", name="Discogs").click()
+    expect(page.get_by_label("Discogs token")).to_be_visible()
+    shoot(page, "5-settings-discogs")
+
+
+def test_settings_in_the_mac_app(server, new_context):
+    """Inside the Mac app (which says so before the page loads), General has the app's own switches."""
+    from playwright.sync_api import expect
+    context = new_context(viewport={"width": 1200, "height": 900}, color_scheme="light")
+    context.add_init_script("window.vinylripHost = {}")
+    page = context.new_page()
+    page.goto(server + "#/settings")
+    expect(page.get_by_role("heading", name="The app")).to_be_visible()
+    login = page.get_by_role("switch", name="Open vinylrip at login")
+    expect(login).to_have_attribute("aria-checked", "false")
+    for name in ("Show the recording in the menu bar", "Show progress on the Dock icon"):
+        expect(page.get_by_role("switch", name=name)).to_have_attribute("aria-checked", "true")
+    login.click()
+    expect(login).to_have_attribute("aria-checked", "true")
+    shoot(page, "5-settings-general-in-the-app")
+
+
+def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, page):
+    """The Recording pane's meter is New rip's: with the interface Settings keeps plugged in, it listens without
+    being asked while the pane is open, and stops when another pane is chosen."""
+    from playwright.sync_api import expect
+    token = page.request.get(record_server).text()
+    token = re.search(r'name="vinylrip-token" content="([^"]+)"', token)[1]
+    r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                         data={"record_device": "Test input", "record_hostapi": "Test"})
+    assert r.ok, r.text()
+    page.goto(record_server + "#/settings/recording")
+    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_label("L clip light: clipped")).to_be_visible()
+    assert record_phase(page, record_server) == "checking"
+    shoot(page, "5-settings-recording-listening")
+    # Another pane: it stops. Back: it listens again, until "Stop listening".
+    tabs = page.get_by_role("navigation", name="Settings")
+    tabs.get_by_role("link", name="Cleanup").click()
+    expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()
+    until_idle(page, record_server, 4)
+    tabs.get_by_role("link", name="Recording").click()
+    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    page.get_by_role("button", name="Stop listening").click()
+    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+    until_idle(page, record_server, 4)
+
+
+def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
+    """With no interface kept, Settings and New rip show the Mac's default, and listen only when asked; choosing
+    that one, though it's already shown, keeps it, and from then on they listen by themselves."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="vinylrip-token" content="([^"]+)"', page.request.get(record_server).text())[1]
+    kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
+    for where in ("#/settings/recording", "#/"):
+        r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                             data={"record_device": None, "record_hostapi": None})
+        assert r.ok, r.text()
+        page.goto(record_server + where)
+        expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+        expect(page.get_by_text("Not listening.")).to_be_visible()
+        assert record_phase(page, record_server) == "idle"
+        page.get_by_role("combobox", name="Interface").click()
+        page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
+        expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+        assert kept() == "Test input"
+        page.get_by_role("button", name="Stop listening").click()
+        expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+        until_idle(page, record_server, 4)
+
+
+def record_phase(page, url) -> str:
+    return page.request.get(url + "api/record").json()["phase"]
+
+
+def until_idle(page, url, timeout: float) -> None:
+    """Until the recorder is idle: nothing listening, nothing recording."""
+    deadline = time.monotonic() + timeout
+    while (phase := record_phase(page, url)) != "idle":
+        assert time.monotonic() < deadline, f"the recorder is still {phase}"
+        time.sleep(0.1)
+
+
 def test_record_in_the_browser(record_server, page):
-    """Check the level, record (on the rip's own page at once), see the meters, what's happening and the advice,
-    stop: the rip asks what it was. Start again keeps the rip, waiting for another take."""
+    """New rip's meter, record (on the rip's own page at once), see the meters, what's happening and the advice,
+    stop: the rip asks what it was. Start again keeps the rip, waiting for another take, and its Check level."""
     from playwright.sync_api import expect
     page.goto(record_server)                                          # New rip: recording starts here
-    expect(page.get_by_text("Test input · 48 kHz")).to_be_visible()
-    expect(page.get_by_text("The input listens once you press Record.")).to_be_visible()
-    shoot(page, "7-record-setup")
-    page.get_by_role("button", name="Check level").click()
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_role("combobox", name="Sample rate")).to_have_text("48 kHz")
+    # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens when asked.
+    expect(page.get_by_text("Not listening.")).to_be_visible()
+    assert record_phase(page, record_server) == "idle"
+    page.get_by_role("button", name="Listen", exact=True).click()
     expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     shoot(page, "7b-record-check")
+    # Its list of interfaces: the one chosen ticked, the Mac's default input said so.
+    page.get_by_role("combobox", name="Interface").click()
+    expect(page.get_by_role("option", name="Test input // the Mac's default input", selected=True)).to_be_visible()
+    shoot(page, "7c-record-interfaces")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("listbox", name="Interface")).to_be_hidden()
+    expect(page.get_by_role("combobox", name="Interface")).to_be_focused()
+    page.get_by_role("button", name="Stop listening").click()
+    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+    until_idle(page, record_server, 5)
+    page.get_by_role("button", name="Listen", exact=True).click()
+    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))                  # the rip exists from Record
-    expect(page.get_by_role("heading", name="Recording")).to_be_visible()
+    expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
     banner = page.get_by_role("banner")
-    expect(banner.get_by_text("REC")).to_be_visible()                # what's running, on every page
-    expect(banner.get_by_role("link", name=re.compile(r"^Rip of "))).to_be_visible()     # its tab
+    expect(banner.get_by_text("REC", exact=True)).to_be_visible()                # what's running, on every page
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    expect(sidebar.get_by_role("list", name="Recent").get_by_role("link", name=re.compile(r"^Recording, Today at "))
+           ).to_contain_text("Recording")                                         # its chip, under Recent
     expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
     expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
     expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
@@ -993,32 +2010,113 @@ def test_record_in_the_browser(record_server, page):
     expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
 
     # One take at a time: New rip waits for it.
-    banner.get_by_role("link", name="New rip").click()
+    sidebar.get_by_role("link", name="New rip").click()
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_disabled()
     page.get_by_role("link", name="open it").click()
     page.get_by_role("button", name="Stop", exact=True).click()
 
-    expect(page.get_by_role("heading", name="What was it?")).to_be_visible(timeout=20_000)
+    # (The recording has its own Release info box, so the rip asking for it is told by the stage it's at.)
     stages = page.get_by_role("list", name="Stages")
-    expect(stages.locator("[aria-current=step]")).to_have_text("Tracklist")
-    expect(page.get_by_role("button", name="Find tracks", exact=True)).to_be_disabled()
+    expect(stages.locator("[aria-current=step]")).to_have_text("Release info", timeout=20_000)
+    expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_disabled()
     shoot(page, "9-rip-after-recording")
 
     page.get_by_role("button", name="Start again").click()          # the take to the Trash; the rip stays
-    expect(page.get_by_text("Waiting for its take")).to_be_visible()
+    expect(page.get_by_text("Waiting for its recording")).to_be_visible()
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     expect(stages.locator("[aria-current=step]")).to_have_text("Record")
+    # Waiting for its take, the rip has its own Check level, which listens until it's stopped.
+    page.get_by_role("button", name="Check level").click()
+    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    page.get_by_role("button", name="Stop checking").click()
+    expect(page.get_by_role("button", name="Check level")).to_be_visible()
+    until_idle(page, record_server, 5)
+
+
+# What the waveform's canvas shows, in its own pixels: the Now line (the column in light mode's accent, near the top),
+# the rightmost column with audio in it (light mode's ink; -1: none), how many columns have audio, and the scale.
+DRAWN = """([c, [r, g, b], [ar, ag, ab]]) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const at = (x, y) => 4 * (y * c.width + x);
+    let now = -1, right = -1, columns = 0;
+    for (let x = 0; x < c.width; x++) {
+      const i = at(x, 2);
+      if (now < 0 && d[i] === ar && d[i + 1] === ag && d[i + 2] === ab) now = x;
+      for (let y = 0; y < c.height; y++) {
+        const k = at(x, y);
+        if (d[k + 3] === 255 && d[k] === r && d[k + 1] === g && d[k + 2] === b) { right = x; columns++; break; }
+      }
+    }
+    return { now, right, columns, width: c.width, dpr: c.width / c.clientWidth };
+}"""
+LIGHT_ACCENT = (255, 79, 0)                              # --accent, light (index.css)
+
+
+def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
+    """While it records, the waveform shows the last six minutes: a Now line 84% of the way across, where it's seen
+    (the line drawn, and its label), the newest audio drawn just left of it and nothing right of it; and it slides
+    left, from a Record pressed marker that moves with it, until six minutes have passed."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
+    wave = page.get_by_label("The recording's waveform")
+    pressed, now_label = page.get_by_text("Record pressed", exact=True), page.get_by_text("Now", exact=True)
+    expect(pressed).to_be_visible()
+    seen = []
+    for _ in range(3):                                   # as it slides left, a few times over
+        page.wait_for_timeout(700)
+        drawn = page.evaluate(DRAWN, [wave.element_handle(), list(LIGHT_INK), list(LIGHT_ACCENT)])
+        box, label = wave.bounding_box(), now_label.bounding_box()
+        assert abs(drawn["now"] - 0.84 * drawn["width"]) <= 2, drawn                 # the line, where it's drawn
+        assert abs(box["x"] + drawn["now"] / drawn["dpr"] - label["x"]) <= 2         # and its label beside it
+        assert drawn["now"] - 4 <= drawn["right"] < drawn["now"], drawn               # audio up to Now, none past it
+        seen.append((pressed.bounding_box()["x"], drawn["columns"]))
+    assert seen[0][0] > seen[1][0] > seen[2][0], seen    # Record pressed slides left with the audio...
+    assert seen[0][1] < seen[1][1] < seen[2][1], seen    # ...and there's more audio drawn each time
+    page.get_by_role("button", name="Stop", exact=True).click()
+    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
+
+
+def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):
+    """With the interface Settings keeps plugged in, New rip listens without being asked, and stops when it's
+    left."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    expect(page.get_by_text("Not listening.")).to_be_visible()
+    token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
+    r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                         data={"record_device": "Test input", "record_hostapi": "Test"})
+    assert r.ok, r.text()
+    page.reload()
+    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    assert record_phase(page, record_server) == "checking"
+    # Left, it stops listening.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    until_idle(page, record_server, 4)
+    # Back, it listens again; a second window on New rip shares the check, and neither says anything's wrong.
+    page.go_back()
+    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    other = page.context.new_page()
+    other.goto(record_server)
+    expect(other.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    for p in (page, other):
+        expect(p.get_by_text("vinylrip is already checking the level")).to_have_count(0)
+    other.close()
 
 
 def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server, page):
     """The take stops by itself, and its rip says why, keeping what was recorded."""
     from playwright.sync_api import expect
     page.goto(unplugged_server + "#/record")                        # (the old address: New rip)
-    page.get_by_label("Tracklist or release link").fill("TEST Artist – TEST EP\nA1  First  0:30\n")
+    page.get_by_label("Release info").fill("TEST Artist – TEST EP\nA1  First  0:30\n")
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_text("What was recorded is kept.")).to_be_visible(timeout=30_000)
-    expect(page.get_by_text("Check the take")).to_be_visible()
-    expect(page.get_by_label("Tracklist or release link")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
-    expect(page.get_by_role("button", name="Find tracks", exact=True)).to_be_enabled()   # not started: look first
+    expect(page.get_by_role("main").get_by_text("Check the recording")).to_be_visible()
+    expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
+    expect(page.get_by_role("button", name="ID tracks anyway", exact=True)).to_be_enabled()   # not started: look first
     shoot(page, "8b-record-unplugged")

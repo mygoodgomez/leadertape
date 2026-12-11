@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
 import { FLAT, player } from "./player";
-import { Button, CANVAS_FONT, Group, Icon, Switch, Tip, colours, cx } from "./ui";
+import { BRACKETED, Brackets, CANVAS_FONT, Group, Switch, Tip, colours, cx, help } from "./ui";
 
 const F_LO = 20, F_HI = 20000;          // the graph's frequency range (logarithmic)
 const DB = [-6, 4] as const;            // how far each band can cut or boost (as the server allows)
@@ -14,7 +14,7 @@ const Q = [0.3, 4] as const;            // the bell's width, wide to narrow (as 
 const SHOWN = [5, -7] as const;         // the curve's scale (dB), top to bottom
 const PAD_TOP = 10, PAD_BOTTOM = 22;    // room above, and below for the frequencies
 const SPECTRUM = [-100, -10] as const;  // the spectrum's scale (dBFS), bottom to top
-const HEIGHT = 190;
+const HEIGHT = 120;                      // as tall as the inspector has room for
 // What switching it on starts from: a high shelf cutting 4 dB above 11 kHz, the brightness two records
 // had on this turntable that their Bandcamp masters didn't.
 const START: EqSettings = { ...FLAT, high_shelf_hz: 11000, high_shelf_db: -4 };
@@ -22,7 +22,7 @@ const TIP = "A low shelf, a bell and a high shelf over a live spectrum of what's
   + "frequency, and up or down to boost or cut; scroll over the middle dot to make the bell wider or narrower; "
   + "double-click a dot to make its band flat. You hear it straight away on Cleaned (changing it switches to Cleaned); "
   + "Original is the recording without it, to compare. Reset goes back to where it starts. It's applied to every "
-  + "track, before the loudness, when the files are made.";
+  + "track, before the volume, when the files are made.";
 
 type Band = "low" | "bell" | "high";
 const BANDS: Record<Band, { hz: keyof EqSettings; db: keyof EqSettings; range: readonly [number, number]; name: string }> = {
@@ -84,21 +84,52 @@ function describe(band: Band, e: EqSettings) {
   return `${b.name} ${dbText(db)} at ${hzText(hz)}, Q ${e.bell_q.toFixed(1)}`;
 }
 
-/** The bands in use, short, as the graph labels them: "Low −1.5 @ 50 · Bell +1 @ 4.3k · High −6 @ 11k". */
-function summary(e: EqSettings) {
-  const num = (v: number) => String(Math.round(v * 10) / 10);
-  const parts = ORDER.filter((b) => e[BANDS[b].db]).map((b) => {
-    const db = e[BANDS[b].db] as number, hz = e[BANDS[b].hz] as number;
-    const name = b === "bell" ? "Bell" : b === "low" ? "Low" : "High";
-    return `${name} ${db > 0 ? "+" : "−"}${num(Math.abs(db))} @ ${hz >= 1000 ? `${num(hz / 1000)}k` : num(hz)}`;
-  });
-  return parts.join(" · ") || "Flat";
-}
-
-/** The bands in use, in full, for hovering over the short version. */
+/** The bands in use, in full, for hovering over the line under the curve. */
 const fullSummary = (e: EqSettings) => ORDER.filter((b) => e[BANDS[b].db]).map((b) => describe(b, e)).join("; ") || "Flat";
 
-export function EqPanel({ eq, live, onChange, onListen }: {
+/** The bands a rip's EQ had when it was last on, kept in this browser: turning it off sends no EQ, and turning it
+ * back on sends these again. */
+const KEPT = (jobId: string) => `vinylrip.eq.${jobId}`;
+function kept(jobId: string): EqSettings | null {
+  try {
+    const v = localStorage.getItem(KEPT(jobId));
+    return v ? { ...FLAT, ...JSON.parse(v) } : null;
+  } catch {
+    return null;
+  }
+}
+function keep(jobId: string, eq: EqSettings) {
+  try {
+    localStorage.setItem(KEPT(jobId), JSON.stringify(eq));
+  } catch {
+    /* not kept */
+  }
+}
+
+/** What each band does, in a line: "Low shelf flat // bell flat // high shelf 11 kHz, −4 dB", those that change the
+ * sound in orange. */
+function Bands({ eq }: { eq: EqSettings }) {
+  const parts = ORDER.map((band) => {
+    const b = BANDS[band], hz = eq[b.hz] as number, db = eq[b.db] as number;
+    const name = band === "bell" ? "bell" : band === "low" ? "low shelf" : "high shelf";
+    const text = !db ? `${name} flat`
+      : `${name} ${hzText(hz)}, ${dbText(db).replace("-", "−")}${band === "bell" ? `, Q ${eq.bell_q.toFixed(1)}` : ""}`;
+    return { band, text, on: !!db };
+  });
+  return (
+    <>
+      {parts.map(({ band, text, on }, i) => (
+        <span key={band}>
+          {i > 0 && <span className="text-faint"> // </span>}
+          <span className={on ? "text-accent-ink" : undefined}>{i ? text : text[0].toUpperCase() + text.slice(1)}</span>
+        </span>
+      ))}
+    </>
+  );
+}
+
+export function EqPanel({ jobId, eq, live, onChange, onListen }: {
+  jobId: string;                    // whose bands to keep while it's off
   eq: EqSettings | null;            // as saved (null: off)
   live: boolean;                    // whether what's playing is heard with the EQ (Cleaned only)
   onChange: (eq: EqSettings | null) => void;
@@ -109,13 +140,14 @@ export function EqPanel({ eq, live, onChange, onListen }: {
   const [width, setWidth] = useState(0);
   // The EQ as shown: the saved one, or as it's being changed, or (while off) as it was last, or where
   // switching it on starts.
-  const [draft, setDraft] = useState<EqSettings>(eq ?? START);
+  const [draft, setDraft] = useState<EqSettings>(() => eq ?? kept(jobId) ?? START);
   const [dragging, setDragging] = useState<Band | null>(null);
   const [hover, setHover] = useState<Band | null>(null);
   const [wheeling, setWheeling] = useState(false);
   const on = eq !== null || dragging !== null || wheeling;
 
   useEffect(() => {
+    if (eq) keep(jobId, eq);
     if (eq && !dragging && !wheeling) setDraft(eq);
   }, [JSON.stringify(eq)]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -156,7 +188,9 @@ export function EqPanel({ eq, live, onChange, onListen }: {
       const plot = HEIGHT - PAD_BOTTOM;
       // Grid: dotted lines, frequencies across, the curve's dB up the right.
       ctx.fillStyle = c.lineStrong;
-      for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+      // Narrow (the inspector), a line and a label each decade, as 20 Hz, 200, 2k, 20k.
+      const narrow = width < 400;
+      for (const f of narrow ? [200, 2000] : [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
         const x = Math.round(xOf(f, width));
         for (let y = 0; y < plot; y += 3) ctx.fillRect(x, y, 1, 1);
       }
@@ -165,10 +199,11 @@ export function EqPanel({ eq, live, onChange, onListen }: {
         for (let x = 0; x < width; x += 3) ctx.fillRect(x, y, 1, 1);
       }
       ctx.fillStyle = c.mute;
-      for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+      for (const f of narrow ? [20, 200, 2000, 20000] : [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
         const x = Math.round(xOf(f, width));
-        const label = f >= 1000 ? `${f / 1000}k` : `${f}`;
-        if (f < F_HI) {
+        const label = f === F_LO ? "20 Hz" : f >= 1000 ? `${f / 1000}k` : `${f}`;
+        if (f === F_LO) ctx.fillText(label, 0, plot + 6);
+        else if (f < F_HI) {
           ctx.fillRect(x, plot, 1, 4);
           ctx.fillText(label, x + 3, plot + 6);
         } else {
@@ -178,7 +213,7 @@ export function EqPanel({ eq, live, onChange, onListen }: {
         }
       }
       ctx.textAlign = "right";
-      for (const db of [4, 2, 0, -2, -4, -6]) ctx.fillText(`${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db)}`, width - 4, Math.round(yOfDb(db)) + 2);
+      if (!narrow) for (const db of [4, 2, 0, -2, -4, -6]) ctx.fillText(`${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db)}`, width - 4, Math.round(yOfDb(db)) + 2);
       ctx.textAlign = "left";
       // The 0 dB line, and the axis.
       ctx.fillStyle = c.ink;
@@ -297,27 +332,13 @@ export function EqPanel({ eq, live, onChange, onListen }: {
   const changed = ORDER.some((b) => draft[BANDS[b].hz] !== START[BANDS[b].hz] || draft[BANDS[b].db] !== START[BANDS[b].db])
     || draft.bell_q !== START.bell_q;
   return (
-    <Group legend={<Tip tip={TIP}>EQ</Tip>} aside={
-      <span className="flex items-center gap-2">
-        <span className="text-[0.65rem] tracking-[0.15em] uppercase">{eq !== null ? "On" : "Off"}</span>
-        <Switch label="EQ" checked={eq !== null} onChange={(v) => {
-          if (v) onListen();
-          save(v ? draft : null);
-        }} />
-      </span>
+    <Group id="eq" legend={<Tip tip={TIP}>EQ</Tip>} aside={
+      <Switch label="EQ" checked={eq !== null} onChange={(v) => {
+        if (v) onListen();
+        save(v ? draft : null);
+      }} />
     }>
-      {/* One fixed-height row, with Reset always taking its space, so nothing below moves as it comes and goes. */}
-      <div className="mt-1 flex h-7 items-center gap-3">
-        <span className={cx("tabular truncate text-sm", !on && "text-faint")} title={on && !active ? fullSummary(draft) : undefined}>
-          {!on ? "Off: the recording as it is" : active ? describe(active, draft) : summary(draft)}
-        </span>
-        <Button variant="ghost" className={cx("ml-auto h-7 shrink-0 gap-1.5 text-xs", !(eq && changed) && "invisible")}
-          title="Back to where it starts: a 4 dB cut above 11 kHz" onClick={() => {
-            setDraft(START);
-            save(START);
-          }} tabIndex={eq && changed ? 0 : -1}><Icon name="reset" className="size-3.5" />Reset</Button>
-      </div>
-      <div ref={box} className="mt-2">
+      <div ref={box} className="mt-2 border border-ink">
         <canvas ref={canvas}
           className={cx("block touch-none", dragging ? "cursor-grabbing" : hover ? "cursor-grab" : "cursor-crosshair")}
           aria-label="EQ: drag a dot sideways for its frequency, up or down to boost or cut; scroll over the middle one to change the bell's width"
@@ -353,6 +374,18 @@ export function EqPanel({ eq, live, onChange, onListen }: {
             if (band && eq) save({ ...draft, [BANDS[band].db]: 0 });
           }} />
       </div>
+      {/* What it does, under the curve: the band under the pointer, or all three. Reset goes back to where it starts. */}
+      <p className={cx("tabular mt-2 min-h-10 text-xs leading-5", on ? "text-mute" : "text-faint")}
+        {...help(on && !active ? fullSummary(draft) : undefined, true)}>
+        {!on ? "Off: the recording as it is." : active ? describe(active, draft) : <Bands eq={draft} />}
+        {eq && changed && !active && (
+          <button type="button" className={cx(BRACKETED, "ml-2 align-baseline")} {...help("Back to where it starts: a 4 dB cut above 11 kHz")}
+            onClick={() => {
+              setDraft(START);
+              save(START);
+            }}><Brackets>Reset</Brackets></button>
+        )}
+      </p>
     </Group>
   );
 }

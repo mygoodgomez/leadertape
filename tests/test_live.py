@@ -29,8 +29,8 @@ def test_a_side_is_told_apart():
     take, states, said = record(T.take(T.up(5), *T.side(music_secs=40), T.groove(25), T.up(10)))
     assert states == ["waiting", "lead_in", "playing", "between", "playing", "between", "run_out", "needle_up"]
     assert [a for span in take.spans for a in span] == pytest.approx([9.4, 49.4, 53.4, 93.4], abs=0.3)
-    assert set(said) == {"run_out"}
-    assert "run_out" not in take.messages            # only while it's so
+    assert not said                                  # groove noise alone says nothing (only a locked groove does)
+    assert "run_out" not in take.messages
 
 
 def test_steady_music_isnt_taken_for_the_groove():
@@ -104,6 +104,102 @@ def test_the_run_out_and_the_needle_up_a_long_time():
     assert "needle_up" in said and take.should_stop
     take, _, _ = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.up(125)))
     assert not take.should_stop                       # it only stops by itself when asked to
+
+
+def test_the_run_out_says_how_it_was_told():
+    """After RUN_OUT_S of only groove noise it's the run-out, but nothing is said (a quiet passage can be taken for
+    groove noise). A locked groove tells it sooner, and that's said, with what to do. With auto-stop on, neither
+    is said: it's only waiting to stop by itself."""
+    _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(25)))
+    assert states[-1] == "run_out"
+    assert "run_out" not in said
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(10)))
+    assert states[-1] == "run_out" and take.seconds - take.music_ended < live.RUN_OUT_S
+    assert said["run_out"] == ("The needle's going round the locked groove at the end of the side. Flip it and the "
+                               "recording carries on, or press “Stop”.")
+    for end in (T.groove(25), T.locked(10)):
+        _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), end), stop_at_end=True)
+        assert states[-1] == "run_out"
+        assert "run_out" not in said
+
+
+def until_stopped(*parts, chunk: int = 1024, **kw) -> tuple[live.Take, float | None, list[str]]:
+    """Feed a take in part by part, as the recorder does, until it says to stop: the take, when it said so (s, take
+    time; None: it didn't) and the states it went through. A part can be a generator of parts, so a long run-out
+    needn't be made all at once."""
+    take = live.Take(T.SR, 2, **kw)
+    states = []
+    for part in (p for given in parts for p in ([given] if isinstance(given, np.ndarray) else given)):
+        q = (wavfile.quantise(part.astype(np.float32)) / wavfile.FULL).astype(np.float32)
+        for i in range(0, len(q), chunk):
+            take.add(q[i:i + chunk])
+            if not states or states[-1] != take.state:
+                states.append(take.state)
+            if take.should_stop:
+                return take, take.seconds, states
+    return take, None, states
+
+
+def after_the_music(take: live.Take, at: float) -> float:
+    """How long after the music ended `at` is (s)."""
+    return at - take.spans[-1][1]
+
+
+def test_auto_stop_after_the_chosen_time_in_the_run_out():
+    take, at, states = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(90),
+                                     stop_at_end=True, stop_after_s=30)
+    assert take.spans[-1][1] == pytest.approx(27.4, abs=0.3)
+    assert 30 <= after_the_music(take, at) < 30.5
+    assert states[-1] == "run_out" and len(take.spans) == 1
+
+
+def test_no_auto_stop_when_its_off():
+    take, at, states = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(90), T.up(30),
+                                     stop_at_end=False, stop_after_s=10)
+    assert at is None and states[-1] == "needle_up"
+
+
+def test_a_flip_inside_the_time_carries_on():
+    """The music ends, the needle's lifted, the record flipped and the needle dropped 28 s on: inside the 30 s,
+    though the next side's music only starts after it (its lead-in isn't the record ending). It stops 30 s after
+    the second side's music, not the first's."""
+    take, at, states = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(8), T.up(20),
+                                     *T.side(music_secs=20, tracks=1), T.groove(60), stop_at_end=True, stop_after_s=30)
+    assert len(take.spans) == 2 and take.spans[0][1] + 30 < take.spans[1][0]      # music again after the 30 s
+    assert states.count("lead_in") == 2 and states[-1] == "run_out"
+    assert 30 <= after_the_music(take, at) < 30.5
+
+
+def test_the_needle_lifted_straight_after_the_music_stops_after_the_time():
+    take, at, states = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), T.up(90),
+                                     stop_at_end=True, stop_after_s=30)
+    assert states[-1] == "needle_up" and "run_out" not in states
+    assert 30 <= after_the_music(take, at) < 30.5
+
+
+def test_a_locked_groove_isnt_music_starting_again():
+    """A locked groove's click, once a turn, is the run-out (before 20 s of it), not music: the time still runs
+    from the end of the music."""
+    take, at, states = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(60),
+                                     stop_at_end=True, stop_after_s=30)
+    assert len(take.spans) == 1 and "run_out" in states
+    assert 30 <= after_the_music(take, at) < 30.5
+
+
+@pytest.mark.parametrize("seconds", [10, 300])
+def test_the_shortest_and_longest_times_are_honoured(seconds):
+    run_out = (T.groove(10, seed=40 + k) for k in range(seconds // 10 + 2))      # made as it's fed
+    take, at, _ = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), run_out,
+                                stop_at_end=True, stop_after_s=seconds)
+    assert seconds <= after_the_music(take, at) < seconds + 0.5
+
+
+def test_ten_seconds_stops_before_the_run_out_is_said():
+    """The side's said to have finished after 20 s of groove noise (RUN_OUT_S): 10 s stops before that."""
+    take, at, states = until_stopped(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(40),
+                                     stop_at_end=True, stop_after_s=10)
+    assert 10 <= after_the_music(take, at) < live.RUN_OUT_S
+    assert "run_out" not in states and not take.messages
 
 
 def test_no_signal():
@@ -193,7 +289,7 @@ def test_the_input_going_silent_mid_take():
     """Every sample exactly 0 after there's been signal: the interface unplugged, switched off or muted."""
     take, _, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), np.zeros((3 * T.SR, 2)),
                                   T.music(5, seed=9)))
-    assert set(said) == {"silent"} and said["silent"].startswith("The input went silent at 0:27")
+    assert set(said) == {"silent"} and said["silent"].startswith("The interface went silent at 0:27")
 
 
 @pytest.mark.parametrize("name, parts", [

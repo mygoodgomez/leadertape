@@ -1,12 +1,14 @@
-// A rip before its tracks are found: waiting for its take (Record), recording, then "What was it?" (the
-// tracklist, and Find tracks). And the strip across the top of every rip saying how far it's got.
+// A rip before its tracks are ID'd: waiting for its recording (Record), recording, then the recording, its release
+// info and “ID tracks”. And the strip across the top of every rip saying how far it's got.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
-import { refreshActivity } from "./activity";
+import { refreshActivity, ripName } from "./activity";
+import { ActionBar } from "./frame";
+import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
-import { TracklistField, sendable, useRipTracklist } from "./Tracklist";
-import { Button, Callout, Icon, Section, cx } from "./ui";
+import { ReleaseInfoField, sendable, useRipTracklist } from "./Tracklist";
+import { Button, Callout, Icon, Section, cx, useConfirmDelete, help } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
 
@@ -35,8 +37,8 @@ export function StageStrip({ job }: { job: Job }) {
   const now = stageOf(job);
   const stages: [Stage, string][] = [
     ...(job.recorded_here ? [["record", "Record"] as [Stage, string]] : []),
-    ...(now === "tracklist" ? [["tracklist", "Tracklist"] as [Stage, string]] : []),
-    ["find", "Find tracks"], ["review", "Review"], ["make", `Make ${job.files_word}`],
+    ...(now === "tracklist" ? [["tracklist", "Release info"] as [Stage, string]] : []),
+    ["find", "ID tracks"], ["review", "Review"], ["make", `Make ${job.files_word}`],
   ];
   const at = stages.findIndex(([s]) => s === now);
   const stopped = STOPPED.includes(job.status);
@@ -61,14 +63,17 @@ export function StageStrip({ job }: { job: Job }) {
 }
 
 /** The stage the rip is at before its tracks are found. `onChanged`: the rip's status is about to change (a
- * take starting, Find tracks, Start again), so follow it. */
-export function BeforeTracks({ job, onChanged }: { job: Job; onChanged: () => void }) {
-  const tracklist = useRipTracklist(job.id);
-  const field = (compact: boolean) => (
+ * take starting, ID tracks, Start again), so follow it. `onJob`: the rip as it is once its release info is kept
+ * (its chip changes). `notice`: what happened to ID'ing that didn't finish, shown under the recording. */
+export function BeforeTracks({ job, onChanged, onJob, notice }: {
+  job: Job; onChanged: () => void; onJob?: (job: Job) => void; notice?: ReactNode;
+}) {
+  const tracklist = useRipTracklist(job.id, onJob);
+  const field = (empty?: ReactNode) => (
     <>
-      <TracklistField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} compact={compact}
-        disabled={!tracklist.loaded} />
-      {tracklist.error && <p className="mt-1 text-xs text-accent-ink">The tracklist wasn't kept: {tracklist.error}</p>}
+      <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} empty={empty}
+        cover={job.art_url} disabled={!tracklist.loaded} />
+      {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
     </>
   );
 
@@ -76,7 +81,7 @@ export function BeforeTracks({ job, onChanged }: { job: Job; onChanged: () => vo
     return (
       <div className="mt-8 space-y-6">
         {job.take_problem && <Callout title={job.take_problem} />}
-        <RecordPanel rip={job} tracklist={field(true)} tracklistText={null} tracklistProblem={null}
+        <RecordPanel rip={job} tracklist={field()} tracklistText={null} tracklistProblem={null}
           onRecording={() => { tracklist.flush(); onChanged(); }} />
       </div>
     );
@@ -84,33 +89,35 @@ export function BeforeTracks({ job, onChanged }: { job: Job; onChanged: () => vo
   if (job.status === "recording") {
     return (
       <div className="mt-8">
-        <RecordingStage rip={job} tracklist={field(true)} beforeStop={tracklist.flush}
-          hasTracklist={tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check)} />
+        <RecordingStage rip={job} tracklist={tracklist} />
       </div>
     );
   }
-  return <WhatWasIt job={job} tracklist={tracklist} field={field(false)} onChanged={onChanged} />;
+  return <WhatWasIt job={job} tracklist={tracklist} field={field()} notice={notice} onChanged={onChanged} />;
 }
 
-/** The take is in (or Find tracks didn't finish): the tracklist, Find tracks, and (a take recorded here) Start
- * again. A take that stopped by itself says when and why first. */
-function WhatWasIt({ job, tracklist, field, onChanged }: {
-  job: Job; tracklist: ReturnType<typeof useRipTracklist>; field: React.ReactNode; onChanged: () => void;
+/** The recording is in (or ID'ing didn't finish): under the recording, what's wrong with it if anything, the
+ * release info, and in the action bar “ID tracks”, Start again (a recording made here) and Delete rip. */
+function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
+  job: Job; tracklist: ReturnType<typeof useRipTracklist>; field: ReactNode; notice?: ReactNode; onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const confirmDelete = useConfirmDelete();
   const stopped = STOPPED.includes(job.status);
   const ready = tracklist.loaded && tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
   const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Paste a link to the release, or its tracklist, first."
-    : tracklist.check && !tracklist.check.readable ? tracklist.check.problem : null;
+    : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly." : null;
+  // What's needed first; otherwise, for a recording to check, what Start again does.
+  const hint = why ?? (job.take_problem && job.recorded_here ? "The recording goes to the Trash; the rip stays, to record again." : null);
 
-  async function act(name: string, fn: () => Promise<unknown>) {
+  async function act(name: string, fn: () => Promise<unknown>, after = onChanged) {
     setBusy(name);
     setError(null);
     try {
       await fn();
       refreshActivity();
-      onChanged();
+      after();
     } catch (e) {
       setError(problem(e));
     } finally {
@@ -122,32 +129,42 @@ function WhatWasIt({ job, tracklist, field, onChanged }: {
     await api.find(job.id);
   });
   const again = () => act("again", () => api.startAgain(job.id));
+  const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(job.id), () => go("/rips")));
 
   return (
-    <div className="mt-8 space-y-6">
-      {job.take_problem && <Callout title={job.take_problem} />}
-      <Section title={stopped ? "Tracklist" : "What was it?"}>
-        {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
-        <p className="mb-3 text-sm text-mute">
-          {stopped ? "If it was wrong, change it, then try again."
-            : "A link to the release, or its tracklist: Find tracks works out where each track starts and ends, and names the files."}
-        </p>
-        {field}
-        <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-dotted border-line-strong pt-4">
-          <span title={why ?? undefined}>
-            <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || busy !== null}>
-              {stopped ? "Try again" : <>Find tracks <span aria-hidden>→</span></>}
-            </Button>
-          </span>
+    <>
+      {/* (The "Recording" box above is JobPage's, so what it plays carries on as the rip goes on to ID'ing.) */}
+      <div className="mt-5 space-y-5 [&>section]:mt-0">
+        {job.take_problem && <Callout title={job.take_problem} />}
+        {notice}
+        {error && <Callout tone="red" title={error} onDismiss={() => setError(null)} />}
+        <Section title="Release info" aside={stopped ? "If it was wrong, change it, then try again"
+          : "“ID tracks” works out where each track starts and ends, and names the files"}>
+          {field}
+        </Section>
+      </div>
+      {confirmDelete.element}
+      <ActionBar>
+        <div className="mr-auto -ml-1.5 flex min-w-0 items-center gap-2">
           {job.recorded_here && (
             <Button variant="danger" onClick={again} busy={busy === "again"} disabled={busy !== null}
-              title="The take goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again">
+              {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}>
               Start again
             </Button>
           )}
-          {tracklist.loaded && !tracklist.text.trim() && <p className="ml-auto text-xs text-mute">{why}</p>}
+          <Button variant="danger" onClick={remove} busy={busy === "delete"} disabled={busy !== null}
+            {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
+            Delete rip
+          </Button>
+          {hint && <p className="ml-2 min-w-0 truncate text-sm text-mute">{hint}</p>}
         </div>
-      </Section>
-    </div>
+        <span {...help(why ?? undefined)}>
+          <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || busy !== null}>
+            {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")
+              : <>{job.take_problem ? "ID tracks anyway" : "ID tracks"} <span aria-hidden>→</span></>}
+          </Button>
+        </span>
+      </ActionBar>
+    </>
   );
 }

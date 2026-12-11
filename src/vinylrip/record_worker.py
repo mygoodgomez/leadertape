@@ -10,7 +10,7 @@ Otherwise the first line on stdin is the job, as JSON:
 
     {"mode": "record" | "check", "device": "name" | null, "hostapi": "Core Audio" | null,
      "first": 1, "channels": 2, "rate": 96000 | null, "folder": "...", "name": "vinylrip [...].wav",
-     "stop_at_end": false,
+     "stop_at_end": false, "stop_after_s": 60,
      "fake": {"file": "...", "overflows": [12.5], "speed": 0} | null}
 
 and the lines after it are commands: {"cmd": "stop" | "discard" | "dismiss" | "reset_hold", "id": "..."}.
@@ -30,7 +30,9 @@ When things go wrong:
 `fake` plays a file into the recorder instead of an input, as fast as it's read (or `speed` times as fast as
 it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
 from there on, as an interface that's been unplugged, `gone_at` (s) has its device go away there while the audio
-carries on (as Core Audio does, from the default input), and `hang` makes letting go of it hang.
+carries on (as Core Audio does, from the default input), and `hang` makes letting go of it hang. `name` is
+what the input's called (FAKE_NAME unless given), and no `file` is no interface at all (`vinylrip serve
+--fake-input none`).
 """
 
 import json
@@ -58,6 +60,7 @@ DISK_MARGIN = 200 * 1024 ** 2    # bytes left free when it stops for want of spa
 DISK_STOP_S = 15.0          # (s) of recording time left: stop, keeping what's recorded
 NO_AUDIO_S = 3.0            # (s) nothing from the input this long: it's gone (unplugged, switched off)
 DEVICE_EVERY = 0.5          # (s) whether the input's device is still there is asked this often
+FAKE_NAME = "Test input"    # a fake input's name, unless it's given one
 CLOSE_WAIT_S = 3.0          # (s) the most letting go of the input may take
 
 _server_gone = False
@@ -122,7 +125,7 @@ class DeviceInput:
                 index = i
                 break
         if index is None:
-            raise RuntimeError(f"The input “{job.get('device')}” isn't there now. Is the interface plugged in?")
+            raise RuntimeError(f"The interface “{job.get('device')}” isn't there now. Is it plugged in?")
         info = sd.query_devices(index)
         first = int(job.get("first") or 1) - 1
         self.channels = max(1, min(int(job.get("channels") or 2), info["max_input_channels"] - first))   # mono: 1
@@ -176,8 +179,10 @@ class FakeInput:
 
     def __init__(self, fake: dict, q: "queue.Queue") -> None:
         from .audio import probe
+        if not fake.get("file"):
+            raise RuntimeError("There's no audio interface (vinylrip serve --fake-input none).")
         info = probe(Path(fake["file"]))
-        self.rate, self.channels, self.name = info["sample_rate"], info["channels"], "Test input"
+        self.rate, self.channels, self.name = info["sample_rate"], info["channels"], fake.get("name", FAKE_NAME)
         self.fake, self.q = fake, q
         self.stopped = threading.Event()
         self.stall_at = fake.get("stall_at")
@@ -267,7 +272,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
     q: queue.Queue = queue.Queue(maxsize=64 if job.get("fake") else 0)
     source = FakeInput(job["fake"], q) if job.get("fake") else DeviceInput(job, q)
     check = job.get("mode") == "check"
-    take = live.Take(source.rate, source.channels, check=check, stop_at_end=bool(job.get("stop_at_end")))
+    take = live.Take(source.rate, source.channels, check=check, stop_at_end=bool(job.get("stop_at_end")),
+                     stop_after_s=float(job.get("stop_after_s") or live.STOP_AFTER_S))
     folder = Path(job["folder"])
     writer = None
     if not check:
