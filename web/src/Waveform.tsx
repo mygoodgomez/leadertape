@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import type { Peaks, PlanTrack } from "./api";
 import { player } from "./player";
 import { useTheme } from "./theme";
-import { CANVAS_FONT, Spinner, colours, cx } from "./ui";
+import { CANVAS_FONT, Spinner, colours, cx, help } from "./ui";
 
 export interface View {
   t0: number;
@@ -547,7 +547,7 @@ function Names({ tracks, duration, current, onPick }: {
         <span key={a} aria-hidden className="absolute inset-y-0" style={{ left: at(a), width: span(a, b), backgroundImage: HATCH }} />
       ))}
       {tracks.map((tr) => (
-        <button key={tr.index} type="button" onClick={() => onPick(tr)} title={`${trackNumber(tr)}: ${tr.title}`}
+        <button key={tr.index} type="button" onClick={() => onPick(tr)} {...help(`${trackNumber(tr)}: ${tr.title}`)}
           aria-label={`Show the start of ${trackNumber(tr)}`}
           className={cx("absolute inset-y-0 truncate px-1 text-left",
             tr.starts_at > 0 && "border-l border-ink", tr.ends_at < duration && "border-r border-ink",
