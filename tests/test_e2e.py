@@ -329,7 +329,7 @@ def analysed(page, server, **edit) -> str:
     from playwright.sync_api import expect
     job, _ = found(page, server, **edit)
     page.goto(f"{server}#/rip/{job}")
-    expect(page.get_by_text("Ready to review")).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("Ready to review")).to_be_visible()
     return f"{server}api/jobs/{job}/plan"
 
 
@@ -356,7 +356,7 @@ def test_rip_in_the_browser(server, page):
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
         page.get_by_label("Release info").fill(PAGE)
     page.get_by_role("button", name="ID tracks", exact=True).click()
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(page.get_by_role("main").get_by_text("Ready to review")).to_be_visible(timeout=60_000)
     page.get_by_role("button", name="Make MP3s").click()
     expect(page.get_by_text("2 files made in")).to_be_visible(timeout=120_000)
     expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible()
@@ -409,7 +409,7 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, page):
     page.get_by_role("button", name="Rip TEST 1-Audio 0001 [2026-12-03 121950].aif").click()
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
-    expect(page.get_by_text("Needs release info")).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("Needs release info")).to_be_visible()
     stages = page.get_by_role("list", name="Stages")
     expect(stages.locator("[aria-current=step]")).to_have_text("Release info")
     expect(stages).not_to_contain_text("Record")                 # not recorded here
@@ -428,7 +428,7 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, page):
     page.get_by_role("button", name="ID tracks", exact=True).click()
 
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(page.get_by_role("main").get_by_text("Ready to review")).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
     shoot(page, "2-review")
 
@@ -721,24 +721,104 @@ def test_the_report_in_the_browser(server, page):
     expect(page.get_by_text("Previous or next start or end")).to_be_visible()
 
 
-def test_a_rips_tab_and_the_rips_page_in_the_browser(server, page):
+def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     from playwright.sync_api import expect
     made(page, server)
-    # The open rip has a tab of its own, named after the record.
-    banner = page.get_by_role("banner")
-    expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_visible()
-    banner.get_by_role("link", name="Rips", exact=True).click()
+    # The rip is under Recent, with its chip, and counted; it's done, so it doesn't wait on you.
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    recent = sidebar.get_by_role("list", name="Recent").get_by_role("link",
+                                                                   name=re.compile(r"^TEST Artist – TEST EP"))
+    expect(recent).to_contain_text("Done")
+    expect(recent).to_have_attribute("aria-current", "page")                  # the rip on screen
+    expect(sidebar.get_by_role("link", name=re.compile(r"^Rips"))).to_have_text(re.compile(r"Rips\s*1$"))
+    expect(sidebar.get_by_role("link", name=re.compile(r"^To review"))).to_have_text(re.compile(r"To review\s*0$"))
+    sidebar.get_by_role("link", name=re.compile(r"^Rips")).click()
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
-    expect(page.get_by_text("Done", exact=True)).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("Done", exact=True)).to_be_visible()
+    expect(sidebar.get_by_role("link", name=re.compile(r"^Rips"))).to_have_attribute("aria-current", "page")
     shoot(page, "4-rips")
+    # To review lists only what waits on you: nothing here.
+    sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
+    expect(page.get_by_role("heading", name="To review")).to_be_visible()
+    expect(page.get_by_text("Nothing needs you.")).to_be_visible()
     # The rip's files are no longer waiting.
-    banner.get_by_role("link", name="New rip").click()
+    sidebar.get_by_role("link", name="New rip").click()
     expect(page.get_by_text("Or drop a recording file anywhere on this page")).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("")
     expect(page.get_by_text("files waiting in to-process")).to_be_hidden()
-    # Closing the rip's tab leaves the rip under Rips.
-    banner.get_by_role("button", name="Close TEST Artist – TEST EP").click()
-    expect(banner.get_by_role("link", name="TEST Artist – TEST EP")).to_be_hidden()
+    # Recent opens the rip.
+    recent.click()
+    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+
+
+def test_the_sidebar_toggle_in_the_browser(server, page):
+    """The toggle (or ⌃⌘S) hides and shows the sidebar, and a reload keeps it as it was left. Under 1100 px it
+    hides itself, and the toggle opens it over the page until a link in it is followed."""
+    from playwright.sync_api import expect
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server)
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    toggle = page.get_by_role("banner").get_by_role("button", name="Sidebar")
+    expect(sidebar).to_be_visible()
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    toggle.click()
+    expect(sidebar).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    page.reload()
+    expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
+    expect(sidebar).to_be_hidden()
+    page.keyboard.press("Control+Meta+s")
+    expect(sidebar).to_be_visible()
+    page.reload()
+    expect(sidebar).to_be_visible()
+    # Narrow: hidden, opened over the page, and closed again by following a link in it.
+    page.set_viewport_size({"width": 1000, "height": 700})
+    expect(sidebar).to_be_hidden()
+    toggle.click()
+    expect(sidebar).to_be_visible()
+    sidebar.get_by_role("link", name="Settings").click()
+    expect(page.get_by_role("heading", name="Recording")).to_be_visible()
+    expect(sidebar).to_be_hidden()
+    # ⌘, opens Settings from anywhere.
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server + "#/rips")
+    page.keyboard.press("Meta+Comma")
+    expect(page).to_have_url(re.compile(r"#/settings$"))
+
+
+def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
+    """A rip with no release info waits on you; so does one ready to review; one being made or done doesn't."""
+    from playwright.sync_api import expect
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    page.goto(server + "#/rips")
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    to_review = sidebar.get_by_role("link", name=re.compile(r"^To review"))
+    rips = sidebar.get_by_role("link", name=re.compile(r"^Rips"))
+    expect(rips).to_have_text(re.compile(r"Rips\s*0$"))
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    recent = sidebar.get_by_role("list", name="Recent").get_by_role("listitem")
+    expect(recent).to_have_count(1)
+    expect(recent).to_contain_text("Needs release info")
+    expect(rips).to_have_text(re.compile(r"Rips\s*1$"))
+    expect(to_review).to_have_text(re.compile(r"To review\s*1$"))
+    sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
+    expect(page.get_by_role("main").get_by_role("link", name=re.compile(r"Recording, Today at "))).to_be_visible()
+    r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": PAGE})
+    assert r.ok, r.text()
+    r = page.request.post(f"{server}api/jobs/{job}/find", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "review", timeout=60)
+    expect(recent).to_contain_text("Ready to review")
+    expect(to_review).to_have_text(re.compile(r"To review\s*1$"))
+    r = page.request.post(f"{server}api/jobs/{job}/render", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "done", timeout=120)
+    expect(recent).to_contain_text("Done")
+    expect(to_review).to_have_text(re.compile(r"To review\s*0$"))
+    expect(page.get_by_text("Nothing needs you.")).to_be_visible()
 
 
 @pytest.mark.cold_cache
@@ -762,7 +842,7 @@ def test_cover_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
     header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
     expect(header).to_have_count(0)                     # nothing to open yet
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(page.get_by_role("main").get_by_text("Ready to review")).to_be_visible(timeout=60_000)
 
     release = page.locator("#release-0")
     expect(release.get_by_text("Cover", exact=True)).to_be_hidden()
@@ -814,7 +894,7 @@ def test_cover_in_the_browser(server, tmp_path, page):
                           "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:20\n"})
     assert r.ok, r.text()
     page.goto(f"{server}#/rip/{r.json()['id']}")
-    expect(page.get_by_text("Ready to review")).to_be_visible(timeout=60_000)
+    expect(page.get_by_role("main").get_by_text("Ready to review")).to_be_visible(timeout=60_000)
     page.get_by_role("button", name="Edit the cover of TEST Other – TEST LP").click()
     expect(page.locator("#release-1").get_by_role("button", name="Done")).to_be_visible()
     expect(page.locator("#release-0").get_by_role("button", name="Edit release info")).to_be_visible()
@@ -823,7 +903,7 @@ def test_cover_in_the_browser(server, tmp_path, page):
 def test_settings_and_offline(server, page):
     from playwright.sync_api import expect
     page.goto(server)
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
     expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
     expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
@@ -862,13 +942,13 @@ def test_settings_and_offline(server, page):
     shoot(page, "5-settings-recording")
 
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
-    page.get_by_role("banner").get_by_role("link", name="New rip").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
     expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
     page.route("**/api/**", lambda route: route.abort())
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_visible(timeout=10_000)
     shoot(page, "6-offline")
     expect(page.get_by_text("vinylrip isn't running")).to_have_count(1)   # the banner, not the page too
@@ -893,7 +973,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     from playwright.sync_api import expect
     url, sent = notifying_server
     page.goto(url)
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
     # Switched off, the notifications to choose from go; back on, they're as they were.
     show = page.get_by_role("switch", name="Show system notifications")
@@ -919,7 +999,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
 
     # Started with --no-notify: the switches can't be changed, and it says why.
     page.goto(server)
-    page.get_by_role("banner").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     expect(page.get_by_text("Off: vinylrip was started with")).to_be_visible()
     expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
     expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
@@ -1003,7 +1083,9 @@ def test_record_in_the_browser(record_server, page):
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
     banner = page.get_by_role("banner")
     expect(banner.get_by_text("REC", exact=True)).to_be_visible()                # what's running, on every page
-    expect(banner.get_by_role("link", name=re.compile(r"^Recording, Today at "))).to_be_visible()     # its tab
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    expect(sidebar.get_by_role("list", name="Recent").get_by_role("link", name=re.compile(r"^Recording, Today at "))
+           ).to_contain_text("Recording")                                         # its chip, under Recent
     expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
     expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
     expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
@@ -1013,7 +1095,7 @@ def test_record_in_the_browser(record_server, page):
     expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
 
     # One take at a time: New rip waits for it.
-    banner.get_by_role("link", name="New rip").click()
+    sidebar.get_by_role("link", name="New rip").click()
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_disabled()
     page.get_by_role("link", name="open it").click()
     page.get_by_role("button", name="Stop", exact=True).click()
@@ -1038,7 +1120,7 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_text("What was recorded is kept.")).to_be_visible(timeout=30_000)
-    expect(page.get_by_text("Check the recording")).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("Check the recording")).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_enabled()   # not started: look first
     shoot(page, "8b-record-unplugged")

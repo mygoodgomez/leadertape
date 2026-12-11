@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { refreshActivity, useActivity } from "./activity";
+import { useInterfaces } from "./interfaces";
 import {
   api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
@@ -102,24 +103,17 @@ function useTake() {
 
 interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
 
-/** The inputs there are now (asked afresh, so an interface just plugged in shows). */
+/** The interfaces there are now (asked afresh, so an interface just plugged in shows; see interfaces.ts). */
 export function useInputs() {
-  const [devices, setDevices] = useState<InputDevice[] | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
-  const load = () => {
-    setDevices(null);
-    api.inputs().then((r) => { setDevices(r.devices); setWhy(r.problem); }).catch((e) => { setDevices([]); setWhy(problem(e)); });
-  };
-  useEffect(load, []);
-  return { devices, why, reload: load };
+  return useInterfaces({ fresh: true });
 }
 
-function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
+export function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
   return devices.find((d) => d.name === c.device && (!c.hostapi || d.hostapi === c.hostapi))
     ?? (c.device === null ? devices.find((d) => d.default) : undefined);
 }
 
-function khz(rate: number) {
+export function khz(rate: number) {
   return `${num(rate / 1000, rate % 1000 ? 1 : 0)} kHz`;
 }
 

@@ -418,11 +418,25 @@ class TakeNow(Out):
     seconds: float
 
 
+class RipSummary(Out):
+    """A rip as the sidebar lists it: enough for its cover, name and status chip."""
+    id: str
+    created: str
+    title: str | None
+    art_url: str | None
+    status: Status
+    tracklist: str | None
+    take_problem: str | None
+
+
 class Activity(Out):
-    """What's happening anywhere, for the menu bar."""
-    take: TakeNow | None             # a take recording (or stopping, or being saved)
-    running: Job | None              # the rip finding tracks or making files
-    open: Job | None                 # the rip asked after (the page's open tab); null if there's none by that id
+    """What's happening anywhere, for the title bar and the sidebar: one request for both."""
+    take: TakeNow | None             # a recording being made (or stopping, or being saved)
+    running: Job | None              # the rip ID'ing tracks or making files
+    rips: int                        # every rip
+    to_review: int                   # rips waiting on you: recorded (release info, a look) or ready to review
+    recent: list[RipSummary]         # the newest rips, as Rips lists them (newest first)
+    open: Job | None                 # the rip asked after (the one on screen); null if there's none by that id
 
 
 class ProgressEvent(Out):

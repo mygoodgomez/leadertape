@@ -34,12 +34,13 @@ from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
 from .found import Found
-from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, JobManager, Settings, cover_url
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, YOUR_TURN, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
 
 TEXT_EXTS = inputs.TEXT_EXTS
+RECENT = 8                  # rips the sidebar lists under Recent
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
 MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
 
@@ -187,8 +188,9 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.get("/api/activity")
     def activity(rip: str | None = None) -> schemas.Activity:
-        """What's happening anywhere, for the menu bar: the take recording, the rip running, and (given its
-        id) the rip open in the page's tab, which may have changed or gone."""
+        """What's happening anywhere, for the title bar, and the rips for the sidebar: the recording being
+        made, the rip running, how many rips there are and how many wait on you, and the newest few. Given its
+        id, the rip on screen too, so its page sees a change made elsewhere (or that it's gone)."""
         def job(job_id: str | None) -> dict | None:
             try:
                 return dataclasses.asdict(jobs.get(job_id)) if job_id else None
@@ -197,7 +199,10 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         with recorder.lock:
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
-        return {"take": take, "running": job(jobs.running), "open": job(rip)}
+        every = jobs.list()
+        recent = [{k: getattr(j, k) for k in schemas.RipSummary.model_fields} for j in every[:RECENT]]
+        return {"take": take, "running": job(jobs.running), "rips": len(every),
+                "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip)}
 
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:

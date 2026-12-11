@@ -16,10 +16,13 @@ export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out
 export type AdviceLevel = "restart" | "fix" | "info";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
-/** What's happening anywhere, for the menu bar. */
+/** What's happening anywhere, for the title bar and the sidebar: one request for both. */
 export interface Activity {
   take: TakeNow | null;
   running: Job | null;
+  rips: number;
+  to_review: number;
+  recent: RipSummary[];
   open: Job | null;
 }
 
@@ -514,6 +517,17 @@ export interface ReportTrack {
   limiter: string | null;
   cap_hit: boolean;
   true_peak: number | null;
+}
+
+/** A rip as the sidebar lists it: enough for its cover, name and status chip. */
+export interface RipSummary {
+  id: string;
+  created: string;
+  title: string | null;
+  art_url: string | null;
+  status: "new" | "recording" | "recorded" | "queued" | "analysing" | "review" | "rendering" | "done" | "failed" | "cancelled" | "interrupted";
+  tracklist: string | null;
+  take_problem: string | null;
 }
 
 export interface RipTracklist {

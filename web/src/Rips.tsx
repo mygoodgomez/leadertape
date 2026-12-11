@@ -1,12 +1,13 @@
-// Rips: every rip, newest first, each with what it's doing or waiting for.
+// Rips: every rip, newest first, each with what it's doing or waiting for; or (`only: "review"`) just the ones
+// waiting on you.
 
 import { useCallback, useEffect, useState } from "react";
 import { refreshActivity, ripName } from "./activity";
 import { ACTIVE, api, problem, type Job } from "./api";
-import { Cover, RemoveButton, Section, Spinner, StatusChip, when } from "./ui";
+import { Cover, RemoveButton, Section, Spinner, StatusChip, when, yourTurn } from "./ui";
 
-export function RipsPage() {
-  const [jobs, setJobs] = useState<Job[] | null>(null);
+export function RipsPage({ only }: { only: "review" | null }) {
+  const [all, setJobs] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(() => api.jobs().then(setJobs).catch((e) => setError(problem(e))), []);
@@ -27,12 +28,15 @@ export function RipsPage() {
     refreshActivity();
   }
 
-  if (!jobs) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
+  if (!all) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
+  const jobs = only === "review" ? all.filter(yourTurn) : all;
   return (
     <>
       {error && <p className="mb-4 text-sm text-accent-ink">{error}</p>}
-      <Section title="Rips" aside={`${jobs.length} rip${jobs.length === 1 ? "" : "s"}`} bodyClassName="p-0">
-        {!jobs.length ? (
+      <Section title={only === "review" ? "To review" : "Rips"} aside={`${jobs.length} rip${jobs.length === 1 ? "" : "s"}`} bodyClassName="p-0">
+        {!jobs.length && only === "review" ? (
+          <p className="px-4 py-6 text-sm text-mute">Nothing needs you. Everything else is done, or working by itself.</p>
+        ) : !jobs.length ? (
           <p className="px-4 py-6 text-sm text-mute">None yet. <a href="#/" className="underline decoration-dotted underline-offset-4 hover:text-ink">Start one</a>: record a record, or drop a recording on New rip.</p>
         ) : (
           <ul className="divide-y divide-dotted divide-line-strong">

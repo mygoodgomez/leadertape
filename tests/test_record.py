@@ -259,13 +259,17 @@ def test_no_take_records_without_its_rip(server, tmp_path, monkeypatch):
 
 
 def test_activity_says_whats_happening_anywhere(server, tmp_path):
-    """For the menu bar: the take recording (and its rip), the rip running, and the open tab's rip."""
-    assert server.get("/api/activity").json() == {"take": None, "running": None, "open": None}
+    """For the title bar and the sidebar: the take recording (and its rip), the rip running, the counts, the
+    newest rips, and the rip on screen."""
+    assert server.get("/api/activity").json() == {"take": None, "running": None, "rips": 0, "to_review": 0,
+                                                  "recent": [], "open": None}
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=16)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()
     assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
     assert now["open"]["id"] == rip and now["open"]["status"] == "recording"
+    assert now["rips"] == 1 and now["to_review"] == 0 and [r["id"] for r in now["recent"]] == [rip]
+    assert now["recent"][0]["status"] == "recording"
     server.recorder.wait(60)
     # The rip is the one running from the moment the worker takes it up, a moment before it's analysing.
     deadline = time.time() + 30
@@ -275,7 +279,8 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     assert now["take"] is None and now["running"]["id"] == rip and now["running"]["status"] == "analysing"
     rip_after_find_tracks(server, rip)
     server.delete(f"/api/jobs/{rip}")
-    assert server.get(f"/api/activity?rip={rip}").json()["open"] is None      # deleted: its tab goes
+    gone = server.get(f"/api/activity?rip={rip}").json()
+    assert gone["open"] is None and gone["rips"] == 0 and gone["recent"] == []   # deleted: its page goes
 
 
 def test_nothing_starts_while_a_take_records(server, tmp_path):

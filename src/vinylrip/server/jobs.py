@@ -39,6 +39,7 @@ ACTIVE = ("queued", "analysing", "rendering")                     # the worker's
 BEFORE_TRACKS = ("new", "recording", "recorded")                  # waiting for the take, or for Find tracks
 NEEDS_RECORDING = (*ACTIVE, "recording", "recorded", "review")    # its recording mustn't leave to-process
 STOPPED = ("failed", "cancelled", "interrupted")
+YOUR_TURN = ("recorded", "review")                              # waiting on the person: the "To review" count
 MADE = "plan-made.json"     # the plan as it was when the files were made
 COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in the page, in the rip's folder
 COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}

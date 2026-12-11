@@ -13,7 +13,8 @@ export type {
   Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
-  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, Split, Status, TracklistCheck, Variant,
+  RecordStatus, RecordWave, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary, Split, Status, TracklistCheck,
+  Variant,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
