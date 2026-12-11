@@ -272,6 +272,25 @@ export function Segmented<T extends string>({
   );
 }
 
+/** A row of tabs that are links (Settings' panes), in an ink box as Segmented's options are, the one shown
+ * inverted. */
+export function Tabs({ label, tabs, current }: {
+  label: string; tabs: { id: string; label: string; href: string }[]; current: string;
+}) {
+  return (
+    <nav aria-label={label} className="inline-flex items-stretch border border-ink bg-panel">
+      {tabs.map((t, i) => (
+        <a key={t.id} href={t.href} aria-current={t.id === current ? "page" : undefined}
+          className={cx("grid h-[calc(2rem-2px)] place-items-center px-3.5 text-sm whitespace-nowrap transition-colors",
+            i > 0 && "border-l border-ink",
+            t.id === current ? "bg-ink text-paper" : "text-ink-2 hover:bg-ink/[0.07] hover:text-ink")}>
+          {t.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 /** On or off: a square that slides along a hairline box, the box filled in ink when on. */
 export function Switch({ checked, onChange, label, disabled }: {
   checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;

@@ -59,7 +59,7 @@ function nextMeters(prev: Channel[], m: RecordMeter): Channel[] {
 }
 
 /** The take: its status, waveform and meters, live from /api/record/events. */
-function useTake() {
+export function useTake() {
   const [status, setStatus] = useState<RecordStatus | null>(null);
   const [meters, setMeters] = useState<Channel[]>([]);
   const wave = useRef<RecordWave>({ points: [], per: 1, frames: 0 });
@@ -195,7 +195,7 @@ function Scale() {
   );
 }
 
-function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
+export function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
   const labels = channels === 1 ? ["M"] : ["L", "R"];
   return (
     <div className="space-y-1.5">
@@ -473,7 +473,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
 // --- New rip: the live meter and Record -------------------------------------------------------------
 
 /** What the live meter says under it: the advice for the loudest peak held, or why it isn't listening. */
-function CheckLine({ status, live, kept, onMeasureAgain }: {
+export function CheckLine({ status, live, kept, onMeasureAgain }: {
   status: RecordStatus; live: Listening; kept: InputChoice | null; onMeasureAgain: () => void;
 }) {
   const quiet = "text-mute";
