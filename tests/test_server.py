@@ -791,9 +791,12 @@ def test_a_made_files_waveform_is_kept_until_its_made_again(client, monkeypatch)
     assert peaks.status_code == 200 and peaks.headers["x-peaks-offset"] == "0"
     assert peaks.headers["x-peaks-per-second"] == "100" and peaks.headers["x-peaks-range-db"] == "96.0"
     assert -96 <= float(peaks.headers["x-peaks-noise-db"]) < -40
-    # A pair every 1/100 s of the file.
-    path = client.app.state.jobs.plan(job_id).items[0].files["mp3"]
-    assert len(peaks.content) / 2 == pytest.approx(audio.probe(path)["duration"] * 100, abs=1)
+    # A pair every 1/100 s of the file. Its length is the stretch it was made from, not ffprobe's: before
+    # FFmpeg 8, ffprobe counts an MP3's encoder delay and padding too, about 25 ms more than it decodes to.
+    def made_length() -> float:
+        seg = client.app.state.jobs.plan(job_id).items[0].segment
+        return seg.cut_end - seg.cut_start
+    assert len(peaks.content) / 2 == pytest.approx(made_length() * 100, abs=1)
     # Only for a file the plan lists.
     for other in ("TEST Artist - Third.mp3", "..%2Fjob.json", "plan.json"):
         assert client.get(f"/api/jobs/{job_id}/files/{other}/peaks").status_code == 404, other
@@ -806,7 +809,7 @@ def test_a_made_files_waveform_is_kept_until_its_made_again(client, monkeypatch)
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     again = client.get(url)
     assert [n for n in read if n == name] == [name, name]
-    assert len(again.content) / 2 == pytest.approx(audio.probe(path)["duration"] * 100, abs=1)
+    assert len(again.content) / 2 == pytest.approx(made_length() * 100, abs=1)
     assert len(again.content) / 2 == pytest.approx(1500, abs=5)      # 5 s to 20 s
 
 
