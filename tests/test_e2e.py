@@ -1484,6 +1484,105 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
 
 
+def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
+    """A recent rip's name too long for the sidebar scrolls, a character a step, while its row is pointed at or has
+    the keyboard's focus, and snaps back to its ellipsis after. One that fits never moves. Nothing else in the row
+    moves, and the row is named and read out as before. With reduced motion, nothing scrolls."""
+    from playwright.sync_api import expect
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server + "#/rips")
+    for data in ({"recording": RECORDING}, {"recording": RECORDING, "tracklist_text": PAGE}):
+        r = page.request.post(server + "api/jobs", headers=headers, data=data)
+        assert r.ok, r.text()
+    recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
+    long = recent.get_by_role("link", name=re.compile(r"^Recording, "))
+    short = recent.get_by_role("link", name=re.compile(r"^TEST Artist – TEST EP"))
+    expect(long).to_be_visible()
+    expect(short).to_be_visible()
+    ticker, fits = long.locator("[data-ticker]"), short.locator("[data-ticker]")
+    expect(ticker).to_have_attribute("data-ticker", "cut")          # measured: too long for the row
+    expect(fits).to_have_attribute("data-ticker", "fits")
+    # The whole name, as the ticker has it: the row has no help balloon saying it, as the name scrolls instead.
+    name, title = long.evaluate("a => a.textContent"), ticker.evaluate("el => el.textContent")
+    assert title.startswith("Recording, ") and name == title + "Needs release info"
+    assert long.get_attribute("title") is None and long.get_attribute("data-tip") is None
+    accessible = re.compile(re.escape(title) + r"\s*Needs release info$")
+    expect(long).to_have_accessible_name(accessible)
+    row, chip = long.bounding_box(), long.get_by_text("Needs release info").bounding_box()
+
+    # Pointed at, after a moment it moves, leftwards and a whole character at a time; nothing else in the row does.
+    long.hover()
+    expect(ticker).to_have_attribute("data-ticker", "moving")
+    expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(1)   # the copy that closes the loop
+    page.wait_for_function("""el => {
+        const strip = el.querySelector('.ticker');
+        const x = new DOMMatrix(getComputedStyle(strip).transform).m41;
+        return x < 0; }""", arg=ticker.element_handle())
+    lap, steps, move, hold, x = ticker.evaluate("""el => {
+        const strip = el.querySelector('.ticker'), [a] = strip.getAnimations(), k = a.effect.getKeyframes();
+        const duration = a.effect.getComputedTiming().duration, move = duration * k[1].offset;
+        return [-new DOMMatrix(k[1].transform).m41, parseInt(k[0].easing.match(/\\d+/)[0]), move, duration - move,
+                new DOMMatrix(getComputedStyle(strip).transform).m41]; }""")
+    assert steps == len(title) + 4                                 # the name and " // "
+    assert abs(move - steps / 6.5 * 1000) < 1                      # 6.5 characters a second...
+    assert abs(hold - 1000) < 1                                    # ...then held a second back at the start
+    cell = ticker.evaluate("el => el.querySelector('.ticker').firstChild.getBoundingClientRect().width") / len(title)
+    assert abs(lap - steps * cell) < 0.5, (lap, steps, cell)      # a lap is that many characters
+    step = lap / steps
+    assert abs(-x / step - round(-x / step)) < 0.01, (x, step)      # a whole number of characters along
+    # Where a lap ends: one character short just before, then a lap along (which looks as it started) and held
+    # there through the second, then round again. By the animation's own clock, so a busy machine can't blur it.
+    held = ticker.evaluate("""(el, move) => {
+        const strip = el.querySelector('.ticker'), [a] = strip.getAnimations();
+        const x = (t) => { a.currentTime = t; return new DOMMatrix(getComputedStyle(strip).transform).m41; };
+        a.pause();
+        const at = [x(move - 1), x(move + 1), x(move + 990), x(move + 1000 + 1)];
+        a.play();
+        return at; }""", move)
+    assert abs(held[0] + lap - step) < 0.01, (held, lap, step)
+    assert abs(held[1] + lap) < 0.01 and abs(held[2] + lap) < 0.01, (held, lap)
+    assert abs(held[3]) < 0.01, held
+    assert long.bounding_box() == row
+    assert long.get_by_text("Needs release info").bounding_box() == chip
+    expect(long).to_have_accessible_name(accessible)
+    expect(page.get_by_role("tooltip")).to_have_count(0)            # no balloon saying the name again over it
+    # Away, it's cut short again at once.
+    page.mouse.move(800, 400)
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+    assert long.evaluate("a => a.textContent") == name
+    # The one that fits stays as it is, pointed at well past the pause.
+    short.hover()
+    page.wait_for_timeout(1500)
+    expect(fits).to_have_attribute("data-ticker", "fits")
+    expect(short.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
+
+    # The keyboard's focus moves it too; a click's doesn't, once the pointer has gone.
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).focus()
+    for _ in range(5):
+        page.keyboard.press("Tab")
+        if long.evaluate("a => a === document.activeElement"):
+            break
+    expect(long).to_be_focused()
+    expect(ticker).to_have_attribute("data-ticker", "moving")
+    page.keyboard.press("Shift+Tab")
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+    long.click()
+    expect(page.get_by_role("heading", name=title, level=1)).to_be_visible()
+    page.mouse.move(800, 400)
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+
+    # With reduced motion: cut short, however long it's pointed at, and the whole name in a help balloon.
+    page.emulate_media(reduced_motion="reduce")
+    long.hover()
+    page.wait_for_timeout(1500)
+    expect(ticker).to_have_attribute("data-ticker", "cut")
+    expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
+    expect(long).to_have_attribute("data-tip", title)
+    expect(page.get_by_role("tooltip")).to_have_text(title)
+
+
 def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     """Rips before the first one; then every rip, the newest waiting on you at the top; To review, each with its
     next step; deleting from either, which puts the rip and its recording in the Trash."""
