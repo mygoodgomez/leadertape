@@ -578,7 +578,9 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     analysed(page, server)
     # Loudness's two fields stay inside the Cleanup box, so clear of the EQ beside it, at every width.
     cleanup = page.locator("#cleanup")
-    # A quick save doesn't blink the waveform's title bar to "Saving" and back.
+    # A quick save doesn't blink the waveform's title bar to "Saving" and back. (The chip `analysed` waits for can
+    # come before the waveform's box, so the box is waited for too: the script needs its heading.)
+    expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
     page.evaluate("""() => { window.barSaw = [];
       const bar = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Recording').parentElement;
       new MutationObserver(() => window.barSaw.push(bar.textContent)).observe(bar, { subtree: true, childList: true, characterData: true }); }""")
