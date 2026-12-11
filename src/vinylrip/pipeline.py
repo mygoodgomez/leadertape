@@ -468,7 +468,11 @@ def render(plan: Plan) -> Path:
                          report, pos - 1, tags)
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
-        log(f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, gain {it.gain:+.2f} dB{extra})")
+        # The page shows each track as made, with its loudness and (with click or crackle repair) the clicks.
+        repaired = it.clean_stats and (opts.clean.declick or opts.clean.decrackle)
+        clicks = round(it.clean_stats.repairs_per_min * (end - start) / 60) if repaired else None
+        events.emit("made", f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, "
+                    f"gain {it.gain:+.2f} dB{extra})", track=pos, lufs=it.out_lufs, clicks=clicks)
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()

@@ -77,6 +77,12 @@ def test_the_make_goes_a_track_at_a_time(cleaned_plan):
     assert len({e.overall for e in progress if e.track == 2 and e.step == "encode"}) > 2
     assert all(it.cleaned and it.clean_stats and it.file.exists() for it in plan.items)
     assert any("Declick repaired" in n for n in plan.result.notes)
+    # Each track says so once it's made, after its own steps: its loudness, and (click repair is on) its clicks.
+    made = [e for e in got if e.kind == "made"]
+    assert [e.track for e in made] == [1, 2]
+    assert [e.lufs for e in made] == [it.out_lufs for it in plan.items] and None not in [e.lufs for e in made]
+    assert all(isinstance(e.clicks, int) and e.clicks >= 0 for e in made)
+    assert got.index(made[0]) < next(i for i, e in enumerate(got) if e.kind == "step" and e.track == 2)
     assert not list(plan.cache.glob("clean-*")) and not list(plan.cache.glob("noise-*"))
 
 
@@ -86,6 +92,7 @@ def test_only_the_tracks_asked_for_are_cleaned(cleaned_plan):
     _, got = quiet(pipeline.render, plan)
     assert [(e.step, e.track) for e in got if e.kind == "step"][1:] == [("encode", 1), ("clean", 2), ("encode", 2)]
     assert [it.cleaned for it in plan.items] == [False, True]
+    assert [e.clicks is None for e in got if e.kind == "made"] == [True, False]      # no clicks for one not cleaned
 
 
 def test_a_failed_cleanup_leaves_the_rest_uncleaned(cleaned_plan, monkeypatch):

@@ -17,7 +17,7 @@ Stage = Literal["analyse", "render"]
 Preset = Literal["none", "light", "standard", "heavy"]
 Level = Literal["gentle", "normal", "strong"]
 Variant = Literal["original", "cleaned", "removed"]
-EventKind = Literal["stage", "step", "log", "warning", "error"]
+EventKind = Literal["stage", "step", "log", "warning", "error", "made"]
 Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
 Mp3Quality = Literal["320", "256", "192", "v0"]
 SampleRate = Literal["source", "44100", "48000", "max48"]
@@ -453,6 +453,8 @@ class ProgressEvent(Out):
     at: float
     track: int | None = None         # the track a step is about (1 = first), when it's one track's
     overall: float | None = None     # (only for how far a make is, which isn't in the stream: null)
+    lufs: float | None = None        # kind "made" (a track's file is made, `track`): the file's loudness...
+    clicks: int | None = None        # ...and the clicks repaired in it, when click or crackle repair is on
 
 
 class Split(Out):
@@ -490,6 +492,7 @@ class PlanTrack(Out):
     has_preview: bool
     file: str | None                 # one of its files, the one a browser is likeliest to play (MP3, FLAC, WAV…)
     format: Format | None            # that file's
+    size: int                        # (bytes) its files as made, every format's together: 0 before they are
     lufs: float | None
     true_peak: float | None
     gain: float | None

@@ -28,13 +28,16 @@ class Cancelled(VinylripError):
 
 @dataclass
 class Event:
-    kind: str                       # step (a new stage begins) | log | warning | progress (how far, not logged)
+    kind: str                       # step (a new stage begins) | log | warning | made (a track's file is made) |
+                                    # progress (how far, not logged)
     text: str
     step: str | None = None         # for kind "step": tracklist, release, analyse, match, review, clean, encode
     fraction: float | None = None   # how far through its step the run is, 0–1, when known
     track: int | None = None        # the track (1 = first) a step or its progress is about, when it's one track's
     overall: float | None = None    # for kind "progress": how far the whole make is, 0–1
     at: float = field(default_factory=time.time)
+    lufs: float | None = None       # for kind "made": the file's loudness
+    clicks: int | None = None       # for kind "made": the clicks repaired in it, when click or crackle repair is on
 
 
 def print_event(e: Event) -> None:
@@ -66,9 +69,10 @@ def checkpoint() -> None:
 
 
 def emit(kind: str, text: str, *, step: str | None = None, fraction: float | None = None,
-         track: int | None = None, overall: float | None = None) -> None:
+         track: int | None = None, overall: float | None = None, lufs: float | None = None,
+         clicks: int | None = None) -> None:
     checkpoint()
-    _sink.get()(Event(kind, text, step, fraction, track, overall))
+    _sink.get()(Event(kind, text, step, fraction, track, overall, lufs=lufs, clicks=clicks))
 
 
 # --- how far the work in hand has got ------------------------------------------------------------------
