@@ -272,6 +272,25 @@ export function Segmented<T extends string>({
   );
 }
 
+/** A row of tabs that are links (Settings' panes), in an ink box as Segmented's options are, the one shown
+ * inverted. */
+export function Tabs({ label, tabs, current }: {
+  label: string; tabs: { id: string; label: string; href: string }[]; current: string;
+}) {
+  return (
+    <nav aria-label={label} className="inline-flex items-stretch border border-ink bg-panel">
+      {tabs.map((t, i) => (
+        <a key={t.id} href={t.href} aria-current={t.id === current ? "page" : undefined}
+          className={cx("grid h-[calc(2rem-2px)] place-items-center px-3.5 text-sm whitespace-nowrap transition-colors",
+            i > 0 && "border-l border-ink",
+            t.id === current ? "bg-ink text-paper" : "text-ink-2 hover:bg-ink/[0.07] hover:text-ink")}>
+          {t.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 /** On or off: a square that slides along a hairline box, the box filled in ink when on. */
 export function Switch({ checked, onChange, label, disabled }: {
   checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
@@ -364,10 +383,12 @@ export interface Choice<T> {
 }
 
 /** One of a list, in an ink box with a chevron; the list opens under it with a tick on the one chosen, as a
- * Mac's pop-up button does. Arrows, Home and End move through it, Enter or Space chooses, Esc closes it. */
-export function Select<T extends string | number>({ label, value, options, onChange, placeholder = "", disabled, className }: {
+ * Mac's pop-up button does. Arrows, Home and End move through it, Enter or Space chooses, Esc closes it.
+ * `repick`: choosing the one shown says so too (for a value that's only shown, until it's chosen). */
+export function Select<T extends string | number>({ label, value, options, onChange, placeholder = "", disabled, className,
+  repick = false }: {
   label: string; value: T | null; options: Choice<T>[]; onChange: (v: T) => void; placeholder?: string;
-  disabled?: boolean; className?: string;
+  disabled?: boolean; className?: string; repick?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [atWas, setAt] = useState(0);                    // the option the keyboard (or the pointer) is on...
@@ -400,7 +421,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
   };
   const pick = (i: number) => {
     close();
-    if (options[i] && i !== chosen) onChange(options[i].value);
+    if (options[i] && (i !== chosen || repick)) onChange(options[i].value);
   };
   const onListKey = (e: KeyboardEvent) => {
     const last = options.length - 1;

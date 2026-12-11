@@ -31,7 +31,7 @@ function App() {
       <div key={reconnects} className="px-6 pt-6 pb-10 [&>:first-child]:mt-0">
         {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
           : route.page === "rips" ? <RipsPage only={route.only} />
-          : route.page === "settings" ? <SettingsPage /> : <NewRipPage />}
+          : route.page === "settings" ? <SettingsPage pane={route.pane} /> : <NewRipPage />}
       </div>
     </Shell>
   );

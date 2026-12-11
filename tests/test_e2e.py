@@ -1038,7 +1038,7 @@ def test_the_sidebar_toggle_in_the_browser(server, page):
     toggle.click()
     expect(sidebar).to_be_visible()
     sidebar.get_by_role("link", name="Settings").click()
-    expect(page.get_by_role("heading", name="Recording")).to_be_visible()
+    expect(page.get_by_role("heading", name="Appearance")).to_be_visible()
     expect(sidebar).to_be_hidden()
     # The keyboard is on the page, not left in the sidebar.
     expect(page.get_by_role("main")).to_be_focused()
@@ -1263,8 +1263,11 @@ def test_settings_and_offline(server, page):
     page.goto(server)
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
+    tabs = page.get_by_role("navigation", name="Settings")
+    expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
+    tabs.get_by_role("link", name="Cleanup").click()
+    expect(page).to_have_url(re.compile(r"#/settings/cleanup$"))
     expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
-    expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
     page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
     expect(page.get_by_text("Saved", exact=True)).to_be_visible()
     # Loudness's target and limit go on a line of their own, under the choice.
@@ -1274,6 +1277,9 @@ def test_settings_and_offline(server, page):
     assert two_lines(level, page.get_by_label("Target LUFS"), page.get_by_label("Max limiting dB"))
     level.get_by_role("radio", name="Peak −1 dB").click()
     expect(page.get_by_label("Target LUFS")).to_be_hidden()
+    shoot(page, "5-settings-cleanup")
+    tabs.get_by_role("link", name="Output").click()
+    expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
     # One format at a time: choosing one replaces the other.
     fmt = page.get_by_role("radiogroup", name="Format")
     fmt.get_by_role("radio", name="AIFF").click()
@@ -1284,29 +1290,34 @@ def test_settings_and_offline(server, page):
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings")
 
-    # Auto-stop: off to start with, its time greyed out until it's on.
+    # Auto-stop, on the Recording pane: off to start with, its time greyed out until it's on.
+    tabs.get_by_role("link", name="Recording").click()
     auto = page.get_by_role("switch", name="Auto-stop recording when the record ends")
-    after = page.get_by_role("radiogroup", name="Auto-stop after")
+    after = page.get_by_role("combobox", name="Auto-stop after")
     expect(auto).to_have_attribute("aria-checked", "false")
-    expect(after.get_by_role("radio", name="1 min")).to_have_attribute("aria-checked", "true")
-    expect(after.get_by_role("radio", name="10 s")).to_be_disabled()
+    expect(after).to_have_text("1 minute")
+    expect(after).to_be_disabled()
     after.scroll_into_view_if_needed()
     shoot(page, "5-settings-auto-stop-off")
     auto.click()
     expect(auto).to_have_attribute("aria-checked", "true")
-    after.get_by_role("radio", name="10 s").click()
-    expect(after.get_by_role("radio", name="10 s")).to_have_attribute("aria-checked", "true")
-    after.scroll_into_view_if_needed()
+    after.click()
+    page.get_by_role("option", name="10 seconds").click()
+    expect(after).to_have_text("10 seconds")
+    page.reload()
+    expect(page.get_by_role("combobox", name="Auto-stop after")).to_have_text("10 seconds")
     shoot(page, "5-settings-recording")
 
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
+    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute("href", "#/settings/output")
     expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
     page.route("**/api/**", lambda route: route.abort())
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
     expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_visible(timeout=10_000)
     shoot(page, "6-offline")
     expect(page.get_by_text("vinylrip isn't running")).to_have_count(1)   # the banner, not the page too
@@ -1332,6 +1343,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     url, sent = notifying_server
     page.goto(url)
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
     expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
     # Switched off, the notifications to choose from go; back on, they're as they were.
     show = page.get_by_role("switch", name="Show system notifications")
@@ -1358,6 +1370,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     # Started with --no-notify: the switches can't be changed, and it says why.
     page.goto(server)
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
     expect(page.get_by_text("Off: vinylrip was started with")).to_be_visible()
     expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
     expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
@@ -1422,6 +1435,121 @@ def test_theme_in_the_browser(server, new_context):
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     expect(tab.locator("html")).to_have_attribute("data-theme", "light")
     assert page.evaluate("localStorage.getItem('vinylrip-theme')") is None   # System is no choice kept
+
+
+def test_settings_panes_in_the_browser(server, page):
+    """Settings opens on the pane its address names (General when it names none, or one there isn't); the
+    sidebar's interface opens Recording. The Mac app's own switches never show in a browser. The rumble filter
+    follows the cleanup preset until it's changed; mono bass is 100 Hz when on."""
+    from playwright.sync_api import expect
+    tabs = page.get_by_role("navigation", name="Settings")
+    page.goto(server + "#/settings/recording")
+    expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("heading", name="The end of the record")).to_be_visible()
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_text("Not listening.")).to_be_visible()             # none kept yet: only when asked
+    page.goto(server + "#/settings/nothing-here")
+    expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
+    expect(page.get_by_role("heading", name="The app")).to_have_count(0)
+    expect(page.get_by_text("Open vinylrip at login")).to_have_count(0)
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
+    expect(page).to_have_url(re.compile(r"#/settings/recording$"))
+    expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
+
+    tabs.get_by_role("link", name="Cleanup").click()
+    cleanup = page.get_by_role("radiogroup", name="Default cleanup")
+    rumble = page.get_by_role("switch", name="Rumble filter")
+    mono = page.get_by_role("switch", name="Mono bass below 100 Hz")
+    saved = lambda: page.request.get(server + "api/settings").json()
+    expect(cleanup.get_by_role("radio", name="Off")).to_have_attribute("aria-checked", "true")
+    expect(rumble).to_have_attribute("aria-checked", "false")
+    cleanup.get_by_role("radio", name="Gentle").click()
+    expect(rumble).to_have_attribute("aria-checked", "true")                # as the preset says
+    assert saved()["derumble"] is None
+    rumble.click()
+    expect(rumble).to_have_attribute("aria-checked", "false")
+    cleanup.get_by_role("radio", name="Strong").click()
+    expect(cleanup.get_by_role("radio", name="Strong")).to_have_attribute("aria-checked", "true")
+    expect(rumble).to_have_attribute("aria-checked", "false")               # changed, it stays as it was left
+    assert saved()["derumble"] is False
+    expect(mono).to_have_attribute("aria-checked", "false")
+    mono.click()
+    expect(mono).to_have_attribute("aria-checked", "true")
+    assert saved()["mono_bass"] == 100
+    mono.click()
+    expect(mono).to_have_attribute("aria-checked", "false")
+    assert saved()["mono_bass"] is None
+    shoot(page, "5-settings-cleanup-low-end")
+    tabs.get_by_role("link", name="Discogs").click()
+    expect(page.get_by_label("Discogs token")).to_be_visible()
+    shoot(page, "5-settings-discogs")
+
+
+def test_settings_in_the_mac_app(server, new_context):
+    """Inside the Mac app (which says so before the page loads), General has the app's own switches."""
+    from playwright.sync_api import expect
+    context = new_context(viewport={"width": 1200, "height": 900}, color_scheme="light")
+    context.add_init_script("window.vinylripHost = {}")
+    page = context.new_page()
+    page.goto(server + "#/settings")
+    expect(page.get_by_role("heading", name="The app")).to_be_visible()
+    login = page.get_by_role("switch", name="Open vinylrip at login")
+    expect(login).to_have_attribute("aria-checked", "false")
+    for name in ("Show the recording in the menu bar", "Show progress on the Dock icon"):
+        expect(page.get_by_role("switch", name=name)).to_have_attribute("aria-checked", "true")
+    login.click()
+    expect(login).to_have_attribute("aria-checked", "true")
+    shoot(page, "5-settings-general-in-the-app")
+
+
+def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, page):
+    """The Recording pane's meter is New rip's: with the interface Settings keeps plugged in, it listens without
+    being asked while the pane is open, and stops when another pane is chosen."""
+    from playwright.sync_api import expect
+    token = page.request.get(record_server).text()
+    token = re.search(r'name="vinylrip-token" content="([^"]+)"', token)[1]
+    r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                         data={"record_device": "Test input", "record_hostapi": "Test"})
+    assert r.ok, r.text()
+    page.goto(record_server + "#/settings/recording")
+    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_label("L clip light: clipped")).to_be_visible()
+    assert record_phase(page, record_server) == "checking"
+    shoot(page, "5-settings-recording-listening")
+    # Another pane: it stops. Back: it listens again, until "Stop listening".
+    tabs = page.get_by_role("navigation", name="Settings")
+    tabs.get_by_role("link", name="Cleanup").click()
+    expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()
+    until_idle(page, record_server, 4)
+    tabs.get_by_role("link", name="Recording").click()
+    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    page.get_by_role("button", name="Stop listening").click()
+    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+    until_idle(page, record_server, 4)
+
+
+def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
+    """With no interface kept, Settings and New rip show the Mac's default, and listen only when asked; choosing
+    that one, though it's already shown, keeps it, and from then on they listen by themselves."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="vinylrip-token" content="([^"]+)"', page.request.get(record_server).text())[1]
+    kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
+    for where in ("#/settings/recording", "#/"):
+        r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+                             data={"record_device": None, "record_hostapi": None})
+        assert r.ok, r.text()
+        page.goto(record_server + where)
+        expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+        expect(page.get_by_text("Not listening.")).to_be_visible()
+        assert record_phase(page, record_server) == "idle"
+        page.get_by_role("combobox", name="Interface").click()
+        page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
+        expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+        assert kept() == "Test input"
+        page.get_by_role("button", name="Stop listening").click()
+        expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+        until_idle(page, record_server, 4)
 
 
 def record_phase(page, url) -> str:
