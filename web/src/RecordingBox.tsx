@@ -1,0 +1,136 @@
+// A rip's recording before its tracks are ID'd, in a box of its own: its waveform, to play.
+
+import { useEffect, useRef, useState } from "react";
+import { api, type Job, type Peaks, type RecordingInfo } from "./api";
+import { player, usePlayer } from "./player";
+import { useTheme } from "./theme";
+import { Icon, Section, Spinner, cx, duration } from "./ui";
+import { drawWave, setup, useWidth } from "./Waveform";
+
+const STRETCH = 30;          // (s) the recording is played a stretch at a time, one after another
+const AHEAD = 10;            // (s) before a stretch ends, the next is asked for, so it's ready
+const WAVE_H = 64;
+
+/** "96 kHz, 24-bit", "44.1 kHz" */
+function format(info: RecordingInfo) {
+  const khz = info.sample_rate / 1000;
+  return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz${info.bits ? `, ${info.bits}-bit` : ""}`;
+}
+
+/** The "Recording" box of a rip whose tracks aren't ID'd yet: the whole recording's waveform (S4's peaks) with a
+ * play button, how long it is and its format in the title bar. Click in the waveform to play from there; it
+ * plays on to the end, a stretch at a time (the next asked for before this one ends), as it is (no EQ), with an
+ * orange line where it's got to. */
+export function RecordingBox({ job }: { job: Job }) {
+  const { scheme } = useTheme();     // light or dark: the canvas draws in the page's colours
+  const [info, setInfo] = useState<RecordingInfo | null>(null);
+  const [peaks, setPeaks] = useState<Peaks | null>(null);
+  const [failed, setFailed] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const line = useRef<HTMLDivElement>(null);
+  const state = usePlayer();
+  const mine = useRef(false);
+  const length = info?.duration ?? job.length ?? 0;
+  const on = mine.current && (state.playing || state.loading);
+
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    api.recording(job.id).then((i) => live && setInfo(i)).catch(() => {});
+    api.peaks(job.id).then((p) => live && setPeaks(p)).catch(() => live && setFailed(true));
+    return () => { live = false; };
+  }, [job.id, job.recording]);
+
+  // Leaving the page stops what it played.
+  useEffect(() => () => {
+    if (mine.current) player.stop();
+  }, []);
+
+  useEffect(() => {
+    if (!canvas.current || !width) return;
+    const ctx = setup(canvas.current, width, WAVE_H);
+    if (peaks && length) drawWave(ctx, peaks, null, 0, length, width, 4, WAVE_H - 8);
+  }, [peaks, width, length, scheme]);
+
+  const stretch = (t: number): [number, number] => {
+    const a = Math.max(0, Math.min(t, length));
+    return [a, Math.min(length, a + STRETCH)];
+  };
+  const playFrom = (t: number) => {
+    const [a, b] = stretch(t);
+    if (b - a < 0.05) return;
+    mine.current = true;
+    player.setEq(null);              // as it is: not through the review's EQ
+    player.play(api.audioUrl(job.id, a, b), a, b, a);
+  };
+  const toggle = () => {
+    if (on) return player.pause();
+    const last = mine.current && state.end ? player.lastPosition : 0;
+    playFrom(last < length - 0.25 ? last : 0);
+  };
+
+  // A stretch played to its end: the next one, until the recording's end.
+  const was = useRef(false);
+  useEffect(() => {
+    const going = state.playing || state.loading;
+    if (mine.current && was.current && !going && !state.error && state.end < length - 0.05
+        && player.lastPosition >= state.end - 0.25) playFrom(state.end);
+    was.current = going;
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Where it's got to, every frame; and, near a stretch's end, the next asked for, so the server has it made
+  // by then (only the answer's start is waited for: the slice is made before it).
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      const at = mine.current ? player.position() : null;
+      if (line.current) {
+        line.current.style.display = at === null || !length ? "none" : "block";
+        if (at !== null && length) line.current.style.left = `calc(${(Math.min(at, length) / length) * 100}% - 1px)`;
+      }
+      const { playing, end } = player.state;
+      if (at !== null && playing && end < length - 0.05 && at > end - AHEAD) {
+        const [a, b] = stretch(end);
+        const next = api.audioUrl(job.id, a, b);
+        if (asked.current !== next) {
+          asked.current = next;
+          const stop = new AbortController();
+          fetch(next, { signal: stop.signal }).then(() => stop.abort()).catch(() => {});
+        }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (length && r.width) playFrom(((e.clientX - r.left) / r.width) * length);
+  };
+  const aside = [length ? duration(length) : null, info && format(info)].filter(Boolean).join(" // ");
+
+  return (
+    <Section title="Recording" aside={aside || undefined} bodyClassName="flex">
+      <button type="button" onClick={toggle} disabled={!length} aria-label={on ? "Pause" : "Play"}
+        title={state.error && mine.current ? state.error : on ? "Pause" : "Play the recording"}
+        className={cx("grid w-11 shrink-0 place-items-center border-r border-ink transition-colors disabled:opacity-50",
+          on ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
+        <Icon name={on ? "pause" : "play"} className="size-3" />
+      </button>
+      <div ref={box} onClick={seek} data-testid="recording-wave" className="relative min-w-0 flex-1 cursor-pointer"
+        style={{ height: WAVE_H }} title="Play from here">
+        <canvas ref={canvas} className="block" />
+        <div ref={line} aria-hidden className="pointer-events-none absolute inset-y-0 hidden w-0.5 bg-accent" />
+        {!peaks && (
+          <span className="absolute inset-0 grid place-items-center text-xs text-mute">
+            {failed ? "No waveform: the recording can't be read." : <span>Drawing the waveform<Spinner /></span>}
+          </span>
+        )}
+      </div>
+    </Section>
+  );
+}

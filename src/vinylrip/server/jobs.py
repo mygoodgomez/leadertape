@@ -463,9 +463,7 @@ class JobManager:
         and release info as they were, for “ID tracks” again; a make stopped is `cancelled`."""
         with self.lock:
             job = self.get(job_id)
-            if job.status == "queued":
-                if job_id in self.cancels:          # (should the worker be starting it this moment)
-                    self.cancels[job_id].set()
+            if job.status == "queued":              # (the worker takes it up only from queued, with the lock)
                 return self.update(job_id, status=self._stopped(job), error=None)
             if job.status in ACTIVE and job_id in self.cancels:
                 self.cancels[job_id].set()
@@ -543,8 +541,9 @@ class JobManager:
                 self.running = None
 
     def _next(self, job_id: str) -> Job | None:
-        """The job to run, once no take is recording, and marked as running (with the lock, so a take can't
-        start in between: see Recorder.start), or None if it isn't waiting to run any more."""
+        """The job to run, once no take is recording, and marked as running, its status too (with the lock, so a
+        take can't start in between, see Recorder.start, and a cancel sees it either queued or running), or None
+        if it isn't waiting to run any more."""
         while True:
             with self.lock:
                 if not self.hold():
@@ -555,7 +554,7 @@ class JobManager:
                     if job.status != "queued":
                         return None
                     self.running = job_id
-                    return job
+                    return self.update(job_id, status="analysing" if job.stage == "analyse" else "rendering")
             time.sleep(0.25)
 
     def _run(self, job: Job) -> None:
@@ -581,7 +580,6 @@ class JobManager:
                 self.update(job.id, fraction=e.fraction)
 
         sink(events.Event("stage", job.stage))
-        self.update(job.id, status="analysing" if job.stage == "analyse" else "rendering")
         try:
             with events.listening(sink, cancel):
                 if job.stage == "analyse":

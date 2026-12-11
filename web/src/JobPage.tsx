@@ -9,7 +9,8 @@ import { Review, started, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
-import { BeforeTracks, RecordingBox, StageStrip, beforeTracks } from "./RipStages";
+import { RecordingBox } from "./RecordingBox";
+import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
@@ -181,7 +182,11 @@ export function JobPage({ id }: { id: string }) {
 
       {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
 
-      {active && job.stage === "analyse" && <div className="mt-6 [&>section]:mt-0"><RecordingBox job={job} /></div>}
+      {/* Before the tracks are ID'd, once the recording's in: the same box, so what it plays carries on as
+          ID'ing starts, or is cancelled. */}
+      {((before && job.status !== "new" && job.status !== "recording") || (active && job.stage === "analyse")) && (
+        <div className="mt-6 [&>section]:mt-0"><RecordingBox job={job} /></div>
+      )}
       {active && !(job.stage === "render" && plan) && <Progress job={job} events={events} />}
 
       {rendering && plan && rows && !reviewing && (
@@ -404,7 +409,7 @@ function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
       <ProgressBar fraction={fraction} label="How far it's got" />
       <ol className="mt-4 border-b border-dashed border-line-strong">
         {list.map((s) => (
-          <Check key={s.key} state={s.state} label={s.label} aside={s.detail && s.state !== "pending" && (
+          <Check key={s.key} state={s.state} label={s.label} title={s.detail} aside={s.detail && s.state !== "pending" && (
             s.url ? (
               <a href={s.url} target="_blank" rel="noreferrer noopener"
                 className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
@@ -421,14 +426,16 @@ function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
 
 /** One line of a checklist: ticked when done, a spinner while it's being done, a dot until then; what it found
  * at the right. */
-function Check({ state, label, aside }: { state: StepState["state"]; label: string; aside?: React.ReactNode }) {
+function Check({ state, label, title, aside }: {
+  state: StepState["state"]; label: string; title?: string; aside?: React.ReactNode;
+}) {
   return (
     <li className="flex min-h-9 items-center gap-3 border-t border-dashed border-line-strong py-1.5 text-sm">
       <span className={cx("grid w-4 shrink-0 place-items-center", state === "current" ? "text-accent-ink" : "text-faint")}>
         {state === "done" ? <Icon name="check" className="size-3.5 text-ink" /> : state === "current" ? <Spinner /> : <span aria-hidden>·</span>}
       </span>
       <span className={cx("min-w-0 flex-1 truncate", state === "pending" ? "text-mute" : state === "current" && "font-medium")}>{label}</span>
-      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute">{aside}</span>}
+      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute" title={title}>{aside}</span>}
     </li>
   );
 }

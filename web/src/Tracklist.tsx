@@ -77,16 +77,19 @@ B1  Another One      4:30`}</div>
 }
 
 /** What vinylrip makes of `text`, asked a moment after typing stops; null while there's nothing to ask about. */
-export function useCheck(text: string): TracklistCheck | null {
-  const [check, setCheck] = useState<TracklistCheck | null>(null);
+export function useCheck(text: string): Checked | null {
+  const [check, setCheck] = useState<Checked | null>(null);
   useEffect(() => {
     if (!text.trim()) { setCheck(null); return; }
     let live = true;
-    const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck(c)).catch(() => {}), 250);
+    const t = setTimeout(() => api.checkTracklist(text).then((c) => live && setCheck({ ...c, text })).catch(() => {}), 250);
     return () => { live = false; clearTimeout(t); };
   }, [text]);
   return check;
 }
+
+/** What vinylrip makes of `text`: the text it was asked about, which typing since may have changed. */
+export type Checked = TracklistCheck & { text: string };
 
 /** Whether the text can go to the rip: nothing (none), or something vinylrip reads. */
 export function sendable(text: string, check: TracklistCheck | null): boolean {
@@ -107,14 +110,15 @@ const HINTS: [string, string][] = [
  * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
  * at the right, then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
 export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false }: {
-  text: string; onText: (t: string) => void; check: TracklistCheck | null; note?: ReactNode; empty?: ReactNode;
+  text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
   cover?: string | null; disabled?: boolean;
 }) {
   const link = /^\s*\S+:\/\/\S+\s*$/.test(text);
   const rows = link ? 1 : Math.min(Math.max(text.split("\n").length + 1, 3), 14);
   const now = text.trim() ? check : null;
   const read = now?.readable ? now : null;
-  const question = now && !now.readable ? now.question : null;
+  // An answer is the whole text rewritten: asked only while the text is still the one the question is about.
+  const question = now && !now.readable && now.text === text ? now.question : null;
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between gap-4">

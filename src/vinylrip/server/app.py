@@ -46,7 +46,8 @@ MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF 
 
 
 class PreviewCache:
-    """Listening slices, kept in each rip's folder (the newest 40), keyed by everything that shapes them."""
+    """Listening slices, kept in each rip's folder (the newest 40; before the tracks are ID'd, the recording's,
+    apart), keyed by everything that shapes them."""
 
     def __init__(self, jobs: JobManager):
         self.jobs = jobs
@@ -78,15 +79,17 @@ class PreviewCache:
             raise VinylripError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")
         stat = src.stat()
         key = inputs.sha256_text(json.dumps(["recording", src.name, stat.st_size, stat.st_mtime_ns, start, end]))
+        # Kept apart from the review's slices, and fewer: playing on asks for one after another.
         return self._kept(job_id, key, lambda tmp: audio.run_ffmpeg(
             ["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-map", "0:a:0",
-             "-c:a", "pcm_s16le", str(tmp)]))
+             "-c:a", "pcm_s16le", str(tmp)]), where="previews/recording", keep=6)
 
-    def _kept(self, job_id: str, key: str, write: Callable[[Path], object]) -> Path:
-        """The slice named `key` in the rip's folder, written by `write` (to the path it's given) if it isn't
-        there yet."""
-        folder = self.jobs.folder(job_id) / "previews"
-        folder.mkdir(exist_ok=True)
+    def _kept(self, job_id: str, key: str, write: Callable[[Path], object], where: str = "previews",
+              keep: int = 40) -> Path:
+        """The slice named `key` in the rip's folder `where`, written by `write` (to the path it's given) if it
+        isn't there yet. The newest `keep` there are kept."""
+        folder = self.jobs.folder(job_id) / where
+        folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{key}.wav"
         # Switching back and forth between Original, Cleaned and Removed can ask for a slice again while
         # it's still being made: the second request waits for the first instead of writing the same file.
@@ -102,7 +105,7 @@ class PreviewCache:
                     finally:
                         tmp.unlink(missing_ok=True)
                     kept = [p for p in folder.glob("*.wav") if not p.name.startswith(".")]
-                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-40]:
+                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-keep]:
                         old.unlink(missing_ok=True)
         finally:
             with self.lock:
@@ -368,20 +371,27 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
         """What vinylrip makes of a tracklist (see vinylrip.tracklist), or what it needs to be added. When an
-        answer would settle it, the question, each answer as the text it makes, and the tracks as read so far."""
+        answer would settle it, the question, each answer that gets past it as the text it makes, and the tracks
+        as read so far."""
         try:
             t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
             question, tracks = None, []
             if q := e.question:
-                answers = [{"label": label, "text": tracklist.answered(body.text, lines)} for label, lines in q.answers]
-                question = {"ask": q.ask, "why": q.why, "answers": answers}
-                for a in answers:
+                answers = []
+                for a in q.answers:
+                    text = tracklist.answered(body.text, a)
                     try:
-                        tracks = tracks_listed(tracklist.parse(a["text"]))
-                        break
-                    except tracklist.Unreadable:
+                        read = tracklist.parse(text)
+                    except tracklist.Unreadable as then:
+                        # Offered only if it settles this question: what it leads to is another question, at most.
+                        if then.question and then.question.ask != q.ask:
+                            answers.append({"label": a.label, "text": text})
                         continue
+                    answers.append({"label": a.label, "text": text})
+                    tracks = tracks or tracks_listed(read)
+                if answers:
+                    question = {"ask": q.ask, "why": q.why, "answers": answers}
             return {"readable": False, "tracks": 0, "releases": [], "read": [], "notes": [], "problem": str(e),
                     "question": question, "listed": tracks}
         read = [{"artist": b.artist, "album": b.album, "label": b.label, "catno": b.catno, "year": b.year,

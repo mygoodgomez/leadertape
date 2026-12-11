@@ -32,7 +32,7 @@ Leniency, for text that isn't in that form:
 `parse` returns a `Tracklist` of `Block`s, one per release, and `notes` saying what it assumed or left
 out, for the page to show. It raises `Unreadable` with what to add when it can't make out the tracks; when
 it's a choice between a few readings (is this line the artist or the album?), with a `Question` too, whose
-answers each rewrite a line or two (`answered`).
+answers each change a line or two (`answered`).
 """
 
 import difflib
@@ -43,12 +43,22 @@ from . import VinylripError
 
 
 @dataclass
+class Answer:
+    """One answer to a `Question`, as the lines it changes: `lines` go in before line `at`, and the lines `drop`
+    go. An Artist: line goes in before the release's first line, so it heads the release rather than starting
+    another."""
+    label: str                                   # as its button says it: "The artist"
+    at: int                                      # line numbers count from 1, as `parse` counts them
+    lines: list[str]
+    drop: list[int]
+
+
+@dataclass
 class Question:
-    """What the text leaves open, when one of a few answers settles it: each answer rewrites lines of the text,
-    by their number (1 = the first)."""
+    """What the text leaves open, when one of a few answers settles it."""
     ask: str                                     # "Is “Mojo Rhythm” the artist or the album?"
     why: str                                     # why it can't tell
-    answers: list[tuple[str, dict[int, str]]]    # (the answer, as a button says it; {line: what it becomes})
+    answers: list[Answer]
 
 
 class Unreadable(VinylripError):
@@ -59,11 +69,14 @@ class Unreadable(VinylripError):
         self.question = question
 
 
-def answered(text: str, lines: dict[int, str]) -> str:
-    """`text` with the lines an answer to a `Question` rewrites (`lines`, by number) rewritten."""
-    out = text.splitlines()
-    for n, line in lines.items():
-        out[n - 1] = line
+def answered(text: str, answer: Answer) -> str:
+    """`text` as `answer` changes it."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if n == answer.at:
+            out += answer.lines
+        if n not in answer.drop:
+            out.append(line)
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
@@ -497,6 +510,7 @@ class _Parser:
 
     def title_from(self, block: Block, lead: list[_Line], rows: list[_Line]) -> None:
         """The release's artist and album from the lines before its tracks."""
+        top = lead[0].n if lead else 0                  # the release's first line, where an Artist: line goes
         used: list[_Line] = []
         for ln in lead:
             if m := re.fullmatch(r"by\s+(.+)", ln.text, re.I):          # Bandcamp: "by Artist"
@@ -530,8 +544,10 @@ class _Parser:
                              "“Artist – Album”, or add Artist: and Album: lines.",
                              Question(f"Which is the artist: “{a}” or “{b}”?",
                                       "There are two names before the tracks, and nothing says which is which.",
-                                      [(f"“{a}”", {la.n: f"Artist: {a}", lb.n: f"Album: {b}"}),
-                                       (f"“{b}”", {la.n: f"Album: {a}", lb.n: f"Artist: {b}"})]))
+                                      # As one line in the second's place, "Artist – Album": any lines
+                                      # before stay the release's lead, as they were.
+                                      [Answer(f"“{a}”", lb.n, [f"{a} – {b}"], [la.n, lb.n]),
+                                       Answer(f"“{b}”", lb.n, [f"{b} – {a}"], [la.n, lb.n])]))
         elif len(lead) == 1:
             text = lead[0].text
             if block.album and not block.artist:
@@ -544,9 +560,10 @@ class _Parser:
                                  "or add Artist: and Album: lines.",
                                  Question(f"Is “{text}” the artist or the album?",
                                           "The line before the tracks has one name, and the tracks don't say who "
-                                          "they're by.",
-                                          [("The artist", {n: f"Artist: {text}"}),
-                                           ("The album", {n: f"Album: {text}"})]))
+                                          f"they're by. If it's the album, write the artist before it: "
+                                          f"“Artist – {text}”.",
+                                          [Answer("The artist", top, [f"Artist: {text}"], [n]),
+                                           Answer("The album", top, [f"Album: {text}"], [n])]))
             used.append(lead[0])
         lead = [ln for ln in lead if ln not in used]
         left = [ln.text for ln in lead]
