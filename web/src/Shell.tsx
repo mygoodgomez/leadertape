@@ -21,7 +21,7 @@ import { api, online, type AppSettings, type RipSummary, type System } from "./a
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
-import { Ticker } from "./Ticker";
+import { Ticker, useReducedMotion } from "./Ticker";
 import { go, type Route } from "./nav";
 import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration, help } from "./ui";
 
@@ -159,10 +159,12 @@ function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean;
   // A name too long for the row scrolls while the row is pointed at, or has the keyboard's focus (not a click's).
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false);
+  const reduced = useReducedMotion();
   return (
     <li>
-      {/* No help balloon with the name: a name too long for the row scrolls by itself while it's pointed at. */}
-      <a href={`#/rip/${rip.id}`} aria-current={current ? "page" : undefined}
+      {/* The name in a help balloon only with reduced motion: otherwise a name too long for the row scrolls by
+          itself while it's pointed at, and a balloon would only say it again over it. */}
+      <a href={`#/rip/${rip.id}`} {...(reduced ? help(name) : {})} aria-current={current ? "page" : undefined}
         onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
         onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
         className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",

@@ -14,6 +14,11 @@ const subscribe = (changed: () => void) => {
   return () => still.removeEventListener("change", changed);
 };
 
+/** Whether motion is to be kept down (the system's Reduce motion), as it changes. */
+export function useReducedMotion() {
+  return useSyncExternalStore(subscribe, () => still.matches);
+}
+
 /** `text` on one line, cut short with an ellipsis if it doesn't fit, as `truncate` does. While `running`, if it
  * doesn't fit, it scrolls after a moment, and snaps back when `running` ends. Text that fits never moves.
  * `running` is up to the caller: while a row is pointed at or focused, or all the time.
@@ -26,7 +31,7 @@ export function Ticker({ text, running, className }: { text: string; running: bo
   const strip = useRef<HTMLSpanElement>(null);
   const [over, setOver] = useState(false);
   const [moving, setMoving] = useState(false);
-  const reduced = useSyncExternalStore(subscribe, () => still.matches);
+  const reduced = useReducedMotion();
 
   // Measured, not guessed from its length: the text's own width against the box's, whenever either changes (the
   // box when it's resized, the text when it changes or the font arrives). The text's span is an inline box, whose

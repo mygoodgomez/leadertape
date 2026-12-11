@@ -1504,7 +1504,10 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     ticker, fits = long.locator("[data-ticker]"), short.locator("[data-ticker]")
     expect(ticker).to_have_attribute("data-ticker", "cut")          # measured: too long for the row
     expect(fits).to_have_attribute("data-ticker", "fits")
-    name, title = long.evaluate("a => a.textContent"), long.get_attribute("title")
+    # The whole name, as the ticker has it: the row has no help balloon saying it, as the name scrolls instead.
+    name, title = long.evaluate("a => a.textContent"), ticker.evaluate("el => el.textContent")
+    assert title.startswith("Recording, ") and name == title + "Needs release info"
+    assert long.get_attribute("title") is None and long.get_attribute("data-tip") is None
     accessible = re.compile(re.escape(title) + r"\s*Needs release info$")
     expect(long).to_have_accessible_name(accessible)
     row, chip = long.bounding_box(), long.get_by_text("Needs release info").bounding_box()
@@ -1529,7 +1532,7 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     assert long.bounding_box() == row
     assert long.get_by_text("Needs release info").bounding_box() == chip
     expect(long).to_have_accessible_name(accessible)
-    expect(long).to_have_attribute("title", title)
+    expect(page.get_by_role("tooltip")).to_have_count(0)            # no balloon saying the name again over it
     # Away, it's cut short again at once.
     page.mouse.move(800, 400)
     expect(ticker).to_have_attribute("data-ticker", "cut")
@@ -1555,13 +1558,14 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     page.mouse.move(800, 400)
     expect(ticker).to_have_attribute("data-ticker", "cut")
 
-    # With reduced motion: cut short with its title, however long it's pointed at.
+    # With reduced motion: cut short, however long it's pointed at, and the whole name in a help balloon.
     page.emulate_media(reduced_motion="reduce")
     long.hover()
     page.wait_for_timeout(1500)
     expect(ticker).to_have_attribute("data-ticker", "cut")
     expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
-    expect(long).to_have_attribute("title", title)
+    expect(long).to_have_attribute("data-tip", title)
+    expect(page.get_by_role("tooltip")).to_have_text(title)
 
 
 def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
