@@ -154,9 +154,13 @@ def test_a_file_with_no_tracklist_waits_for_one(client):
 
 def test_tracklist_check(client):
     r = client.post("/api/tracklist/check", json={"text": TRACKLIST}).json()
-    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [], "problem": ""}
+    assert r == {"readable": True, "tracks": 2, "releases": ["TEST Artist – TEST EP: 2 tracks"], "notes": [],
+                 "problem": "",
+                 "listed": [{"position": "A1", "title": "First", "artist": "", "time": "0:35"},
+                            {"position": "A2", "title": "Second", "artist": "", "time": "0:20"}]}
     r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
     assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
+    assert r["listed"] == []                                       # a link's tracks aren't known until it's looked up
     r = client.post("/api/tracklist/check", json={"text": "Artsit: TEST Artist\nAlbum: X\nA1 Y"}).json()
     assert r["notes"] == ["Read “Artsit” as Artist."]
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()

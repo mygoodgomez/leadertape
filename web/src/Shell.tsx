@@ -19,7 +19,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { doing, refreshActivity, ripName, useActivity, useTakeSeconds } from "./activity";
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
-import { askInterfaces, khz, savedChoice, useInterfaces, willRecordFrom } from "./interfaces";
+import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host } from "./host";
 import { go, type Route } from "./nav";
 import { Brackets, BRACKETED, Cover, Icon, Label, Mark, Spinner, StatusChip, Stripes, cx, duration } from "./ui";
@@ -177,9 +177,10 @@ function useInterface(routeKey: string) {
   // Settings are cheap to ask for: again on every page, so a choice made on New rip or in Settings shows. The
   // interfaces are asked of a recorder process: when the page opens, and when the window comes back to the front,
   // at most every AGAIN_MS (while something records, the server answers with what it last found).
+  const kept = useChoiceKept();                  // ...and when New rip changes it
   useEffect(() => {
     api.settings().then(setSettings).catch(() => {});
-  }, [routeKey]);
+  }, [routeKey, kept]);
   const { devices } = useInterfaces();
   useEffect(() => {
     let last = Date.now();

@@ -62,6 +62,13 @@ export function savedChoice(s: AppSettings): InputChoice {
   return { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
 }
 
+/** Whether the interface Settings keeps (`kept`) is plugged in now: only then may a page listen to it without being
+ * asked (New rip's meter; see listening.ts). Not when none was ever chosen, nor the Mac's default chosen for want
+ * of it. */
+export function keptIsHere(devices: InputDevice[], kept: InputChoice): boolean {
+  return kept.device !== null && devices.some((d) => d.name === kept.device && (!kept.hostapi || d.hostapi === kept.hostapi));
+}
+
 /** What "Record" will record from, as New rip picks it: the saved interface if it's plugged in, else the Mac's
  * default (or the first), from its first pair of inputs at its own rate. */
 export function willRecordFrom(devices: InputDevice[], saved: InputChoice): { dev: InputDevice; choice: InputChoice } | null {
@@ -69,4 +76,24 @@ export function willRecordFrom(devices: InputDevice[], saved: InputChoice): { de
   if (dev) return { dev, choice: saved };
   const d = devices.find((x) => x.default) ?? devices[0];
   return d ? { dev: d, choice: { device: d.name, hostapi: d.hostapi, first: 1, rate: null } } : null;
+}
+
+// --- the choice kept ----------------------------------------------------------------------------------
+
+let kept = 0;
+const keptListeners = new Set<() => void>();
+
+/** Say that the choice Settings keeps has changed (New rip saves it as it starts listening), so what shows it
+ * (the sidebar's foot) asks again. */
+export function choiceKept() {
+  kept += 1;
+  keptListeners.forEach((l) => l());
+}
+
+/** A number that changes each time the kept choice does (see choiceKept). */
+export function useChoiceKept(): number {
+  return useSyncExternalStore((l) => {
+    keptListeners.add(l);
+    return () => keptListeners.delete(l);
+  }, () => kept);
 }
