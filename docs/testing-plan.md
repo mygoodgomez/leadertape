@@ -513,7 +513,7 @@ Result (4 cores; the container varied by 30 s between runs of the same code, so 
 Runs side by side gave 22 s and 11 s off the wall time. The files that rip it went from (third runs) 103 s to
 71 s (`test_server.py`), 88 to 65 (`test_plan.py`), 120 to 105 (`test_e2e.py`), 49 to 32 (`test_output.py`),
 50 to 39 (`test_make_progress.py`), 27 to 19 (`test_covers.py`). The stress check passed 3 times (1:54 to 1:57),
-and the quick run took 14 s.
+and the quick run took 14 s. On Nik's Mac, the whole suite passed (409 passed, none skipped, 29 s).
 
 ---
 
