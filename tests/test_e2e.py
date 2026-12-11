@@ -1537,6 +1537,89 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
 
 
+# Watches the sidebar's chips (see test_a_chip_s_new_words_decode_in_the_browser): each time a chip's words are
+# drawn over with noise, the words, the noise, the chip's width, and how wide the noise's cells are beside the words.
+# And whether braille ever got into the page's text, where only the noise's pseudo-elements may have it.
+WATCH_DECODES = """() => {
+    window.decodes = [];
+    window.brailleInText = false;
+    const sidebar = document.querySelector('nav[aria-label=Sidebar]');
+    const look = () => {
+      if (/[\u2800-\u28ff]/.test(document.body.textContent)) window.brailleInText = true;
+      for (const noise of sidebar.querySelectorAll('.decode')) {
+        const words = noise.previousElementSibling, chip = noise.parentElement.parentElement, cells = noise.children;
+        window.decodes.push({
+          words: words.textContent,
+          noise: [...cells].map((c) => c.dataset.c).join(''),
+          chip: chip.getBoundingClientRect().width,
+          wordsWidth: words.getBoundingClientRect().width,
+          cellsWidth: cells[cells.length - 1].getBoundingClientRect().right - cells[0].getBoundingClientRect().left,
+          ariaHidden: noise.getAttribute('aria-hidden'),
+          see_through: getComputedStyle(words).color,
+        });
+        window.lastChip = chip;
+      }
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+}"""
+
+
+def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
+    """A chip whose words change shows the new ones coming out of braille noise, its width held, the real words in the
+    page throughout. Not a chip that's just been put on screen, and not for anyone who'd rather nothing moved."""
+    from playwright.sync_api import expect
+    still = new_context(viewport={"width": 1200, "height": 900}, reduced_motion="reduce").new_page()
+    for p in (page, still):
+        p.goto(server + "#/rips")
+        expect(p.get_by_role("heading", name="Rips")).to_be_visible()
+        p.evaluate(WATCH_DECODES)
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    recent = [p.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("listitem")
+              for p in (page, still)]
+    for rip in recent:
+        expect(rip).to_contain_text("Needs release info")
+    r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": PAGE})
+    assert r.ok, r.text()
+    r = page.request.post(f"{server}api/jobs/{job}/find", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "review", timeout=60)
+    for rip in recent:
+        expect(rip).to_contain_text("Ready to review")
+    # The sidebar asked again twice since, and drew the same words: they don't decode again.
+    for _ in range(2):
+        with page.expect_response(lambda r: "/api/activity" in r.url):
+            pass
+    # Done decoding: the noise has gone, and the chip is no wider or narrower than it was while it went.
+    expect(recent[0].locator(".decode")).to_have_count(0)
+    decodes = page.evaluate("window.decodes")
+    final = page.evaluate("window.lastChip.getBoundingClientRect().width")
+
+    # The new words decoded, out of braille, left to right, with spaces kept; the words it came on screen with didn't.
+    words = {d["words"] for d in decodes}
+    assert "Ready to review" in words and "Needs release info" not in words, words
+    ready = [d for d in decodes if d["words"] == "Ready to review"]
+    assert ready[0]["noise"].replace(" ", "") and all("\u2801" <= c <= "\u28ff" for c in ready[0]["noise"].replace(" ", "")), ready[0]
+    assert all(len(d["noise"]) == len(d["words"]) and [i for i, c in enumerate(d["noise"]) if c == " "]
+               == [i for i, c in enumerate(d["words"]) if c == " "] for d in decodes), decodes
+    locked = [next((i for i, (a, b) in enumerate(zip(d["noise"], d["words"])) if a != b), len(d["words"]))
+              for d in ready]
+    assert any(0 < n < len("Ready to review") for n in locked), ready      # some letters in, others still noise
+    assert len({d["noise"] for d, n in zip(ready, locked) if n == 0}) == 1, ready     # one start: it decoded once
+    # The noise is decoration over the real words, which are in the page throughout, see-through meanwhile.
+    assert not page.evaluate("window.brailleInText")
+    assert all(d["ariaHidden"] == "true" and d["see_through"] == "rgba(0, 0, 0, 0)" for d in decodes), decodes
+    # The chip holds its width, and the noise's cells line up with the letters under them.
+    assert {d["chip"] for d in ready} == {final}, (ready, final)
+    assert all(abs(d["cellsWidth"] - d["wordsWidth"]) < 0.5 for d in decodes), decodes
+
+    # Asked for less motion, the words just change.
+    assert still.evaluate("window.decodes") == [] and not still.evaluate("window.brailleInText")
+
+
 def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     """A recent rip's name too long for the sidebar scrolls, a character a step, while its row is pointed at or has
     the keyboard's focus, and snaps back to its ellipsis after. One that fits never moves. Nothing else in the row
