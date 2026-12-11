@@ -147,7 +147,7 @@ to cross it. `docs/architecture-review.md` (item 8) already suggested Vitest for
 
 ### Order
 
-Done by 10 December 2026: R1 to R5, R7, S1 to S4. Their sections are kept below as the record of what was
+Done by 10 December 2026: R1 to R5, R7, S1 to S5. Their sections are kept below as the record of what was
 asked for. What's left can go in any order, except where "Needs" says otherwise.
 
 S4 split the 48 s browser test into 11 (measured, 4 cores): the browser tests went from 44 s longest and 68 s
@@ -184,6 +184,11 @@ What doing them turned up, that nobody has dealt with yet:
   page shows "1 file waiting in to-process" (seen), which that text doesn't match. It passes because of the
   plural, and would pass too before the page has loaded the list at all. Worth making exact in C6: wait for
   "1 file waiting", open it, and see the tracklist there and no Rip button for the recording.
+- **Cleaning a track alone isn't always the same as cleaning the whole recording** (found in S5). On the
+  synthetic recording, with dehiss (ffmpeg's afftdn) on, the second track's first sample comes out up to 4e-5
+  apart (about −88 dB under its 0.3 tone) when the first track is 31 to 40 s long; with 25 s, or 50 s or more,
+  it's exactly the same. Inaudible, and not understood: `clean.MARGIN` (2 s) is meant to make the two the same.
+  `test_a_track_cleaned_alone_is_as_the_whole_recording_cleaned` keeps tracks of 1:00 and 0:45, where they are.
 - ~~Making the files again cleans every track again~~ (found in S4). Kept as it is, decided on 10 December
   2026. It's deliberate: `pipeline.render` deletes the cleaned audio after every make (`cleaner.forget()`), as
   for a whole record it's 1–2 GB, so a make after a tag edit takes as long as the first one.
@@ -474,6 +479,41 @@ a minute of the run, stop and say so. If it's worth it, change `make_recording`'
 length that follows from them, file by file, running each file as you go. The gap-finding has minimum
 lengths of its own (see `audio.find_segments`), so the tracks can't shrink to nothing: if a split point
 moves for a reason you can't explain, that's the limit.
+
+**Done, 10 December 2026.** Measured first, on 4 cores, with S2 and S4 in: the analyses and makes of the
+synthetic recording (timed inside `pipeline.analyse` and `pipeline.render`, in the tests that use it, the
+browser tests' server included) added up to about 310 s of the run's 790 to 870 s. Alone, 40 s of music in
+place of 105 s took 55% less time to make (3.9 s to 1.7 s; cleaned, 14.0 s to 7.3 s) and to scan cold (1.8 s to
+0.8 s). Worth it, so done.
+
+The tracks are now 0:35 and 0:20 (`TRACKS` in `conftest.py`), a 61 s recording. Shorter isn't possible:
+
+- the last track needs about 20 s: the split after a track is looked for up to 20 s past where it should end,
+  and with less after it, the noise after the last track was taken for the split (as in S3);
+- the first track needs over 30 s: the cleanup's listening spots (`listening_spots` in `server/app.py`) look for
+  20 s of music at least 5 s inside a track, and with less, only "The intro" is offered;
+- 35 s and not 32: at 32 s the first track's detected end lands one 10 ms frame later than at 60, 35 or 25 s, so
+  its MP3 (`test_edit_then_render`) came out 0.100000000000001 s from the length it's checked against.
+
+Three tests keep tracks of 1:00 and 0:45 (`LONGER`, `longer(job)` in `conftest.py`), and say why: tracks placed
+with no lengths (a split is only looked for 45 s into the music, in `find_segments`), a release that says the
+first track is 15 s longer than it is (with a 20 s last track, the search 20 s past it reaches the end's noise),
+and the track cleaned alone (above, under Order). The refusal of a preview over 60 s is tried on a 1:00 + 0:45
+recording made for it, as on a shorter one a preview is cut to the recording's end. A preview's excerpt in
+`test_a_preview_is_its_own_tracks_whatever_was_ripped_before` went from 20 s to 10 s, to fit in a 20 s track.
+
+Result (4 cores; the container varied by 30 s between runs of the same code, so three of each):
+
+| | before | after |
+|---|---|---|
+| passed, skipped | 404, 5 | 404, 5 |
+| wall time | 3:56, 3:33, 3:27 | 3:10, 3:11, 3:16 |
+| summed test time | 868 s, 816 s, 796 s | 671 s, 685 s, 676 s |
+
+Runs side by side gave 22 s and 11 s off the wall time. The files that rip it went from (third runs) 103 s to
+71 s (`test_server.py`), 88 to 65 (`test_plan.py`), 120 to 105 (`test_e2e.py`), 49 to 32 (`test_output.py`),
+50 to 39 (`test_make_progress.py`), 27 to 19 (`test_covers.py`). The stress check passed 3 times (1:54 to 1:57),
+and the quick run took 14 s.
 
 ---
 
