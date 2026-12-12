@@ -1,6 +1,6 @@
-// Rips (5.1): the rip waiting on you, if one is, then every rip, newest first, as a grid of covers. To review
-// (`only: "review"`, 5.2): the same, only the rips waiting on you, each with its one action. Before the first rip
-// (5.3), one panel that says what vinylrip does.
+// Rips: the rip waiting on you, if one is, then every rip, newest first, as a grid of covers. To review
+// (`only: "review"`): the same, only the rips waiting on you, each with its one action. Before the first rip,
+// one panel that says what vinylrip does.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { refreshActivity, ripName, useTurning } from "./activity";

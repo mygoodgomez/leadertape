@@ -376,7 +376,7 @@ function FileRow({ title, file, onReveal, line, below, className, lineClassName 
 
 const WAVE_H = 56;
 
-/** The open file's waveform (from S3's peaks, drawn as the review draws the recording's), the part played
+/** The open file's waveform (drawn as the review draws the recording's), the part played
  * tinted and an accent line where it's got to (gone once it's played out), with "2:21 / 6:09" beside it. Click or drag in it to move; the
  * arrow keys move 5 seconds. */
 function FileWave({ jobId, file, title, length, audio, onSeek }: {

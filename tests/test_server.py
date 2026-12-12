@@ -708,7 +708,7 @@ def test_settings(client, tmp_path, monkeypatch):
     s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()     # an old page's model is ignored
     assert not s["discogs_token_set"] and s["clean"] == "light"          # what isn't given is kept
     assert client.put("/api/settings", json={"clean": "x; rm -rf /"}).status_code in (400, 422)
-    # The folder buttons' route is gone (F4): a made file is shown in the Finder by its rip (`/reveal`).
+    # The folder buttons' route is gone: a made file is shown in the Finder by its rip (`/reveal`).
     for which in ("inbox", "output", "elsewhere"):
         assert client.post(f"/api/open/{which}").status_code == 404
 
@@ -988,7 +988,7 @@ def test_only_a_finished_rips_success_screen_is_seen(client):
 
 
 def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
-    """F4: the folder line shows the first file in the Finder, selected; a file's own menu shows that one. Only a
+    """The folder line shows the first file in the Finder, selected; a file's own menu shows that one. Only a
     file the plan lists, and only to a page on this Mac: from another device (--lan) it's refused."""
     shown = []
     monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p)))

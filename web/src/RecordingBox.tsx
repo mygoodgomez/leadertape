@@ -18,7 +18,7 @@ function format(info: RecordingInfo) {
   return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz${info.bits ? `, ${info.bits}-bit` : ""}`;
 }
 
-/** The "Recording" box of a rip whose tracks aren't ID'd yet: the whole recording's waveform (S4's peaks) with a
+/** The "Recording" box of a rip whose tracks aren't ID'd yet: the whole recording's waveform with a
  * play button, how long it is and its format in the title bar. Click in the waveform to play from there; it
  * plays on to the end, a stretch at a time (the next asked for before this one ends), as it is (no EQ), with an
  * orange line where it's got to. */

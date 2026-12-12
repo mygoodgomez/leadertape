@@ -58,7 +58,7 @@ def test_qr_code():
 
 def test_the_page_knows_whether_its_on_this_mac(lan_app):
     """The page is told whether it's open on the Mac vinylrip runs on (only there can it show a file in the
-    Finder: F4), and the home folder, which it writes paths from."""
+    Finder), and the home folder, which it writes paths from."""
     import os
     from pathlib import Path
     from html import escape
