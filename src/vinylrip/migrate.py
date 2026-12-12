@@ -60,7 +60,7 @@ def _plan_3(d: dict) -> dict:
 PLAN_VERSION = 3
 PLAN: Migrations = {1: _plan_2, 2: _plan_3}       # version n → a function from version n to n + 1
 
-JOB_VERSION = 4
+JOB_VERSION = 5
 JOB: Migrations = {
     # 2: no more Claude, so no settings for it
     1: lambda d: {**d, "settings": {k: v for k, v in d.get("settings", {}).items() if k not in ("claude", "model")}},
@@ -69,6 +69,9 @@ JOB: Migrations = {
     # 4: a rip starts as its take does, so it can have no recording yet (and says how its take went): nothing
     # to change in an older one
     3: lambda d: d,
+    # 5: a rip whose files are made stays made whatever's edited after. Before, an edit put it back to review:
+    # those (`out_dir` says their files were made) go back to done
+    4: lambda d: {**d, "status": "done"} if d.get("status") == "review" and d.get("out_dir") else d,
 }
 
 

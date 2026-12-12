@@ -4,13 +4,13 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, CoverKept, Deleted, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
   SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
-  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, InboxFile, InputDevice, InputDevices, Job, LiveState,
+  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, FilesThere, InboxFile, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
@@ -31,10 +31,20 @@ export interface Peaks {
   noiseDb: number;      // the surface noise's peak level, measured between tracks
 }
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  /** The response's status and JSON body, when there was one. */
+  constructor(message: string, readonly status = 0, readonly body: unknown = null) {
+    super(message);
+  }
+}
 
 /** The server didn't answer. The banner says so, so pages needn't. */
 export class OfflineError extends ApiError {}
+
+/** What a refused Make files says is already there, if that's why it was refused. */
+export function filesThere(e: unknown): FilesThere | null {
+  return e instanceof ApiError && e.status === 409 ? (e.body as FilesThere) : null;
+}
 
 /** A request's error message, or null when the banner already covers it. */
 export function problem(e: unknown): string | null {
@@ -81,12 +91,14 @@ function send(method: string, path: string, body?: unknown) {
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
+    let body: unknown = null;
     try {
-      detail = (await res.json()).detail ?? detail;
+      body = await res.json();
+      detail = (body as { detail?: string }).detail ?? detail;
     } catch {
       /* not JSON */
     }
-    throw new ApiError(detail);
+    throw new ApiError(detail, res.status, body);
   }
   return res.json() as Promise<T>;
 }
@@ -114,9 +126,13 @@ export const api = {
   plan: (id: string) => call<Plan>("GET", `/api/jobs/${id}/plan`),
   start: (body: NewJob) =>
     call<Job>("POST", "/api/jobs", body),
-  render: (id: string) => call<Job>("POST", `/api/jobs/${id}/render`),
+  /** Make the files. Files of the same names already there: refused (`filesThere` says which) unless `replace`. */
+  render: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/render`, { replace }),
+  /** The success screen has been shown: the rip opens to its review from now on. */
+  seen: (id: string) => call<Job>("POST", `/api/jobs/${id}/seen`),
   cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
-  retry: (id: string) => call<Job>("POST", `/api/jobs/${id}/retry`),
+  /** Again, after it failed or was stopped. A make is refused as `render` is, but not for files it wrote itself. */
+  retry: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/retry`, { replace }),
   /** The tracklist (or link) a rip was given, as text; and, before Find tracks, changing it. */
   tracklist: (id: string) => call<RipTracklist>("GET", `/api/jobs/${id}/tracklist`),
   setTracklist: (id: string, text: string | null) => call<Job>("PUT", `/api/jobs/${id}/tracklist`, { text }),
@@ -126,7 +142,6 @@ export const api = {
   startAgain: (id: string) => call<Job>("POST", `/api/jobs/${id}/again`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
   reveal: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`),
-  revert: (id: string) => call<Plan>("POST", `/api/jobs/${id}/revert`),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),

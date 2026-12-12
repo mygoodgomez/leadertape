@@ -200,6 +200,17 @@ class NameExampleResult(Out):
     problem: str
 
 
+class Make(BaseModel):
+    replace: bool = False            # replace files of the same names already there (the page asks first)
+
+
+class FilesThere(Out):
+    """Make files refused: files of these names are already where the files go."""
+    detail: str
+    folder: str                      # where, as the page writes it: "Processed Rips › Artist - Album"
+    files: list[str]                 # their names, from that folder
+
+
 class TracklistEdit(BaseModel):
     text: str | None = Field(None, max_length=100_000)   # empty: none (Find tracks waits for one)
 
@@ -447,6 +458,8 @@ class Job(Out):
     recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);
                                      # null: a take made here (named by `created`), or a rip from before
     updated: str
+    made_seen: bool                  # the success screen has been shown since the last make (a finished rip
+                                     # opens to it until it has, and to its review after)
     version: int
 
 
@@ -631,11 +644,11 @@ class Plan(Out):
     releases: list[PlanRelease]
     tracks: list[PlanTrack]
     checks: list[PlanCheck]          # the uncertain splits, then warnings
-    made: bool                       # the files have been made (they may since be out of date)
+    made: bool                       # the files the last make wrote are where it wrote them (for the success
+                                     # screen, which plays them; nothing else looks at them)
     files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
     making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
     first_file: str | None           # where the first track's file goes, from the output folder
-    revertible: bool                 # what they were made with is kept, so the plan can go back to it
     report: str                      # the report's name, in the output folder
     notes: list[str]
     unrecorded: list[str]

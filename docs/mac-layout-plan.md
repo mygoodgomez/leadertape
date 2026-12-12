@@ -499,7 +499,8 @@ EQ off and on, change the output format, edit the release, hide the sidebar.
   "Cleaning"; "Waiting"). Action bar: "Recording waits while the files are made." and "Stop".
 - **Done** (4.2): "Files" box: a row per file (play, number, file name, length, LUFS), then the folder line
   and what was kept beside them. If the report has something, a dashed note: "1 thing in the report: …" with
-  "View report". Action bar: "Delete rip"; "Review again", "View report", "New rip →". (The mock's "Show in
+  "View report". Action bar: "Delete rip"; "Back to review" ("Review again" until F5), "View report", "New rip →".
+  (F5: Done is the success screen, shown once after a make.) (The mock's "Show in
   Finder" goes: F4 makes the folder line the way to the files.)
 - **The report** (4.3): today's modal (`Report.tsx`), unchanged but for the words.
 - **Failed** (4.4): what failed, in a callout; "Nothing was written. “Try again” uses whatever was already
@@ -507,8 +508,8 @@ EQ off and on, change the output format, edit the release, hide the sidebar.
 - **Interrupted** (4.5): "**vinylrip was quit while the files were being made.** 2 of 4 were finished.
   “Carry on” picks up where things left off." and the per-track rows. Action bar: "Carry on".
 - **Stopped** (4.6): "**You stopped the file creation.** The recording, its release info, and your review are
-  kept along with the already generated files." and the rows. Action bar: "Delete rip"; "Review",
-  "Make AIFFs →".
+  kept along with the already generated files." and the rows. Action bar: "Delete rip"; "Back to
+  review", "Make AIFFs →".
 - Interrupted and stopped while ID'ing (not making files) need their own sentences: "vinylrip was quit while
   the tracks were being ID'd. “Carry on” starts that again." and "You stopped the ID'ing. The recording and
   its release info are kept."
@@ -876,11 +877,17 @@ and "out of date" confused more than it helped.
   finish in the background (the "Files made" notification), so a finished rip opens to it the first time,
   and to Review after that. A `Job` field (say `made_seen`) is set when the page shows the screen; a reload
   while on it goes to Review, which is fine. A notification clicked after that also opens Review.
-- **A finished rip opens to Review**, with a quiet line where the "made in" strip was: "Made 12 Dec ·
-  View report". "View report" opens the report modal as now. The line says nothing about the files and
-  checks nothing on disk.
-- **"Make files" is always the button**, never "Make files again" (`JobPage.tsx`'s `again`). It is there on
-  Review for a finished rip too: today it only shows while the status is `review`.
+- **A finished rip opens to Review**, with a quiet line where the "made in" strip was: "Made · View
+  report" (no date: decided 12 December, in the build). "View report" opens the report modal as now. The line
+  says nothing about the files and checks nothing on disk.
+- **Review doesn't play the files** (decided 12 December, in the build): the "MP3"/"File" column in the
+  track list, which played each made file and showed its loudness, goes, and with it the made file's line
+  (format, LUFS, true peak, gain) in the track's inspector. It read the files where they were made, so it
+  went stale as the rest did. Playing them is the success screen's. The cleanup's figures in the inspector
+  stay.
+- **"Make files" is always the button**, never "Make files again" (the `plan.made ? " again"` in
+  `JobPage.tsx`; its `again` is the label for a make that stopped, and stays). It is there on Review for a
+  finished rip too: today it only shows while the status is `review`.
 - **No "out of date":** the idea goes entirely. `Jobs.edit` no longer sends a finished rip back to review
   (`back = stale and …` and the `stale` argument), so a made rip stays "Made" whatever is edited after, and
   To review only ever holds rips that have never had files made. The "Files out of date" strip, the button
@@ -889,9 +896,14 @@ and "out of date" confused more than it helped.
 - **Asked before replacing:** "Make files" first works out the names it would write (the audio files and the
   report) and, if any are already there, the page asks: "12 files with these names are already in
   Processed Rips › Artist - Album. Replace them?" with "Replace" and "Cancel". The check is made at that
-  moment, on disk; nothing is remembered. (Say in the pull request how: a `replace` flag on the make call,
-  refused with the list without it, is one way.) The cue sheet and splits beside the recording (F2) are
-  vinylrip's own and are replaced without asking.
+  moment, on disk; nothing is remembered. (Built as: `POST /api/jobs/{id}/render` takes `{"replace": true}`;
+  without it, files of the same names there are a 409 with the folder and their names.) The cue sheet and
+  splits beside the recording (F2) are vinylrip's own and are replaced without asking. Until F2 lands, they and
+  the recording's FLAC are written beside the files, so they are asked about with them.
+  A make that stopped, tried again ("Try again", "Carry on", or its "Make files"), asks the same way, but not
+  about the files it wrote itself before it stopped (`written.json`, in the rip's folder until the make ends).
+- **Rips from before:** one that an edit had put back to review after its files were made goes back to "Made"
+  when it's opened (version 5 of `job.json`).
 - **The report stays** as it is: it says how the files were made, not where they are now, and is never
   checked against the disk.
 - **The engine's file routes** (`/files/{name}`, its peaks, `/made/{index}`) stay as they are, used by the

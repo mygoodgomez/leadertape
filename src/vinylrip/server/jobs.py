@@ -10,7 +10,9 @@ A job's folder holds `job.json` (its status), `events.jsonl` (every progress eve
 opens later can replay them), `tracklist/` (the tracklist text it was given, moved out of the
 to-process folder) and, once the tracks are found, `plan.json`. The files (MP3s, or others: see
 vinylrip.output) go to the output folder, as with the CLI; `plan-made.json` is the plan they were made from,
-to go back to.
+for the report. Once made, the files are the person's: nothing here looks at them again (see `render` for the
+one time it does, to ask before replacing them). While they're being made, and after a make that stopped,
+`written.json` says which files that make wrote, so trying it again doesn't ask about its own.
 """
 
 import dataclasses
@@ -27,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, art, audio, clean, events, inputs, metadata, migrate, pipeline
+from .. import VinylripError, archive, art, audio, clean, events, inputs, metadata, migrate, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
@@ -41,6 +43,7 @@ NEEDS_RECORDING = (*ACTIVE, "recording", "recorded", "review")    # its recordin
 STOPPED = ("failed", "cancelled", "interrupted")
 YOUR_TURN = ("recorded", "review")                              # waiting on the person: the "To review" count
 MADE = "plan-made.json"     # the plan as it was when the files were made
+WRITTEN = "written.json"    # the files a make under way, or one that stopped, has written (see JobManager._own)
 COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in the page, in the rip's folder
 COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
@@ -122,6 +125,8 @@ class Job:
     recorded: str | None = None      # when a recording brought in was made (inputs.recording_time); None: a take
                                      # made here, its rip started as it was (`created`), or a rip from before
     updated: str = ""
+    made_seen: bool = True           # the page has shown the success screen since the files were last made (a
+                                     # finished rip opens to it until then, and to its review after)
 
     version: int = migrate.JOB_VERSION
 
@@ -155,6 +160,24 @@ def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False, ma
         return None
     return (f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(which))[:8]}" + ("&size=full" if full else "")
             + ("&made=1" if made else ""))
+
+
+def stamp(path: Path) -> list[int] | None:
+    """A file as it is now, to tell whether it's changed since: its size and when it was written. None: not there."""
+    try:
+        s = path.stat()
+    except OSError:
+        return None
+    return [s.st_size, s.st_mtime_ns]
+
+
+class FilesThere(VinylripError):
+    """Making the files would replace files already there: `files`, in `folder` (the first track's)."""
+
+    def __init__(self, folder: Path, files: list[Path]):
+        self.folder, self.files = folder, files
+        super().__init__(f"{len(files)} file{'s' if len(files) != 1 else ''} with these names "
+                         f"{'are' if len(files) != 1 else 'is'} already in {folder}.")
 
 
 class JobManager:
@@ -257,10 +280,6 @@ class JobManager:
         """The plan as it was when the files were last made, with that make's report."""
         path = self.folder(job_id) / MADE
         return Plan.load(path) if path.exists() else None
-
-    def revertible(self, job_id: str) -> bool:
-        """Whether the plan the MP3s were made from is kept (it is for MP3s made since vinylrip kept it)."""
-        return (self.folder(job_id) / MADE).exists()
 
     def events_file(self, job_id: str) -> Path:
         return self.folder(job_id) / "events.jsonl"
@@ -444,19 +463,78 @@ class JobManager:
         """Whether the job reads this file from the to-process folder."""
         return name == job.recording or (name in (job.screenshot, job.tracklist) and not self.kept(job, name))
 
-    def render(self, job_id: str) -> Job:
-        job = self.get(job_id)
-        if job.status not in ("review", "done"):
-            raise VinylripError("The tracks have to be found before the files can be made.")
-        self._queue(job_id, "render")
-        return self.get(job_id)
+    def render(self, job_id: str, replace: bool = False) -> Job:
+        """Make the files. Files of the same names already there (from an earlier make, or anything else) are
+        replaced only with `replace`; without it, `FilesThere` says which they are. Looked at now, on disk."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.status not in ("review", "done"):
+                raise VinylripError("The tracks have to be found before the files can be made.")
+            if not replace:
+                self._refuse_if_there(job_id, {})
+            (self.folder(job_id) / WRITTEN).unlink(missing_ok=True)
+            self._queue(job_id, "render")
+            return self.get(job_id)
 
-    def retry(self, job_id: str) -> Job:
-        job = self.get(job_id)
-        if job.status not in STOPPED:
-            raise VinylripError("Only a rip that failed or was stopped can be retried.")
-        self._queue(job_id, job.stage)
-        return self.get(job_id)
+    def _refuse_if_there(self, job_id: str, own: "dict[str, list[int]]") -> None:
+        """`FilesThere` if a make would replace files already there, other than `own` as they were left."""
+        plan = self.plan(job_id)
+        if plan is None:
+            return
+        tracks, rest = self.would_write(plan)
+        there = [f for f in (*(f for files in tracks for f in files), *rest)
+                 if (now := stamp(f)) and now != own.get(str(f))]
+        if there:
+            raise FilesThere(plan.out_dir, there)
+
+    @staticmethod
+    def would_write(plan: Plan) -> "tuple[list[list[Path]], list[Path]]":   # (quoted: `list` is a method here)
+        """Every file a make of `plan` writes where the files go: each track's, in each format (and its removed
+        noise, when that's kept); then the report, and the recording kept as FLAC with its cue sheet and splits."""
+        tracks = []
+        clean, keep = plan.options.clean, plan.options.keep_removed and plan.stages
+        for pos, (it, made) in enumerate(zip(plan.items, plan.plan_files()), 1):
+            files = [*made.values()]
+            if keep and clean and (not clean.tracks or pos in clean.tracks) and made:
+                files.append(plan.folder_of(it) / "removed" / f"{files[0].stem} (removed).wav")
+            tracks.append(files)
+        return tracks, [plan.report_file, *(archive.names(plan) if plan.options.output.archive else ())]
+
+    # A make that stopped left files of its own: the tracks it finished, and the one it was on, part-written.
+    # Trying it again replaces those without asking, and asks about any others. `written.json` tells them
+    # apart: `made`, the finished ones, as they were left (one changed since is the person's, and asked about);
+    # and `tracks` and `rest`, what was at each name when the make started, so the one it was on can be told
+    # from a file it hadn't got to.
+
+    def _save_written(self, job_id: str, made: dict, tracks: "list[dict]", rest: dict) -> None:
+        (self.folder(job_id) / WRITTEN).write_text(json.dumps({"made": made, "tracks": tracks, "rest": rest}))
+
+    def _own(self, job: Job) -> "dict[str, list[int]]":
+        """The files the rip's stopped make wrote, as it left them."""
+        try:
+            written = json.loads((self.folder(job.id) / WRITTEN).read_text())
+        except (OSError, ValueError):            # a make stopped before this was kept: asked about them all
+            return {}
+        if job.step == "archive":
+            on = written["rest"]
+        else:
+            on = written["tracks"][job.track - 1] if job.track and job.track <= len(written["tracks"]) else {}
+        return written["made"] | {f: now for f, before in on.items() if (now := stamp(Path(f))) and now != before}
+
+    def retry(self, job_id: str, replace: bool = False) -> Job:
+        """Do again what failed or was stopped. A make asks before replacing files, as `render` does, but not
+        about those it wrote itself before it stopped."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.status not in STOPPED:
+                raise VinylripError("Only a rip that failed or was stopped can be retried.")
+            if job.stage == "render":
+                own = self._own(job)
+                if not replace:
+                    self._refuse_if_there(job_id, own)
+                self._save_written(job_id, own, [], {})      # (kept should this one stop before it gets to them)
+            self._queue(job_id, job.stage)
+            return self.get(job_id)
 
     def cancel(self, job_id: str) -> Job:
         """Stop a rip that's waiting its turn or running. ID'ing stopped puts it back to `recorded`, its recording
@@ -474,10 +552,9 @@ class JobManager:
         """The status of a rip stopped by `cancel`: ID'ing stopped is as if it hadn't started."""
         return "recorded" if job.stage == "analyse" else "cancelled"
 
-    def edit(self, job_id: str, change, stale: bool = True) -> Plan:
-        """Apply `change(plan)` to a rip that isn't running, and save it. Editing a finished rip puts it
-        back to review, as its files no longer match, unless the change leaves them as they are (`stale`
-        false: ticking off things to check)."""
+    def edit(self, job_id: str, change) -> Plan:
+        """Apply `change(plan)` to a rip that isn't running, and save it. A finished rip stays finished: the
+        files made are the person's, and the next make makes them anew."""
         with self.lock:
             job = self.get(job_id)
             if job.status in ACTIVE:
@@ -487,29 +564,18 @@ class JobManager:
                 raise VinylripError("The tracks haven't been found yet.")
             change(plan)
             plan.save(self.folder(job_id) / "plan.json")
-            back = stale and job.status == "done"
-            self.update(job_id, status="review" if back else job.status,
-                        **self.summary_fields(job_id, plan))
+            self.update(job_id, **self.summary_fields(job_id, plan))
             return plan
 
-    def revert(self, job_id: str) -> Plan:
-        """Put the plan back as it was when the files were made, so they're up to date again."""
+    def seen(self, job_id: str) -> Job:
+        """The page has shown the success screen: from now on the rip opens to its review."""
         with self.lock:
-            job = self.get(job_id)
-            if job.status in ACTIVE:
-                raise VinylripError("Wait for the rip to finish, or stop it, before changing it.")
-            plan = self.made_plan(job_id)
-            if plan is None:
-                raise VinylripError("There's no record of what the files were made with: they were made before "
-                                    "vinylrip kept one. Make them again to start keeping it.")
-            plan.save(self.folder(job_id) / "plan.json")
-            self.update(job_id, status="done", **self.summary_fields(job_id, plan))
-            return plan
+            return self.update(job_id, made_seen=True) if self.get(job_id).status == "done" else self.get(job_id)
 
     def _queue(self, job_id: str, stage: str) -> None:
         with self.lock:
             self.update(job_id, status="queued", stage=stage, step=None, fraction=None, track=None, overall=None,
-                        error=None)
+                        error=None, **({"made_seen": False} if stage == "render" else {}))
             # A new run starts here in the log, so the page doesn't read the last one's tracks as made while this
             # one waits its turn, or if it's stopped (or vinylrip quit) before it starts. (`_run` marks it again.)
             with self.events_file(job_id).open("a") as f:
@@ -562,6 +628,7 @@ class JobManager:
         log = self.events_file(job.id)
 
         said = 0.0              # when progress was last saved
+        made, tracks, rest = self._own(job), [], {}      # a make's files (see _own), filled in as it starts
 
         def sink(e: events.Event) -> None:
             nonlocal said
@@ -576,6 +643,10 @@ class JobManager:
                 # A track's bar goes on from where it was when making follows cleaning; a new track's starts empty.
                 same = e.track is not None and e.track == self.get(job.id).track
                 self.update(job.id, step=e.step, track=e.track, **({} if same else {"fraction": None}))
+            elif e.kind == "made" and e.track:
+                made.update({f: now for f in tracks[e.track - 1] if (now := stamp(Path(f)))})
+                tracks[e.track - 1] = {}
+                self._save_written(job.id, made, tracks, rest)
             elif e.fraction is not None:
                 self.update(job.id, fraction=e.fraction)
 
@@ -590,12 +661,17 @@ class JobManager:
                     self.notify("review", f"Ready to review: {self.name(job.id)}")
                 else:
                     plan = self.plan(job.id)
+                    by_track, others = self.would_write(plan)
+                    tracks += [{str(f): stamp(f) for f in files} for files in by_track]
+                    rest.update({str(f): stamp(f) for f in others})
+                    self._save_written(job.id, made, tracks, rest)
                     out = pipeline.render(plan)
                     plan.save(self.folder(job.id) / "plan.json")
                     shutil.copy2(self.folder(job.id) / "plan.json", self.folder(job.id) / MADE)
                     report = plan.report_file
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")
+                    (self.folder(job.id) / WRITTEN).unlink(missing_ok=True)      # the person's now
                     self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None,
                                 out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
