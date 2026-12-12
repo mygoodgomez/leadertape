@@ -1,5 +1,5 @@
 """Recording, end to end: the server starts the recorder process, which records a fake input (a file played
-into it faster than real time), writes the take to the to-process folder, keeps its scan, and gives it to its
+into it faster than real time), writes the take to the Recordings folder, keeps its scan, and gives it to its
 rip, which starts as Record is pressed: Find tracks starts at Stop if the rip has a tracklist. And the file it
 writes: readable while it's written, given to its rip after a crash, RF64 past 4 GB."""
 
@@ -33,19 +33,18 @@ def write(path, x):
 
 @pytest.fixture
 def server(tmp_path, monkeypatch):
-    """A server whose recorder records `fake` (set it before starting a take). A recording found in the
-    to-process folder doesn't become a rip by itself (see test_server.py for that)."""
+    """A server whose recorder records `fake` (set it before starting a take)."""
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     fake: dict = {}
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(), fake_input=fake, watch_folder=False)
+                     services=lambda opts: offline(), fake_input=fake)
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         c.fake, c.recorder, c.inbox = fake, app.state.recorder, tmp_path / "inbox"
         yield c
     stop_jobs(app.state.jobs)
 
 
-def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, tmp_path):
+def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, tmp_path):
     take = T.take(T.up(3), *T.side(music_secs=40), T.groove(4))
     server.fake.update(file=str(write(tmp_path / "take.wav", take)), overflows=[20.0])
     server.put("/api/settings", json={"output": {"formats": ["aiff"]}})   # what Settings says is made
@@ -72,7 +71,7 @@ def test_a_take_goes_into_the_to_process_folder_and_find_tracks_starts(server, t
     # Find tracks started on it, with the tracklist given before recording.
     assert result["job"] == status["job"] == rip
     job = rip_after_find_tracks(server, rip)
-    assert job["recording"] == result["file"] and job["recorded_here"] and job["take_problem"] is None
+    assert job["recording"] == str(f) and job["recorded_here"] and job["ours"] and job["take_problem"] is None
     assert job["length"] == pytest.approx(len(take) / T.SR, abs=0.01)
     assert job["settings"]["output"]["formats"] == ["aiff"] and job["files_word"] == "AIFFs"
     # The input and rate are remembered.
@@ -101,7 +100,7 @@ def test_a_tracklist_that_cant_be_read_is_said_before_recording(server, tmp_path
 
 
 def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, monkeypatch):
-    """The take goes to the Trash, under its own name, so Put Back gives a recording in the to-process folder.
+    """The take goes to the Trash, under its own name, so Put Back gives a recording in the Recordings folder.
     The rip, with its tracklist, waits for another take, recorded into it."""
     trashed = []
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append((p.name, p.stat().st_size)), p.unlink()))
@@ -159,11 +158,9 @@ def test_stop_without_a_tracklist_waits_for_one(server, tmp_path, monkeypatch):
     seconds = audio.probe(server.inbox / status["result"]["file"])["duration"]
     assert 4 < seconds < 30 and seconds == pytest.approx(status["result"]["seconds"], abs=0.05)
     job = server.get(f"/api/jobs/{rip}").json()
-    assert job["status"] == "recorded" and job["tracklist"] is None and job["recording"] == status["result"]["file"]
+    assert job["status"] == "recorded" and job["tracklist"] is None
+    assert job["recording"] == str(server.inbox / status["result"]["file"])
     assert job["length"] == pytest.approx(seconds, abs=0.05)
-    # Its recording stays in the to-process folder while the rip waits.
-    r = server.delete(f"/api/inbox/{job['recording']}")
-    assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
     r = server.post(f"/api/jobs/{rip}/find")
     assert r.status_code == 400 and "Add the release info" in r.json()["detail"]
     server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
@@ -231,7 +228,7 @@ def test_an_auto_stop_shorter_than_30_s_kept_from_before_is_30_s(tmp_path):
     (home / "settings.json").write_text(json.dumps({"record_stop_at_end": True, "record_stop_after_s": 20,
                                                     "clean": "heavy", "loud": True}))
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=home, notify=False,
-                     services=lambda opts: offline(), watch_folder=False)
+                     services=lambda opts: offline())
     with TestClient(app) as c:
         s = c.get("/api/settings").json()
         assert s["record_stop_after_s"] == 30
@@ -356,7 +353,7 @@ def test_the_interfaces_are_listed_afresh_while_a_check_listens(tmp_path, monkey
     monkeypatch.setattr("vinylrip.server.app.subprocess.run",
                         lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(answers)), ""))
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(), watch_folder=False)
+                     services=lambda opts: offline())
     names = lambda: [d["name"] for d in c.get("/api/record/inputs").json()["devices"]]   # noqa: E731
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         rec = app.state.recorder
@@ -452,7 +449,7 @@ def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch
     jobs = app.state.jobs
     jobs.stop()
     name = "vinylrip [2026-12-07 184012].wav"
-    rip = jobs.take_started(name, Settings(), TRACKLIST).id
+    rip = jobs.take_started(inbox / name, Settings(), TRACKLIST).id
     w = wavfile.Writer(inbox / f".{name}.recording", 2, T.SR)
     w.write(wavfile.quantise(T.take(T.up(2))))
     w.sync()
@@ -464,7 +461,7 @@ def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch
     w2.write(wavfile.quantise(T.take(T.up(1))))
     w2.f.flush()
     (inbox / ".empty.wav.recording").write_bytes(wavfile.header(2, T.SR, 0))   # one with nothing in it
-    lost = jobs.take_started("lost.wav", Settings()).id                     # one whose file has gone
+    lost = jobs.take_started(inbox / "lost.wav", Settings()).id                     # one whose file has gone
     old = time.time() - 60                         # long still: no recorder is saving them
     for p in inbox.glob(".*.recording"):
         os.utime(p, (old, old))
@@ -473,11 +470,11 @@ def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch
                        services=lambda opts: offline(), fake_input={})
     jobs = again.state.jobs
     job = jobs.get(rip)
-    assert job.status == "recorded" and job.recording == name and job.length == pytest.approx(3.0)
+    assert job.status == "recorded" and job.recording == str(inbox / name) and job.length == pytest.approx(3.0)
     assert job.take_problem.startswith("vinylrip stopped while this was recording.")
     assert audio.probe(inbox / name)["duration"] == pytest.approx(3.0)
-    new = next(j for j in jobs.list() if j.recording == "no rip.wav")
-    assert new.status == "recorded" and new.recorded_here and new.tracklist is None
+    new = next(j for j in jobs.list() if j.recording == str(inbox / "no rip.wav"))
+    assert new.status == "recorded" and new.recorded_here and new.ours and new.tracklist is None
     assert jobs.get(lost).status == "new" and "Nothing of the recording" in jobs.get(lost).take_problem
     assert not list(inbox.glob(".*")) and len(jobs.list()) == 3
     jobs.stop()

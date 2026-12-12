@@ -14,7 +14,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when, help } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -25,7 +25,6 @@ const STEP_LABELS: Record<string, string> = {
   level: "Checking the recording",
   tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
-  archive: "Keeping the recording as FLAC",
 };
 
 /** The job, its progress events (replayed, then live) and, once there is one, its plan. */
@@ -189,7 +188,7 @@ export function JobPage({ id }: { id: string }) {
   const make = () => start("render", api.render);
   const retry = () => start("retry", api.retry);
   const reveal = (file?: string) => act("reveal", () => api.reveal(id, file), () => {});
-  const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
+  const remove = () => confirmDelete.ask(ripName(job), job, () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
   const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
@@ -323,8 +322,8 @@ function streaming(job: Job) {
 /** Before the tracks are ID'd: the recording, as far as there is one ("Headhunters // 21:40 recorded"). */
 function takeLine(job: Job) {
   if (job.status === "new") return "Waiting for its recording";
-  if (job.status === "recording") return `Recording · ${job.recording}`;
-  return [job.artist, job.length ? `${duration(job.length)} recorded` : job.recording].filter(Boolean).join(" // ");
+  if (job.status === "recording") return `Recording · ${fileName(job.recording ?? "")}`;
+  return [job.artist, job.length ? `${duration(job.length)} recorded` : job.recording && fileName(job.recording)].filter(Boolean).join(" // ");
 }
 
 /** Up to four releases' covers, two by two, with hairlines between; two go corner to corner, and past four

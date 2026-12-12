@@ -58,7 +58,7 @@ class OutputSpec:
     level: str = "peak"                  # peak | as-recorded (a loudness target, `Options.loud`, overrides both)
     name: str = DEFAULT_NAME
     folder: str = DEFAULT_FOLDER
-    archive: bool = False                # also keep the whole recording as FLAC, with a cue sheet
+    archive: bool = False                # also write a cue sheet beside the recording (see archive.py)
 
     def check(self) -> "OutputSpec":
         """Itself, with every setting checked (a VinylripError says what's wrong) and the formats in a

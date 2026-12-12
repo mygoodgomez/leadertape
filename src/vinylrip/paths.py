@@ -11,11 +11,14 @@ again in Caches (which macOS may empty; everything in it is made again when it's
 | Discogs token             | <checkout>/.env        | ~/Library/Application Support/vinylrip/.env  | VINYLRIP_ENV    |
 | analysis and lookup cache | <checkout>/data/cache  | ~/Library/Caches/vinylrip                    | VINYLRIP_CACHE  |
 | listening slices          | the cache's previews/<rip id>/, wherever the cache is                  | (the cache's)   |
-| recordings to process     | <checkout>/to-process  | ~/Music/vinylrip/to-process                  | --folder        |
-| the files made            | <checkout>/output      | ~/Music/vinylrip/output                      | --out           |
+| recordings                | <checkout>/recordings  | ~/Music/vinylrip/Raw Recordings              | Settings, --folder |
+| the files made            | <checkout>/output      | ~/Music/vinylrip/Processed Rips              | Settings, --out |
 
-data/, .env, to-process/ and output/ are git-ignored. Nothing is moved from where an installed copy kept its
-own things before (~/Music/vinylrip/data and ~/Music/vinylrip/.env): there was no such copy to move.
+The last two are the person's, theirs to choose: see folders.py. Until they were, recordings were kept in a
+to-process folder, where the rips from then still read theirs (`to_process`).
+
+data/, .env, recordings/, to-process/ and output/ are git-ignored. Nothing is moved from where an installed copy
+kept its own things before (~/Music/vinylrip/data and ~/Music/vinylrip/.env): there was no such copy to move.
 """
 
 import os
@@ -72,15 +75,21 @@ def _support() -> Path:
 
 
 def _work() -> Path:
-    """Where the recordings and the files made are kept by default (until they become settings)."""
+    """Where the recordings and the files made are kept by default."""
     return CHECKOUT if in_checkout() else Path.home() / "Music" / "vinylrip"
 
 
-def inbox() -> Path:
-    """The default to-process folder."""
+def recordings() -> Path:
+    """Where recordings go, unless another folder is chosen."""
+    return _work() / ("recordings" if in_checkout() else "Raw Recordings")
+
+
+def files() -> Path:
+    """Where the rips' folders of made files go, unless another folder is chosen."""
+    return _work() / ("output" if in_checkout() else "Processed Rips")
+
+
+def to_process() -> Path:
+    """Where recordings were kept before the Recordings folder: rips from then still read theirs there, and
+    nothing else goes in it or is looked for there (but a take left unfinished: see Recorder)."""
     return _work() / "to-process"
-
-
-def output() -> Path:
-    """The default folder that 'Vinyl Rips <date>' folders go in."""
-    return _work() / "output"

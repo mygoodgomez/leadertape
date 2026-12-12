@@ -4,13 +4,13 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token
 
 // The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InboxFile, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
   SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
-  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, FilesThere, InboxFile, InputDevice, InputDevices, Job, LiveState,
+  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, FilesThere, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
@@ -120,7 +120,6 @@ export const api = {
   system: () => call<System>("GET", "/api/system"),
   /** What's happening anywhere, and the open rip (`rip`), for the menu bar. */
   activity: (rip: string | null) => call<Activity>("GET", `/api/activity${rip ? `?rip=${encodeURIComponent(rip)}` : ""}`),
-  inbox: () => call<InboxFile[]>("GET", "/api/inbox"),
   jobs: () => call<Job[]>("GET", "/api/jobs"),
   job: (id: string) => call<Job>("GET", `/api/jobs/${id}`),
   plan: (id: string) => call<Plan>("GET", `/api/jobs/${id}/plan`),
@@ -178,11 +177,6 @@ export const api = {
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
   /** The same report, as data for the page. */
   report: (id: string) => call<Report>("GET", `/api/jobs/${id}/report/data`),
-  async inboxText(name: string): Promise<string> {
-    const res = await fetch(`/api/inbox/${encodeURIComponent(name)}`);
-    if (!res.ok) throw new ApiError(`Couldn't read ${name}.`);
-    return res.text();
-  },
   /** What vinylrip makes of a tracklist (text or a release link), or what it needs added. */
   checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
   /** Recording from the audio interface: the inputs there are now, and the take. */
@@ -198,10 +192,8 @@ export const api = {
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
   clearRecordResult: () => call<RecordStatus>("POST", "/api/record/clear"),
-  /** Move a file from the to-process folder to the Trash. */
-  removeInboxFile: (name: string) => call<Deleted>("DELETE", `/api/inbox/${encodeURIComponent(name)}`),
 
-  /** Upload files to the to-process folder, reporting progress (0–1). */
+  /** Copy recordings into the Recordings folder, reporting progress (0–1). */
   upload(files: File[], onProgress: (fraction: number) => void): Promise<Saved> {
     return new Promise((resolve, reject) => {
       const form = new FormData();

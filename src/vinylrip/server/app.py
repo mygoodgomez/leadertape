@@ -10,6 +10,7 @@ requests (an IP, a .local name, a Tailscale name), because a rebinding site can'
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
@@ -28,19 +29,18 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import VinylripError, art, paths, audio, clean, discogs, inputs, metadata, output, pipeline, reporting, tracklist
+from .. import (VinylripError, art, audio, clean, discogs, folders, inputs, metadata, output, paths, pipeline, reporting,
+                tracklist)
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .found import Found
-from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
+from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
 
-TEXT_EXTS = inputs.TEXT_EXTS
 RECENT = 8                  # rips the sidebar lists under Recent
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
 MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
@@ -141,16 +141,15 @@ class PreviewCache:
                 total -= size
 
 
-def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify: bool = True,
+def create_app(recordings: Path | None = None, files: Path | None = None, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
-               fake_input: dict | None = None, watch_folder: bool = True) -> FastAPI:
-    """`notify`: false under --no-notify, when no notification is sent, whatever Settings says.
-    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput).
-    `watch_folder`: false, a recording found in the to-process folder doesn't become a rip by itself (see
-    found.py): for the tests, most of which put a file there and make its rip themselves."""
+               fake_input: dict | None = None) -> FastAPI:
+    """`recordings`, `files`: the folders recordings and the made files go in, for this run, whatever Settings says
+    (`vinylrip serve --folder` and `--out`); without them, Settings' (see folders.py).
+    `notify`: false under --no-notify, when no notification is sent, whatever Settings says.
+    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
     home = home or paths.home()
-    inbox.mkdir(parents=True, exist_ok=True)
     defaults_file = home / "settings.json"
 
     def defaults() -> schemas.Defaults:
@@ -169,7 +168,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return n.on and getattr(n, kind)
 
     notifier = Notifier(notify, wants)
-    jobs = JobManager(home / "jobs", inbox, out_root, notify=notifier, services=services)
+    recordings_folder = folders.recordings(recordings, lambda: defaults().recordings_folder)
+    files_folder = folders.files(files, lambda: defaults().files_folder)
+    with contextlib.suppress(VinylripError):      # there to be found; if it can't be, Record and the upload say why
+        recordings_folder.ready()
+    jobs = JobManager(home / "jobs", files_folder, notify=notifier, services=services)
     previews = PreviewCache()
     token = token or secrets.token_urlsafe(24)
 
@@ -178,11 +181,11 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
                         loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
 
-    recorder = Recorder(inbox, jobs, rip_settings, fake=fake_input)     # (settles a take left over, first)
-    found = Found(jobs, recorder, rip_settings)
+    recorder = Recorder(recordings_folder, jobs, rip_settings, fake=fake_input)     # (settles a take left over, first)
+    uploaded: set[Path] = set()      # the files saved by `upload`, whose rips are then told vinylrip wrote them
     app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
-                  on_startup=[found.start] if watch_folder else [], on_shutdown=[found.stop, recorder.close])
-    app.state.jobs, app.state.token, app.state.recorder, app.state.found = jobs, token, recorder, found
+                  on_shutdown=[recorder.close])
+    app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
     app.state.previews = previews
     # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
     # request to finish before it stops, and a page left open would otherwise keep it running.
@@ -219,12 +222,13 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         except KeyError:
             raise HTTPException(404, "No such rip.") from None
 
-    def inbox_file(name: str, exts: set[str]) -> Path:
-        if not name or Path(name).name != name or name.startswith(".") or Path(name).suffix.lower() not in exts:
+    def recording_name(name: str) -> str:
+        """`name`, if a recording in the Recordings folder can be called that."""
+        if not name or Path(name).name != name or name.startswith(".") or Path(name).suffix.lower() not in inputs.AUDIO_EXTS:
             raise VinylripError(f"{name!r} isn't a file vinylrip can use.")
-        return inbox / name
+        return name
 
-    # --- system and inbox -------------------------------------------------------------------------
+    # --- system and settings ----------------------------------------------------------------------
 
     @app.get("/api/system")
     def system() -> schemas.SystemInfo:
@@ -235,8 +239,8 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return {
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "discogs_token": bool(discogs.token()),
-            "free_gb": free_gb(out_root),
-            "inbox": str(inbox), "output": str(out_root),
+            "free_gb": free_gb(files_folder.path),
+            "recordings_folder": str(recordings_folder.path), "files_folder": str(files_folder.path),
             "running": jobs.running,
         }
 
@@ -263,15 +267,25 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         d = defaults()
         return {**d.model_dump(), "making": d.output.spec().describe(), "notify_off_by_flag": not notify,
                 "discogs_token_set": bool(discogs.token()), "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")),
-                "inbox": str(inbox), "output_folder": str(out_root)}
+                "recordings_folder": str(recordings_folder.path), "files_folder": str(files_folder.path),
+                "recordings_folder_by_flag": recordings is not None, "files_folder_by_flag": files is not None}
 
     @app.put("/api/settings")
     def put_settings(body: schemas.SettingsEdit) -> schemas.AppSettings:
-        """Change the defaults for new rips and the input to record from: what's given; the rest is kept."""
+        """Change the defaults for new rips, the input to record from and the two folders: what's given; the rest is
+        kept. A folder is checked, and made if it isn't there; "" or null goes back to the default one. Nothing is
+        moved: what's in the folder there was stays, and rips go on reading their recordings there."""
         given = body.model_dump(include=body.model_fields_set - {"discogs_token"})
         now = defaults().model_dump()
         if "notify" in given:                    # a switch not given stays as it is
             given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
+        for folder, name, flag in ((recordings_folder, "recordings_folder", "--folder"),
+                                   (files_folder, "files_folder", "--out")):
+            if name in given:
+                if folder.given:
+                    raise VinylripError(f"The {folder.what} is set by `vinylrip serve {flag}`, for as long as it runs.")
+                typed = (given[name] or "").strip()
+                given[name] = str(folders.check(typed, folder.what)) if typed else None
         d = schemas.Defaults(**{**now, **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise VinylripError("Unknown cleanup preset.")
@@ -309,40 +323,19 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         path = spec.path(Path(*output.render(spec.folder, values)), output.file_name(spec.name, values), spec.formats[0])
         return {"path": path.as_posix(), "problem": ""}
 
-    @app.get("/api/inbox")
-    def list_inbox() -> list[schemas.InboxFile]:
-        out, rips = [], jobs.list()
-        for p in sorted(inbox.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-            ext = p.suffix.lower()
-            if not p.is_file() or p.name.startswith("."):
-                continue
-            kind = "recording" if ext in inputs.AUDIO_EXTS else "tracklist" if ext in TEXT_EXTS else None
-            if kind is None:
-                continue
-            entry = {"name": p.name, "kind": kind, "size": p.stat().st_size, "modified": p.stat().st_mtime,
-                     "used_by": next((j.id for j in rips if jobs.uses(j, p.name)), None)}
-            if kind == "recording":
-                try:
-                    info = audio.probe(p)
-                    entry.update(duration=info["duration"], sample_rate=info["sample_rate"],
-                                 channels=info["channels"], date=inputs.recording_date(p))
-                except Exception:  # noqa: BLE001  (an unreadable file is listed without details)
-                    pass
-            out.append(entry)
-        return out
-
     @app.post("/api/inbox")
     async def upload(files: list[UploadFile] = File(...)) -> schemas.Saved:
-        """Save files to the to-process folder. A file that's already there (the same contents) isn't
-        copied again: its existing name is returned. Another file with a taken name gets ' (2)' etc. A recording
-        saved isn't made a rip by itself for a while (see found.py): the page makes its rip."""
+        """Copy recordings into the Recordings folder. One that's already there (the same contents) isn't copied
+        again: its existing name is returned. Another file with a taken name gets ' (2)' etc. The page then makes
+        its rip."""
+        inbox = recordings_folder.ready()
         saved, already = [], []
         for f in files:
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
                 raise VinylripError(f"{name}: screenshots aren't read any more. Paste a link to the release on "
                                     "Bandcamp, Apple Music or Discogs, or its tracklist.")
-            inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
+            recording_name(name)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0
             try:
@@ -354,7 +347,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                         out.write(chunk)
                 same = inputs.same_file(part, inbox)
                 if same is not None:
-                    found.hold(same.name)
                     saved.append(same.name)
                     already.append(same.name)
                     continue
@@ -362,32 +354,12 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 while dest.exists():
                     dest = inbox / f"{Path(name).stem} ({n}){Path(name).suffix}"
                     n += 1
-                found.hold(dest.name)
                 part.replace(dest)
+                uploaded.add(dest)
             finally:
                 part.unlink(missing_ok=True)
             saved.append(dest.name)
         return {"saved": saved, "already": already}
-
-    @app.delete("/api/inbox/{name}")
-    def remove_from_inbox(name: str) -> schemas.Deleted:
-        """Move a file from the to-process folder to the Trash, unless a rip still needs it."""
-        p = inbox_file(name, inputs.AUDIO_EXTS | TEXT_EXTS)
-        if not p.is_file():
-            raise HTTPException(404, "Not in the to-process folder.")
-        for j in jobs.list():
-            if jobs.uses(j, name) and j.status in NEEDS_RECORDING:
-                raise VinylripError(f"“{j.title or j.recording}” is using {name}. Finish or delete that rip first.")
-        inputs.trash(p)
-        return {"deleted": name}
-
-    @app.get("/api/inbox/{name}")
-    def inbox_preview(name: str):
-        """A text tracklist in the to-process folder."""
-        p = inbox_file(name, TEXT_EXTS)
-        if not p.exists():
-            raise HTTPException(404, "Not in the to-process folder.")
-        return FileResponse(p, media_type="text/plain; charset=utf-8")
 
     def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
         return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
@@ -432,18 +404,27 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return [dataclasses.asdict(j) for j in jobs.list()]
 
     @app.post("/api/jobs")
-    def new_job(body: schemas.NewJob) -> schemas.Job:
-        """A rip of a file in the to-process folder. The cleanup, level and output not given are Settings'."""
-        inbox_file(body.recording, inputs.AUDIO_EXTS)
-        if body.tracklist:
-            inbox_file(body.tracklist, TEXT_EXTS)
+    def new_job(body: schemas.NewJob, request: Request) -> schemas.Job:
+        """A rip of a recording: the one of this name in the Recordings folder (as `upload` gives it), or any on this
+        Mac by its whole path, read where it is (not for another device: --lan). The cleanup, level and output not
+        given are Settings'."""
+        recording = Path(body.recording)
+        if recording.is_absolute():
+            if not is_loopback(request):
+                raise HTTPException(403, "A file can be opened where it is only from the Mac vinylrip runs on.")
+            recording_name(recording.name)
+        else:
+            recording = recordings_folder.path / recording_name(body.recording)
         given = body.model_dump(include=body.model_fields_set & {"clean", "derumble", "mono_bass", "loud",
                                                                  "loud_target", "loud_max_gr_db"})
         if "output" in body.model_fields_set:
             given["output"] = body.output.spec()
         settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
-        job = jobs.create(body.recording, body.tracklist, settings, text=body.tracklist_text)
-        found.let_go(body.recording)
+        # vinylrip's own if it wrote it: an upload's copy, or a recording another of its rips has. Not one that was
+        # in the folder already, put there by hand: that's the person's.
+        ours = recording in uploaded or any(j.ours and jobs.uses(j, recording) for j in jobs.list())
+        job = jobs.create(recording, settings, body.tracklist_text, ours=ours)
+        uploaded.discard(recording)           # its rip says so now
         return dataclasses.asdict(job)
 
     @app.get("/api/jobs/{job_id}")
@@ -468,7 +449,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         try:
             return dataclasses.asdict(start(job_id, replace=bool(body and body.replace)))
         except FilesThere as e:
-            root = jobs.output
+            root = files_folder.path
             folder = e.folder.relative_to(root).parts if e.folder.is_relative_to(root) else e.folder.parts[-1:]
             return JSONResponse({"detail": str(e), "folder": " › ".join([root.name, *folder]), "path": str(e.folder),
                                  "files": [name_in(e.folder, f) for f in e.files]}, status_code=409)
@@ -645,7 +626,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         """Track `index`'s file (the one a browser is likeliest to play), as soon as it's made, while the rest are
         being made: plan.json only gets the files once they all are."""
         job = job_or_404(job_id)
-        made = job.status == "rendering" and (job.step == "archive" or (job.track or 0) > index + 1)
+        made = job.status == "rendering" and (job.track or 0) > index + 1
         plan = jobs.plan(job_id) if made else None
         if plan is None or not 0 <= index < len(plan.items):
             raise HTTPException(404, "That track isn't made yet.")
@@ -692,24 +673,24 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         if not is_loopback(request):
             raise HTTPException(403, "Show in Finder works only on the Mac vinylrip runs on.")
         job_or_404(job_id)
-        plan = jobs.plan(job_id)
         there = bool(body and body.there)
+        plan = jobs.plan_to_make(job_id) if there else jobs.plan(job_id)
         if plan is None or (not there and jobs.made_plan(job_id) is None):
             raise HTTPException(404, "Nothing made yet.")
         if there:
-            tracks, rest = jobs.would_write(plan)
-            files = [*(f for made in tracks for f in made), *rest]
+            tracks, report = jobs.would_write(plan)
+            listed = [*(f for made in tracks for f in made), report]
         else:
-            files = [f for it in plan.items for f in it.files.values()]
+            listed = [f for it in plan.items for f in it.files.values()]
         if body and body.name is not None:
-            p = {name_in(plan.out_dir, f) if there else f.name: f for f in files}.get(body.name)
+            p = {name_in(plan.out_dir, f) if there else f.name: f for f in listed}.get(body.name)
             if p is None:
                 raise HTTPException(404, "No such file.")
             if not p.exists():
                 raise HTTPException(404, f"“{p.name}” isn't there any more.")
         else:
             # The first file that's still there (they're the person's, to move or delete), else their folder.
-            p = next((f for f in files if f.exists()), plan.out_dir)
+            p = next((f for f in listed if f.exists()), plan.out_dir)
             if not p.exists():
                 raise VinylripError("The files aren't there any more.")
         inputs.reveal(p)
@@ -776,7 +757,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     def recording_info(job_id: str) -> schemas.RecordingInfo:
         """How long the rip's recording is, and its sample rate and bit depth, once it's in."""
         job = job_or_404(job_id)
-        src = inbox / job.recording if job.recording else None
+        src = Path(job.recording) if job.recording else None
         if job.status in ("new", "recording") or src is None or not src.is_file():
             raise HTTPException(404, "The recording isn't in yet.")
         try:
@@ -795,7 +776,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         plan = jobs.plan(job_id)
         import numpy as np
         if plan is None:
-            src = inbox / job.recording if job.recording else None
+            src = Path(job.recording) if job.recording else None
             if job.status in ("new", "recording") or src is None or not src.is_file():
                 raise HTTPException(404, "No waveform yet.")
             offset = inputs.parse_time(job.settings.start)
@@ -819,7 +800,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
         if plan is None:
-            src = inbox / job.recording if job.recording else None
+            src = Path(job.recording) if job.recording else None
             if job.status in ("new", "recording") or src is None or not src.is_file():
                 raise HTTPException(404, "The recording isn't in yet.")
             if variant != "original":
@@ -871,7 +852,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
-        """Check the level (nothing is saved), or record a take into the to-process folder: a new rip's, or
+        """Check the level (nothing is saved), or record a take into the Recordings folder: a new rip's, or
         `job`'s, waiting for its take. Record remembers the input and rate in Settings (a check doesn't: it only
         listens); auto-stop, left out, is as Settings says."""
         if body.job:
@@ -890,7 +871,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/record/stop")
     def record_stop() -> schemas.RecordStatus:
-        """Stop: the take goes into the to-process folder (and, if its rip has a tracklist, Find tracks starts)."""
+        """Stop: the take goes into the Recordings folder (and, if its rip has a tracklist, Find tracks starts)."""
         return recorder.stop()
 
     @app.post("/api/record/stop-check")

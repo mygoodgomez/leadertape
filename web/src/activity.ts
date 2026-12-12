@@ -92,7 +92,6 @@ export function useTakeSeconds(activity: Activity | null): number | null {
 export function doing(job: Job): string {
   if (job.status === "analysing") return "ID'ing tracks";
   if (job.status !== "rendering") return "";
-  if (job.step === "archive") return "Keeping the FLAC";
   const of = job.track && job.tracks ? ` // ${job.track} of ${job.tracks}` : "";
   return job.step === "clean" ? `Cleaning${of}` : `Making files${of}`;
 }

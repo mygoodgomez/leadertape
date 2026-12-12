@@ -8,7 +8,7 @@ import { ACTIVE, api, problem, type Job } from "./api";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { player, usePlayer } from "./player";
-import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, useConfirmDelete, when, yourTurn, help } from "./ui";
+import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, useConfirmDelete, when, yourTurn, help, whatGoes } from "./ui";
 
 export function RipsPage({ only }: { only: "review" | null }) {
   const [all, setJobs] = useState<Job[] | null>(null);
@@ -22,7 +22,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
   }, [refresh]);
 
   const confirmDelete = useConfirmDelete();
-  const remove = (j: Job) => confirmDelete.ask(ripName(j), () => removeNow(j));
+  const remove = (j: Job) => confirmDelete.ask(ripName(j), j, () => removeNow(j));
   async function removeNow(j: Job) {
     setError(null);
     try {
@@ -190,7 +190,7 @@ function Delete({ job, name, onDelete, className }: { job: Job; name: string; on
   return (
     <span className={cx("hidden shrink-0 group-focus-within:block group-hover:block", className)}>
       <Button variant="danger" onClick={onDelete} aria-label={`Delete ${name}`} className="bg-panel"
-        {...help("Delete this rip. The rip and its recording go to the Trash; any files made stay where they are.")}>
+        {...help(`Delete this rip. ${whatGoes(job)} Any files made stay where they are.`)}>
         Delete
       </Button>
     </span>

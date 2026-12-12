@@ -55,24 +55,22 @@ def test_the_make_goes_a_track_at_a_time(cleaned_plan):
     plan.options.output.archive = True
     out, got = quiet(pipeline.render, plan)
     steps = [(e.step, e.track) for e in got if e.kind == "step"]
-    assert steps == [("encode", None), ("clean", 1), ("encode", 1), ("clean", 2), ("encode", 2), ("archive", None)]
+    assert steps == [("encode", None), ("clean", 1), ("encode", 1), ("clean", 2), ("encode", 2)]
     progress = [e for e in got if e.kind == "progress"]
     overall = [e.overall for e in progress]
     assert overall == sorted(overall) and overall[0] == 0.0 and overall[-1] == 1.0
     assert all(0.0 <= e.fraction <= 1.0 for e in progress)
     # Each track's own bar fills once, cleaning and making it together: from 0, never back, full when it's done.
-    for pos in (1, 2, None):
+    for pos in (1, 2):
         mine = [e.fraction for e in progress if e.track == pos]
         assert mine == sorted(mine) and mine[0] == 0.0 and mine[-1] == 1.0, pos
-        if pos:
-            cleaned = [e.fraction for e in progress if e.track == pos and e.step == "clean"]
-            made = [e.fraction for e in progress if e.track == pos and e.step == "encode"]
-            assert 0.0 < cleaned[-1] < 1.0 and made[0] == cleaned[-1]       # making carries on from cleaning
+        cleaned = [e.fraction for e in progress if e.track == pos and e.step == "clean"]
+        made = [e.fraction for e in progress if e.track == pos and e.step == "encode"]
+        assert 0.0 < cleaned[-1] < 1.0 and made[0] == cleaned[-1]           # making carries on from cleaning
     # Each track's share of the bar is done when it is: track 1 ends at its share of the lengths.
     lengths = [it.segment.cut_end - it.segment.cut_start for it in plan.items]
-    total = sum(lengths) + pipeline.MakeProgress.FLAC_SHARE * plan.info["duration"]
     first_done = max(e.overall for e in progress if e.track == 1)
-    assert first_done == pytest.approx(lengths[0] / total, abs=1e-3)
+    assert first_done == pytest.approx(lengths[0] / sum(lengths), abs=1e-3)
     # It moves within a track, not only between them (ffmpeg says how far it's got).
     assert len({e.overall for e in progress if e.track == 2 and e.step == "encode"}) > 2
     assert all(it.cleaned and it.clean_stats and it.file.exists() for it in plan.items)

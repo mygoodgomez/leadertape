@@ -18,7 +18,7 @@ import uvicorn
 
 from vinylrip.server.app import STATIC, create_app
 
-from conftest import offline, stop_jobs
+from conftest import make_recording, offline, stop_jobs
 
 playwright = pytest.importorskip("playwright.sync_api", reason="Playwright isn't installed: pip install -e '.[dev]'")
 # conftest.py builds the page before the run, and says here why it couldn't (no Node, a failed build). The tests
@@ -179,11 +179,10 @@ def server(offline_rip, tmp_path):
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     shutil.copy(rec, inbox / "TEST 1-Audio 0001 [2026-12-03 121950].aif")
-    (inbox / "TEST tracklist.txt").write_text(PAGE)
-    # The tests make the recording's rip themselves, so it isn't made a rip by itself (watch_folder: see found.py).
+    (tmp_path / "TEST tracklist.txt").write_text(PAGE)
     # New rip listens to the interface while it's open: a pretend one, playing the recording, never this Mac's.
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), watch_folder=False, fake_input={"file": str(rec), "speed": 1})
+                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 1})
     yield from serve(app)
 
 
@@ -229,8 +228,7 @@ def record_server(tmp_path, monkeypatch):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
                     "-c:a", "pcm_f32le", str(take)], input=x.astype("float32").tobytes(), check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6},
-                     watch_folder=False)
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6})
     yield from serve(app)
 
 
@@ -244,8 +242,7 @@ def unplugged_server(tmp_path):
                     "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), *T.side(music_secs=30)).astype("float32").tobytes(),
                    check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0},
-                     watch_folder=False)
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6, "stall_at": 10.0})
     yield from serve(app)
 
 
@@ -309,7 +306,7 @@ def two_lines(choice, *fields) -> bool:
     return len(ys) == 1 and ys.pop() >= top["y"] + top["height"]
 
 
-RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s to-process folder
+RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s Recordings folder
 
 
 def choose(page, path) -> None:
@@ -385,7 +382,7 @@ def test_rip_in_the_browser(server, tmp_path, page):
     The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
     from playwright.sync_api import expect
     page.goto(server)
-    choose(page, tmp_path / "inbox" / RECORDING)              # (already in the to-process folder: that one is used)
+    choose(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
@@ -409,6 +406,48 @@ def test_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
 
+def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browser(server, tmp_path, page):
+    """New rip says where a file's copied to; the cue sheet, turned on in the review, goes beside that copy, and the
+    page says so once the files are made. Deleting says what goes to the Trash: the copy does, a recording that was
+    in the folder already doesn't."""
+    from playwright.sync_api import expect
+    recordings = tmp_path / "inbox"
+    dropped = make_recording(tmp_path / "TEST side A.aif", ((1, 0.0005, 0), (35, 0.3, 247), (3, 0.0005, 0),
+                                                            (20, 0.3, 370), (2, 0.0005, 0)))
+    in_words = " › ".join(recordings.parts[1:])                      # (not in the home folder: the whole path)
+    page.goto(server)
+    expect(page.get_by_text(f"The file is copied into {in_words} and opens as a rip.")).to_be_visible()
+    shoot(page, "f2-1-new-rip")
+    page.get_by_label("Release info").fill(PAGE)
+    choose(page, dropped)
+    expect(in_review(page)).to_be_visible(timeout=60_000)
+    assert (recordings / dropped.name).read_bytes() == dropped.read_bytes() and dropped.exists()
+
+    page.get_by_role("switch", name="Cue sheet beside the recording").click()
+    expect(page.get_by_text("Beside the recording, named after it.")).to_be_visible()
+    shoot(page, "f2-2-cue-sheet")
+    page.get_by_role("button", name="Make MP3s").click()
+    expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
+    expect(files_box(page).get_by_text(f"// cue sheet in {in_words}")).to_be_visible()
+    shoot(page, "f2-3-done")
+    assert sorted(p.name for p in recordings.iterdir()) == sorted(
+        [RECORDING, dropped.name, "TEST side A.cue", "TEST side A - splits.json"])
+    assert not list((tmp_path / "out").rglob("*.flac"))
+
+    found(page, server)                                              # a rip of the one there already
+    page.goto(server + "#/rips")
+    rips = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
+    expect(rips).to_have_count(2)
+    ask = page.get_by_role("dialog", name="Delete rip")
+    for n, says in ((0, "The rip goes to the Trash. Your recording stays where it is."),
+                    (1, "The rip and its recording go to the Trash.")):
+        rips.nth(n).hover()
+        rips.nth(n).get_by_role("button", name=re.compile("^Delete ")).click()
+        expect(ask).to_contain_text(f"? {says} Any files made stay where they are.")
+        shoot(page, f"f2-{4 + n}-delete-asks")
+        ask.get_by_role("button", name="Cancel").click()
+
+
 def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     """New rip's two steps: the recording (made now, or a file) and its release info, for either. What the box reads
     from a .txt chosen, what it can't read, and its guide."""
@@ -428,7 +467,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
     shoot(page, "1-home-empty")
     # A .txt chosen (or dropped) goes in the box; filled, the box shows what it read and the tracks it lists.
-    choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
+    choose(page, tmp_path / "TEST tracklist.txt")
     box = page.get_by_label("Release info")
     expect(box).to_have_value(PAGE)
     expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()                  # the release, in parts
@@ -992,15 +1031,16 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     expect(ask).to_be_hidden()
 
     # Open on another device (`--lan`), where there's no Finder to show it in: the path as text, no menus. (Made
-    # again first, as Done is shown once.)
-    job = page.url.rsplit("/", 1)[1]
+    # again first, as Done is shown once: with the page away, or it could see the make end, and have shown it.)
+    rip, job = page.url, page.url.rsplit("/", 1)[1]
     token = page.locator('meta[name="vinylrip-token"]').get_attribute("content")
+    page.goto("about:blank")
     r = page.request.post(f"{server}api/jobs/{job}/render", headers={"x-vinylrip-token": token}, data={"replace": True})
     assert r.ok, r.text()
     until(page, server, job, "done", timeout=120)
     page.route(server, lambda route: route.fulfill(response=(r := route.fetch()), body=r.text().replace(
         'name="vinylrip-local" content="1"', 'name="vinylrip-local" content="0"')))
-    page.reload()
+    page.goto(rip)
     expect(files.get_by_role("listitem")).to_have_count(2)
     expect(files.get_by_text(re.compile(r"› out › Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible()
     expect(files.get_by_role("button", name=re.compile("Vinyl Rips"))).to_have_count(0)
@@ -1938,7 +1978,7 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
 
 def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     """Rips before the first one; then every rip, the newest waiting on you at the top; To review, each with its
-    next step; deleting from either, which puts the rip and its recording in the Trash."""
+    next step; deleting from either, which puts the rip, and a recording copied in, in the Trash."""
     from playwright.sync_api import expect
     trash = tmp_path / "Trash"
     trash.mkdir()
@@ -1955,7 +1995,10 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     # One rip ready to review, then a recording with no release info: the newer, so it's the one at the top.
     reviewed, headers = found(page, server)
     other = "TEST 1-Audio 0002 [2026-12-03 124400].aif"
-    shutil.copy(tmp_path / "inbox" / RECORDING, tmp_path / "inbox" / other)
+    dropped = make_recording(tmp_path / other, ((20, 0.3, 247), (2, 0.0005, 0)))
+    r = page.request.post(server + "api/inbox", headers=headers, multipart={
+        "files": {"name": other, "mimeType": "audio/aiff", "buffer": dropped.read_bytes()}})
+    assert r.json() == {"saved": [other], "already": []}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": other})
     assert r.ok, r.text()
     unnamed = r.json()["id"]
@@ -2022,7 +2065,8 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     tile.get_by_role("button", name="Delete TEST Artist – TEST EP").click()
     page.get_by_role("dialog", name="Delete rip").get_by_role("button", name="Delete", exact=True).click()
     expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
-    assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other, reviewed, RECORDING])
+    assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other, reviewed])
+    assert (tmp_path / "inbox" / RECORDING).exists()                          # put in the folder by hand: it stays
 
 
 @pytest.mark.cold_cache
@@ -2041,7 +2085,7 @@ def test_cover_in_the_browser(server, tmp_path, page):
         return path
 
     page.goto(server)
-    choose(page, tmp_path / "inbox" / "TEST tracklist.txt")
+    choose(page, tmp_path / "TEST tracklist.txt")
     expect(page.get_by_label("Release info")).to_have_value(PAGE)
     choose(page, tmp_path / "inbox" / RECORDING)
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
@@ -2356,7 +2400,7 @@ def notifying_server(offline_rip, tmp_path, monkeypatch):
     monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
     app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
-                     watch_folder=False, fake_input={"file": None})        # (no interface: see `server`)
+                     fake_input={"file": None})        # (no interface: see `server`)
     for url in serve(app):
         yield url, sent
 

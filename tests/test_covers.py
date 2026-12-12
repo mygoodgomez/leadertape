@@ -1,5 +1,5 @@
 """Covers: a chosen one is tagged as it is (JPEG or PNG, any shape), and any other image is made into one; a
-catalog's is made square and never scaled up; an Art: line can name a file; the archive gets the cover too."""
+catalog's is made square and never scaled up; an Art: line can name a file; every file gets it."""
 
 import shutil
 import subprocess
@@ -10,7 +10,6 @@ import pytest
 from mutagen.mp4 import MP4Cover
 
 from vinylrip import VinylripError, art, audio, metadata, output, pipeline, tagging
-from vinylrip.output import OutputSpec
 
 from conftest import WEBP_LOSSLESS, WEBP_LOSSY, offline
 
@@ -175,17 +174,14 @@ def with_art(job, art: str):
 
 
 def test_an_art_line_can_name_a_file(job, tmp_path):
-    """`Art: ~/Pictures/cover.png` (a whole path) tags every file, and the archive, with that file as it is."""
+    """`Art: ~/Pictures/cover.png` (a whole path) tags every file with that file as it is."""
     art = image(tmp_path / "TEST sleeve.png", 90, 120)
-    job.output = OutputSpec(archive=True)
     plan = pipeline.analyse(with_art(job, str(art)), offline())
     rel = next(iter(plan.releases.values()))
     assert rel.art_url == str(art) and not [w for w in plan.report.warnings if "Art:" in w]
-    out = pipeline.render(plan)
+    pipeline.render(plan)
     assert all(picture(it.file) == (art.read_bytes(), "image/png") for it in plan.items)
     assert not [w for w in plan.result.warnings if "cover" in w]
-    flac = out / "TEST Artist - TEST EP - recording.flac"
-    assert picture(flac) == (art.read_bytes(), "image/png")
 
 
 def test_an_art_line_can_name_any_image(job, tmp_path):
@@ -212,9 +208,8 @@ def test_an_art_line_with_a_file_that_cant_be_used(job, given, problem):
     assert next(iter(plan.releases.values())).art_url is None
 
 
-def test_the_archive_has_no_cover_without_one(job):
-    job.output = OutputSpec(archive=True)
+def test_a_release_with_no_cover_is_said(job):
     plan = pipeline.analyse(job, offline())
-    out = pipeline.render(plan)
-    assert not mutagen.File(out / "TEST Artist - TEST EP - recording.flac").pictures
+    pipeline.render(plan)
+    assert all(not mutagen.File(it.file).tags.getall("APIC") for it in plan.items)
     assert any(w.startswith("No cover found for TEST EP") for w in plan.result.warnings)

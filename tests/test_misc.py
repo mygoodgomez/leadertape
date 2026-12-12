@@ -108,7 +108,9 @@ def test_where_vinylrip_keeps_its_own_things(monkeypatch, tmp_path):
     Discogs token in Application Support, the cache and the listening slices in Caches. In a checkout they're in
     the repo, as before. The recordings and the files made aren't vinylrip's own, and stay in ~/Music. Each
     variable still moves its place, wherever vinylrip runs from."""
+    from conftest import REAL_WORK
     from vinylrip import paths
+    monkeypatch.setattr(paths, "_work", REAL_WORK)
     for name in ("HOME", "CACHE", "ENV"):
         monkeypatch.delenv(f"VINYLRIP_{name}")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -119,13 +121,15 @@ def test_where_vinylrip_keeps_its_own_things(monkeypatch, tmp_path):
     assert (paths.home(), paths.jobs(), paths.settings_file(), paths.lan_key_file(), paths.env_file()) == (
         support, support / "jobs", support / "settings.json", support / "lan_key", support / ".env")
     assert (paths.cache(), paths.previews()) == (caches, caches / "previews")
-    assert (paths.inbox(), paths.output()) == (music / "to-process", music / "output")
+    assert (paths.recordings(), paths.files(), paths.to_process()) == (
+        music / "Raw Recordings", music / "Processed Rips", music / "to-process")
 
     monkeypatch.setattr(paths, "in_checkout", lambda: True)
     repo = paths.CHECKOUT
-    assert (paths.home(), paths.cache(), paths.previews(), paths.env_file(), paths.inbox(), paths.output()) == (
-        repo / "data", repo / "data/cache", repo / "data/cache/previews", repo / ".env", repo / "to-process",
-        repo / "output")
+    assert (paths.home(), paths.cache(), paths.previews(), paths.env_file()) == (
+        repo / "data", repo / "data/cache", repo / "data/cache/previews", repo / ".env")
+    assert (paths.recordings(), paths.files(), paths.to_process()) == (
+        repo / "recordings", repo / "output", repo / "to-process")
 
     for in_checkout in (True, False):
         monkeypatch.setattr(paths, "in_checkout", lambda: in_checkout)

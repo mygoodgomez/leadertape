@@ -1,14 +1,18 @@
-"""What's made: each format at its bit depth, rate and tags; the level; the names; files left behind; the archive."""
+"""What's made: each format at its bit depth, rate and tags; the level; the names; files left behind; the
+cue sheet beside the recording."""
 
 import json
+import os
+import shutil
 import struct
 import subprocess
+from pathlib import Path
 
 import mutagen
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, audio, cli, inputs, migrate, output, pipeline, tagging
+from vinylrip import VinylripError, archive, audio, cli, migrate, output, pipeline, tagging
 from vinylrip.output import OutputSpec
 from vinylrip.plan import Plan
 
@@ -239,31 +243,69 @@ def test_files_from_before_are_left_as_they_are(job):
     assert ".mp3" not in plan.report_file.read_text()
 
 
-def test_the_archive(job, monkeypatch):
+def test_the_cue_sheet_goes_beside_the_recording(job):
+    """The cue sheet and the exact splits are named after the recording and go in its folder; the recording isn't
+    copied, and nothing of it goes with the files."""
     job.output = OutputSpec(archive=True)
     plan = pipeline.analyse(job, offline())
-    calls = []
-    real = audio.run_ffmpeg
-    monkeypatch.setattr(audio, "run_ffmpeg", lambda args, *a, **k: (calls.append(args), real(args, *a, **k))[1])
-    encodes = lambda: [c for c in calls if any(x.endswith("recording.flac.tmp.flac") for x in c)]
+    before = plan.recording.read_bytes()
     out = pipeline.render(plan)
-    assert len(encodes()) == 1
-    flac = out / "TEST Artist - TEST EP - recording.flac"
-    assert stream(flac) == ("flac", 48000, 24)
-    assert np.array_equal(samples(flac), samples(plan.recording))          # the whole recording, losslessly
-    cue = (out / "TEST Artist - TEST EP - recording.cue").read_text()
-    assert 'FILE "TEST Artist - TEST EP - recording.flac" WAVE' in cue and cue.count("TRACK ") == 2
+    assert sorted(p.name for p in out.iterdir()) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
+                                                     "TEST Artist - TEST EP - vinylrip report.md"]
+    cue_file, splits_file = archive.names(plan.recording)
+    assert (cue_file.name, splits_file.name) == ("TEST recording.cue", "TEST recording - splits.json")
+    assert cue_file.parent == plan.recording.parent and plan.recording.read_bytes() == before
+    assert not list(plan.recording.parent.glob("*.flac"))
+    cue = cue_file.read_text()
+    assert 'FILE "TEST recording.aif" AIFF' in cue and cue.count("TRACK ") == 2
     seg = plan.items[1].segment
     frames = int((plan.offset + seg.cut_start) * 75)
     assert f'TITLE "Second"\n    PERFORMER "TEST Artist"\n    INDEX 01 {frames // 4500:02d}:{frames // 75 % 60:02d}:{frames % 75:02d}' in cue
-    splits = json.loads((out / "TEST Artist - TEST EP - splits.json").read_text())
-    assert splits["checksum"] == plan.checksum and splits["bits"] == 24
+    splits = json.loads(splits_file.read_text())
+    assert splits["recording"] == "TEST recording.aif" and splits["checksum"] == plan.checksum and splits["bits"] == 24
     assert splits["tracks"][1]["in"] == pytest.approx(plan.offset + seg.cut_start, abs=1e-6)
     assert splits["tracks"][1]["files"] == ["TEST Artist - Second.mp3"]
-    # Made again, the FLAC isn't encoded again (its tags are written again, in case the release's names changed).
-    calls.clear()
+    # Made again with a split moved, both are written again.
+    plan.move_split(0, plan.offset + plan.items[0].segment.music_end + 0.2)
+    plan.releases[plan.items[0].release_id].album = "TEST LP"
     pipeline.render(plan)
-    assert calls and not encodes() and flac.exists()
+    assert 'TITLE "TEST LP"' in cue_file.read_text() and json.loads(splits_file.read_text())["tracks"][0]["album"] == "TEST LP"
+    assert archive.written(plan.recording) == [cue_file, splits_file]
+
+
+def test_a_cue_sheet_vinylrip_didnt_write_is_left_alone(job):
+    """One beside the recording already (from another app, or for another recording of the same name) isn't
+    written over, and isn't counted as vinylrip's: the report says so, and the files are made."""
+    job.output = OutputSpec(archive=True)
+    plan = pipeline.analyse(job, offline())
+    cue, splits = archive.names(plan.recording)
+    cue.write_text('FILE "TEST recording.aif" WAVE\n  TRACK 01 AUDIO\n')
+    splits.write_text(json.dumps({"vinylrip": "0.1", "recording": "TEST recording.wav"}))
+    theirs = cue.read_bytes(), splits.read_bytes()
+    pipeline.render(plan)
+    assert (cue.read_bytes(), splits.read_bytes()) == theirs and archive.written(plan.recording) == []
+    assert [n for n in plan.result.notes if "“TEST recording.cue”" in n and "left as it is" in n]
+    assert [n for n in plan.result.notes if "“TEST recording - splits.json”" in n]
+    assert all(it.file.exists() for it in plan.items)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_a_recording_where_nothing_can_be_written_still_makes_its_files(job, tmp_path):
+    """The report says the cue sheet couldn't be written, and where; the make finishes."""
+    locked = tmp_path / "TEST locked"
+    locked.mkdir()
+    job.audio = Path(shutil.copy(job.audio, locked / job.audio.name))
+    job.output = OutputSpec(archive=True)
+    plan = pipeline.analyse(job, offline())
+    locked.chmod(0o555)
+    try:
+        pipeline.render(plan)
+        assert [p.name for p in locked.iterdir()] == [job.audio.name]
+    finally:
+        locked.chmod(0o755)
+    [warning] = [w for w in plan.result.warnings if "cue sheet couldn't be written" in w]
+    assert "TEST locked" in warning and warning in plan.report_file.read_text()
+    assert all(it.file.exists() for it in plan.items)
 
 
 def test_a_plan_from_before_still_makes_mp3s(job):

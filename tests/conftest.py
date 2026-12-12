@@ -43,11 +43,15 @@ def make_recording(path, parts=TRACKS):
     return path
 
 
+REAL_WORK = paths._work      # what it really is, for the test of the places themselves
+
+
 @pytest.fixture(autouse=True)
 def private_places(tmp_path_factory, monkeypatch):
     """Every place vinylrip keeps things (paths.py) is a fresh temporary folder in every test, so no test
-    can read or change your rips, cache, or Discogs token."""
+    can read or change your rips, cache, Discogs token, recordings or made files."""
     root = tmp_path_factory.mktemp("places")
+    monkeypatch.setattr(paths, "_work", lambda: root / "work")
     for name in ("HOME", "CACHE"):
         monkeypatch.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
     monkeypatch.setenv("VINYLRIP_ENV", str(root / ".env"))
@@ -255,7 +259,7 @@ QUICK_WITH_THEM = {
     "test_plan.py": {"test_cancel_stops_the_run", "test_a_tracklist_that_cant_be_read_says_what_to_add"},
     "test_record.py": {"test_a_tracklist_that_cant_be_read_is_said_before_recording"},
     "test_server.py": {"test_settings", "test_guards", "test_upload", "test_upload_of_a_file_already_there",
-                       "test_inbox_lists_files", "test_tracklist_check", "test_interrupted_jobs_are_marked"},
+                       "test_tracklist_check", "test_interrupted_jobs_are_marked"},
 }
 
 

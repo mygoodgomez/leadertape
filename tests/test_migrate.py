@@ -45,6 +45,16 @@ def test_a_rip_edited_after_its_files_were_made_is_done():
     assert Job.from_dict(fixture("job-v5.json")).status == "done"
 
 
+def test_a_job_from_before_the_folders_has_its_recordings_whole_path():
+    """Up to version 5 a recording was a name in the to-process folder, where vinylrip had put it."""
+    d = fixture("job-v5.json")
+    job = Job.from_dict(d)
+    assert job.recording == str(paths.to_process() / d["recording"]) and job.ours
+    assert Job.from_dict({**d, "recording": None}).recording is None               # waiting for its take
+    d = fixture("job-v6.json")
+    assert Job.from_dict(d).recording == d["recording"] and Job.from_dict({**d, "ours": False}).ours is False
+
+
 def test_upgrades_run_in_order(monkeypatch):
     monkeypatch.setattr(migrate, "PLAN_VERSION", 3)
     monkeypatch.setattr(migrate, "PLAN", {1: lambda d: {**d, "a": 1}, 2: lambda d: {**d, "b": d["a"] + 1}})

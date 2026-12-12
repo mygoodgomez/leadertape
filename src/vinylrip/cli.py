@@ -3,12 +3,8 @@ import contextlib
 import sys
 from pathlib import Path
 
-from . import VinylripError, clean, inputs, links, output, paths
+from . import VinylripError, clean, folders, inputs, links, output, paths
 from .pipeline import Options, notify, run
-
-# The repo's to-process/ and output/ folders (both git-ignored); if installed, ~/Music/vinylrip/…
-INBOX = paths.inbox()
-OUTPUT = paths.output()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -17,14 +13,15 @@ def build_parser() -> argparse.ArgumentParser:
         description="Split a vinyl recording into tagged files (320 kbps MP3s unless asked for others), using its "
                     "tracklist: a text file, or a "
                     "Bandcamp, Apple Music or Discogs link for the release. With no files given, it uses the newest "
-                    "recording and the newest .txt tracklist in the repo's to-process/ folder.",
+                    "recording and the newest .txt tracklist in the Recordings folder.",
     )
     ap.add_argument("files", nargs="*", help="the recording (.aif, .wav, .flac or .mp3), and the tracklist as a .txt file "
                                              "or a release link, in any order")
     ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
-    ap.add_argument("--folder", type=Path, default=INBOX, help="where to look for the newest files (default: the repo's to-process/ folder)")
-    ap.add_argument("--out", type=Path, default=OUTPUT, help="where the rip's folder ('Vinyl Rips <date>', or --folder-name) "
-                                                            "is created (default: the repo's output/ folder)")
+    ap.add_argument("--folder", type=Path, help="where to look for the newest files (default: the Recordings folder: the web "
+                                                "app's, or recordings/ in the repo)")
+    ap.add_argument("--out", type=Path, help="where the rip's folder ('Vinyl Rips <date>', or --folder-name) is created "
+                                             "(default: the web app's folder for processed files, or output/ in the repo)")
     ap.add_argument("--tracklist", metavar="FILE", help="the tracklist as a text file, or - to read it from standard input "
                          "(pbpaste | vinylrip --tracklist -): 'Artist:' and 'Album:' lines and one track per line, a release "
                          "link, or a tracklist copied from a Discogs page (see the README)")
@@ -52,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help=f"the folder they go in, under --out (default {output.DEFAULT_FOLDER!r}); / makes subfolders, "
                           "as in '{album_artist}/{album} [{catno}]'")
     out.add_argument("--archive", action="store_true",
-                     help="also keep the whole recording as FLAC, with a cue sheet and the exact splits")
+                     help="also write a cue sheet, and the exact splits, beside the recording")
     cl = ap.add_argument_group("cleanup (off unless asked for)")
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
                     help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
@@ -81,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     try:
+        recordings, made = folders.recordings(args.folder), folders.files(args.out)
         clean_spec, loud_spec = cleanup_options(args)
         out_spec = output_options(args, loud_spec)
         audio_file, text_file, text = None, None, None
@@ -101,14 +99,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.tracklist:
             text_file = Path(args.tracklist)
         if audio_file is None:
-            args.folder.mkdir(parents=True, exist_ok=True)
-            audio_file = inputs.newest(args.folder, inputs.AUDIO_EXTS)
+            audio_file = inputs.newest(recordings.there(), inputs.AUDIO_EXTS)
             if audio_file is None:
-                raise VinylripError(f"No recording (.aif, .wav, .flac or .mp3) in {args.folder}. Put it there, or give its path.")
+                raise VinylripError(f"No recording (.aif, .wav, .flac or .mp3) in {recordings.path}. Put it there, or give its path.")
         if text_file is None and text is None:
-            text_file = inputs.newest(args.folder, inputs.TEXT_EXTS)
+            text_file = inputs.newest(recordings.there(), inputs.TEXT_EXTS)
             if text_file is None:
-                raise VinylripError(f"No tracklist (.txt) in {args.folder}. Put one there, or give a .txt file or a "
+                raise VinylripError(f"No tracklist (.txt) in {recordings.path}. Put one there, or give a .txt file or a "
                                     "Bandcamp, Apple Music or Discogs link.")
             if not args.files:
                 gap_h = abs(text_file.stat().st_mtime - audio_file.stat().st_mtime) / 3600
@@ -123,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             text_file = None
         opts = Options(
             audio=audio_file.expanduser().resolve(), tracklist_file=text_file.expanduser().resolve() if text_file else None,
-            tracklist_text=text, start=inputs.parse_time(args.start), out_root=args.out.expanduser(),
+            tracklist_text=text, start=inputs.parse_time(args.start), out_root=made.path if args.dry_run else made.ready(),
             dry_run=args.dry_run, notify=not args.no_notify,
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
             output=out_spec,
@@ -144,8 +141,10 @@ def serve(argv: list[str]) -> int:
     """`vinylrip serve`: the web app, at http://127.0.0.1:PORT (and, with --lan, on the home network)."""
     ap = argparse.ArgumentParser(prog="vinylrip serve", description="Run the vinylrip web app on this Mac.")
     ap.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765)")
-    ap.add_argument("--folder", type=Path, default=INBOX, help="the to-process folder (default: the repo's)")
-    ap.add_argument("--out", type=Path, default=OUTPUT, help="where 'Vinyl Rips <date>' folders go (default: the repo's output/)")
+    ap.add_argument("--folder", type=Path, help="where recordings go, for this run (default: the folder set in Settings, "
+                                                "or recordings/ in the repo)")
+    ap.add_argument("--out", type=Path, help="where the folders of made files go, for this run (default: the folder set in "
+                                             "Settings, or output/ in the repo)")
     ap.add_argument("--open", action="store_true", help="open the page in the browser (it's left to you otherwise, "
                     "so a tab already open isn't joined by another each time vinylrip starts)")
     ap.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)   # the old default's way out
@@ -181,7 +180,7 @@ def serve(argv: list[str]) -> int:
     if problem := webbuild.build():           # in a checkout, after pulling changes to web/
         print(problem, file=sys.stderr)
     key = launch.lan_key() if args.lan else None
-    app = create_app(args.folder.expanduser(), args.out.expanduser(), home=home, notify=not args.no_notify,
+    app = create_app(args.folder, args.out, home=home, notify=not args.no_notify,
                      lan_key=key, fake_input=fake)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"vinylrip is running at {url}  (Ctrl-C to stop)", flush=True)

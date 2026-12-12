@@ -6,7 +6,7 @@ tests/fixtures/ holds a document of each version, which the tests load."""
 import dataclasses
 from collections.abc import Callable
 
-from . import VinylripError
+from . import VinylripError, paths
 
 Migrations = dict[int, Callable[[dict], dict]]
 
@@ -60,7 +60,15 @@ def _plan_3(d: dict) -> dict:
 PLAN_VERSION = 3
 PLAN: Migrations = {1: _plan_2, 2: _plan_3}       # version n → a function from version n to n + 1
 
-JOB_VERSION = 5
+
+def _job_6(d: dict) -> dict:
+    """6: the recording is a whole path, wherever it is, not a name in the to-process folder (so it's that name
+    there now), and the rip says whether vinylrip wrote it: in that folder it was a take, or a copy made there."""
+    name = d.get("recording")
+    return {**d, "recording": str(paths.to_process() / name) if name else name, "ours": True}
+
+
+JOB_VERSION = 6
 JOB: Migrations = {
     # 2: no more Claude, so no settings for it
     1: lambda d: {**d, "settings": {k: v for k, v in d.get("settings", {}).items() if k not in ("claude", "model")}},
@@ -72,6 +80,7 @@ JOB: Migrations = {
     # 5: a rip whose files are made stays made whatever's edited after. Before, an edit put it back to review:
     # those (`out_dir` says their files were made) go back to done
     4: lambda d: {**d, "status": "done"} if d.get("status") == "review" and d.get("out_dir") else d,
+    5: _job_6,
 }
 
 

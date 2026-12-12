@@ -1,8 +1,10 @@
-"""Keeping the whole recording, next to the files: as FLAC (lossless, about half the size of an AIFF or WAV),
-with a cue sheet of where each track starts and the plan's exact in and out points as JSON (a cue sheet counts
-only in 75ths of a second). With it, the original can go and the record still be split differently later.
+"""A cue sheet beside the recording: where each track starts, for any player or editor that reads cue sheets, and
+the plan's exact in and out points as JSON (a cue sheet counts only in 75ths of a second). With them, the recording
+can still be split differently later.
 
-The original recording is only read, never changed.
+Both are named after the recording and go in its folder. The recording itself is only read: never changed, and never
+copied. The two are vinylrip's own, so making the files again replaces them without asking, and deleting the rip
+takes them with the recording; a file of the same name that vinylrip didn't write is left alone.
 """
 
 import functools
@@ -10,49 +12,68 @@ import json
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import audio, output, tagging
+from .folders import shown
 from .plan import Plan, Report, relative
 
 CUE_FPS = 75             # a cue sheet's frames per second
-LOSSY = ("mp3", "aac", "vorbis", "opus")
+CUE_TYPES = {".aif": "AIFF", ".aiff": "AIFF", ".mp3": "MP3"}      # WAVE for the rest, FLAC among them, as is the custom
+MARK = 'REM COMMENT "vinylrip '
 
 
-def names(plan: Plan) -> tuple[Path, Path, Path]:
-    """The archive's FLAC, cue sheet and splits, named after the release as the report is."""
-    base = plan.out_dir / f"{plan.base_name} - recording"
-    return base.with_suffix(".flac"), base.with_suffix(".cue"), plan.out_dir / f"{plan.base_name} - splits.json"
+def names(recording: Path) -> tuple[Path, Path]:
+    """The cue sheet and the splits that go with `recording`."""
+    return recording.with_name(f"{recording.stem}.cue"), recording.with_name(f"{recording.stem} - splits.json")
 
 
-def write(plan: Plan, report: Report, art: Path | None = None) -> list[Path]:
-    """Write the archive (see the module) for a rendered plan, the FLAC with `art` as its cover (the first
-    release's, as its tags are). Returns the files written, or none, with a note, when the recording isn't
-    lossless. The FLAC isn't encoded again when it's there, of the same recording."""
-    flac, cue, splits = names(plan)
-    info = plan.info
-    codec = info.get("codec", "")
-    if info.get("bits") is None or codec in LOSSY:
-        report.notes.append("The recording isn't lossless, so it isn't kept as FLAC: it's no better than the original.")
-        return []
-    bits = info["bits"] if info["bits"] in output.BITS else 24
-    if bits != info["bits"] or codec.startswith("pcm_f"):
-        report.notes.append(f"The recording is {info['bits']}-bit{' float' if codec.startswith('pcm_f') else ''}, "
-                            "and the archive's FLAC is 24-bit: keep the original too if that matters.")
-    old = _read(splits)
-    if not (flac.exists() and old.get("checksum") == plan.checksum and old.get("bits") == bits):
-        tmp = flac.with_name(f".{flac.name}.tmp.flac")
+def written(recording: Path) -> list[Path]:
+    """Those of them that are there and that vinylrip wrote for this recording (not for another of the same name
+    but its kind: “Side A.wav” and “Side A.aif”)."""
+    cue, splits = names(recording)
+    out = []
+    try:
+        text = cue.read_text()
+        if MARK in text and f"FILE {_quote(recording.name)} " in text:
+            out.append(cue)
+    except (OSError, ValueError):
+        pass
+    try:
+        doc = json.loads(splits.read_text())
+        if "vinylrip" in doc and doc.get("recording") == recording.name:
+            out.append(splits)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
+def write(plan: Plan, report: Report) -> list[Path]:
+    """Write both for a rendered plan, and return those written. One that can't be (the recording may be somewhere
+    vinylrip can't write to) is a warning: the files are made either way."""
+    cue, splits = names(plan.recording)
+    ours, out = written(plan.recording), []
+    for path, text in ((cue, cue_sheet(plan)), (splits, json.dumps(splits_doc(plan), indent=1, ensure_ascii=False) + "\n")):
+        if path.exists() and path not in ours:
+            report.notes.append(f"There's a “{path.name}” beside the recording that vinylrip didn't write for it, so it "
+                                "was left as it is.")
+            continue
+        tmp = path.with_name(f".{path.name}.tmp")
         try:
-            audio.encode(plan.recording, tmp, output.FORMATS["flac"], sample_rate=info["sample_rate"], bits=bits,
-                         duration=info["duration"])
-            tmp.replace(flac)
+            tmp.write_text(text)
+            tmp.replace(path)
+        except OSError as e:
+            report.warn(f"The cue sheet couldn't be written beside the recording, in {shown(path.parent)}: "
+                        f"{e.strerror or e}.")
+            break
         finally:
-            tmp.unlink(missing_ok=True)
-    rel = plan.releases[plan.items[0].release_id]
-    tagging.write(flac, tagging.Tags(title=f"{rel.album} (the recording)" if rel.album else plan.recording.stem,
-                                     artist=rel.artist, album_artist=rel.artist, album=rel.album, year=rel.year,
-                                     genre=rel.genre, art=art))
-    cue.write_text(cue_sheet(plan, flac.name))
-    splits.write_text(json.dumps(splits_doc(plan, flac.name, bits), indent=1, ensure_ascii=False) + "\n")
-    return [flac, cue, splits]
+            _gone(tmp)
+        out.append(path)
+    return out
+
+
+def _gone(tmp: Path) -> None:
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 @functools.cache
@@ -61,13 +82,6 @@ def vinylrip_version() -> str:
         return version("vinylrip")
     except PackageNotFoundError:          # run from a checkout that isn't installed
         return "0"
-
-
-def _read(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
 
 
 def cue_time(seconds: float) -> str:
@@ -80,18 +94,18 @@ def _quote(text: str) -> str:
     return '"' + (text or "").replace('"', "'") + '"'
 
 
-def cue_sheet(plan: Plan, audio_name: str) -> str:
+def cue_sheet(plan: Plan) -> str:
     rel = plan.releases[plan.items[0].release_id]
     lines = [f"REM GENRE {_quote(rel.genre)}" if rel.genre else "", f"REM DATE {rel.year}" if rel.year else "",
              f'REM COMMENT "vinylrip {vinylrip_version()}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(rel.album)}",
-             f"FILE {_quote(audio_name)} WAVE"]
+             f"FILE {_quote(plan.recording.name)} {CUE_TYPES.get(plan.recording.suffix.lower(), 'WAVE')}"]
     for n, it in enumerate(plan.items, 1):
         lines += [f"  TRACK {n:02d} AUDIO", f"    TITLE {_quote(it.out_title)}", f"    PERFORMER {_quote(it.out_artist)}",
                   f"    INDEX 01 {cue_time(plan.offset + it.segment.cut_start)}"]
     return "\n".join(line for line in lines if line) + "\n"
 
 
-def splits_doc(plan: Plan, audio_name: str, bits: int) -> dict:
+def splits_doc(plan: Plan) -> dict:
     """Where each track is in the recording (s), exactly: its file's in and out points, and its music's."""
     tracks, out_dir = [], plan.out_dir
     for n, it in enumerate(plan.items, 1):
@@ -105,6 +119,5 @@ def splits_doc(plan: Plan, audio_name: str, bits: int) -> dict:
             "files": [relative(p, out_dir) for p in it.files.values()],
         })
     return {"vinylrip": vinylrip_version(), "recording": plan.recording.name, "checksum": plan.checksum,
-            "archive": audio_name, "sample_rate": plan.info["sample_rate"], "channels": plan.info["channels"],
-            "bits": bits, "start": plan.offset, "tracks": tracks}
-
+            "sample_rate": plan.info["sample_rate"], "channels": plan.info["channels"],
+            "bits": plan.info.get("bits"), "start": plan.offset, "tracks": tracks}

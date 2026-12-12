@@ -432,8 +432,7 @@ def render(plan: Plan) -> Path:
     if stages:
         cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
-    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items],
-                            info["duration"] if spec.archive else 0.0)
+    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
         events.checkpoint()
         rel = releases[it.release_id]
@@ -478,9 +477,8 @@ def render(plan: Plan) -> Path:
         cleaner.note_clicks()
         cleaner.forget()
     if spec.archive:
-        log("Keeping the recording as FLAC, with a cue sheet…", step="archive")
-        with progress.part("archive"):
-            archive.write(plan, report, art_files[items[0].release_id] if items else None)
+        log("Writing the cue sheet beside the recording…")
+        archive.write(plan, report)
 
     if inputs.sha256(src) != plan.checksum:
         report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.")
@@ -501,38 +499,29 @@ def render(plan: Plan) -> Path:
 
 
 class MakeProgress:
-    """How far a make has got, 0–1, for the bar in the menu bar: each track counts for its length, and the FLAC
-    of the recording, when it's kept, for a fifth of the recording's (encoding one FLAC is quick next to
-    cleaning and making the tracks). A cleaned track is shared between cleaning and making it by how long each
-    took on the tracks before it (half each, for the first). It never goes back.
+    """How far a make has got, 0–1, for the bar in the menu bar: each track counts for its length. A cleaned track
+    is shared between cleaning and making it by how long each took on the tracks before it (half each, for the
+    first). It never goes back.
 
     Each progress event's `fraction` is how far the track it's on has got, cleaning and making it together, so
-    the track's own bar goes from 0 to 1 once, and is full when the track is done (for the FLAC: how far that
-    has got). It never goes back either."""
+    the track's own bar goes from 0 to 1 once, and is full when the track is done. It never goes back either."""
 
-    FLAC_SHARE = 0.2
-
-    def __init__(self, lengths: list[float], recording: float):
+    def __init__(self, lengths: list[float]):
         self.lengths = lengths
-        self.total = (sum(lengths) + self.FLAC_SHARE * recording) or 1.0
+        self.total = sum(lengths) or 1.0
         self.took = {"clean": 0.0, "encode": 0.0}     # (s) on the cleaned tracks so far
         self.cleaning = 0.0                           # (s) the current track's cleaning took
         self.shown = 0.0
-        self.track_shown: dict[int | None, float] = {}
+        self.track_shown: dict[int, float] = {}
 
     @contextmanager
-    def part(self, step: str, pos: int | None = None, cleaned: bool = False) -> Iterator[None]:
-        """Within this: cleaning (`clean`) or making (`encode`) track `pos`, or keeping the FLAC (`archive`)."""
-        if pos is None:
-            lo = before = sum(self.lengths)
-            hi = self.total
-            length = hi - lo
-        else:
-            before, length = sum(self.lengths[:pos - 1]), self.lengths[pos - 1]
-            took = self.took["clean"] + self.took["encode"]
-            c = self.took["clean"] / took if took else 0.5
-            a, b = ((0.0, c) if step == "clean" else (c, 1.0)) if cleaned else (0.0, 1.0)
-            lo, hi = before + a * length, before + b * length
+    def part(self, step: str, pos: int, cleaned: bool = False) -> Iterator[None]:
+        """Within this: cleaning (`clean`) or making (`encode`) track `pos`."""
+        before, length = sum(self.lengths[:pos - 1]), self.lengths[pos - 1]
+        took = self.took["clean"] + self.took["encode"]
+        c = self.took["clean"] / took if took else 0.5
+        a, b = ((0.0, c) if step == "clean" else (c, 1.0)) if cleaned else (0.0, 1.0)
+        lo, hi = before + a * length, before + b * length
 
         def report(f: float) -> None:
             at = lo + (hi - lo) * f

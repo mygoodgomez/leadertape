@@ -39,7 +39,7 @@ export function OutputGroup({ plan, onChange }: { plan: Plan; onChange: (next: O
   return (
     <Group legend="Output" id="output">
       <OutputFields value={out} onChange={onChange} layout="inspector" made={plan.first_file}
-        making={plan.making + (out.archive ? ", and the whole recording as FLAC" : "")}>
+        making={plan.making + (out.archive ? ", and a cue sheet" : "")}>
         <button type="button" className={cx(BRACKETED, "px-1.5 disabled:text-faint")} disabled={isDefault}
           {...help("The output new rips get, as set in Settings")} onClick={() => defaults && onChange({ ...defaults, level: out.level })}>
           <Brackets>Back to the defaults</Brackets>
@@ -63,7 +63,7 @@ const RATES: { value: OutputSettings["rate"]; label: string }[] = [
   { value: "source", label: "Recording's" }, { value: "44100", label: "44.1 kHz" }, { value: "48000", label: "48 kHz" },
   { value: "max48", label: "Up to 48 kHz" },
 ];
-const ARCHIVE_TIP = "Also keeps the whole recording, as FLAC (about half the size), with a cue sheet of the tracks and exactly where each starts and ends. With it, you can delete the original and still split it differently later. The original is never changed.";
+const ARCHIVE_TIP = "Also writes a cue sheet of the tracks next to the recording, for players and editors that open one, and a file with exactly where each track starts and ends. The recording itself isn't copied or changed.";
 // A line of the inspector: its name, and a pop-up list as wide as the cleanup's.
 const LINE = "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-3";
 
@@ -108,10 +108,10 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
           </>}
           <div>
             <label className="flex items-center justify-between gap-3">
-              <Tip tip={ARCHIVE_TIP}>Keep original recording</Tip>
-              <Switch label="Keep original recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
+              <Tip tip={ARCHIVE_TIP}>Cue sheet</Tip>
+              <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
             </label>
-            <p className="mt-1.5 text-xs text-mute">As one FLAC with a cue sheet, next to the files.</p>
+            <p className="mt-1.5 text-xs text-mute">Beside the recording, named after it.</p>
           </div>
           {making && <p className="text-xs text-mute">Makes: <span className="text-ink-2">{making}</span></p>}
         </div>
@@ -139,10 +139,10 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
         </Row>
       )}
       <Names value={value} onChange={onChange} />
-      <Row label="Archive" tip={ARCHIVE_TIP}>
+      <Row label="Cue sheet" tip={ARCHIVE_TIP}>
         <label className="flex min-h-8 items-center gap-2 text-sm">
-          <Switch label="Keep the recording as FLAC" checked={value.archive} onChange={(v) => set({ archive: v })} />
-          Keep the whole recording as FLAC, with a cue sheet
+          <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
+          Write a cue sheet beside the recording
         </label>
       </Row>
     </div>

@@ -198,8 +198,8 @@ class Plan:
 
     @property
     def base_name(self) -> str:
-        """The release's name (the first, when there are several), for the report and the archive, so rips
-        recorded on the same day, which share a folder, each keep theirs."""
+        """The release's name (the first, when there are several), for the report, so rips recorded
+        on the same day, which share a folder, each keep theirs."""
         from .tagging import safe_filename
         rel = self.releases[self.items[0].release_id] if self.items else None
         name = f"{rel.artist} - {rel.album}" if rel else self.recording.stem
@@ -510,7 +510,7 @@ class Plan:
 
 
 def relative(path: Path, root: Path) -> str:
-    """`path` from `root`, if it's in it (as the page and splits.json show a made file), else whole."""
+    """`path` from `root`, if it's in it (as the page and the splits show a made file), else whole."""
     return str(path.relative_to(root)) if root in path.parents else str(path)
 
 

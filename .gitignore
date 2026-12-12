@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 output/
+/recordings/
 to-process/
 # Rips, settings and the cache, and the Discogs token (paths.py)
 data/
