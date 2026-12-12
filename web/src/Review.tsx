@@ -13,7 +13,8 @@ import { OutputGroup } from "./Output";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { player, usePlayer } from "./player";
 import {
-  BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Segmented, Spinner, Switch, Tag, TitleBar, Tip, duration, showAndFlash, cx, signed, help,
+  BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Segmented, Spinner, Switch, Tag, TitleBar, Tip, duration, fileName, showAndFlash, cx, signed,
+  help,
 } from "./ui";
 import {
   Waveform, changeAt, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type View,
@@ -335,7 +336,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const r = plan.releases.length, n = plan.tracks.length;
   const counts = `${r} release${r === 1 ? "" : "s"} · ${n} track${n === 1 ? "" : "s"}`;
   // The recording: its file, when the rip was started, and what's on it.
-  const about = [job.recording, `started ${started(job.created)}`, counts].filter(Boolean).join(" · ");
+  const about = [job.recording && fileName(job.recording), `started ${started(job.created)}`, counts].filter(Boolean).join(" · ");
   return (
     <div>
       <section ref={waveformBox} className="@container scroll-mt-4 scroll-mb-4 border border-ink bg-panel">

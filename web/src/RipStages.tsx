@@ -8,7 +8,7 @@ import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
 import { ReleaseInfoField, sendable, useRipTracklist } from "./Tracklist";
-import { Button, Callout, Icon, Section, cx, useConfirmDelete, help } from "./ui";
+import { Button, Callout, Icon, Section, cx, useConfirmDelete, help, whatGoes } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
 
@@ -129,7 +129,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
     await api.find(job.id);
   });
   const again = () => act("again", () => api.startAgain(job.id));
-  const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(job.id), () => go("/rips")));
+  const remove = () => confirmDelete.ask(ripName(job), job, () => act("delete", () => api.remove(job.id), () => go("/rips")));
 
   return (
     <>
@@ -153,7 +153,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
             </Button>
           )}
           <Button variant="danger" onClick={remove} busy={busy === "delete"} disabled={busy !== null}
-            {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
+            {...help(`${whatGoes(job)} Any files made stay where they are.`)}>
             Delete rip
           </Button>
           {hint && <p className="ml-2 min-w-0 truncate text-sm text-mute">{hint}</p>}

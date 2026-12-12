@@ -25,7 +25,7 @@ When things go wrong:
   keeping what's recorded, once it's gone or nothing has come for `NO_AUDIO_S`. Stopping a stream whose device
   has gone can hang, so the input is let go of after `CLOSE_WAIT_S` either way.
 - The file can't be written (the disk full past the margin kept, the drive ejected): an error, and the take
-  stays in the to-process folder, hidden, for the Record page to offer back as one that didn't finish.
+  stays in its folder, hidden, and is given to its rip as one that didn't finish.
 
 `fake` plays a file into the recorder instead of an input, as fast as it's read (or `speed` times as fast as
 it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
@@ -246,7 +246,7 @@ def free_name(folder: Path, name: str) -> Path:
 
 
 def partial(folder: Path, name: str) -> Path:
-    """Where a take is written while it's recording: hidden in the to-process folder, so it isn't listed."""
+    """Where a take is written while it's recording: hidden in the folder it's going in."""
     return folder / f".{name}.recording"
 
 

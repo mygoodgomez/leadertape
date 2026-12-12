@@ -10,7 +10,7 @@ import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host } from "./host";
-import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, colours, cx, num, size, help, useMenu } from "./ui";
+import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, colours, cx, num, pathText, size, help, useMenu } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
 export function useWaitingFor(): string {
@@ -29,24 +29,20 @@ export function lastRun(events: ProgressEvent[]): ProgressEvent[] {
 /** One track of a make: its "made" event once it's made (with its loudness and clicks, when the make said). */
 type Row = { state: "made" | "current" | "waiting"; made?: ProgressEvent };
 
-/** Which tracks are made, which is being made, and which wait; and whether the FLAC of the recording is. A make
+/** Which tracks are made, which is being made, and which wait. A make
  * says when each track is made (a "made" event); a rip made before that only says which track it was on. */
 export function rowsOf(job: Job, plan: Plan, events: ProgressEvent[]) {
   const made = new Map<number, ProgressEvent>();
   for (const e of lastRun(events)) if (e.kind === "made" && e.track) made.set(e.track, e);
-  const n = plan.tracks.length;
-  const flac = job.step === "archive";
   const done = job.status === "done";
   const running = job.status === "rendering";
-  const on = running && !flac ? job.track : null;                // the track being cleaned or made (1 = first)
-  const reached = flac ? n : job.track ? job.track - 1 : 0;      // the tracks before the one it's on are made
+  const on = running ? job.track : null;                   // the track being cleaned or made (1 = first)
+  const reached = job.track ? job.track - 1 : 0;           // the tracks before the one it's on are made
   const rows: Row[] = plan.tracks.map((_, i) => ({
     state: done || made.has(i + 1) || i < reached ? "made" : on === i + 1 ? "current" : "waiting",
     made: made.get(i + 1),
   }));
-  const archive: Row["state"] | null = !plan.settings.output.archive ? null
-    : done ? "made" : running && flac ? "current" : "waiting";
-  return { rows, archive, count: rows.filter((r) => r.state === "made").length, on };
+  return { rows, count: rows.filter((r) => r.state === "made").length, on };
 }
 
 /** "About 2 minutes left", from how far the make is and how long it's taken so far; null until that's known. */
@@ -163,13 +159,12 @@ export function MakingBox({ job, plan, events, title }: {
   job: Job; plan: Plan; events: ProgressEvent[]; title: string;
 }) {
   const player = useFilePlayer();
-  const { rows, archive, count, on } = rowsOf(job, plan, events);
+  const { rows, count, on } = rowsOf(job, plan, events);
   const n = plan.tracks.length;
   const running = job.status === "rendering";
   const queued = job.status === "queued";
   const stopped = !running && !queued;
-  const flac = running && job.step === "archive";
-  const aside = queued ? "waiting" : running ? (flac ? `${n} of ${n}` : `${on ?? 1} of ${n}`)
+  const aside = queued ? "waiting" : running ? `${on ?? 1} of ${n}`
     : job.status === "failed" ? `stopped at ${count} of ${n}`
     : job.status === "cancelled" ? `${count} of ${n} made` : `${count} of ${n}`;
   const left = running ? timeLeft(job, events) : null;
@@ -183,7 +178,7 @@ export function MakingBox({ job, plan, events, title }: {
       )}
       {(running || queued) && (
         <div className="mt-2 flex justify-between gap-3 text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          <span>{queued ? waitingFor : flac ? "Keeping the recording as FLAC" : `Track ${on ?? 1} of ${n}`}</span>
+          <span>{queued ? waitingFor : `Track ${on ?? 1} of ${n}`}</span>
           {left && <span>{left}</span>}
         </div>
       )}
@@ -210,18 +205,6 @@ export function MakingBox({ job, plan, events, title }: {
             </li>
           );
         })}
-        {archive && (
-          <li className={ROW}>
-            <RowMark state={archive} />
-            <span className="w-8 shrink-0" />
-            <span className="w-[38%] min-w-0 shrink-0 truncate">The recording as FLAC</span>
-            <span className="flex min-w-0 flex-1 items-center gap-3 truncate text-mute">
-              <span className="truncate">with a cue sheet</span>
-              {archive === "current" && <TrackBar job={job} />}
-            </span>
-            <RowChip state={archive} step="archive" />
-          </li>
-        )}
       </ol>
       {player.element}
     </Section>
@@ -239,13 +222,13 @@ function RowMark({ state }: { state: Row["state"] }) {
 
 function RowChip({ state, step }: { state: Row["state"]; step: string | null }) {
   if (state === "made") return <Chip look="done">Made</Chip>;
-  if (state === "current") return <Chip look="working">{step === "clean" ? "Cleaning" : step === "archive" ? "Keeping" : "Making"}</Chip>;
+  if (state === "current") return <Chip look="working">{step === "clean" ? "Cleaning" : "Making"}</Chip>;
   return <Chip look="waiting">Waiting</Chip>;
 }
 
 /** How far the track being made has got: cleaning and making it together, so it fills once. */
 function TrackBar({ job }: { job: Job }) {
-  const label = job.step === "clean" ? "Cleaning" : job.step === "archive" ? "Keeping the recording as FLAC" : "Making the file";
+  const label = job.step === "clean" ? "Cleaning" : "Making the file";
   return <LineBar fraction={job.fraction} label={label} className="w-24 shrink-0" />;
 }
 
@@ -279,6 +262,9 @@ export function StoppedNote({ job, made, total }: { job: Job; made: number; tota
 export function folderName(dir: string): string {
   return dir.split("/").filter(Boolean).slice(-2).join(" › ");
 }
+
+/** The folder a file is in. */
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".wav", flac: ".flac", alac: ".m4a" };
 
@@ -344,9 +330,9 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
         </ol>
         <p className="mt-3 flex min-w-0 items-center gap-2 text-sm">
           <PathButton path={plan.out_dir} onShow={reveal && (() => reveal())} className="max-w-full shrink" />
-          {plan.settings.output.archive && (
-            <span className="min-w-0 shrink-[2] truncate text-mute">
-              // the recording kept beside them as FLAC, with a cue sheet, and the report
+          {plan.settings.output.archive && job.recording && (
+            <span className="min-w-0 shrink-[2] truncate text-mute" {...help(folderOf(job.recording))}>
+              // cue sheet in {pathText(folderOf(job.recording))}
             </span>
           )}
         </p>

@@ -1056,11 +1056,18 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
   );
 }
 
+/** What deleting a rip puts in the Trash: its recording too, if vinylrip wrote it; never the person's own file. */
+export function whatGoes(job: Job): string {
+  if (!job.recording) return "The rip goes to the Trash.";
+  return job.ours ? "The rip and its recording go to the Trash."
+    : "The rip goes to the Trash. Your recording stays where it is.";
+}
+
 /** Asks before a rip is deleted, in a modal: the one place the page asks first. (Start again and the rest
  * don't: what they move to the Trash, Put Back brings back, and asking every time teaches clicking through.)
- * `ask(name, run)` opens it for the rip called `name`; Delete runs `run`, Cancel or Esc does nothing. */
+ * `ask(name, job, run)` opens it for the rip `job`, called `name`; Delete runs `run`, Cancel or Esc does nothing. */
 export function useConfirmDelete() {
-  const [asked, setAsked] = useState<{ name: string; run: () => void } | null>(null);
+  const [asked, setAsked] = useState<{ name: string; job: Job; run: () => void } | null>(null);
   const close = () => setAsked(null);
   const element = (
     <Modal open={asked !== null} onClose={close} title="Delete rip" footer={<>
@@ -1068,12 +1075,12 @@ export function useConfirmDelete() {
       <Button variant="danger" onClick={() => { const run = asked!.run; close(); run(); }}>Delete</Button>
     </>}>
       <p className="text-sm leading-relaxed">
-        Delete <span className="font-medium">{asked?.name}</span>? The rip and its recording go to the Trash. Any files made
-        stay where they are.
+        Delete <span className="font-medium">{asked?.name}</span>? {asked && whatGoes(asked.job)} Any files made stay where
+        they are.
       </p>
     </Modal>
   );
-  return { ask: (name: string, run: () => void) => setAsked({ name, run }), element };
+  return { ask: (name: string, job: Job, run: () => void) => setAsked({ name, job, run }), element };
 }
 
 /** A part of a modal, under a small spaced-out heading. */
@@ -1136,6 +1143,11 @@ export function pathText(path: string, home: string | null = host.home): string 
   else rest = trimmed.replace(/^\/Volumes(?=\/)/, "");
   const parts = rest.split("/").filter(Boolean);
   return parts.length ? parts.join(" › ") : rest === "" && trimmed !== "/" ? "Home" : "/";
+}
+
+/** The last part of a path: "Side A.wav". */
+export function fileName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** A path that shows its file or folder in the Finder when pressed: written as `pathText` does, the folder icon

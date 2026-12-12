@@ -50,8 +50,10 @@ export interface AppSettings {
   notify_off_by_flag: boolean;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
-  inbox: string;
-  output_folder: string;
+  recordings_folder: string;
+  files_folder: string;
+  recordings_folder_by_flag: boolean;
+  files_folder_by_flag: boolean;
 }
 
 export interface CleanSettings {
@@ -121,18 +123,6 @@ export interface FilesThere {
   files: string[];
 }
 
-export interface InboxFile {
-  name: string;
-  kind: "recording" | "tracklist";
-  size: number;
-  modified: number;
-  duration?: number | null;
-  sample_rate?: number | null;
-  channels?: number | null;
-  date?: string | null;
-  used_by?: string | null;
-}
-
 export interface InputDevice {
   name: string;
   hostapi: string;
@@ -170,6 +160,7 @@ export interface Job {
   out_dir: string | null;
   files_word: string;
   recorded_here: boolean;
+  ours: boolean;
   length: number | null;
   take_problem: string | null;
   recorded: string | null;
@@ -229,7 +220,6 @@ export interface NameExampleResult {
 
 export interface NewJob {
   recording: string;
-  tracklist?: string | null;
   tracklist_text?: string | null;
   start?: string;
   clean?: "none" | "light" | "standard" | "heavy";
@@ -619,6 +609,8 @@ export interface SettingsEdit {
   record_stop_at_end?: boolean;
   record_stop_after_s?: number;
   notify?: NotifyEdit;
+  recordings_folder?: string | null;
+  files_folder?: string | null;
   discogs_token?: string | null;
 }
 
@@ -642,8 +634,8 @@ export interface SystemInfo {
   ffmpeg: boolean;
   discogs_token: boolean;
   free_gb: number;
-  inbox: string;
-  output: string;
+  recordings_folder: string;
+  files_folder: string;
   running: string | null;
 }
 

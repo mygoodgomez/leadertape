@@ -15,8 +15,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import art, audio, paths, wavfile
-from vinylrip.server import found as found_py
+from vinylrip import art, audio, folders, paths, wavfile
 from vinylrip.server.app import create_app
 
 from conftest import make_recording, offline, stop_jobs
@@ -31,23 +30,16 @@ def catalogs():
 
 
 @pytest.fixture
-def watch_folder():
-    """Whether a recording found in the to-process folder becomes a rip by itself (found.py). Off, as the tests
-    make their rips of the file in it themselves; a test of it turns it on by parametrizing this."""
-    return False
-
-
-@pytest.fixture
-def client(offline_rip, tmp_path, catalogs, watch_folder, monkeypatch):
+def client(offline_rip, tmp_path, catalogs, monkeypatch):
+    """A server whose Recordings folder (`inbox`) has a recording in it, put there by hand."""
     # Nothing a test deletes goes to the real Trash.
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
-    rec, tl = offline_rip
+    rec, _ = offline_rip
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     shutil.copy(rec, inbox / rec.name)
-    shutil.copy(tl, inbox / tl.name)
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(catalogs=catalogs), watch_folder=watch_folder)
+                     services=lambda opts: offline(catalogs=catalogs))
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
         yield c
     stop_jobs(app.state.jobs)
@@ -73,30 +65,15 @@ def start(client, **given):
     return r.json()["id"]
 
 
-def test_a_rips_tracklist_moves_into_its_folder(client, tmp_path):
-    """The to-process folder keeps only what's waiting: a rip's tracklist moves into the rip's folder,
-    and the recording it reads is marked as used."""
-    inbox = tmp_path / "inbox"
-    job_id = start(client, tracklist="tracklist.txt")
-    assert not (inbox / "tracklist.txt").exists()
-    assert (tmp_path / "home" / "jobs" / job_id / "tracklist" / "tracklist.txt").exists()
+def test_a_rips_release_info_is_kept_in_its_folder(client, tmp_path):
+    """Pasted text is kept with the rip; the Recordings folder has only recordings."""
+    job_id = start(client)
+    kept = tmp_path / "home" / "jobs" / job_id / "tracklist" / "tracklist.txt"
+    assert kept.read_text() == TRACKLIST and client.get(f"/api/jobs/{job_id}").json()["tracklist"] == "tracklist.txt"
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
-    files = {f["name"]: f for f in client.get("/api/inbox").json()}
-    assert set(files) == {"TEST recording.aif"} and files["TEST recording.aif"]["used_by"] == job_id
-    # A new file with an old rip's tracklist's name isn't that rip's any more.
-    client.post("/api/inbox", files=[("files", ("tracklist.txt", b"Artist: A\nAlbum: B\nC", "text/plain"))])
-    files = {f["name"]: f for f in client.get("/api/inbox").json()}
-    assert files["tracklist.txt"]["used_by"] is None
-    assert client.get("/api/inbox/tracklist.txt").text.startswith("Artist: A")
-    # Pasted text is kept the same way; a rip needs exactly one tracklist.
-    job2 = start(client)
-    assert client.get(f"/api/jobs/{job2}").json()["tracklist"] == "tracklist.txt"
-    assert wait(client, job2, ("review", "failed"))["status"] == "review"
+    assert [p.name for p in (tmp_path / "inbox").iterdir()] == ["TEST recording.aif"]
     r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": "1. A\n2. B"})
     assert r.status_code == 400 and "has no artist" in r.json()["detail"]
-    r = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist": "tracklist.txt",
-                                       "tracklist_text": TRACKLIST})
-    assert r.status_code == 400 and "Give the release info once" in r.json()["detail"]
     r = client.post("/api/inbox", files=[("files", ("TEST shot.png", b"x", "image/png"))])
     assert r.status_code == 400 and "screenshots aren't read" in r.json()["detail"]
 
@@ -208,54 +185,40 @@ def test_tracklist_check_asks_when_an_answer_would_do(client):
             assert answer["readable"] and answer["releases"] == [f"{name}: 2 tracks"], (lead, answer)
 
 
-def test_inbox_lists_files(client):
-    files = {f["name"]: f for f in client.get("/api/inbox").json()}
-    assert files["TEST recording.aif"]["kind"] == "recording"
-    assert files["TEST recording.aif"]["duration"] == pytest.approx(61, abs=0.1)
-    assert files["tracklist.txt"]["kind"] == "tracklist"
+def upload(client, name, data=b"TEST", kind="audio/wav"):
+    return client.post("/api/inbox", files=[("files", (name, data, kind))])
 
 
 def test_upload_of_a_file_already_there(client, tmp_path):
     """The same file added again isn't copied: the one there is chosen, whatever it's called now."""
-    inbox = tmp_path / "inbox"
-    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
-    assert r.json() == {"saved": ["TEST list.txt"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain")),
-                                         ("files", ("renamed.txt", b"Artist: A", "text/plain"))])
-    assert r.json() == {"saved": ["TEST list.txt", "TEST list.txt"], "already": ["TEST list.txt", "TEST list.txt"]}
-    rec = (inbox / "TEST recording.aif").read_bytes()
-    r = client.post("/api/inbox", files=[("files", ("TEST recording.aif", rec, "audio/aiff"))])
-    assert r.json() == {"saved": ["TEST recording.aif"], "already": ["TEST recording.aif"]}
-    assert sorted(p.name for p in inbox.iterdir()) == ["TEST list.txt", "TEST recording.aif", "tracklist.txt"]
-
-
-def test_remove_from_inbox(client, tmp_path, monkeypatch):
-    trashed = []
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
-    client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
-    r = client.delete("/api/inbox/TEST%20list.txt")
-    assert r.json() == {"deleted": "TEST list.txt"} and trashed == ["TEST list.txt"]
-    assert client.delete("/api/inbox/TEST%20list.txt").status_code == 404
-    assert client.delete("/api/inbox/..%2Fhome").status_code in (400, 404)
-    assert client.delete("/api/inbox/.hidden.txt").status_code == 400
-
-    # A rip that still needs the file keeps it.
-    job_id = start(client)
-    wait(client, job_id, ("review",))
-    r = client.delete("/api/inbox/TEST%20recording.aif")
-    assert r.status_code == 400 and "Finish or delete that rip first" in r.json()["detail"]
-    assert (tmp_path / "inbox" / "TEST recording.aif").exists() and trashed == ["TEST list.txt"]
+    assert upload(client, "TEST a.wav", b"TEST A").json() == {"saved": ["TEST a.wav"], "already": []}
+    r = client.post("/api/inbox", files=[("files", ("TEST a.wav", b"TEST A", "audio/wav")),
+                                         ("files", ("renamed.wav", b"TEST A", "audio/wav"))])
+    assert r.json() == {"saved": ["TEST a.wav", "TEST a.wav"], "already": ["TEST a.wav", "TEST a.wav"]}
+    rec = (tmp_path / "inbox" / "TEST recording.aif").read_bytes()
+    assert upload(client, "TEST recording.aif", rec).json() == {"saved": ["TEST recording.aif"],
+                                                                "already": ["TEST recording.aif"]}
+    assert sorted(p.name for p in (tmp_path / "inbox").iterdir()) == ["TEST a.wav", "TEST recording.aif"]
 
 
 def test_upload(client, tmp_path):
-    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: A", "text/plain"))])
-    assert r.json() == {"saved": ["TEST list.txt"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("TEST list.txt", b"Artist: B", "text/plain"))])
-    assert r.json() == {"saved": ["TEST list (2).txt"], "already": []}
-    r = client.post("/api/inbox", files=[("files", ("../evil.txt", b"x", "text/plain"))])
-    assert r.json() == {"saved": ["evil.txt"], "already": []}                 # the path is dropped, only the name is kept
-    r = client.post("/api/inbox", files=[("files", ("run.sh", b"x", "text/plain"))])
-    assert r.status_code == 400
+    """A recording's copy goes into the Recordings folder; nothing but a recording does."""
+    assert upload(client, "TEST a.wav", b"TEST A").json() == {"saved": ["TEST a.wav"], "already": []}
+    assert upload(client, "TEST a.wav", b"TEST B").json() == {"saved": ["TEST a (2).wav"], "already": []}
+    # The path is dropped, only the name is kept.
+    assert upload(client, "../evil.wav", b"x").json() == {"saved": ["evil.wav"], "already": []}
+    for name in ("run.sh", "tracklist.txt", ".hidden.wav"):
+        assert upload(client, name, b"x").status_code == 400, name
+    assert sorted(p.name for p in (tmp_path / "inbox").iterdir()) == ["TEST a (2).wav", "TEST a.wav",
+                                                                      "TEST recording.aif", "evil.wav"]
+
+
+def test_the_folders_files_arent_listed_or_removed_by_the_page(client):
+    """What's in the Recordings folder is the person's, seen in the Finder: the page doesn't list, read or delete
+    it."""
+    assert client.get("/api/inbox").status_code == 405
+    for ask in (client.get, client.delete):
+        assert ask("/api/inbox/TEST%20recording.aif").status_code == 404
 
 
 def test_guards(client):
@@ -445,7 +408,7 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     jobs = client.app.state.jobs
     job_id = start(client, tracklist_text=TRACKLIST)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
-    (first, second), (report,) = jobs.would_write(jobs.plan(job_id))
+    (first, second), report = jobs.would_write(jobs.plan(job_id))
     first, second = first[0], second[0]
 
     def stop_at_the_second():
@@ -657,8 +620,8 @@ def test_listening_slices_have_one_limit_across_every_rip(client):
 @pytest.mark.cold_cache
 def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
     """While a take is being recorded, or after it was started again, there's no waveform; once it's in, there is."""
-    jobs, take = client.app.state.jobs, "TEST take.aif"
-    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / take)    # as it's being written
+    jobs, take = client.app.state.jobs, tmp_path / "inbox" / "TEST take.aif"
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", take)                         # as it's being written
     job = jobs.take_started(take, jobs.get(start(client)).settings)
     assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
     jobs.take_done(job.id, take, 61.0)
@@ -667,8 +630,9 @@ def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
     jobs.take_gone(job.id)
     assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
     # A take whose file has gone has none either.
-    job = jobs.take_started("TEST gone.aif", job.settings)
-    jobs.take_done(job.id, "TEST gone.aif", 61.0)
+    gone = tmp_path / "inbox" / "TEST gone.aif"
+    job = jobs.take_started(gone, job.settings)
+    jobs.take_done(job.id, gone, 61.0)
     assert client.get(f"/api/jobs/{job.id}/peaks").status_code == 404
     assert client.get("/api/jobs/TEST-none/peaks").status_code == 404
 
@@ -809,7 +773,7 @@ def test_output_settings_and_names(client):
     s = client.get("/api/settings").json()
     assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
                            "name": "{artist} - {title}", "folder": "Vinyl Rips {date}", "archive": False}
-    assert s["output_folder"].endswith("out")
+    assert s["files_folder"].endswith("out")
     cdj = {**s["output"], "formats": ["aiff", "aiff", "mp3"], "rate": "max48", "name": "{position} {artist} - {title}"}
     s = client.put("/api/settings", json={"output": cdj}).json()
     assert s["output"]["formats"] == ["aiff", "mp3"] and s["output"]["rate"] == "max48"
@@ -960,7 +924,7 @@ def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
     assert [e["track"] for e in made] == [1, 2] and all(e["lufs"] is not None and e["clicks"] is None for e in made)
 
 
-def test_the_files_made_are_exports(client):
+def test_the_files_made_are_exports(client, tmp_path):
     """Once made, the files are the person's: the rip shows its success screen once (`made_seen`), and stays made
     whatever's edited after. Make files asks before replacing files of the same names, looking on disk at that
     moment: refused without `replace`, with their names; with it, made."""
@@ -983,10 +947,10 @@ def test_the_files_made_are_exports(client):
     assert r.status_code == 409
     there = r.json()
     plan = jobs.plan(job_id)
-    out = plan.out_dir
+    out, files = plan.out_dir, tmp_path / "out"
     assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
                               "TEST Artist - TEST EP - vinylrip report.md"]
-    assert there["folder"] == " › ".join([jobs.output.name, *out.relative_to(jobs.output).parts])
+    assert there["folder"] == " › ".join([files.name, *out.relative_to(files).parts])
     assert there["path"] == str(out)
     assert there["detail"] == f"3 files with these names are already in {out}."
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
@@ -1074,7 +1038,7 @@ def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     jobs, render, reveal = client.app.state.jobs, f"/api/jobs/{job_id}/render", f"/api/jobs/{job_id}/reveal"
     plan = jobs.plan(job_id)
-    tracks, (report, *_) = jobs.would_write(plan)
+    tracks, report = jobs.would_write(plan)
     theirs = [tracks[0][1], tracks[1][0], report]              # in two formats' folders, and beside them
     for f in theirs:
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -1099,17 +1063,20 @@ def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch)
     assert phone.post(reveal, json={"there": True, "name": names[0]}).status_code == 403 and len(shown) == 4
 
 
-def test_make_files_asks_about_the_recording_kept_beside_them(client):
-    """Kept as FLAC beside the files (until F2 moves the cue sheet beside the recording), the recording, its cue
-    sheet and its splits are asked about too."""
+def test_the_cue_sheet_beside_the_recording_isnt_asked_about(client, tmp_path):
+    """The cue sheet and the splits go beside the recording, with no FLAC anywhere. They're vinylrip's own, so
+    making again doesn't ask about them: only about the files and the report."""
     output = {**client.get("/api/settings").json()["output"], "archive": True}
     job_id = start(client, tracklist_text=TRACKLIST, output=output)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert sorted(p.name for p in (tmp_path / "inbox").iterdir()) == [
+        "TEST recording - splits.json", "TEST recording.aif", "TEST recording.cue"]
+    assert not list(tmp_path.rglob("*.flac"))
     names = client.post(f"/api/jobs/{job_id}/render").json()["files"]
-    assert names[-3:] == ["TEST Artist - TEST EP - recording.flac", "TEST Artist - TEST EP - recording.cue",
-                          "TEST Artist - TEST EP - splits.json"]
+    assert names == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
+                     "TEST Artist - TEST EP - vinylrip report.md"]
 
 
 def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
@@ -1155,9 +1122,6 @@ def test_a_tracks_bar_isnt_emptied_when_making_follows_cleaning(client, monkeypa
     r = client.get(f"/api/jobs/{job_id}/made/0")
     assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and len(r.content) > 100_000
     assert client.get(f"/api/jobs/{job_id}/made/1").status_code == 404        # being made
-    jobs.update(job_id, step="archive", track=None)
-    assert client.get(f"/api/jobs/{job_id}/made/1").status_code == 200
-    assert client.get(f"/api/jobs/{job_id}/made/2").status_code == 404
     jobs.update(job_id, status="done", step=None)
 
 
@@ -1366,16 +1330,10 @@ def test_the_reports_covers_are_the_ones_the_files_were_made_with(client, tmp_pa
     assert client.get(now["art_full_url"]).content == jpg
 
 
-# --- every recording is a rip ----------------------------------------------------------------------------------
-# Most of these look at the to-process folder themselves (Found.look), at made-up times, rather than wait for the
-# server's own looks: what's decided at each look is then the same however busy the machine is.
-
-SETTLED = found_py.SETTLE_S + 0.01        # (s) long enough, after a file's first seen, for it to be all there
-
+# --- recordings, and the folders ---------------------------------------------------------------------------------
 
 def test_a_recording_brought_in_is_named_by_when_it_was_made(client, tmp_path):
-    """A rip with no release yet is named by when its recording was made, not when the rip was, so recordings
-    found in the folder together are told apart: by the time in the file's name, as vinylrip names its takes (and
+    """A rip with no release yet is named by when its recording was made, not when the rip was: by the time in the file's name, as vinylrip names its takes (and
     some recorders their files), or else by the file's own time."""
     import datetime as dt
     inbox = tmp_path / "inbox"
@@ -1418,194 +1376,304 @@ def test_a_rips_artist_and_release_are_kept_apart():
 
 
 def rip_of(client, name, **given):
-    """A rip of the file `name` in the to-process folder, as the page makes one (with no release info, unless
-    given)."""
+    """A rip of the recording `name` (one in the Recordings folder, or a whole path), as the page makes one (with
+    no release info, unless given)."""
     r = client.post("/api/jobs", json={"recording": name, **given})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
 
-def test_deleting_a_rip_puts_its_recording_in_the_trash_too(client, tmp_path, monkeypatch):
-    """"Delete" puts the rip and its recording in the Trash, unless another rip uses the recording; a recording
-    that has gone already doesn't stop it. Put back from the Trash, the recording is a new rip."""
-    trash = tmp_path / "Trash"
-    trash.mkdir()
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
+@pytest.fixture
+def trash(tmp_path, monkeypatch):
+    """A Trash of the test's own."""
+    folder = tmp_path / "Trash"
+    folder.mkdir()
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(folder / p.name))
+    return folder
+
+
+def in_folder(folder: Path) -> list[str]:
+    return sorted(p.name for p in folder.iterdir())
+
+
+def test_deleting_a_rip_puts_the_recording_vinylrip_wrote_in_the_trash_too(client, tmp_path, trash):
+    """"Delete rip" puts the rip and its recording in the Trash, if vinylrip wrote it (here, an upload's copy), with
+    the cue sheet and splits beside it: unless another rip uses the recording. A recording that has gone already
+    doesn't stop it."""
     inbox = tmp_path / "inbox"
-    one, two = rip_of(client, "TEST recording.aif"), rip_of(client, "TEST recording.aif")
+    dropped = make_recording(tmp_path / "TEST dropped.aif", ((1, 0.0005, 0), (35, 0.3, 247), (3, 0.0005, 0),
+                                                             (20, 0.3, 370), (2, 0.0005, 0)))
+    assert upload(client, dropped.name, dropped.read_bytes()).json()["already"] == []
+    output = {**client.get("/api/settings").json()["output"], "archive": True}
+    one = rip_of(client, dropped.name, tracklist_text=TRACKLIST, output=output)
+    two = rip_of(client, dropped.name)
+    jobs = client.app.state.jobs
+    assert jobs.get(one).ours and jobs.get(two).ours
+    assert jobs.get(one).recording == jobs.get(two).recording == str(inbox / dropped.name)
+    assert wait(client, one, ("review", "failed"))["status"] == "review"
+    client.post(f"/api/jobs/{one}/render")
+    assert wait(client, one, ("done", "failed"))["status"] == "done"
+    beside = ["TEST dropped - splits.json", "TEST dropped.aif", "TEST dropped.cue"]
+    assert in_folder(inbox) == [*beside, "TEST recording.aif"]
+
     assert client.delete(f"/api/jobs/{one}").status_code == 200
-    assert [p.name for p in trash.iterdir()] == [one] and (inbox / "TEST recording.aif").is_file()  # two uses it
+    assert in_folder(trash) == [one] and (inbox / dropped.name).is_file()                # two uses it
     assert client.delete(f"/api/jobs/{two}").status_code == 200
-    assert sorted(p.name for p in trash.iterdir()) == sorted([one, two, "TEST recording.aif"])
-    assert client.get("/api/jobs").json() == [] and not (inbox / "TEST recording.aif").exists()
-    assert (inbox / "tracklist.txt").is_file()                                  # (not a rip's)
+    assert in_folder(trash) == sorted([one, two, *beside]) and in_folder(inbox) == ["TEST recording.aif"]
+    assert client.get("/api/jobs").json() == [] and dropped.is_file()                    # (the one dropped is a copy)
 
-    (trash / "TEST recording.aif").rename(inbox / "TEST recording.aif")         # Put Back
-    found, t = client.app.state.found, time.monotonic()
-    assert found.look(t) == []
-    [again] = found.look(t + SETTLED)
-    assert again.recording == "TEST recording.aif" and again.id not in (one, two)
-
-    (inbox / "TEST recording.aif").unlink()                                     # gone already
-    assert client.delete(f"/api/jobs/{again.id}").status_code == 200
-    assert client.get("/api/jobs").json() == [] and again.id in [p.name for p in trash.iterdir()]
+    upload(client, "TEST again.aif", dropped.read_bytes())
+    three = rip_of(client, "TEST again.aif")
+    (inbox / "TEST again.aif").unlink()                                                  # gone already
+    assert client.delete(f"/api/jobs/{three}").status_code == 200
+    assert client.get("/api/jobs").json() == [] and three in in_folder(trash)
 
 
-def test_a_recording_copied_into_the_folder_becomes_a_rip_once(client, tmp_path):
-    """A recording copied in by hand (as the fixture's is), which no rip uses, becomes a rip with no release info
-    ("Needs release info") once it has been the same size for a few seconds; and only once."""
-    found, t = client.app.state.found, time.monotonic()
-    assert found.look(t) == [] and found.look(t + found_py.SETTLE_S - 0.1) == []
-    [made] = found.look(t + SETTLED)
-    job = client.get(f"/api/jobs/{made.id}").json()
-    assert job["recording"] == "TEST recording.aif" and job["status"] == "recorded" and job["tracklist"] is None
-    assert job["take_problem"] is None and not job["recorded_here"] and job["length"] == pytest.approx(61, abs=0.1)
-    assert {f["name"]: f["used_by"] for f in client.get("/api/inbox").json()} == {
-        "TEST recording.aif": made.id, "tracklist.txt": None}                  # a text file is left as it is
-    assert found.look(t + 10) == [] and found.look(t + 100) == []
-    assert [j["id"] for j in client.get("/api/jobs").json()] == [made.id]
+def test_deleting_a_rip_leaves_a_recording_vinylrip_didnt_write(client, tmp_path, trash):
+    """A recording opened where it is, or one put in the Recordings folder by hand, is the person's own: its rip
+    goes to the Trash, and it stays, with the cue sheet they asked for beside it."""
+    (tmp_path / "TEST theirs").mkdir()
+    theirs = make_recording(tmp_path / "TEST theirs" / "TEST side A.aif")
+    output = {**client.get("/api/settings").json()["output"], "archive": True}
+    elsewhere = rip_of(client, str(theirs), tracklist_text=TRACKLIST, output=output)
+    job = client.get(f"/api/jobs/{elsewhere}").json()
+    assert job["recording"] == str(theirs) and not job["ours"] and not job["recorded_here"]
+    assert wait(client, elsewhere, ("review", "failed"))["status"] == "review"          # read where it is
+    client.post(f"/api/jobs/{elsewhere}/render")
+    assert wait(client, elsewhere, ("done", "failed"))["status"] == "done"
+    beside = in_folder(theirs.parent)
+    assert beside == ["TEST side A - splits.json", "TEST side A.aif", "TEST side A.cue"]
+    assert in_folder(tmp_path / "inbox") == ["TEST recording.aif"]                       # no copy made
+
+    # The one in the folder by hand, and the same file dropped on the page: the one there is used, still theirs.
+    recording = tmp_path / "inbox" / "TEST recording.aif"
+    assert upload(client, recording.name, recording.read_bytes()).json()["already"] == [recording.name]
+    by_hand = rip_of(client, recording.name)
+    assert not client.get(f"/api/jobs/{by_hand}").json()["ours"]
+    for rip in (elsewhere, by_hand):
+        assert client.delete(f"/api/jobs/{rip}").status_code == 200
+    assert in_folder(trash) == sorted([elsewhere, by_hand])
+    assert in_folder(theirs.parent) == beside and recording.is_file()
 
 
-def test_a_recording_still_being_copied_in_waits(client, tmp_path):
-    inbox = tmp_path / "inbox"
-    rip_of(client, "TEST recording.aif")                       # (the fixture's has its rip)
-    data = (inbox / "TEST recording.aif").read_bytes()
-    found, t = client.app.state.found, time.monotonic()
-    with (inbox / "TEST copying.aif").open("wb") as f:
-        for n in range(4):                                     # a quarter every 2 s
-            f.write(data[n * len(data) // 4:(n + 1) * len(data) // 4])
-            f.flush()
-            assert found.look(t + 2 * n) == []
-        done = t + 6                                           # the last quarter's in
-        assert found.look(done + found_py.SETTLE_S - 0.1) == []
-        [made] = found.look(done + SETTLED)
-    assert made.recording == "TEST copying.aif" and made.length == pytest.approx(61, abs=0.1)
+def test_a_recording_is_opened_where_it_is_only_from_this_mac(client, tmp_path):
+    """A whole path names any recording on this Mac, so only this Mac may give one: not a phone (--lan)."""
+    theirs = make_recording(tmp_path / "TEST side A.aif", ((2, 0.3, 220),))
+    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-vinylrip-token": TOKEN})
+    r = phone.post("/api/jobs", json={"recording": str(theirs)})
+    assert r.status_code == 403 and "Mac vinylrip runs on" in r.json()["detail"]
+    assert phone.post("/api/jobs", json={"recording": "TEST recording.aif"}).status_code == 200
+    r = client.post("/api/jobs", json={"recording": str(tmp_path / "TEST gone.aif")})
+    assert r.status_code == 400 and "There's no recording “TEST gone.aif”" in r.json()["detail"]
+    r = client.post("/api/jobs", json={"recording": "/etc/hosts"})
+    assert r.status_code == 400 and "isn't a file vinylrip can use" in r.json()["detail"]
 
 
-def test_a_file_that_cant_be_read_is_left_alone_and_not_tried_again(client, tmp_path, monkeypatch):
-    """A file ffprobe can't read isn't tried at every look, only once it has changed. A hidden one (as a take
-    being recorded and an upload being saved are) isn't looked at."""
-    inbox = tmp_path / "inbox"
-    rip_of(client, "TEST recording.aif")
-    (inbox / "TEST broken.wav").write_bytes(b"not a recording, TEST " * 100)
-    shutil.copy(inbox / "TEST recording.aif", inbox / ".TEST hidden.aif")
-    probed = []
-    probe = audio.probe
-    monkeypatch.setattr("vinylrip.audio.probe", lambda p: (probed.append(Path(p).name), probe(p))[1])
-    found, t = client.app.state.found, time.monotonic()
-    for at in (0, SETTLED, 10, 60, 600):
-        assert found.look(t + at) == []
-    assert probed == ["TEST broken.wav"]
-    shutil.copy(inbox / "TEST recording.aif", inbox / "TEST broken.wav")      # a good one, over it
-    assert found.look(t + 700) == []
-    [made] = found.look(t + 700 + SETTLED)
-    assert made.recording == "TEST broken.wav" and ".TEST hidden.aif" not in probed
-    assert {j["recording"] for j in client.get("/api/jobs").json()} == {"TEST recording.aif", "TEST broken.wav"}
-
-
-def test_a_recording_uploaded_through_the_page_makes_one_rip(client, tmp_path):
-    """The page uploads the file, then makes its rip (with the release info in the box): the file isn't made a
-    rip by itself meanwhile, nor afterwards. One the page doesn't make a rip of (if the release info in the box
-    couldn't be read, say) is made one in the end, as any other recording."""
-    rip_of(client, "TEST recording.aif")
-    found = client.app.state.found
-    dropped = make_recording(tmp_path / "TEST dropped.aif", ((2, 0.3, 220), (1, 0.0005, 0)))
-    t = time.monotonic()
-    r = client.post("/api/inbox", files=[("files", ("TEST dropped.aif", dropped.read_bytes(), "audio/aiff"))])
-    assert r.json() == {"saved": ["TEST dropped.aif"], "already": []}
-    assert found.look(t) == [] and found.look(t + SETTLED) == [] and found.look(t + 60) == []
-    rip = rip_of(client, "TEST dropped.aif")
-    assert found.look(t + 61) == [] and found.look(t + 600) == []
-    assert [j["recording"] for j in client.get("/api/jobs").json()].count("TEST dropped.aif") == 1
-    assert client.get(f"/api/jobs/{rip}").json()["recording"] == "TEST dropped.aif"
-
-    left = make_recording(tmp_path / "TEST left.aif", ((3, 0.3, 330),))
-    t = time.monotonic()
-    client.post("/api/inbox", files=[("files", ("TEST left.aif", left.read_bytes(), "audio/aiff"))])
-    assert found.look(t + found_py.HOLD_S - 1) == [] and found.look(t + found_py.HOLD_S + 1) == []
-    [made] = found.look(t + found_py.HOLD_S + 1 + SETTLED)
-    assert made.recording == "TEST left.aif"
+def test_a_file_put_in_the_folder_by_hand_doesnt_become_a_rip(client, tmp_path):
+    """The Recordings folder is where recordings are kept, not a queue: nothing in it becomes a rip by itself,
+    neither what was there as vinylrip started (the fixture's) nor what's put there since."""
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / "TEST side B.aif")
+    time.sleep(0.5)
+    assert client.get("/api/jobs").json() == [] and client.get("/api/activity").json()["rips"] == 0
+    assert not hasattr(client.app.state, "found")
 
 
 @pytest.fixture
-def quick_looks(monkeypatch):
-    """The server looks at the to-process folder every 0.05 s, and a file is all there once it has been the same
-    size for 0.2 s (as against 2 s and 3 s): for the tests of the server's own looks. Ask for it before the
-    server, so it's so from the start."""
-    monkeypatch.setattr(found_py, "EVERY_S", 0.05)
-    monkeypatch.setattr(found_py, "SETTLE_S", 0.2)
-
-
-def until(what, timeout=20.0):
-    """Wait until `what()` is true, and return it."""
-    deadline = time.monotonic() + timeout
-    while not (got := what()):
-        assert time.monotonic() < deadline, "it didn't happen"
-        time.sleep(0.05)
-    return got
-
-
-@pytest.mark.parametrize("watch_folder", [True])
-def test_the_server_looks_for_recordings_by_itself(quick_looks, client, tmp_path):
-    """As it starts, and from then on."""
-    first = until(lambda: client.get("/api/jobs").json())
-    assert [j["recording"] for j in first] == ["TEST recording.aif"] and first[0]["status"] == "recorded"
-    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", tmp_path / "inbox" / "TEST side B.aif")
-    both = until(lambda: len(jobs := client.get("/api/jobs").json()) == 2 and jobs)
-    assert {j["recording"] for j in both} == {"TEST recording.aif", "TEST side B.aif"}
-
-
-def test_a_take_recorded_here_isnt_made_a_rip_again(quick_looks, offline_rip, tmp_path, monkeypatch):
-    """The take, hidden while it records, is its rip's from Record on, and once it's saved it's that rip's
-    recording: no other rip is made of it, though the server keeps looking all the while."""
+def own_folders(tmp_path, offline_rip, monkeypatch):
+    """A server that isn't told its folders (as vinylrip.app's isn't): they're the ones set, or else where they
+    start (in a temporary folder, by `private_places`)."""
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
-    rec, _ = offline_rip
-    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 16})
-    found = app.state.found
+    fake = {"file": str(offline_rip[0]), "speed": 64}
+    app = create_app(home=tmp_path / "home", notify=False, token=TOKEN, services=lambda opts: offline(), fake_input=fake)
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
-        rip = c.post("/api/record", json={}).json()["job"]
-        assert found.look(time.monotonic() + 100) == []                         # while it records
-        status = app.state.recorder.wait(60)
-        assert status["error"] is None and status["result"]["job"] == rip
-        t = time.monotonic()
-        assert found.look(t) == [] and found.look(t + 100) == []
-        jobs = c.get("/api/jobs").json()
-        assert [(j["id"], j["recording"]) for j in jobs] == [(rip, status["result"]["file"])]
-        # While a take is being saved, its file is in the folder under a name its rip learns only once it's
-        # saved (" (2)" if its own was taken): nothing is made a rip then.
-        recorder = app.state.recorder
-        saved = shutil.copy(rec, tmp_path / "inbox" / "TEST take (2).wav")
-        with recorder.lock:
-            recorder.mode, recorder.phase = "record", "saving"
-        t = time.monotonic()
-        assert found.look(t) == [] and found.look(t + 100) == []
-        with recorder.lock:
-            recorder.phase = "idle"
-        assert found.look(t + 101) == []
-        # Then it's a rip, once: made by this look, or by the server's own looks (running all the while) first.
-        found.look(t + 101 + SETTLED)
-        assert [j.recording for j in app.state.jobs.list() if j.id != rip] == [Path(saved).name]
+        yield c
     stop_jobs(app.state.jobs)
 
 
-def test_a_take_left_over_when_vinylrip_stopped_gets_one_rip(quick_looks, tmp_path):
-    """vinylrip stopped while a take recorded. As it starts again, the take is made whole and given a rip
-    (Recorder), before the server first looks at the folder, which leaves it to that rip."""
-    inbox = tmp_path / "inbox"
-    inbox.mkdir()
+def take(client) -> dict:
+    """A take of the whole fake record, and its rip."""
+    r = client.post("/api/record", json={})
+    assert r.status_code == 200, r.text
+    status = client.app.state.recorder.wait(60)
+    assert status["error"] is None, status
+    return client.get(f"/api/jobs/{status['result']['job']}").json()
+
+
+def test_a_take_lands_in_the_folder_set(own_folders, tmp_path):
+    """A take goes in the Recordings folder as it is when Record's pressed. Another folder chosen later is for the
+    next take; nothing moves, and the rip from before plays its recording where it is."""
+    first = take(own_folders)
+    assert first["ours"] and Path(first["recording"]).parent == paths.recordings()
+    s = own_folders.put("/api/settings", json={"recordings_folder": str(tmp_path / "TEST takes")}).json()
+    assert s["recordings_folder"] == str(tmp_path / "TEST takes") and (tmp_path / "TEST takes").is_dir()
+    second = take(own_folders)
+    assert Path(second["recording"]).parent == tmp_path / "TEST takes" and Path(second["recording"]).is_file()
+    assert Path(first["recording"]).is_file()
+    assert own_folders.get(f"/api/jobs/{first['id']}").json()["recording"] == first["recording"]
+    for job in (first, second):
+        assert own_folders.get(f"/api/jobs/{job['id']}/peaks").status_code == 200
+        r = own_folders.get(f"/api/jobs/{job['id']}/audio", params={"start": 5, "end": 7})
+        assert r.status_code == 200 and len(r.content) > 10_000
+    # An upload's copy lands there too.
+    dropped = make_recording(tmp_path / "TEST dropped.aif", ((2, 0.3, 220), (1, 0.0005, 0)))
+    upload(own_folders, dropped.name, dropped.read_bytes())
+    job = own_folders.get(f"/api/jobs/{rip_of(own_folders, dropped.name)}").json()
+    assert job["recording"] == str(tmp_path / "TEST takes" / dropped.name) and job["ours"]
+
+
+def test_make_files_writes_into_the_folder_set_now(own_folders, tmp_path):
+    """Files go in the folder set when they're made, whatever was set when the rip was started; made ones stay."""
+    recording = make_recording(tmp_path / "TEST side A.aif")
+    rip = rip_of(own_folders, str(recording), tracklist_text=TRACKLIST)
+    assert wait(own_folders, rip, ("review", "failed"))["status"] == "review"
+    own_folders.post(f"/api/jobs/{rip}/render")
+    first = Path(wait(own_folders, rip, ("done", "failed"))["out_dir"])
+    assert first.parent == paths.files() and len(list(first.glob("*.mp3"))) == 2
+    s = own_folders.put("/api/settings", json={"files_folder": str(tmp_path / "TEST made")}).json()
+    assert s["files_folder"] == str(tmp_path / "TEST made")
+    assert len(list(first.glob("*.mp3"))) == 2                                         # nothing moves
+    r = own_folders.post(f"/api/jobs/{rip}/render")
+    assert r.status_code == 200, r.text                                                  # nothing there to ask about
+    made = wait(own_folders, rip, ("done", "failed"))
+    second = Path(made["out_dir"])
+    assert made["status"] == "done" and second.parent == tmp_path / "TEST made" and len(list(second.glob("*.mp3"))) == 2
+
+
+def test_a_folder_is_checked_as_its_chosen(own_folders, tmp_path, monkeypatch):
+    """A folder typed in Settings is made if it isn't there, and refused, saying why, if it can't be used; what was
+    set stays. `~` is the home folder; nothing is the folder it starts as."""
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    (tmp_path / "person").mkdir()
+    put = lambda folder, name="recordings_folder": own_folders.put("/api/settings", json={name: folder})  # noqa: E731
+    assert put("~/Takes").json()["recordings_folder"] == str(tmp_path / "person" / "Takes")
+    assert (tmp_path / "person" / "Takes").is_dir()
+    (tmp_path / "a file").write_text("TEST")
+    for folder, why in (("Takes", "whole path"), (str(tmp_path / "a file"), "is a file, not a folder"),
+                        (str(tmp_path / "gone" / "Takes"), "There's no folder")):
+        for name in ("recordings_folder", "files_folder"):
+            r = put(folder, name)
+            assert r.status_code == 400 and why in r.json()["detail"], (folder, r.text)
+    assert not (tmp_path / "gone").exists()
+    s = own_folders.get("/api/settings").json()
+    assert s["recordings_folder"] == str(tmp_path / "person" / "Takes") and s["files_folder"] == str(paths.files())
+    assert not s["recordings_folder_by_flag"] and not s["files_folder_by_flag"]
+    # Another setting leaves the folders as they are.
+    assert own_folders.put("/api/settings", json={"clean": "light"}).json()["recordings_folder"] == s["recordings_folder"]
+    for nothing in ("", None):
+        put("~/Takes")
+        assert put(nothing).json()["recordings_folder"] == str(paths.recordings())
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_a_folder_that_cant_be_written_to_is_refused_and_said_before_starting(own_folders, tmp_path):
+    """One that can't be written to isn't set; and one set that can't be any more is said by Record, an upload and
+    Make files before anything starts."""
+    folder = tmp_path / "TEST locked"
+    folder.mkdir()
+    recording = make_recording(tmp_path / "TEST side A.aif")
+    rip = rip_of(own_folders, str(recording), tracklist_text=TRACKLIST)
+    assert wait(own_folders, rip, ("review", "failed"))["status"] == "review"
+    both = {"recordings_folder": str(folder), "files_folder": str(folder)}
+    folder.chmod(0o555)
+    try:
+        for name in both:
+            r = own_folders.put("/api/settings", json={name: str(folder)})
+            assert r.status_code == 400 and "can't write to" in r.json()["detail"], r.text
+        folder.chmod(0o755)
+        assert own_folders.put("/api/settings", json=both).status_code == 200
+        folder.chmod(0o555)
+        for r in (own_folders.post("/api/record", json={}), upload(own_folders, "TEST a.wav"),
+                  own_folders.post(f"/api/jobs/{rip}/render")):
+            assert r.status_code == 400 and "can't write to" in r.json()["detail"], r.text
+        assert own_folders.app.state.recorder.phase == "idle" and in_folder(folder) == []
+        assert [j["status"] for j in own_folders.get("/api/jobs").json()] == ["review"]   # no rip for the take
+    finally:
+        folder.chmod(0o755)
+
+
+def test_a_folder_given_for_this_run_wins(client, tmp_path):
+    """`vinylrip serve --folder … --out …`: those are the folders, whatever Settings say; and they aren't changed
+    there, as that wouldn't do anything."""
+    s = client.get("/api/settings").json()
+    assert (s["recordings_folder"], s["files_folder"]) == (str(tmp_path / "inbox"), str(tmp_path / "out"))
+    assert s["recordings_folder_by_flag"] and s["files_folder_by_flag"]
+    for name, flag in (("recordings_folder", "--folder"), ("files_folder", "--out")):
+        r = client.put("/api/settings", json={name: str(tmp_path / "TEST other")})
+        assert r.status_code == 400 and flag in r.json()["detail"], r.text
+    assert not (tmp_path / "TEST other").exists()
+
+
+def test_a_folder_whose_disk_is_gone_isnt_made_again(tmp_path, monkeypatch):
+    """A chosen folder deleted is made again; one whose disk isn't connected is said, not made on this disk."""
+    disk = tmp_path / "TEST disk"
+    (disk / "Takes").mkdir(parents=True)
+    folder = folders.recordings(chosen=lambda: str(disk / "Takes"))
+    shutil.rmtree(disk / "Takes")
+    assert folder.ready() == disk / "Takes" and (disk / "Takes").is_dir()
+    shutil.rmtree(disk)
+    with pytest.raises(folders.VinylripError, match="If it's on another disk, connect it"):
+        folder.ready()
+    assert not disk.exists()
+
+
+def test_a_rip_from_before_the_folders_still_plays_and_makes_its_files(tmp_path, offline_rip, monkeypatch):
+    """A rip saved by version 5 read its recording, by name, from the to-process folder: it still does, from there,
+    and "Make files" and the rest go on as they were."""
+    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
+    old = paths.to_process()
+    old.mkdir(parents=True)
+    shutil.copy(offline_rip[0], old / "TEST recording.aif")
+    make = lambda: create_app(home=tmp_path / "home", notify=False, token=TOKEN,  # noqa: E731
+                              services=lambda opts: offline(), fake_input={})
+    app = make()
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        rip = rip_of(c, str(old / "TEST recording.aif"), tracklist_text=TRACKLIST)
+        assert wait(c, rip, ("review", "failed"))["status"] == "review"
+    stop_jobs(app.state.jobs)
+    file = tmp_path / "home" / "jobs" / rip / "job.json"
+    saved = {**json.loads(file.read_text()), "version": 5, "recording": "TEST recording.aif"}
+    del saved["ours"]
+    file.write_text(json.dumps(saved))
+
+    app = make()
+    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+        job = c.get(f"/api/jobs/{rip}").json()
+        assert job["recording"] == str(old / "TEST recording.aif") and job["ours"] and job["status"] == "review"
+        assert c.get(f"/api/jobs/{rip}/peaks").status_code == 200
+        assert c.get(f"/api/jobs/{rip}/audio", params={"start": 5, "end": 7}).status_code == 200
+        c.post(f"/api/jobs/{rip}/render")
+        assert wait(c, rip, ("done", "failed"))["status"] == "done"
+        assert in_folder(old) == ["TEST recording.aif"]                                  # nothing moves
+        c.delete(f"/api/jobs/{rip}")
+        assert in_folder(old) == []
+    stop_jobs(app.state.jobs)
+
+
+def test_a_take_left_in_the_to_process_folder_gets_its_rip(tmp_path):
+    """vinylrip stopped while a take recorded into the folder from before: started again as the new version, the
+    take is made whole where it is and given a rip."""
+    old = paths.to_process()
+    old.mkdir(parents=True)
     name = "vinylrip [2026-12-07 184012].wav"
-    w = wavfile.Writer(inbox / f".{name}.recording", 2, 48000)
+    w = wavfile.Writer(old / f".{name}.recording", 2, 48000)
     w.write(wavfile.quantise(np.full((48000, 2), 0.1)))
     w.f.flush()
-    old = time.time() - 60                         # long still: no recorder is saving it
-    os.utime(inbox / f".{name}.recording", (old, old))
-    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(), fake_input={})
+    then = time.time() - 60                        # long still: no recorder is saving it
+    os.utime(old / f".{name}.recording", (then, then))
+    app = create_app(home=tmp_path / "home", notify=False, token=TOKEN, services=lambda opts: offline(), fake_input={})
     with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
-        t = time.monotonic()
-        assert app.state.found.look(t) == [] and app.state.found.look(t + 100) == []
-        jobs = c.get("/api/jobs").json()
-        assert [(j["recording"], j["recorded_here"]) for j in jobs] == [(name, True)]
-        assert jobs[0]["take_problem"].startswith("vinylrip stopped while this was recording.")
+        [job] = c.get("/api/jobs").json()
+        assert job["recording"] == str(old / name) and job["recorded_here"] and job["ours"]
+        assert job["take_problem"].startswith("vinylrip stopped while this was recording.")
     stop_jobs(app.state.jobs)
+
+
+def test_the_command_lines_folders_are_the_ones_in_settings(own_folders, tmp_path, monkeypatch):
+    """`vinylrip serve`, and a rip's files, go by the folders set on the page, unless told others."""
+    monkeypatch.setenv("VINYLRIP_HOME", str(tmp_path / "home"))
+    assert (folders.recordings().path, folders.files().path) == (paths.recordings(), paths.files())
+    own_folders.put("/api/settings", json={"recordings_folder": str(tmp_path / "Takes"), "files_folder": str(tmp_path / "Made")})
+    assert (folders.recordings().path, folders.files().path) == (tmp_path / "Takes", tmp_path / "Made")
+    assert folders.files(tmp_path / "Told").path == tmp_path / "Told"
+    paths.settings_file().write_text("not JSON")
+    assert folders.files().path == paths.files()

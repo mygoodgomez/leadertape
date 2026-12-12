@@ -126,7 +126,7 @@ def test_a_fake_input_is_a_pretend_interface_that_records_its_file_in_real_time(
         seconds = audio.probe(tmp_path / "in" / now["result"]["file"])["duration"]
         assert 2 <= seconds < 15, seconds
         status, job = call("GET", f"/api/jobs/{rip}")
-        assert job["status"] == "recorded" and job["recording"] == now["result"]["file"], job
+        assert job["status"] == "recorded" and job["recording"] == str(tmp_path / "in" / now["result"]["file"]), job
 
 
 def test_fake_input_none_is_no_interface(tmp_path):

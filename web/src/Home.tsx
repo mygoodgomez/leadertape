@@ -7,7 +7,7 @@ import { api, problem, type AppSettings } from "./api";
 import { go } from "./nav";
 import { RecordItNow } from "./Record";
 import { ReleaseInfoField, useCheck } from "./Tracklist";
-import { Button, Callout, Icon, Section, Spinner, Step, num } from "./ui";
+import { Button, Callout, Icon, Section, Spinner, Step, help, num, pathText } from "./ui";
 
 const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
@@ -35,7 +35,7 @@ export function NewRipPage() {
 
   const tracklistProblem = text.trim() && check && !check.readable ? check.problem : null;
 
-  /** A rip of a recording in the to-process folder, with the release info in the box (if any); then on to it. */
+  /** A rip of a recording in the Recordings folder, with the release info in the box (if any); then on to it. */
   async function ripOf(name: string) {
     if (tracklistProblem) {
       setError(`The release info can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
@@ -49,8 +49,8 @@ export function NewRipPage() {
     }
   }
 
-  /** Files dropped or chosen: a .txt goes in the release info box; a recording goes to the to-process folder and
-   * is ripped. */
+  /** Files dropped or chosen: a .txt goes in the release info box; a recording is copied into the
+   * Recordings folder and is ripped. */
   async function add(files: File[]) {
     setError(null);
     setNotice(null);
@@ -65,7 +65,7 @@ export function NewRipPage() {
     setUpload(0);
     try {
       const { saved, already = [] } = await api.upload(audio, setUpload);
-      if (already.length) setNotice(`“${already[0]}” was already in the to-process folder, so that one is used.`);
+      if (already.length) setNotice(`“${already[0]}” was already in ${settings ? pathText(settings.recordings_folder) : "the folder for recordings"}, so that one is used.`);
       setUpload(null);
       const name = saved[0] ?? already[0];
       if (name) await ripOf(name);
@@ -143,7 +143,9 @@ export function NewRipPage() {
               </div>
             )}
             <p className="mt-2.5 text-xs leading-relaxed text-mute">
-              The file opens as a rip. Release info filled in below goes with it; if it's empty, the rip asks for it.
+              The file is copied into {settings
+                ? <span {...help(settings.recordings_folder)}>{pathText(settings.recordings_folder)}</span>
+                : "the folder for recordings"} and opens as a rip. Release info filled in below goes with it; if it's empty, the rip asks for it.
             </p>
           </div>
         </Section>

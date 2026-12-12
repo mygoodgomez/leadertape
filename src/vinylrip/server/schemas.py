@@ -149,6 +149,8 @@ class Defaults(BaseModel):
     record_stop_at_end: bool = False             # auto-stop: a recording stops by itself when the record ends...
     record_stop_after_s: float = Field(60, ge=30, le=300)   # ...once the music's been over this long (s)
     notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
+    recordings_folder: str | None = Field(None, max_length=2000)   # where recordings go; None: the default folder
+    files_folder: str | None = Field(None, max_length=2000)        # where the made files go; None: the default one
 
 
 class SettingsEdit(Defaults):
@@ -156,9 +158,8 @@ class SettingsEdit(Defaults):
 
 
 class NewJob(BaseModel):
-    recording: str
-    tracklist: str | None = None                 # a text file in the to-process folder
-    tracklist_text: str | None = Field(None, max_length=100_000)   # or the text itself, pasted; neither: it waits
+    recording: str                               # its name in the Recordings folder, or its whole path
+    tracklist_text: str | None = Field(None, max_length=100_000)   # none: the rip waits for it
     start: str = "0"
     clean: Preset = "none"
     derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
@@ -249,7 +250,7 @@ class RecordMessage(Out):
 
 
 class RecordResult(Out):
-    file: str | None                 # the recording's name in the to-process folder
+    file: str | None                 # the recording's name, in the Recordings folder
     job: str | None                  # its rip
     seconds: float
     reason: Literal["end", "disk", "input_lost"] | None   # why it stopped by itself (input_lost: unplugged); null: Stop
@@ -268,7 +269,7 @@ class RecordStatus(Out):
     messages: list[RecordMessage]
     dropouts: int
     disk_seconds: float | None       # recording time left on the disk
-    free_bytes: int                  # free on the to-process folder's disk
+    free_bytes: int                  # free on the Recordings folder's disk
     peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
     gain_advice: str | None
     stop_at_end: bool
@@ -307,8 +308,8 @@ class SystemInfo(Out):
     ffmpeg: bool
     discogs_token: bool
     free_gb: float
-    inbox: str
-    output: str
+    recordings_folder: str
+    files_folder: str
     running: str | None
 
 
@@ -340,20 +341,10 @@ class AppSettings(Out):
     notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
     discogs_token_set: bool
     discogs_from_env: bool
-    inbox: str
-    output_folder: str                           # where the rips' folders go
-
-
-class InboxFile(Out):
-    name: str
-    kind: Literal["recording", "tracklist"]
-    size: int
-    modified: float
-    duration: float | None = None
-    sample_rate: int | None = None
-    channels: int | None = None
-    date: str | None = None
-    used_by: str | None = None       # the rip that reads it from the to-process folder, if one does
+    recordings_folder: str                       # where recordings go
+    files_folder: str                            # where the rips' folders of made files go
+    recordings_folder_by_flag: bool              # set by `vinylrip serve --folder`, so it can't be changed here
+    files_folder_by_flag: bool                   # ...and by `--out`
 
 
 class TracklistText(BaseModel):
@@ -408,7 +399,7 @@ class CoverKept(Out):
 
 
 class Saved(Out):
-    saved: list[str]                 # the names the files have in the to-process folder, in the order sent
+    saved: list[str]                 # the names the files have in the Recordings folder, in the order sent
     already: list[str] = []          # those that were there already, with the same contents, so weren't copied
 
 
@@ -439,7 +430,7 @@ class JobSettings(Out):
 class Job(Out):
     id: str
     created: str
-    recording: str | None            # its file in the to-process folder; null: no take yet
+    recording: str | None            # its whole path; null: no take yet
     screenshot: str | None
     tracklist: str | None
     settings: JobSettings
@@ -459,6 +450,8 @@ class Job(Out):
     out_dir: str | None
     files_word: str                  # what it makes: "MP3s", "AIFFs", or "files" for several formats
     recorded_here: bool              # its recording is a take made in vinylrip
+    ours: bool                       # vinylrip wrote its recording (a take, or a dropped file's copy), so deleting
+                                     # the rip puts it in the Trash; false: the person's own, left where it is
     length: float | None             # (s) the recording's
     take_problem: str | None         # why the take stopped before Stop, or what was lost of it
     recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);

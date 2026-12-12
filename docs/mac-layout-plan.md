@@ -793,6 +793,19 @@ find the file in the Recordings folder in Finder; drop a file and find its copy 
 the cue sheet switch on and find the cue sheet beside the recording; delete both rips and see the take, the
 copy and the cue sheet in the Trash.
 
+**Decided as it was built (12 December):**
+
+- A checkout's folders are `recordings/` (new, git-ignored) and `output/` (as before).
+- A file put in the Recordings folder by hand is the person's: never `ours`, even when the same file is then
+  dropped on the page and the one there is used. So is a cue sheet or splits file of the same name that
+  vinylrip didn't write for that recording: left as it is, with a note in the report.
+- `POST /api/jobs` takes a name in the Recordings folder (what the upload gives back) or a whole path, read where
+  it is. A path only from this Mac (403 from another device). M1's `inbox/local` can be this.
+- The old to-process folder is looked in for an unfinished take only when `--folder` isn't given.
+- With `--folder` or `--out` given, the API refuses to change that folder. `AppSettings` says which are given
+  (`recordings_folder_by_flag`, `files_folder_by_flag`), for F3's "set by `vinylrip serve`".
+- The make has no `archive` step any more: writing the cue sheet takes no time to speak of.
+
 
 ### F3. The Files pane: where things go, said once
 
