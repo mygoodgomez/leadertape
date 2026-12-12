@@ -47,11 +47,19 @@ MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF 
 
 
 class PreviewCache:
-    """Listening slices, kept in each rip's folder (the newest 40; before the tracks are ID'd, the recording's,
-    apart), keyed by everything that shapes them."""
+    """Listening slices, keyed by everything that shapes them, kept in the cache (paths.previews()) in a folder
+    per rip. One limit holds across every rip: past `limit` bytes in all, the slices played longest ago go
+    first. A slice that's played again counts as new. Deleting a rip removes its folder (JobManager.delete), and
+    if the cache is emptied (macOS may empty ~/Library/Caches), a slice is made again when it's asked for.
 
-    def __init__(self, jobs: JobManager):
-        self.jobs = jobs
+    1 GB is a few hundred slices: a slice is 6 to 20 s of 16-bit WAV, about 1 MB for 6 s at 44.1 kHz stereo and
+    7 MB for 20 s at 96 kHz. That's the slices of several rips under review at once, where the per-rip counts it
+    replaced (the newest 40, and 6 of the recording before its tracks were ID'd) were kept until the rip went."""
+
+    LIMIT = 1024 ** 3
+
+    def __init__(self, limit: int = LIMIT):
+        self.limit = limit
         self.gains: dict[tuple, tuple[float, str]] = {}
         self.lock = threading.Lock()
         self.making: dict[str, threading.Lock] = {}    # one per slice being made, so it's made once
@@ -80,16 +88,16 @@ class PreviewCache:
             raise VinylripError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")
         stat = src.stat()
         key = inputs.sha256_text(json.dumps(["recording", src.name, stat.st_size, stat.st_mtime_ns, start, end]))
-        # Kept apart from the review's slices, and fewer: playing on asks for one after another.
         return self._kept(job_id, key, lambda tmp: audio.run_ffmpeg(
             ["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-map", "0:a:0",
-             "-c:a", "pcm_s16le", str(tmp)]), where="previews/recording", keep=6)
+             "-c:a", "pcm_s16le", str(tmp)]))
 
-    def _kept(self, job_id: str, key: str, write: Callable[[Path], object], where: str = "previews",
-              keep: int = 40) -> Path:
-        """The slice named `key` in the rip's folder `where`, written by `write` (to the path it's given) if it
-        isn't there yet. The newest `keep` there are kept."""
-        folder = self.jobs.folder(job_id) / where
+    def _kept(self, job_id: str, key: str, write: Callable[[Path], object]) -> Path:
+        """The slice named `key` in the rip's folder, written by `write` (to the path it's given) if it isn't
+        there yet."""
+        if not job_id or not all(c.isalnum() or c == "-" for c in job_id):     # as JobManager.folder checks
+            raise KeyError(job_id)
+        folder = paths.previews() / job_id
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{key}.wav"
         # Switching back and forth between Original, Cleaned and Removed can ask for a slice again while
@@ -98,20 +106,39 @@ class PreviewCache:
             making = self.making.setdefault(key, threading.Lock())
         try:
             with making:
-                if not dest.exists():
+                try:
+                    os.utime(dest)          # played again: it's as new as one just made
+                except FileNotFoundError:
                     tmp = folder / f".{key}.{secrets.token_hex(4)}.tmp.wav"
                     try:
                         write(tmp)
                         tmp.replace(dest)
                     finally:
                         tmp.unlink(missing_ok=True)
-                    kept = [p for p in folder.glob("*.wav") if not p.name.startswith(".")]
-                    for old in sorted(kept, key=lambda p: p.stat().st_mtime)[:-keep]:
-                        old.unlink(missing_ok=True)
+                    self._trim(dest)
         finally:
             with self.lock:
                 self.making.pop(key, None)
         return dest
+
+    def _trim(self, new: Path) -> None:
+        """Past the limit, the slices played longest ago go, across every rip, until it's met (never `new`)."""
+        kept = []
+        for p in paths.previews().glob("*/*.wav"):
+            if p.name.startswith("."):          # one being written
+                continue
+            try:
+                st = p.stat()
+            except FileNotFoundError:           # gone meanwhile (its rip deleted, or trimmed by another request)
+                continue
+            kept.append((st.st_mtime_ns, st.st_size, p))
+        total = sum(size for _, size, _ in kept)
+        for _, size, p in sorted(kept):
+            if total <= self.limit:
+                break
+            if p != new:
+                p.unlink(missing_ok=True)
+                total -= size
 
 
 def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify: bool = True,
@@ -143,7 +170,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     notifier = Notifier(notify, wants)
     jobs = JobManager(home / "jobs", inbox, out_root, notify=notifier, services=services)
-    previews = PreviewCache(jobs)
+    previews = PreviewCache()
     token = token or secrets.token_urlsafe(24)
 
     def rip_settings() -> Settings:
@@ -156,6 +183,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
     app = FastAPI(title="vinylrip", docs_url=None, redoc_url=None, openapi_url=None,
                   on_startup=[found.start] if watch_folder else [], on_shutdown=[found.stop, recorder.close])
     app.state.jobs, app.state.token, app.state.recorder, app.state.found = jobs, token, recorder, found
+    app.state.previews = previews
     # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
     # request to finish before it stops, and a page left open would otherwise keep it running.
     stopping = app.state.stopping = threading.Event()

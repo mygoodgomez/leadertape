@@ -2,7 +2,8 @@
 
 Every API call needs a personal access token (free: discogs.com/settings/developers → "Generate new token"):
 Discogs answers 401 without one, even for a single release.
-Put it in the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the repo's .env file.
+Save it in Settings, or put it in the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the .env file
+(paths.env_file() says where that is).
 Reading a release by its link works without one, at a lower rate and without its cover image.
 """
 
@@ -79,7 +80,8 @@ def _get(path: str, params: dict | None = None, *, need_token: bool = True) -> d
                                     "https://www.discogs.com/settings/developers and save it in Settings, "
                                     "or paste the release's Discogs page instead of its link.") from e
             if e.code in (401, 403):
-                raise VinylripError("Discogs rejected the token; check DISCOGS_TOKEN in your environment or the repo's .env.") from e
+                raise VinylripError("Discogs rejected the token. Check it in Settings, or in the DISCOGS_TOKEN "
+                                    "environment variable if you set one.") from e
             if e.code == 404:
                 raise VinylripError(f"Discogs has no {path.strip('/').replace('s/', ' ', 1)}; check the link.") from e
             raise VinylripError(f"Discogs API error {e.code} for {path}") from e

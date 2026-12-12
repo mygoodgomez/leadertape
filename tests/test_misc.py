@@ -86,7 +86,7 @@ def test_webbuild_reinstalls_when_the_lockfile_changes(tmp_path):
     assert webbuild.needs_install(tmp_path)                      # a dependency changed since
 
 
-@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token")])
+@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token. Check it in Settings")])
 def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
     import urllib.error
     import urllib.request
@@ -101,3 +101,36 @@ def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
         monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
     with pytest.raises(VinylripError, match=says):
         discogs.get_release(249504)
+
+
+def test_where_vinylrip_keeps_its_own_things(monkeypatch, tmp_path):
+    """Installed, vinylrip's own things are where a Mac keeps an app's: rips, settings, the LAN key and the
+    Discogs token in Application Support, the cache and the listening slices in Caches. In a checkout they're in
+    the repo, as before. The recordings and the files made aren't vinylrip's own, and stay in ~/Music. Each
+    variable still moves its place, wherever vinylrip runs from."""
+    from vinylrip import paths
+    for name in ("HOME", "CACHE", "ENV"):
+        monkeypatch.delenv(f"VINYLRIP_{name}")
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    monkeypatch.setattr(paths, "in_checkout", lambda: False)
+    support, caches, music = (tmp_path / "Library/Application Support/vinylrip", tmp_path / "Library/Caches/vinylrip",
+                              tmp_path / "Music/vinylrip")
+    assert (paths.home(), paths.jobs(), paths.settings_file(), paths.lan_key_file(), paths.env_file()) == (
+        support, support / "jobs", support / "settings.json", support / "lan_key", support / ".env")
+    assert (paths.cache(), paths.previews()) == (caches, caches / "previews")
+    assert (paths.inbox(), paths.output()) == (music / "to-process", music / "output")
+
+    monkeypatch.setattr(paths, "in_checkout", lambda: True)
+    repo = paths.CHECKOUT
+    assert (paths.home(), paths.cache(), paths.previews(), paths.env_file(), paths.inbox(), paths.output()) == (
+        repo / "data", repo / "data/cache", repo / "data/cache/previews", repo / ".env", repo / "to-process",
+        repo / "output")
+
+    for in_checkout in (True, False):
+        monkeypatch.setattr(paths, "in_checkout", lambda: in_checkout)
+        for name in ("HOME", "CACHE", "ENV"):
+            monkeypatch.setenv(f"VINYLRIP_{name}", f"~/elsewhere/{name.lower()}")
+        assert (paths.home(), paths.cache(), paths.previews(), paths.env_file()) == (
+            tmp_path / "elsewhere/home", tmp_path / "elsewhere/cache", tmp_path / "elsewhere/cache/previews",
+            tmp_path / "elsewhere/env")
