@@ -204,8 +204,8 @@ F5 the files made are exports (needs L7 and L8; before F4, or with it)
 - **F1 to F4 came last** (11 December). F1 and F2 are mostly server work and can start any time. F3 needs F2
   (it shows F2's folder) and L9 (it is a Settings pane). F4 needs L7 and L8 (it changes Done). F3 and F4 both
   write paths as section 2 says: whichever comes first adds that to `ui.tsx`.
-- **F5 came on 12 December.** It narrows Done and Review, which F4 also changes: do F5 first, or both in one
-  pull request, so F4 isn't built for a strip that F5 takes away.
+- **F5 came on 12 December**, and is done (PR 96). It narrowed Done and Review, which F4 also changes, so F4
+  starts from `main` as F5 left it.
 - **S1 to S5 are small and independent of the layout.** They can be done at any point; each names the L
   package that shows it.
 
@@ -706,16 +706,13 @@ something to browse, and the Mac has places for those.
   `previews/<rip id>/`, with one limit across all rips (by size, oldest first; say what was chosen) in place of
   today's 40 + 6 per rip kept until the rip is deleted. Deleting a rip removes its slices. macOS may empty the
   Caches folder: everything in it is made again when it's asked for.
-- **Moving what's there:** at the first start that finds `~/Music/vinylrip/data` (or `.env`) and no
-  Application Support folder, vinylrip moves them across and says so once in its log. Recordings and made
-  files are not touched. **Open (12 December):** this only helps a copy installed with pip and run outside
-  the checkout. If no such copy exists (Nik runs from the checkout; is there a `~/Music/vinylrip` folder on
-  his Mac?), this step goes, and so does its test.
+- **Nothing is moved from the old places.** That would only help a copy installed with pip and run outside the
+  checkout, and there isn't one: checked on Nik's Mac on 12 December, no `~/Music/vinylrip` folder and no
+  installed `vinylrip`.
 - `docs/mac-app-plan.md`'s A3 sets these same places for the Mac app through the environment variables; after
   F1 they are what an installed copy uses anyway (see M1).
 
-**Tests:** the paths installed and in a checkout (patch `in_checkout`); the move, once, and not when both
-places exist; the slices' limit across two rips.
+**Tests:** the paths installed and in a checkout (patch `in_checkout`); the slices' limit across two rips.
 
 **In the browser:** nothing changes on screen. Update the table in `paths.py`'s docstring and the README.
 
@@ -736,8 +733,8 @@ file), but this package sets up what M1 needs to stop copying.
   A path is checked as it's saved: `~` is understood, a folder that isn't there is made (its parent must be),
   and one that can't be written to is refused, with why. If it stops being writable later (a drive
   unplugged), "Record" and "Make files" say so before starting, not halfway. Their defaults, installed
-  (decided 11 December): `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips`. With F1's
-  move, those two are all an installed copy keeps in `~/Music/vinylrip`. A checkout keeps git-ignored folders
+  (decided 11 December): `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips`. With F1,
+  those two are all an installed copy keeps in `~/Music/vinylrip`. A checkout keeps git-ignored folders
   in the repo, as today. `vinylrip serve --folder` and `--out` stay, for development and the tests: given, they win for
   that run, and the pane shows the folder with "set by `vinylrip serve`" and doesn't let it be typed over.
 - **The recorder records there** (`Recorder`): the take as it records (`.name.recording`), the free disk space,
@@ -746,12 +743,12 @@ file), but this package sets up what M1 needs to stop copying.
   page says so: "The file is copied into Music › vinylrip › Raw Recordings and opens as a rip." (with the folder
   the person chose).
 - **A rip keeps its recording as a path**, not a name in the folder: `Job.recording` becomes the full path (job
-  format v5; a v4 rip's name becomes the path in the old to-process folder, so old rips keep working where
-  their files are). Everything that reads `inbox / job.recording` reads the path; `JobManager.uses` compares
-  paths. This is what lets M1 use a file where it is.
+  format v6, as F5 took v5; an older rip's name becomes the path in the old to-process folder, so old rips keep
+  working where their files are). Everything that reads `inbox / job.recording` reads the path;
+  `JobManager.uses` compares paths. This is what lets M1 use a file where it is.
 - **A rip knows whether vinylrip wrote its recording**: a new `Job` field (say `ours`), true for a take made
-  here and for an upload's copy (and for a v4 rip, whose recording sits in vinylrip's folder). "Delete rip" and
-  "Start again" trash the recording only when it is (S5's update).
+  here and for an upload's copy (and for a rip from before v6, whose recording sits in vinylrip's folder).
+  "Delete rip" and "Start again" trash the recording only when it is (S5's update).
 - **Changing a folder moves nothing:** rips keep their paths; the next recording goes to the new folder.
   Files already made stay where they were made (an installed copy's `~/Music/vinylrip/output` included).
   "Make files" on a rip made before a change of folder writes into the folder set now, as any make does: the
@@ -766,6 +763,11 @@ file), but this package sets up what M1 needs to stop copying.
   and splits vinylrip wrote beside it too. From M1, a recording the person brought may sit in a folder
   vinylrip can't write to: the report says the cue sheet couldn't be written there, and the make still
   finishes. FLACs made by earlier rips stay where they are.
+- **"Make files" stops asking about the archive** (F5's check): `JobManager.would_write` lists `archive.names`
+  while the FLAC, cue sheet and splits are written beside the files. Beside the recording, the cue sheet and
+  splits are vinylrip's own and are replaced without asking, so they come out of that list, and `_own`'s case
+  for the `archive` step (a make stopped while it wrote them) goes with them. The tracks and the report are still
+  asked about.
 - **The CLI:** `--folder` (where to look for the newest recording) defaults to the Recordings folder, and
   `--out` to the made files' folder, from the settings.
 
@@ -779,10 +781,12 @@ to-process out of the README.
 
 **Tests:** a take lands in the folder set; after changing it, the next take lands in the new one and the old
 rip still plays; a typed folder that can't be written to is refused, and one that isn't there is made; an
-upload's copy lands there; a v4 rip migrates and plays; the cue sheet and splits land beside the recording, and
-no FLAC is made; a file put in the Recordings folder by hand doesn't become a rip; "Delete rip" trashes a recording
-vinylrip wrote and not one it didn't (make that rip with a path outside the folder, as M1 will); the CLI's
-defaults. The tests that put a file in to-process and make a rip of it change to give a path.
+upload's copy lands there; a v5 rip migrates and plays; the cue sheet and splits land beside the recording, and
+no FLAC is made; making again doesn't ask about them (the opposite of what F5's
+`test_make_files_asks_about_the_recording_kept_beside_them` checks today, so it changes); a file put in the
+Recordings folder by hand doesn't become a rip; "Delete rip" trashes a recording vinylrip wrote and not one it
+didn't (make that rip with a path outside the folder, as M1 will); the CLI's defaults. The tests that put a file
+in to-process and make a rip of it change to give a path.
 
 **In the browser:** with D0's flag (and the folder set with `--folder` until F3 gives it a field), record and
 find the file in the Recordings folder in Finder; drop a file and find its copy there; make a rip's files with
@@ -826,14 +830,14 @@ New rip's line.
 
 ### F4. The path is the control
 
-**Why:** decided 11 December. There are four "Show in Finder" buttons (Rips' action bar, which opens the
-folder above every rip; Done's action bar; the "made in" strip over Review; the report), they open a Finder
+**Why:** decided 11 December. There are three "Show in Finder" buttons (Rips' action bar, which opens the
+folder above every rip; Done's action bar; the report; a fourth, over Review, went with F5), they open a Finder
 window from a page, and they don't all open the same folder. Where the files are should be shown, and showing
 it should be the way there. In a Mac app, "Show in Finder" belongs in a menu.
 
 **What:**
 
-- **Goes:** the four buttons; `/api/open/{which}` and `api.openFolder`.
+- **Goes:** the three buttons; `/api/open/{which}` and `api.openFolder`.
 - **The folder line is the control:** on Done (the "Files" box's folder line), the path (F3's way of
   writing it, with the folder icon before it) is a button. (Narrowed on 12 December by F5: the "made in"
   strip over Review is gone, and in the report the path is plain text, a record of where the files were
@@ -1034,7 +1038,8 @@ Then on 12 December:
 | A recording that has moved (in the app) | "Locate…" only, no bookmarks | M1 |
 | Dragging a made file out of the window | Not done | M1 |
 
-Open as of 12 December: F1's move of an installed copy's data (needed only if such a copy exists).
+Nothing is open. F1's move of an installed copy's data was, until that day: there's no such copy, so it isn't
+done.
 
 
 ## 8. Not part of this
