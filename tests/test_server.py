@@ -743,7 +743,9 @@ def test_settings(client, tmp_path, monkeypatch):
     s = client.put("/api/settings", json={"model": "sonnet", "discogs_token": ""}).json()     # an old page's model is ignored
     assert not s["discogs_token_set"] and s["clean"] == "light"          # what isn't given is kept
     assert client.put("/api/settings", json={"clean": "x; rm -rf /"}).status_code in (400, 422)
-    assert client.post("/api/open/elsewhere").status_code == 404
+    # The folder buttons' route is gone (F4): a made file is shown in the Finder by its rip (`/reveal`).
+    for which in ("inbox", "output", "elsewhere"):
+        assert client.post(f"/api/open/{which}").status_code == 404
 
 
 def cleanup_of(client, job_id):
@@ -985,6 +987,7 @@ def test_the_files_made_are_exports(client):
     assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
                               "TEST Artist - TEST EP - vinylrip report.md"]
     assert there["folder"] == " › ".join([jobs.output.name, *out.relative_to(jobs.output).parts])
+    assert there["path"] == str(out)
     assert there["detail"] == f"3 files with these names are already in {out}."
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
     # Asked on disk, now: a file moved away isn't asked about.
@@ -1014,6 +1017,86 @@ def test_only_a_finished_rips_success_screen_is_seen(client):
     assert client.app.state.jobs.get(job_id).made_seen          # (nothing made: there's nothing to show)
     client.app.state.jobs.update(job_id, made_seen=False)
     assert not client.post(f"/api/jobs/{job_id}/seen").json()["made_seen"]
+
+
+def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
+    """F4: the folder line shows the first file in the Finder, selected; a file's own menu shows that one. Only a
+    file the plan lists, and only to a page on this Mac: from another device (--lan) it's refused."""
+    shown = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p)))
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    reveal = f"/api/jobs/{job_id}/reveal"
+    assert client.post(reveal).status_code == 404                     # nothing made yet
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    out = client.app.state.jobs.plan(job_id).out_dir
+    first, second = out / "TEST Artist - First.mp3", out / "TEST Artist - Second.mp3"
+
+    # No name: the first file. A name: that one.
+    r = client.post(reveal)
+    assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [first]
+    assert client.post(reveal, json={}).json()["opened"] == str(first)
+    r = client.post(reveal, json={"name": second.name})
+    assert r.status_code == 200 and shown[-1] == second
+    # Only a file the plan lists: not another name, a path out of the folder, the rip's own files or the report.
+    for other in ("TEST Artist - Third.mp3", "../job.json", "plan.json", "TEST Artist - TEST EP - vinylrip report.md"):
+        assert client.post(reveal, json={"name": other}).status_code == 404, other
+    assert len(shown) == 3
+    assert client.post("/api/jobs/no-such-rip/reveal").status_code == 404
+
+    # The files are the person's, to move: the first one gone, the folder line shows the next one there; a gone
+    # file named is a 404; none left, their folder; that gone too, it says so.
+    first.rename(out.parent / "TEST moved.mp3")
+    assert client.post(reveal).json()["opened"] == str(second)
+    assert client.post(reveal, json={"name": first.name}).status_code == 404
+    second.unlink()
+    assert client.post(reveal).json()["opened"] == str(out)
+    shutil.rmtree(out)
+    r = client.post(reveal)
+    assert r.status_code == 400 and "aren't there" in r.json()["detail"]
+
+    # From another device: refused, and nothing is shown.
+    n = len(shown)
+    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-vinylrip-token": TOKEN})
+    r = phone.post(reveal)
+    assert r.status_code == 403 and "Mac vinylrip runs on" in r.json()["detail"]
+    assert len(shown) == n
+
+
+def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch):
+    """The question before replacing files shows each of those it lists, and their folder, in the Finder: whatever
+    they are, as a rip that has made nothing yet may ask about files that were there before it."""
+    shown = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p)))
+    output = {**client.get("/api/settings").json()["output"], "formats": ["mp3", "flac"]}
+    job_id = start(client, tracklist_text=TRACKLIST, output=output)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs, render, reveal = client.app.state.jobs, f"/api/jobs/{job_id}/render", f"/api/jobs/{job_id}/reveal"
+    plan = jobs.plan(job_id)
+    tracks, (report, *_) = jobs.would_write(plan)
+    theirs = [tracks[0][1], tracks[1][0], report]              # in two formats' folders, and beside them
+    for f in theirs:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("the person's own")
+    names = client.post(render).json()["files"]
+    assert len(names) == 3
+    for name, f in zip(names, theirs):
+        r = client.post(reveal, json={"there": True, "name": name})
+        assert r.status_code == 200 and shown[-1] == f, name
+    # No name (the folder): its first file, selected.
+    assert client.post(reveal, json={"there": True}).json()["opened"] == str(theirs[0])
+    # Only what making would write; and nothing has been made, so without `there` there's nothing to show.
+    for other in ("../job.json", str(report), "something else.mp3"):
+        assert client.post(reveal, json={"there": True, "name": other}).status_code == 404, other
+    assert client.post(reveal, json={"name": names[0]}).status_code == 404
+    # Moved away since it was asked about: it says so.
+    report.unlink()
+    r = client.post(reveal, json={"there": True, "name": names[2]})
+    assert r.status_code == 404 and r.json()["detail"] == f"“{report.name}” isn't there any more."
+    assert len(shown) == 4
+    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-vinylrip-token": TOKEN})
+    assert phone.post(reveal, json={"there": True, "name": names[0]}).status_code == 403 and len(shown) == 4
 
 
 def test_make_files_asks_about_the_recording_kept_beside_them(client):

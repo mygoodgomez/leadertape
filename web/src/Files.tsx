@@ -9,7 +9,8 @@ import { MeterBars, useMeter } from "./Meter";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
-import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, ProgressBar, Section, Spinner, colours, cx, num, size, help } from "./ui";
+import { host } from "./host";
+import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, colours, cx, num, size, help, useMenu } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
 export function useWaitingFor(): string {
@@ -273,7 +274,8 @@ export function StoppedNote({ job, made, total }: { job: Job; made: number; tota
 
 // --- done ------------------------------------------------------------------------------------------
 
-/** "Music › Vinyl Rips 2026-12-08": where the files are, from the folder they're in. */
+/** "Music › Vinyl Rips 2026-12-08": where the files are, from the folder they're in. (The header's; Done's folder
+ * line writes the whole path, with `pathText`.) */
 export function folderName(dir: string): string {
   return dir.split("/").filter(Boolean).slice(-2).join(" › ");
 }
@@ -282,8 +284,13 @@ const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".
 
 /** Done: a row per file (play, its number, its name, how long and how loud), the folder they're in and what
  * was kept beside them; then what the report has to say, if anything. Playing a file opens its row on the
- * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one. */
-export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onReport: () => void }) {
+ * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one.
+ * `onReveal`: show a file in the Finder (the one named, or the first): pressing the folder line, or "Show in
+ * Finder" in a row's menu (its "More" button, or a right-click on it). Only on the Mac vinylrip runs on. */
+export function FilesBox({ job, plan, onReport, onReveal }: {
+  job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void;
+}) {
+  const reveal = host.local ? onReveal : undefined;
   const player = useFilePlayer();
   const formats = plan.settings.output.formats;
   const n = plan.tracks.length;
@@ -317,8 +324,8 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
             const names = formats.length === 1 && t.file ? t.file : `${stem} ${formats.map((f) => EXTENSIONS[f] ?? f).join(" ")}`;
             const opened = t === open;
             return (
-              <li key={i} className={cx("border-b border-dashed border-line-strong text-sm", opened && "pb-3")}>
-                <div className={cx(LINE, opened && "font-bold")}>
+              <FileRow key={i} title={t.title} file={t.file} onReveal={reveal} className={cx(opened && "pb-3")}
+                lineClassName={cx(opened && "font-bold")} line={<>
                   {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} />
                     : <span aria-hidden className="size-7 shrink-0" />}
                   <span className="tabular w-8 shrink-0 font-normal text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
@@ -327,26 +334,56 @@ export function FilesBox({ job, plan, onReport }: { job: Job; plan: Plan; onRepo
                   <span className={cx("tabular w-28 shrink-0 text-right", !opened && "text-ink-2")}>
                     {!t.file ? <span className="text-accent-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                   </span>
-                </div>
-                {opened && (
+                </>}
+                below={opened && (
                   <FileWave key={t.file} jobId={job.id} file={t.file!} title={t.title} length={t.length}
                     audio={player.audio} onSeek={player.seek} />
-                )}
-              </li>
+                )} />
             );
           })}
         </ol>
-        <p className="mt-3 flex min-w-0 items-center gap-2 text-sm" {...help(plan.out_dir)}>
-          <Icon name="folder" className="size-4 shrink-0" />
-          <span className="shrink-0">{folderName(plan.out_dir)}</span>
-          <span className="min-w-0 truncate text-mute">
-            {plan.settings.output.archive && "// the recording kept beside them as FLAC, with a cue sheet, and the report"}
-          </span>
+        <p className="mt-3 flex min-w-0 items-center gap-2 text-sm">
+          <PathButton path={plan.out_dir} onShow={reveal && (() => reveal())} className="max-w-full shrink" />
+          {plan.settings.output.archive && (
+            <span className="min-w-0 shrink-[2] truncate text-mute">
+              // the recording kept beside them as FLAC, with a cue sheet, and the report
+            </span>
+          )}
         </p>
         {player.element}
       </Section>
       <ReportNote job={job} onReport={onReport} />
     </>
+  );
+}
+
+/** One of Done's files: its line, and under it (`below`) its waveform while it's open. With `onReveal`, a "More"
+ * button (⋯) at the line's end, shown under the pointer or with the keyboard in the row, as Delete is on Rips,
+ * opens its menu; so does a right-click anywhere on the row. */
+function FileRow({ title, file, onReveal, line, below, className, lineClassName }: {
+  title: string; file: string | null; onReveal?: (file?: string) => void; line: React.ReactNode; below?: React.ReactNode;
+  className?: string; lineClassName?: string;
+}) {
+  const menu = useMenu(`“${title}”`, onReveal && file ? [{ label: "Show in Finder", run: () => onReveal(file) }] : []);
+  const has = !!(onReveal && file);
+  return (
+    <li className={cx("group/row border-b border-dashed border-line-strong text-sm", className)}
+      onContextMenu={has ? menu.onContextMenu : undefined}>
+      <div className={cx(LINE, lineClassName)}>
+        {line}
+        {has && (
+          <span className={cx("w-7 shrink-0", !menu.open && "invisible group-focus-within/row:visible group-hover/row:visible")}>
+            <button {...menu.button} aria-label={`More for “${title}”`} {...help("More")}
+              className={cx("grid size-7 place-items-center border transition-colors",
+                menu.open ? "border-ink bg-ink text-paper" : "border-transparent text-ink-2 hover:border-ink hover:text-ink")}>
+              <Icon name="more" />
+            </button>
+          </span>
+        )}
+      </div>
+      {below}
+      {menu.element}
+    </li>
   );
 }
 

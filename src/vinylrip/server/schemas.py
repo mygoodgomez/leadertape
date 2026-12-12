@@ -204,10 +204,16 @@ class Make(BaseModel):
     replace: bool = False            # replace files of the same names already there (the page asks first)
 
 
+class Reveal(BaseModel):
+    name: str | None = None          # a made file's name, as the plan lists it; none, the first file
+    there: bool = False              # instead, a file Make files would replace, as `FilesThere` lists it
+
+
 class FilesThere(Out):
     """Make files refused: files of these names are already where the files go."""
     detail: str
     folder: str                      # where, as the page writes it: "Processed Rips › Artist - Album"
+    path: str                        # and the whole path
     files: list[str]                 # their names, from that folder
 
 

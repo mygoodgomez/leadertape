@@ -11,9 +11,20 @@ declare global {
 export type AppSwitch = "open_at_login" | "menu_bar" | "dock_progress";
 const APP_SWITCHES: Record<AppSwitch, boolean> = { open_at_login: false, menu_bar: true, dock_progress: true };
 
+/** What the server wrote into the page (index.html's meta tags), or null where it didn't (the dev server). */
+function meta(name: string): string | null {
+  const v = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content;
+  return v && !v.startsWith("__") ? v : null;
+}
+
 export const host = {
   /** True inside the Mac app. */
   native: typeof window !== "undefined" && !!window.vinylripHost,
+  /** True when the page is open on the Mac vinylrip runs on, not on another device (`vinylrip serve --lan`): only
+   * then can it show a file in the Finder. */
+  local: meta("vinylrip-local") !== "0",
+  /** The home folder of the Mac vinylrip runs on, which the page writes paths from (see `pathText`). */
+  home: meta("vinylrip-home"),
   /** Whether one of the app's switches is on. (In a browser, never asked: its default.) */
   appSwitch: (name: AppSwitch): boolean => APP_SWITCHES[name],
   /** Turn one of the app's switches on or off. (In a browser, never asked: nothing. M1 does it.) */

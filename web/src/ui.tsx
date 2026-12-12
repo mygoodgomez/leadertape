@@ -1,9 +1,10 @@
 // Small building blocks shared by the screens.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
 import { ditherCover } from "./dither";
+import { host } from "./host";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -73,6 +74,7 @@ const paths = {
   play: "M5 3.5v9l7.5-4.5z",
   pause: "M4.75 3.5h1.5v9h-1.5zM9.75 3.5h1.5v9h-1.5z",     // two filled bars, as heavy as play
   folder: "M2 3h4.5l1.5 1.5h6V13H2z",
+  more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
   upload: "M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10",
   alert: "M8 6v3.5M8 11.5v.01M8 2L1.5 13.5h13z",
   external: "M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5",
@@ -92,7 +94,7 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
   return (
     <svg className={className} viewBox="0 0 16 16" aria-hidden
       fill={filled ? "currentColor" : "none"} stroke="currentColor"
-      strokeWidth={name === "dot" ? 4 : 1.25} strokeLinecap="square" strokeLinejoin="miter">
+      strokeWidth={name === "dot" ? 4 : name === "more" ? 2 : 1.25} strokeLinecap="square" strokeLinejoin="miter">
       <path d={paths[name]} />
     </svg>
   );
@@ -692,6 +694,109 @@ function Balloon({ anchor, at: pointer, children }: { anchor: HTMLElement; at: P
   );
 }
 
+/** A command in a `Menu`. */
+export type MenuItem = { label: string; run: () => void };
+
+/** A menu of commands, as a Mac's: opened by a "More" button (⋯) or by a right-click, over everything else.
+ * `useMenu(label, items)` gives the button's props (`button`, for a `<button>` that says what it's for with an
+ * aria-label), `onContextMenu` for what a right-click opens it on, whether it's `open`, and the `element` to put
+ * on the page. The first item takes the focus; the arrow keys, Home and End move along them, Enter (or a click)
+ * runs one, and Escape, Tab, a click outside, scrolling or resizing the window close it. Closed by the keyboard or
+ * by running an item, the focus goes back to what opened it. */
+export function useMenu(label: string, items: MenuItem[]) {
+  const [at, setAt] = useState<{ x: number; y: number; under: DOMRect | null; from: HTMLElement | null } | null>(null);
+  const close = (refocus: boolean) => {
+    if (refocus && at?.from?.isConnected) at.from.focus();
+    setAt(null);
+  };
+  const button = {
+    type: "button" as const, "aria-haspopup": "menu" as const, "aria-expanded": at !== null,
+    onClick: (e: ReactMouseEvent<HTMLElement>) => {
+      if (at) return close(false);
+      const r = e.currentTarget.getBoundingClientRect();
+      setAt({ x: r.right, y: r.bottom, under: r, from: e.currentTarget });
+    },
+  };
+  const onContextMenu = (e: ReactMouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    setAt({ x: e.clientX, y: e.clientY, under: null, from: document.activeElement as HTMLElement | null });
+  };
+  const element = at && createPortal(
+    <MenuList label={label} items={items} at={at} onClose={close} />,
+    at.from?.closest("dialog") ?? document.body);
+  return { open: at !== null, button, onContextMenu, element };
+}
+
+function MenuList({ label, items, at, onClose }: {
+  label: string; items: MenuItem[]; at: { x: number; y: number; under: DOMRect | null; from: HTMLElement | null };
+  onClose: (refocus: boolean) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const shut = useRef(onClose);
+  shut.current = onClose;
+  // In the top layer, so no box's overflow clips it; under its button, its right edge on the button's (or at
+  // the pointer), moved to stay in the window, above the button if there's no room below.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    if (el.showPopover && !el.matches(":popover-open")) el.showPopover();
+    const { width, height } = el.getBoundingClientRect();
+    const margin = 6;
+    let left = at.under ? at.x - width : at.x, top = at.y + (at.under ? 2 : 0);
+    if (top + height > window.innerHeight - margin) top = at.under ? at.under.top - 2 - height : at.y - height;
+    left = Math.max(margin, Math.min(left, window.innerWidth - margin - width));
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(Math.max(margin, top))}px`;
+    el.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [at]);
+  useEffect(() => {
+    const outside = (e: Event) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || at.from?.contains(t)) return;   // its button opens and closes it itself
+      shut.current(false);
+    };
+    const gone = () => shut.current(false);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("scroll", gone, true);
+    window.addEventListener("resize", gone);
+    window.addEventListener("blur", gone);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("scroll", gone, true);
+      window.removeEventListener("resize", gone);
+      window.removeEventListener("blur", gone);
+    };
+  }, [at]);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const all = [...ref.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === "ArrowDown" ? (i + 1) % all.length : e.key === "ArrowUp" ? (i - 1 + all.length) % all.length
+      : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+    e.stopPropagation();          // the page's own shortcuts leave the menu's keys alone
+    if (to !== null) {
+      e.preventDefault();
+      all[to]?.focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      onClose(true);
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      onClose(true);
+    }
+  };
+  return (
+    <div ref={ref} role="menu" aria-label={label} popover="manual" onKeyDown={onKeyDown}
+      className="fixed inset-auto m-0 min-w-44 border border-ink bg-panel p-0 py-1 text-sm text-ink shadow-[2px_2px_0_var(--ink)]">
+      {items.map((item) => (
+        <button key={item.label} type="button" role="menuitem" tabIndex={-1}
+          className="block w-full px-3 py-1.5 text-left whitespace-nowrap outline-none hover:bg-ink hover:text-paper focus:bg-ink focus:text-paper"
+          onClick={() => { onClose(true); item.run(); }}>
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Hairlines stacked, either side of a title. */
 export function Stripes({ className }: { className?: string }) {
   return (
@@ -1015,6 +1120,44 @@ export function colours() {
 export const CANVAS_FONT = `10px "JetBrains Mono Variable", ui-monospace, Menlo, monospace`;
 
 // --- formatting -----------------------------------------------------------------------------------
+
+/** A folder or file as a person reads it (section 2 of docs/mac-layout-plan.md): from the home folder down, with
+ * " › " between the parts, "Music › vinylrip › Processed Rips", never "/Users/…". `~/Music` reads the same. On
+ * another disk, from the disk's name ("Records › Rips", not "/Volumes/Records/Rips"); anywhere else, from the top.
+ * Show the whole path in a help balloon with it. `home`: the Mac's home folder, which the server writes into the
+ * page; without it (the dev server), a /Users/name or /home/name at the start is taken to be it. */
+export function pathText(path: string, home: string | null = host.home): string {
+  const trimmed = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const top = home?.replace(/\/+$/, "");
+  let rest: string;
+  if (trimmed === "~" || trimmed.startsWith("~/")) rest = trimmed.slice(1);
+  else if (top && (trimmed === top || trimmed.startsWith(top + "/"))) rest = trimmed.slice(top.length);
+  else if (!top && /^\/(Users|home)\/[^/]+(\/|$)/.test(trimmed)) rest = trimmed.replace(/^\/(Users|home)\/[^/]+/, "");
+  else rest = trimmed.replace(/^\/Volumes(?=\/)/, "");
+  const parts = rest.split("/").filter(Boolean);
+  return parts.length ? parts.join(" › ") : rest === "" && trimmed !== "/" ? "Home" : "/";
+}
+
+/** A path that shows its file or folder in the Finder when pressed: written as `pathText` does, the folder icon
+ * before it. It reads as a path, not a button (no brackets or border; underlined under the pointer), and its help
+ * balloon says what pressing it does, then the whole path. Where there's no Finder to show it in (`onShow`
+ * missing: a page open on another device), the same line, as text. */
+export function PathButton({ path, onShow, className }: {
+  path: string; onShow?: () => void; className?: string;
+}) {
+  const inner = <>
+    <Icon name="folder" className="size-4 shrink-0" />
+    <span className="min-w-0 truncate">{pathText(path)}</span>
+  </>;
+  if (!onShow) return <span className={cx("flex min-w-0 items-center gap-2", className)} {...help(path)}>{inner}</span>;
+  return (
+    <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
+      className={cx("flex min-w-0 cursor-pointer items-center gap-2 text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
+      {inner}
+    </button>
+  );
+}
+
 
 export function duration(seconds: number): string {
   const s = Math.round(seconds);
