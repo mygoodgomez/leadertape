@@ -1,6 +1,6 @@
 """The web page in a real (headless) browser, on a synthetic recording, offline (no catalogs).
 
-Screenshots of each screen, light and dark, desktop and phone width, go to $VINYLRIP_SHOTS if set.
+Screenshots of each screen, light and dark, at two window sizes, go to $VINYLRIP_SHOTS if set.
 What a failed test saw (a screenshot of each page, the console, a trace) goes to $VINYLRIP_FAILURES if set,
 or to failed/ in $VINYLRIP_SHOTS.
 """
@@ -275,7 +275,7 @@ def shoot(page, name):
     Path(folder).mkdir(parents=True, exist_ok=True)
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
-        for width, height in ((1320, 840), (1100, 700)):        # the Mac layout plan's two windows
+        for width, height in ((1320, 840), (1100, 700)):        # as it's laid out, and the narrowest
             resize(page, width, height)
             page.screenshot(path=f"{folder}/{name}-{width}x{height}-{scheme}.png")
     page.set_viewport_size({"width": 1200, "height": 900})
@@ -401,7 +401,7 @@ def test_rip_in_the_browser(server, tmp_path, page):
     page.mouse.move(*AWAY)
     page.get_by_role("button", name="Make MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
-    # Where they are is the way there (F4): the folder line, not a "Show in Finder" button.
+    # Where they are is the way there: the folder line, not a "Show in Finder" button.
     expect(files_box(page).get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
@@ -947,7 +947,7 @@ def shown_in_finder(page, shown, want):
 
 
 def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatch):
-    """F4, the path is the control: on Done, the folder line shows the first file in the Finder, selected; each
+    """The path is the control: on Done, the folder line shows the first file in the Finder, selected; each
     file's "More" menu, by its button, the keyboard or a right-click on the row, shows that one. "Show in Finder"
     is only ever a menu item, and a page open on another device offers none of it."""
     from playwright.sync_api import expect
@@ -2045,7 +2045,7 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     bar = page.locator("main + div")                                         # the action bar, under the page
     expect(bar.get_by_text("2 rips", exact=True)).to_be_visible()
     shoot(page, "5.1-rips")
-    # No "Show in Finder" in the bar (F4): a made file is shown in the Finder from its rip's Done.
+    # No "Show in Finder" in the bar: a made file is shown in the Finder from its rip's Done.
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
     # To review: both, each with its next step.

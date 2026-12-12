@@ -1,4 +1,4 @@
-// Where the page is running: a browser, or (later, package M1) the Mac app, which shows this same page in a
+// Where the page is running: a browser, or (later: docs/mac-app-plan.md) the Mac app, which shows this same page in a
 // window of its own and says so by setting `window.vinylripHost` before the page loads. The one seam between the
 // two: anything that only makes sense in the app is shown only when `native`.
 
@@ -27,6 +27,6 @@ export const host = {
   home: meta("vinylrip-home"),
   /** Whether one of the app's switches is on. (In a browser, never asked: its default.) */
   appSwitch: (name: AppSwitch): boolean => APP_SWITCHES[name],
-  /** Turn one of the app's switches on or off. (In a browser, never asked: nothing. M1 does it.) */
+  /** Turn one of the app's switches on or off. (In a browser, never asked: nothing. The app will do it.) */
   setAppSwitch: (_name: AppSwitch, _on: boolean): void => {},
 };

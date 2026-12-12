@@ -1,9 +1,8 @@
-# The Mac app (M1): implementation plan
+# The Mac app: implementation plan
 
-Written 11 December 2026, against `feature/mac-layout` at 212b628 (since merged to `main`). It is the detail
-that `docs/mac-layout-plan.md` promised for its last package, M1. Revised on 12 December: brought in line
-with the layout plan's packages about files (F1 to F5), with Nik's answers to section 7, and with what a
-review of the plan found missing.
+Written 11 December 2026, last checked against the code on 12 December, at c17111a. None of it is built yet. The
+layout it builds on is finished: that plan and its mock screens are in the git history
+(`docs/mac-layout-plan.md` and `docs/mac-layout/` at c17111a).
 
 vinylrip becomes an app you double-click: its own window, its own Dock icon, a menu bar item while a record
 plays, notifications under its own name, and nothing to install first. Inside, it is what it is today: the same
@@ -13,14 +12,13 @@ Three things shape the plan:
 
 - **As much as possible is still tried in a browser first.** Everything the engine and the page need for the
   app (stage A) is built and tested with `vinylrip serve`, in a browser, before any native code depends on it.
-- **The native part needs a Mac.** Cloud agents run Linux and can't build or run a Mac app. Stage A can be done
-  anywhere; stages B and C are done in a Claude Code session on Nik's Mac (section 3).
+- **It's built on Nik's Mac**, one branch at a time (section 3). Stages B and C couldn't be done anywhere else.
 - **The risky questions are asked first, cheaply.** A short spike (B0) puts a signed app with the bundled
   Python in front of a real turntable before the rest of stage B is built on the answer.
 
 Contents: [the shape](#1-the-shape), [what's there already](#2-whats-there-already),
 [rules for every package](#3-rules-for-every-package), [order](#4-order), [the packages](#5-the-packages),
-[decisions](#6-decisions), [questions for Nik](#7-questions-for-nik), [pros, cons and what lasts](#8-pros-cons-and-what-lasts),
+[decisions](#6-decisions), [still open](#7-still-open), [pros, cons and what lasts](#8-pros-cons-and-what-lasts),
 [not part of this](#9-not-part-of-this).
 
 
@@ -48,7 +46,7 @@ How they talk:
 
 | From → to | How | For |
 |---|---|---|
-| shell → engine | HTTP to `127.0.0.1:<port>`, with a key | what's running (`/api/activity`), the meters (`/api/record/events`), Stop, a file opened from Finder |
+| shell → engine | HTTP to `127.0.0.1:<port>`, with the engine's token | what's running (`/api/activity`), the meters (`/api/record/events`), Stop, a file opened from Finder |
 | engine → shell | JSON lines on the engine's stdout | "ready" with the port, and each notification to show |
 | page → shell | `window.webkit.messageHandlers.vinylrip.postMessage(…)` | the app's switches, dragging the window, choosing a folder |
 | shell → page | a `vinylrip:host` event on `window` | menu commands (Settings, New rip, the sidebar, Undo), a notification clicked, full screen on or off |
@@ -72,56 +70,72 @@ interpreter. A relocatable Python from python-build-standalone does, so the engi
 it runs from a checkout.
 
 **Why HTTP on a port, not a custom URL scheme.** A `vinylrip://` scheme handler would give the page a fixed
-address and need no key, but audio elements and long-lived event streams through a scheme handler are a known
-source of trouble in WKWebView. The server is there already; the app gives it a key instead (A2).
+address, but audio elements and long-lived event streams through a scheme handler are a known source of trouble
+in WKWebView. The server is there already, and already refuses other websites (section 2).
 
 
 ## 2. What's there already
 
-Read before starting. Line numbers are of 212b628; `main` has moved on since, so find each by its name.
-
 | What | Where | What it means for the app |
 |---|---|---|
-| The seam | `web/src/host.ts`: `host.native`, `appSwitch`, `setAppSwitch`; set by `window.vinylripHost` existing before the page loads | A5 grows it; nothing else in the page asks where it is running |
-| Room for the window buttons | `Shell.tsx:97`: 78px at the title bar's left when `host.native` | B2 puts the buttons there |
-| The app's switches | `Settings.tsx`: "The app" box (open at login, menu bar, Dock), shown when `host.native` | B7 makes them work |
-| ⌘, and ⌃⌘S | `Shell.tsx:31`: handled by the page's own key listener | B2's menus take them over inside the app |
-| Starting the engine | `cli.py` `serve()`: uvicorn on `127.0.0.1`, a sentence printed when up, Ctrl-C stops it | A2 adds the app's way of starting it |
-| The LAN key | `server/app.py:158`: a key in `?key=`, kept as a cookie, asked of every request that isn't from this Mac | A2 asks it of this Mac too |
-| Where vinylrip keeps its own things | `paths.py`. After the layout plan's F1, any copy that isn't a checkout keeps them in `~/Library/Application Support/vinylrip/` and `~/Library/Caches/vinylrip/`, and the bundled engine isn't a checkout | Nothing for the app to set (A3) |
-| The two folders: recordings, and the files made | today `--folder` and `--out`. F2 makes them settings, with defaults; F3 shows them in a Files pane, typed as paths | A3 and B8 add "Change…" |
-| A rip's recording | after F2, a whole path, and whether vinylrip wrote it (`ours`) | A3 makes rips of files where they are |
-| The files made | after F5, followed only while the success screen is up: no "out of date", nothing checked later | File › Show in Finder only there (B2) |
+| The seam | `web/src/host.ts`: `host.native` (true when `window.vinylripHost` exists before the page loads), `local`, `home`, `appSwitch`, `setAppSwitch` | A5 grows it; nothing else in the page asks where it is running |
+| Room for the window buttons | `TitleBar` in `Shell.tsx`: 78px at the left when `host.native` | B2 puts the buttons there |
+| The app's switches | `TheApp` in `Settings.tsx` (open at login, menu bar, Dock), shown when `host.native` | B7 makes them work |
+| ⌘, and ⌃⌘S | `useKeys` in `Shell.tsx` | B2's menus take them over inside the app |
+| Starting the engine | `serve()` in `cli.py`: uvicorn on `127.0.0.1`, a sentence printed when up, Ctrl-C stops it | A2 adds the app's way of starting it |
+| Keeping others out | `guard` in `server/app.py`: only answers to the hosts `localhost` and `127.0.0.1`, and anything that changes something needs the token written into the page. So another website can't use the engine | Enough for the app; A2 lets the shell choose the token, so it can make its own calls |
+| Where vinylrip keeps its own things | `paths.py`: a copy that isn't a checkout keeps them in `~/Library/Application Support/vinylrip/` and `~/Library/Caches/vinylrip/`, and the bundled engine isn't a checkout | Nothing for the app to set |
+| The two folders: recordings, and the files made | `folders.py`, and Settings › Files, where each is typed as a path and checked. Installed, they're `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips` until changed | A3 and B8 add "Change…" |
+| A rip's recording | `Job.recording`, a whole path, and `Job.ours`: whether vinylrip wrote it. "Delete rip" trashes it only if so | A3 makes rips of files where they are |
+| The files made | Exports: shown once after a make (`Job.made_seen`), then not followed | File › Show in Finder only while they're shown (B2) |
+| Showing a file in Finder | `POST /api/jobs/{id}/reveal` (`open -R`) | The menu's item uses it |
 | Notifications | `pipeline.notify` runs `osascript`; `server/notices.py` decides which go out | A2 hands them to the shell; they stop arriving under Script Editor's name |
-| Trash and Finder | `inputs.trash` (`osascript`, JavaScript, `NSFileManager`), `inputs.reveal` (`open -R` after F4) | Work unchanged from inside an app; checked in B0 |
+| The Trash | `inputs.trash` (`osascript`, JavaScript, `NSFileManager`) | Works unchanged from inside an app; checked in B0 |
 | ffmpeg | found on `PATH` by name everywhere; `audio.resampler()` uses soxr if the build has it | The shell puts `Resources/bin` first on the engine's `PATH`. No engine change |
 | The page's own build | `server/webbuild.py`: does nothing when there's no `web/` folder beside the package | Nothing to switch off in the bundle |
 | Fonts | `@fontsource-variable/jetbrains-mono`, built into the page | The page asks nothing of the network for itself |
-| What the page keeps in the browser | `localStorage`: the theme, the sidebar hidden or shown, each rip's EQ while it's switched off | Kept per address, so the app's port should stay the same between launches (A2) |
-| Safari | One comment in `player.ts`. The browser tests run in Chromium only | The app's web view is Safari's engine: A1 |
+| What the page keeps in the browser | `localStorage`: the theme, the sidebar full or collapsed, each rip's EQ while it's switched off | Kept per address, so the app's port should stay the same between launches (B2) |
+| Data saved by a newer version | `migrate.py` refuses a rip from a newer vinylrip, and says so | C2 adds the tests, and the same for settings |
+| Safari | The browser tests run in Chromium only | The app's web view is Safari's engine: A1 |
 | Keeping the Mac awake | Nothing | B3 |
-
-The licences that matter for shipping are in `docs/before-launch.md`: mutagen is GPL-2.0-or-later, and the repo
-has no LICENSE yet. That only bites when the app is given to someone else (C1).
 
 
 ## 3. Rules for every package
 
-The rules of `docs/mac-layout-plan.md` section 3 still hold: set up as the README says; never delete or skip a
-test, weaken an assertion or raise a timeout to get a pass; run the whole suite before and after and write down
-the counts; regenerate `web/src/api.gen.ts` after changing `server/schemas.py`; use the page's existing parts;
-one package, one branch, one pull request. And the words of its section 2. Added for this plan:
+**How the work is done**
 
-- **Where a package can be done.** Stage A: anywhere, a cloud container included. Stages B and C and Q2: on a
-  Mac, by an agent working in Nik's checkout (decided 12 December): a Claude Code session started there, or a
-  cloud session connected to it with Remote Control. Each package below says which. A package that needs a Mac
-  is never "done" on the strength of code that wasn't built and run.
-- **A Mac build on every push, once the repo is public.** GitHub's macOS runners are free for public repos:
-  from then on a workflow runs `mac/build.sh` (ad hoc signed) and `mac/check.sh` on each push. Release
-  signing (C1, C2) stays on Nik's Mac, so the update signing key never goes to GitHub.
+- **On Nik's Mac, in this checkout**, one package, one branch and one pull request at a time.
+- **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find
+  things by their words and roles, so a package may have to change some: only to follow a change this plan asks
+  for, and the pull request says which and why.
+- **Run the whole suite before and after** (`VINYLRIP_REQUIRE_E2E=1 .venv/bin/pytest`) and write down the counts.
+  After changing a test that waits on something, run this stress check too, three times:
+
+  ```
+  .venv/bin/pytest -q -n 12 tests/test_e2e.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py
+  ```
+
+- **After changing `server/schemas.py`**, run `.venv/bin/python -m vinylrip.server.openapi` and commit
+  `web/src/api.gen.ts`.
+- **Use the page's own parts** (`web/src/ui.tsx`) and colours. No rounded corners, no new font.
 - **`vinylrip serve` in a browser keeps working exactly as it does.** Every engine change in this plan sits
   behind `--app`, `--fake-host` or a setting whose default is today's behaviour. The command line (`vinylrip
   FILE …`) isn't touched.
+- **Nik's own data is never used for a check.** Everything a script or an agent launches gets
+  `VINYLRIP_HOME`, `VINYLRIP_CACHE`, `VINYLRIP_ENV` and its folders pointed at a temporary place.
+
+**The words people read**
+
+- It's a *recording*, not a take. *Release info* is what you give a rip; "tracklist" is only the list of tracks.
+  *ID tracks*, *ID'ing tracks*. The *interface* and its *inputs*. *Volume* for how loud the files are; "level" only
+  for the input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s.
+- A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
+- A folder is written from the home folder down, with " › " between the parts ("Music › vinylrip › Raw
+  Recordings"), never as `/Users/…`; the whole path is in its help balloon. `pathText` in `ui.tsx` does it.
+- The path is the control that shows a file in Finder. "Show in Finder" is only ever a menu item.
+
+**The native part**
+
 - **The shell knows nothing about rips.** No rule about a rip's states, words or files is written in Swift. If
   the shell needs to know something, the engine tells it in a form ready to show (a title, a fraction, a
   sentence). The words stay in one place, and the Swift stays small enough to check by hand.
@@ -133,15 +147,13 @@ one package, one branch, one pull request. And the words of its section 2. Added
   and checks no process is left behind; a screenshot of the window (`screencapture`); and, for what a script
   can't see (the menu bar, the Dock, a notification, a permission prompt), a list of what was looked at by eye
   and what wasn't.
-- **Nik's own data is never used for a check.** Everything a script or an agent launches gets
-  `VINYLRIP_HOME`, `VINYLRIP_CACHE`, `VINYLRIP_ENV` and its folders pointed at a temporary place.
 - **No secrets in the repo.** Signing identities, notarisation credentials and the like live in Nik's
   keychain and are named, not written, in scripts.
-- **The folders are the person's and are named**, as the layout plan's section 2 writes paths. (This replaces
-  the first version's rule not to name the folder recordings are kept in: F2 and F3 made it a folder the
-  person chooses.)
-- **The files made aren't followed** (F5). After the success screen, nothing in the app or the engine looks
-  for them, checks them or offers them. The recording is the only file a rip keeps track of.
+- **A Mac build on every push, once the repo is public.** GitHub's macOS runners are free for public repos:
+  from then on a workflow runs `mac/build.sh` (ad hoc signed) and `mac/check.sh` on each push. Release
+  signing (C1, C2) stays on Nik's Mac, so the update signing key never goes to GitHub.
+- **The files made aren't followed.** After the success screen, nothing in the app or the engine looks for them,
+  checks them or offers them. The recording is the only file a rip keeps track of.
 
 
 ## 4. Order
@@ -158,15 +170,12 @@ B0 the spike ──► B1 the bundle ──────┘                   │
                                                          └──► B9 icon and About ──► C1 signing ──► C2 updates ──► Q2
 ```
 
-- **The layout is on `main`** (merged since this plan was first written). This plan's work lands on `main`
-  too, package by package: none of it changes what a browser user sees.
-- **B0 first on the Mac, alongside stage A.** It needs nothing from stage A (it shows today's page from a
-  hand-started server) and its answers can change B1 and B2.
-- **The layout plan's F1 to F5 come before A3.** A3 builds on F2's whole paths and `ours`, F3's Files pane
-  and F5's success screen. The rest of stage A doesn't wait for them.
-- **Stage A in any order**, side by side, except A5 after A4.
-- **B2 needs A2, A5 and B1.** B3 to B9 need B2 and are independent of each other.
+- **A1 first** (decided 12 December), **then B0.** B0 needs nothing from stage A (it shows today's page from a
+  hand-started server), and its answers can change B1 and B2.
+- **Stage A in any order**, except A5 after A4.
+- **B2 needs A2, A5 and B1.** B3 to B9 need B2 (B6 and B8 need A3 too) and are independent of each other.
 - **C1 then C2, last before Q2.** C1 signs whatever B built; C2 publishes what C1 signed.
+- **Issue #112 before Q2:** a run-out that isn't noticed matters more with the window closed.
 
 Rough sizes: A1 medium, A2 medium, A3 medium, A4 small, A5 small, B0 medium, B1 large, B2 large, B3 small,
 B4 small, B5 medium, B6 medium, B7 small, B8 small, B9 small, C1 medium, C2 medium, Q2 small.
@@ -175,8 +184,6 @@ B4 small, B5 medium, B6 medium, B7 small, B8 small, B9 small, C1 medium, C2 medi
 ## 5. The packages
 
 ### A1. The page in Safari
-
-Anywhere for the code; the checking needs a Mac (Safari, and Playwright's WebKit).
 
 **Why:** the app's window is a WKWebView, Safari's engine. The page has only ever been tested in Chromium.
 Finding the differences in a browser is far cheaper than finding them inside the app.
@@ -187,10 +194,8 @@ Finding the differences in a browser is far cheaper than finding them inside the
   `.venv/bin/playwright install webkit` once.
 - Run the whole browser suite in WebKit. Each failure is either a real difference (fix the page) or a test
   that leaned on Chromium (fix the test, and say so).
-- Go through the journey of Q1 by hand in Safari itself, including the help balloons (left untried by Q1).
-- Playwright's WebKit also runs on Linux, so the WebKit run could go in a cloud container or CI, if its browser
-  download is allowed there. It isn't Safari: Linux WebKit decodes audio differently, so playing and the meters
-  are still checked on the Mac.
+- Go through Q2's journey by hand in Safari itself, as far as a browser goes, and the help balloons, which have
+  never been tried there.
 
 **Look especially at:** playing the recording and switching Original / Cleaned / Removed (`player.ts`, an audio
 element fed through an `AudioContext`); the EQ; playing before any click on the page (Safari's autoplay rule;
@@ -205,18 +210,15 @@ scrollbars and focus rings, which Safari draws its own way.
 
 ### A2. The engine, started by an app
 
-Anywhere.
-
 **What:** `vinylrip serve --app` (hidden, like `--fake-input`), which changes five things:
 
 1. **Ready, as a line.** Instead of the sentence, one JSON line on stdout once it's listening:
    `{"t": "ready", "port": 8766, "version": "0.1.0"}`. `--port 0` is allowed and picks a free port.
-2. **A key, for this Mac too.** The key comes from the environment (`VINYLRIP_APP_KEY`; the shell makes a new
-   one each launch). Every request needs it, loopback or not: as the cookie the LAN key already uses, or as
-   `Authorization: Bearer …` for the shell's own calls. And the request's `Host` must be `127.0.0.1:<port>` or
-   `localhost:<port>`. Why: without this, any web page open in any browser on the Mac can post to the engine
-   (start a recording, delete a rip). A browser session of plain `vinylrip serve` is as open as it is today;
-   closing that is a separate piece of work (section 8).
+2. **The shell chooses the token.** It comes from the environment (`VINYLRIP_TOKEN`; the shell makes a new one
+   each launch) and is passed to `create_app`, which already takes one. The shell sends it as `X-Vinylrip-Token`
+   with its own calls (Stop, a file opened from Finder), as the page does. Nothing else about who may use the
+   engine changes: see `guard` in section 2. (This plan first asked for a second key, on the belief that any
+   website could post to the engine. It can't.)
 3. **It stops when the shell does.** stdin closing stops the server as Ctrl-C does (the record worker already
    works this way and keeps what's recorded). So an app that crashes leaves nothing running.
 4. **Notifications go to the shell.** `Notifier` writes `{"t": "notify", "kind": "review", "text": "…",
@@ -225,44 +227,33 @@ Anywhere.
 5. **Nothing else is printed on stdout.** Everything for a person goes to stderr, which the shell writes to a
    log.
 
-`--app` with `--lan` is refused for now (section 8).
+`--app` with `--lan` is refused for now (section 9).
 
-**Tests:** pytest, started as a subprocess: the ready line; a request without the key is refused from
-loopback, with it is served; a wrong `Host` is refused; closing stdin stops it within a few seconds, with a
-recording on the pretend interface kept as a rip; a notification arrives as a line and `osascript` isn't run.
+**Tests:** pytest, started as a subprocess: the ready line; a change with the token from the environment is
+accepted, and refused with another; closing stdin stops it within a few seconds, with a recording on the pretend
+interface kept as a rip; a notification arrives as a line and `osascript` isn't run.
 
 **Nik can:** nothing new to see; `vinylrip serve` is unchanged.
 
 
 ### A3. Files by path, and Locate…
 
-Anywhere. Needs the layout plan's F1, F2, F3 and F5.
-
-**What the app uses, after the layout plan's F packages** (nothing here for the shell to set):
-
-| What | Where | From |
-|---|---|---|
-| Rips, settings and the Discogs token | `~/Library/Application Support/vinylrip/` | F1's default for a copy that isn't a checkout |
-| The cache | `~/Library/Caches/vinylrip/` | F1 |
-| Recordings | `~/Music/vinylrip/Raw Recordings` by default; the person's choice | F2, F3 |
-| The files made | `~/Music/vinylrip/Processed Rips` by default, a folder per release in it; the person's choice | F2, F3 |
-
-`~/Music` because it's where a person looks, Time Machine backs it up, and macOS doesn't ask permission for it
-(it does for Desktop, Documents and Downloads). The environment variables still move everything, for
-`mac/check.sh` and the tests.
+The app sets no folders: an installed copy's defaults (section 2) are the ones it uses. The environment variables
+still move everything, for `mac/check.sh` and the tests.
 
 **Changes:**
 - **A file used where it is**: `POST /api/inbox/local {"path": "…"}`, only under `--app` or `--fake-host` (A4). It makes a rip of
-  the file at that path, with no copy and `ours` false (F2), so "Delete rip" never trashes it. Same checks as an
+  the file at that path, with no copy and `ours` false, so "Delete rip" never trashes it. Same checks as an
   upload (an audio file `audio.probe` can read; "that's already a rip" if a rip uses the same path). Used by the
   window's drop, "Choose a file…", the Dock, File › Open Recording… and "Open With" (A5, B6).
 - **A recording that has gone missing**: when a rip's recording isn't at its path, the rip says "Can't find
   “side-a.wav”." and, in the app, offers "Locate…" (decided 12 December: no bookmarks). `POST
   /api/jobs/{id}/locate {"path": "…"}` takes the file only if its sha256 is the recording's (the analysis
-  works it out already; keep it on the job if it isn't kept), and says "That's a different recording." if not.
+  works it out and keeps it in the plan, `Plan.checksum`; a rip not yet ID'd has none, so work it out when the
+  rip is made), and says "That's a different recording." if not.
   In a browser the rip says the same, without the button: a browser can't hand over a path.
 - **"Change…" beside the Files pane's two folders**, shown only when `host.native`, from `host.chooseFolder()`
-  (A5, B8). The typed path (F3) stays.
+  (A5, B8). The typed path stays.
 
 **Tests:** `inbox/local` with a good file (a rip, its path as given, `ours` false), a file that isn't audio, a
 path already a rip's, and with neither flag; deleting that rip leaves the file; `locate` with the same recording
@@ -272,15 +263,9 @@ moved (the rip plays again), with a different file (refused), and for a rip whos
 file where it is; move the file in Finder; open the rip and "Locate…" it.
 
 
-### A3b. Bringing existing rips over: not done
-
-Decided 12 December: the app starts empty. Rips made from the checkout stay there and still open with
-`vinylrip serve`.
-
-
 ### A4. A pretend app for the browser
 
-Anywhere. The same idea as D0's pretend interface.
+The same idea as the pretend interface (`--fake-input`).
 
 **What:** `vinylrip serve --fake-host` (hidden) serves the page with `window.vinylripHost` set to a stand-in:
 switches kept in memory, every call recorded in `window.vinylripHostCalls`, `chooseFolder` and `chooseFile`
@@ -288,7 +273,7 @@ answered by a small text box (a path typed in), and events the shell would send 
 `window.vinylripHost.send(name, detail)` from the console.
 
 **Why:** everything behind `host.native` (the 78px gap, "The app" in Settings, the folders' "Change…",
-"Locate…") can be seen and tested in a browser, on Linux, without the app.
+"Locate…") can be seen and tested in a browser, without the app.
 
 **Tests:** the existing test that a plain browser never shows native-only parts stays; new ones show each
 part appearing under `--fake-host` and each call being made.
@@ -298,7 +283,7 @@ part appearing under `--fake-host` and each call being made.
 
 ### A5. The bridge
 
-Anywhere. Needs A4.
+Needs A4.
 
 **What:** `web/src/host.ts` grows from three members to the whole contract, so the page's side and the
 shell's side can be built apart. The page's side is built and tested here against A4's stand-in; B2 to B8
@@ -346,7 +331,7 @@ release info) still reaches the page as now.
 
 ### B0. The spike
 
-On the Mac. Worth a day at most. Its code may be kept as the start of B1 and B2 or thrown away; its answers
+Worth a day at most. Its code may be kept as the start of B1 and B2 or thrown away; its answers
 are written at the foot of this plan either way.
 
 **What:** the smallest thing that can be put in front of a turntable: a Swift window with a web view; a
@@ -372,7 +357,6 @@ in; the engine started by the app; all of it signed (ad hoc is enough) with the 
 9. How long from double-click to the page, and how big the bundle is.
 10. Sparkle (C2) added as a Swift package and copied into the bundle by a script, with no Xcode project:
     does "Check for Updates…" find, install and relaunch a second build served from a folder on the Mac?
-
 11. A recording in `~/Downloads`, `~/Documents`, `~/Desktop` and on an external drive, dropped on the window and
     chosen with the file panel: can the engine (a child process) read it where it is? Does macOS ask, and in
     whose name? Does choosing it in the panel count as permission for the child?
@@ -389,7 +373,7 @@ it for the engine), and that's Nik's call too.
 
 ### B1. The bundle
 
-On the Mac. Needs B0's answers.
+Needs B0's answers.
 
 **What:** `mac/build.sh` makes `dist/vinylrip.app` from a clean checkout, the same way every time:
 
@@ -414,7 +398,7 @@ On the Mac. Needs B0's answers.
    identity named in `VINYLRIP_SIGN_IDENTITY`, ad hoc if it's unset, with the entitlements B0 found.
 
 And `mac/check.sh`, the check every later package runs (section 3): builds, launches on a pretend interface
-(the shell passes `VINYLRIP_FAKE_INPUT` through as `--fake-input`) with temporary data, reads the port and key
+(the shell passes `VINYLRIP_FAKE_INPUT` through as `--fake-input`) with temporary data, reads the port and token
 the shell wrote for it, records ten seconds, stops, sees the rip, quits the app, and sees no `python` or
 `ffmpeg` of its own left.
 
@@ -423,15 +407,14 @@ the shell wrote for it, records ten seconds, stops, sees the rip, quits the app,
 
 ### B2. The shell
 
-On the Mac. Needs A2, A5, B1. The large one.
+Needs A2, A5, B1. The large one.
 
 **Starting.** A window at once, with a launch screen in the page's colours (the dotted paper, the mark), so
-there's no blank second while Python starts. The shell makes a key, starts the engine with `--app`,
+there's no blank second while Python starts. The shell makes a token, starts the engine with `--app`,
 `Resources/bin` first on `PATH` and `PYTHONDONTWRITEBYTECODE=1`, and waits for "ready". It asks for port 8766
 (the page's theme and sidebar are remembered per address) and takes any free one if that's taken. That loses
 the theme and sidebar whenever 8766 is busy: keeping those two in the engine's settings instead would make the
-port not matter. Say which in the pull request. It puts the key in the
-web view's cookie store and loads the page. The engine's stderr goes to `~/Library/Logs/vinylrip/engine.log`,
+port not matter. Say which in the pull request. Then it loads the page. The engine's stderr goes to `~/Library/Logs/vinylrip/engine.log`,
 started afresh at 5 MB.
 
 **When the engine doesn't start, or stops:** the window says so in plain words, with the log's last lines,
@@ -469,7 +452,7 @@ rip itself.
 The page's other keys (Space, J, K, I, O and the rest on Review) stay the page's.
 
 **Tests:** `mac/check.sh`; the browser suite once more, in WebKit, against the engine the app started (the
-check script prints its address and key); by eye, a list in the pull request: each menu item, each web-view
+check script prints its address); by eye, a list in the pull request: each menu item, each web-view
 point above, launch with the engine made to fail (a wrong `PATH`).
 
 **Nik can:** use the app for a whole rip, with the mouse and with the menus.
@@ -477,7 +460,7 @@ point above, launch with the engine made to fail (a wrong `PATH`).
 
 ### B3. Closing, quitting, sleeping
 
-On the Mac. Needs B2.
+Needs B2.
 
 - **Closing the window doesn't quit.** The app stays in the Dock, and whatever is running carries on. Clicking
   the Dock icon brings the window back where it was.
@@ -499,7 +482,7 @@ alert's words; `pmset -g assertions` shows the assertion while recording and not
 
 ### B4. Notifications
 
-On the Mac. Needs B2.
+Needs B2.
 
 **What:** each `notify` line from the engine becomes a notification from vinylrip itself, with its icon.
 Clicking one brings the window forward at that rip. macOS is asked for permission the first time one would be
@@ -512,7 +495,7 @@ refused.
 
 ### B5. The menu bar item
 
-On the Mac. Needs B2. There is no mock of this; Nik looks at it on the Mac before it's called done.
+Needs B2. There is no mock of this; Nik looks at it on the Mac before it's called done.
 
 **What:** while a record is being recorded, and the "menu bar" switch is on, a status item: a dot and the time,
 `● 07:42`, in the menu bar's own font with fixed-width digits so it doesn't jiggle. Clicking it opens a menu:
@@ -528,7 +511,7 @@ window closed throughout.
 
 ### B6. Files from Finder, the Dock and the window
 
-On the Mac. Needs B2, A3. Builds on B0's answers 11 and 12.
+Needs B2, A3. Builds on B0's answers 11 and 12.
 
 - **Progress on the Dock icon** while ID'ing tracks or making files, when its switch is on: a bar under the
   icon, from the fraction `/api/activity` gives for what's running (extend the activity answer if the
@@ -550,7 +533,7 @@ bar during a make, a drop on the icon, a drop on the window, a cover image still
 
 ### B7. The app's switches
 
-On the Mac. Needs B2.
+Needs B2.
 
 **What:** `setAppSwitch` and the values in `window.vinylripHost` become real. "Menu bar" and "Dock progress"
 are kept in the app's own preferences and obeyed by B5 and B6. A fourth switch, "Check for updates automatically", is added to the page's list
@@ -563,19 +546,19 @@ it off in System Settings.
 
 ### B8. Choosing the folders
 
-On the Mac. Needs B2, A3.
+Needs B2, A3.
 
 **What:** `chooseFolder` opens the Mac's folder panel at the current folder, with "New Folder" allowed, and
 answers with the path. It serves both of the Files pane's folders (recordings, and the files made). If the chosen folder is one macOS guards (Desktop, Documents, a removable drive), the
 permission question comes up in vinylrip's name at the first recording or make there; check that it does and
-that refusing it gives F2's plain sentence, not a stack of errors.
+that refusing it gives Settings' plain sentence about the folder, not a stack of errors.
 
 **Tests:** by eye: Music, an external drive, Documents refused.
 
 
 ### B9. The icon and About
 
-On the Mac. Needs B2.
+Needs B2.
 
 **What:** an app icon made from the page's mark by a script (`mac/icon/`: one SVG in, the `.icns` out), in the
 shape macOS icons take. Nik may redraw the SVG; the script stays. "About vinylrip": the version, one line of
@@ -586,12 +569,12 @@ what it is, and "Acknowledgements", which opens the bundled licences.
 
 ### C1. Signing and handing it over
 
-On the Mac. Needs everything in B. The app is for other people too (decided 11 December), so this is the full
+Needs everything in B. The app is for other people too (decided 11 December), so this is the full
 road.
 
 **Needs from Nik first:** membership of the Apple Developer Program (99 US dollars a year, and Apple can take a
 day or two to approve it), a "Developer ID Application" certificate in the keychain, a notarisation profile
-stored with `notarytool store-credentials`, and the answer to question 5 (the domain). Start this early: nothing else in the plan waits on it,
+stored with `notarytool store-credentials`, and the domain (section 7). Start this early: nothing else in the plan waits on it,
 but C1 can't finish without it.
 
 **What:** `mac/release.sh`: build (B1), sign inside out with the Developer ID and the hardened runtime, make a
@@ -606,10 +589,9 @@ ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the
 - **The repo is public** (decided 12 December: it will be by the time anyone else uses the app). The app
   bundles mutagen, so the app is GPL and its source must be there for whoever has a copy; a public repo does
   that with nothing more. Issue #86 (the personal email address in the commit history) is settled first.
-- A LICENSE in the repo: GPL-3.0-or-later (proposed 12 December). mutagen is GPL-2.0-or-later, so either
-  version works with it, but python-multipart is Apache-2.0, which goes with GPLv3 and not with GPLv2. And the
-  bundled licences of B1 complete.
-- `docs/before-launch.md`'s other items.
+- A LICENSE in the repo (issue #104, which says why GPL-3.0-or-later is proposed), and the bundled licences of
+  B1 complete.
+- `experiments/` removed (issue #103).
 - The README's setup rewritten around the app, with the command line as the second way in: where the app
   keeps things (A3), what it asks permission for and why, what closing the window and the lid do (B3).
 
@@ -620,7 +602,7 @@ microphone question, one whole rip.
 
 ### C2. Updates
 
-On the Mac. Needs C1, and B0's tenth answer.
+Needs C1, and B0's tenth answer.
 
 **What a person sees:** vinylrip checks once a day and at launch. When there's a newer version: a window with
 what's new and "Install Update"; it downloads, checks the download, replaces the app and reopens it. "Check for
@@ -634,10 +616,10 @@ automatically" (on). It asks once, early on, whether to check automatically, as 
 - `mac/release.sh` grows: after notarising, sign the disk image for Sparkle, add an entry to the feed (the
   "appcast": version, date, the oldest macOS, what's new, the download's address and signature), and publish
   both.
-- **Where they're published** (question 1, settled 12 December): the disk images as the public repo's GitHub
+- **Where they're published** (decided 12 December): the disk images as the public repo's GitHub
   releases, the feed on its GitHub Pages. Only the feed's address is written into every copy (each entry in
   the feed carries its own download address), and it must stay the same for good: on a domain Nik owns,
-  pointed at Pages, if he has one (question 5); the `github.io` address otherwise, which is tied to the
+  pointed at Pages, if there is one (section 7); the `github.io` address otherwise, which is tied to the
   account's and the repo's names for good.
 - What's new comes from a `CHANGELOG.md` kept in the repo, the newest entry shown in the update window.
 
@@ -646,9 +628,10 @@ are being made, an update that's ready waits, and "Install Update" says why. The
 (`/api/activity`), as B3 does before quitting. A check that finds one mid-recording shows nothing until the
 recording has stopped.
 
-**The engine's data across versions.** A newer app opens an older version's rips and settings (`migrate.py`
-is where that's handled today); an older app that meets newer data says so and stops, instead of guessing.
-Add a test for each direction.
+**The engine's data across versions.** A newer app opens an older version's rips and settings; an older app that
+meets newer data says so and stops, instead of guessing. `migrate.py` does both for rips. Settings have no
+version yet: ones that can't be read are passed over for the defaults, without a word. Add a test for each
+direction, for both.
 
 **Tests:** by `mac/check.sh`: build version N and N+1, serve N+1's feed from a folder on the Mac, launch N
 with the feed's address overridden, let it update, see N+1 running with N's rips intact. A feed entry with a
@@ -658,15 +641,20 @@ words and looks.
 
 ### Q2. The whole journey, in the app
 
-On the Mac, with a real turntable. Nik, with an agent keeping the list.
+With a real turntable. Nik, with an agent keeping the list.
 
-Q1's journey and side roads again, in the installed app, and what only the app has: first launch on a clean
+The whole journey, in the installed app: New rip → Record → release info pasted while recording → Stop → ID →
+Review (one edit of each kind) → Make → play a file → the report → Rips → Settings. Then the side roads: a
+dropped file, no interface, a question about the release info, check the recording, a second rip waiting, stop
+while making, interrupted, failed. Light and dark, at 1320 × 840 and 1100 × 700.
+
+And what only the app has: first launch on a clean
 account; the microphone question, allowed and refused (the page must say what to do, not show an empty meter);
 both sides of a record with the window closed and only the menu bar item to go by; "Stop" from the menu bar;
 a notification clicked; quit while recording, while making; the Mac left to itself for a whole side; the lid
 closed mid-side; the interface unplugged mid-side; a file dropped on the Dock, and one from Downloads dropped
 on the window; a recording moved in Finder, then "Locate…"; the success screen seen once, then Review with
-"Made …"; "Make files" over files already there; open at login across a restart;
+"Made · View report"; "Make files" over files already there; open at login across a restart;
 the folder changed to an external drive, then the drive unplugged; light and dark, following the system as it
 changes; full screen; a second launch while it's running.
 
@@ -675,56 +663,42 @@ Each difference is fixed, or written down as intended.
 
 ## 6. Decisions
 
-Proposed on 11 December; those marked "decided" were settled with Nik. A word from Nik changes any of them.
+"Decided" means settled with Nik, on 11 or 12 December 2026. The rest are proposed; a word from Nik changes any of
+them.
 
 | | | Where |
 |---|---|---|
-| The wrapper | A small Swift shell with a web view (decided 12 December; Tauri weighed on 11 December, Electron on 12 December) | section 1 |
+| The wrapper | Decided: a small Swift shell with a web view (Tauri and Electron were weighed) | section 1 |
+| Where the work is done | Decided: on Nik's Mac; a Mac build in GitHub Actions once the repo is public | section 3 |
+| A recording the person already has | Decided: used where it is, never copied, never trashed | A3, B6 |
+| A recording that has moved | Decided: "Locate…", checked by its checksum; no bookmarks | A3, B6 |
+| The files made | Decided: not followed after the success screen; File › Show in Finder only there; no dragging out | B2 |
+| Existing rips | Decided: not brought over. The app starts empty; rips made from the checkout stay there and still open with `vinylrip serve` | |
+| Closing the window | Decided: doesn't quit | B3 |
+| Macs | Decided: Apple silicon only | B1 |
+| Who it's for | Decided: other people too, so Developer ID and notarised | C1 |
+| The repo | Decided: public by the time anyone else uses the app | C1 |
+| Updates | Decided: built in, checked daily, installed from inside the app, never mid-rip; published as GitHub releases, the feed on GitHub Pages | C2 |
 | How Python is bundled | A whole relocatable Python, not a frozen one; `.pyc` compiled at build time, nothing written at run time | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
-| Where the work is done | Stage A anywhere; B, C and Q2 by an agent on Nik's Mac (decided 12 December); a Mac build in GitHub Actions once the repo is public | section 3 |
-| Where it lands | `main`, package by package | section 4 |
-| The engine's address | `127.0.0.1:8766` with a key made each launch | A2, B2 |
-| vinylrip's own things | `~/Library/Application Support/vinylrip/` and `~/Library/Caches/vinylrip/` (the layout plan's F1) | A3 |
-| Recordings, and the files made | The person's folders, named on the page: `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips` by default (decided 11 December, F2, F3) | A3, B8 |
-| A recording the person already has | Used where it is, never copied, never trashed (decided 11 December) | A3, B6 |
-| A recording that has moved | "Locate…", checked by its checksum; no bookmarks (decided 12 December) | A3, B6 |
-| The files made | Not followed after the success screen; File › Show in Finder only there; no dragging out (decided 12 December, F5) | B2 |
-| Existing rips | Not brought over: the app starts empty (decided 12 December) | A3b |
-| Closing the window | Doesn't quit (decided 12 December) | B3 |
+| The engine's address | `127.0.0.1:8766`, with a token made each launch | A2, B2 |
 | Quitting while busy | Asks first | B3 |
 | The menu bar item | Only while recording | B5 |
 | Dock | Progress only, no badge | B6 |
-| Macs | Apple silicon only (decided 12 December) | B1 |
 | Oldest macOS | 13 (Ventura): the login item and the web inspector need it | B1 |
 | Sandbox, Mac App Store | Neither: the app starts Python and ffmpeg and writes where it's told | C1 |
-| Who it's for | Other people too (decided 11 December): Developer ID, notarised, a LICENSE first | C1 |
-| The repo | Public by the time anyone else uses the app (decided 12 December) | C1 |
-| The licence | GPL-3.0-or-later (proposed 12 December) | C1 |
-| Updates | Built in (decided 11 December): checked daily, installed from inside the app, never mid-rip; published as GitHub releases, the feed on GitHub Pages (decided 12 December) | C2 |
+| The licence | GPL-3.0-or-later | issue #104 |
 
 
-## 7. Questions for Nik
+## 7. Still open
 
-Answered on 12 December:
-
-1. **Where are updates published?** The repo goes public by the time anyone else uses the app: its releases hold
-   the downloads and its Pages the feed (C1, C2).
-2. **Apple silicon only?** Yes.
-3. **Should existing rips come over?** No: the app starts empty, and A3b isn't done.
-4. **Closing the window keeps the app running?** Yes, as B3 says.
-6. **Swift, and agents working on Nik's Mac?** Yes to both.
-7. **Is there a copy of vinylrip installed with pip** on Nik's Mac, outside the checkout? No: there's no
-   `~/Music/vinylrip` folder and no installed `vinylrip`, so the layout plan's F1 has no old data to move.
-
-Also settled that day: "Locate…" only, no bookmarks (A3); the files made aren't followed (the layout plan's
-F5).
-
-Still open:
-
-5. **The domain**, for the feed's address and the bundle identifier (`com.<domain>.vinylrip`). Both are hard or
-   impossible to change once the first copy ships. Without one, the feed lives at the `github.io` address and the
-   identifier uses something like `io.github.mygoodgomez.vinylrip`.
+- **The domain**, for the feed's address and the bundle identifier (`com.<domain>.vinylrip`). Both are hard or
+  impossible to change once the first copy ships. Without one, the feed lives at the `github.io` address, the
+  identifier is something like `io.github.mygoodgomez.vinylrip`, and the GitHub account and repo have to keep their
+  names. Asked again on 12 December: no answer yet. Needed by C1; until then builds use the `io.github` one.
+- **The Apple Developer Program:** not joined yet. To join once B0 shows the app can record, so that C1 doesn't wait
+  on it. Until then builds are signed ad hoc, and macOS may ask for the microphone again after each one.
+- **The licence:** issue #104.
 
 
 ## 8. Pros, cons and what lasts
@@ -758,7 +732,7 @@ Still open:
 
 | | Why it can't change | Proposed |
 |---|---|---|
-| The address updates come from | Written into every copy | A domain Nik owns, pointed at GitHub Pages (question 5) |
+| The address updates come from | Written into every copy | A domain Nik owns, pointed at GitHub Pages (section 7) |
 | The update signing key | Lost, no installed copy can be updated again | In the keychain, with a copy kept somewhere other than this Mac |
 | The bundle identifier | Permissions, settings and the login item hang off it | Under that same domain, reversed |
 | The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart) |
@@ -781,7 +755,7 @@ Still open:
 - **Old rips open in new versions**, always. C2 has a test for each direction; it's a promise from the first
   version on.
 - **What's made is theirs whatever happens to the app:** ordinary tagged files in their Music folder, with
-  nothing only vinylrip can read, and nothing vinylrip keeps watch over once they're made (F5). Keep that true.
+  nothing only vinylrip can read, and nothing vinylrip keeps watch over once they're made. Keep that true.
 - **A way back from a bad release:** earlier downloads stay up, and no version changes the data in a way an
   older one can't recognise and refuse.
 
@@ -799,12 +773,14 @@ Still open:
 
 - Beta or early-access update channels; updates that install without asking.
 - The phone link (`--lan`) from the app. The command line keeps it.
-- Asking the key of a browser on this Mac for plain `vinylrip serve` (A2 does it for the app only).
-- Moving recordings already made when the Recordings folder changes (F2: changing it moves nothing).
+- Moving recordings already made when the Recordings folder changes.
 - The Discogs token in the Keychain.
 - Intel Macs (decided 12 December).
 - Bringing rips over from a checkout (decided 12 December).
 - Bookmarks for recordings; "Locate…" does the job (decided 12 December).
-- Following the files made after the success screen, or dragging them out of the window (F5).
+- Following the files made after the success screen, or dragging them out of the window.
 - The Mac App Store.
-- Anything the layout plan's section 8 left out.
+- A layout for phones.
+- File counts and sizes on the Rips page.
+- Sides and the flip as things the app knows about; naming the recording after the release; stopping after the
+  last side.

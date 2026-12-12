@@ -162,7 +162,7 @@ export function JobPage({ id }: { id: string }) {
   const active = ACTIVE.includes(job.status);
   const before = beforeTracks(job);
   const stopped = STOPPED.includes(job.status);
-  const rendering = job.stage === "render" && (active || stopped || job.status === "done");   // L7's: the files
+  const rendering = job.stage === "render" && (active || stopped || job.status === "done");   // the files
   const madeStop = stopped && job.stage === "render";
   const shown = view ?? (job.status === "done" && job.made_seen ? "review" : "files");
   const reviewing = plan && (job.status === "review" || ((job.status === "done" || madeStop) && shown === "review"));
