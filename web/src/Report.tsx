@@ -4,12 +4,10 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed, help } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed, help, pathText } from "./ui";
 
 /** The report, over the page. */
-export function ReportModal({ jobId, open, onClose, onReveal }: {
-  jobId: string; open: boolean; onClose: () => void; onReveal?: () => void;
-}) {
+export function ReportModal({ jobId, open, onClose }: { jobId: string; open: boolean; onClose: () => void }) {
   return (
     <Modal open={open} onClose={onClose} title="Report" width="wide" footer={
       <>
@@ -19,12 +17,12 @@ export function ReportModal({ jobId, open, onClose, onReveal }: {
         <Button onClick={onClose}>Close</Button>
       </>
     }>
-      <ReportBody jobId={jobId} onReveal={onReveal} />
+      <ReportBody jobId={jobId} />
     </Modal>
   );
 }
 
-function ReportBody({ jobId, onReveal }: { jobId: string; onReveal?: () => void }) {
+function ReportBody({ jobId }: { jobId: string }) {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -34,10 +32,10 @@ function ReportBody({ jobId, onReveal }: { jobId: string; onReveal?: () => void 
   }, [jobId]);
   if (error) return <p className="text-sm text-accent-ink">{error} The Markdown file can still be downloaded.</p>;
   if (!report) return <p className="flex items-center gap-2 text-sm text-mute"><Spinner /> Loading the report…</p>;
-  return <ReportView report={report} onReveal={onReveal} />;
+  return <ReportView report={report} />;
 }
 
-function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => void }) {
+function ReportView({ report: r }: { report: Report }) {
   return (
     <div className="space-y-7 text-sm">
       <header className="space-y-1.5">
@@ -46,15 +44,10 @@ function ReportView({ report: r, onReveal }: { report: Report; onReveal?: () => 
           Made as {r.making}{r.subfolders ? ", each format in its own folder" : ""}.
           {r.as_recorded && " Volume as recorded, with no gain."}
         </p>
-        <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-mute">
-          <span className="min-w-0 break-all">{r.out_dir}</span>
-          {onReveal && (
-            <span className="hidden md:contents">
-              <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} {...help(`Open ${r.out_dir}`)}>
-                <Brackets>Show in Finder</Brackets>
-              </button>
-            </span>
-          )}
+        {/* Where the files were made: a record, not a way to them (they may have moved since). */}
+        <p className="flex min-w-0 items-center gap-2 text-mute" {...help(r.out_dir)}>
+          <Icon name="folder" className="size-4 shrink-0" />
+          <span className="min-w-0 break-words">{pathText(r.out_dir)}</span>
         </p>
       </header>
 

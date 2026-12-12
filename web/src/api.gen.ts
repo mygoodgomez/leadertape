@@ -577,6 +577,10 @@ export interface ReportTrack {
   true_peak: number | null;
 }
 
+export interface Reveal {
+  name?: string | null;
+}
+
 /** A rip as the sidebar lists it: enough for its cover, name and status chip. */
 export interface RipSummary {
   id: string;

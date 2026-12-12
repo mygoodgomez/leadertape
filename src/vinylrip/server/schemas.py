@@ -204,6 +204,10 @@ class Make(BaseModel):
     replace: bool = False            # replace files of the same names already there (the page asks first)
 
 
+class Reveal(BaseModel):
+    name: str | None = None          # a made file's name, as the plan lists it; none, the first file
+
+
 class FilesThere(Out):
     """Make files refused: files of these names are already where the files go."""
     detail: str

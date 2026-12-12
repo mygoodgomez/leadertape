@@ -404,7 +404,9 @@ def test_rip_in_the_browser(server, tmp_path, page):
     page.mouse.move(*AWAY)
     page.get_by_role("button", name="Make MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
-    expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible()
+    # Where they are is the way there (F4): the folder line, not a "Show in Finder" button.
+    expect(files_box(page).get_by_role("button", name=re.compile(r"Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible()
+    expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
 
 def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
@@ -860,8 +862,8 @@ def test_making_the_files_in_the_browser(server, page):
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
     expect(page.get_by_text("Recording waits while the files are made.")).to_be_visible()
-    expect(page.get_by_role("button", name="Show in Finder").first).to_be_visible(timeout=120_000)
     files = files_box(page)
+    expect(files.get_by_role("button", name=re.compile(r"Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible(timeout=120_000)
     expect(files.get_by_role("listitem")).to_have_count(2)
     expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - Second (Edit).mp3")
     expect(files.get_by_role("listitem").last).to_contain_text("LUFS")
@@ -894,6 +896,97 @@ def test_making_the_files_in_the_browser(server, page):
     page.get_by_role("button", name="Make MP3s").click()
     ask.get_by_role("button", name="Replace").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
+
+
+def shown_in_finder(page, shown, want):
+    """Wait until the files shown in the Finder (by the stubbed `inputs.reveal`) are `want`."""
+    deadline = time.monotonic() + 10
+    while shown != want:
+        assert time.monotonic() < deadline, shown
+        page.wait_for_timeout(100)
+
+
+def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatch):
+    """F4, the path is the control: on Done, the folder line shows the first file in the Finder, selected; each
+    file's "More" menu, by its button, the keyboard or a right-click on the row, shows that one. "Show in Finder"
+    is only ever a menu item, and a page open on another device offers none of it."""
+    from playwright.sync_api import expect
+    shown = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p).name))
+    made(page, server)
+    files = files_box(page)
+    expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
+
+    # The folder line: the path from the home folder down (here, from the top: the test's folder isn't in it),
+    # with the whole path in its balloon.
+    folder = files.get_by_role("button", name=re.compile(r"› out › Vinyl Rips \d{4}-\d\d-\d\d$"))
+    expect(folder).not_to_contain_text("/")
+    expect(folder).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out/Vinyl Rips \d{4}-\d\d-\d\d$"))
+    folder.click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
+
+    # The second row's More, shown under the pointer: its menu's one item, focused, shows that file.
+    rows = files.get_by_role("listitem")
+    more = rows.nth(1).get_by_role("button", name="More for “Second”")
+    expect(rows.nth(1).get_by_role("button", name="More for “Second”", include_hidden=True)).to_be_hidden()
+    rows.nth(1).hover()
+    expect(more).to_have_attribute("aria-haspopup", "menu")
+    more.click()
+    menu = page.get_by_role("menu", name="“Second”")
+    expect(menu.get_by_role("menuitem")).to_have_text(["Show in Finder"])
+    expect(menu.get_by_role("menuitem", name="Show in Finder")).to_be_focused()
+    expect(more).to_have_attribute("aria-expanded", "true")
+    menu.get_by_role("menuitem", name="Show in Finder").click()
+    expect(page.get_by_role("menu")).to_have_count(0)
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"])
+    expect(more).to_be_focused()
+
+    # By the keyboard: from the row's play button, Tab to More; Escape closes the menu, showing nothing, and the
+    # focus is back on More; the arrow keys stay on the one item; Enter shows the file.
+    page.mouse.move(0, 0)
+    rows.first.get_by_role("button", name="Play “First”").focus()
+    page.keyboard.press("Tab")
+    first_more = rows.first.get_by_role("button", name="More for “First”")
+    expect(first_more).to_be_focused()
+    page.keyboard.press("Enter")
+    item = page.get_by_role("menu", name="“First”").get_by_role("menuitem", name="Show in Finder")
+    expect(item).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("menu")).to_have_count(0)
+    expect(first_more).to_be_focused()
+    page.keyboard.press("Enter")
+    page.keyboard.press("ArrowDown")
+    expect(item).to_be_focused()
+    page.keyboard.press("Enter")
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3", "TEST Artist - First.mp3"])
+
+    # A right-click on a row opens the same menu, where the pointer is; a click outside closes it.
+    rows.nth(1).click(button="right")
+    menu = page.get_by_role("menu", name="“Second”")
+    expect(menu).to_be_visible()
+    page.mouse.click(5, 5)
+    expect(page.get_by_role("menu")).to_have_count(0)
+    rows.nth(1).click(button="right")
+    menu.get_by_role("menuitem", name="Show in Finder").click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3", "TEST Artist - First.mp3",
+                                  "TEST Artist - Second.mp3"])
+
+    # Open on another device (`--lan`), where there's no Finder to show it in: the path as text, no menus. (Made
+    # again first, as Done is shown once.)
+    job = page.url.rsplit("/", 1)[1]
+    token = page.locator('meta[name="vinylrip-token"]').get_attribute("content")
+    r = page.request.post(f"{server}api/jobs/{job}/render", headers={"x-vinylrip-token": token}, data={"replace": True})
+    assert r.ok, r.text()
+    until(page, server, job, "done", timeout=120)
+    page.route(server, lambda route: route.fulfill(response=(r := route.fetch()), body=r.text().replace(
+        'name="vinylrip-local" content="1"', 'name="vinylrip-local" content="0"')))
+    page.reload()
+    expect(files.get_by_role("listitem")).to_have_count(2)
+    expect(files.get_by_text(re.compile(r"› out › Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible()
+    expect(files.get_by_role("button", name=re.compile("Vinyl Rips"))).to_have_count(0)
+    rows.nth(1).hover()
+    expect(files.get_by_role("button", name=re.compile("^More for"), include_hidden=True)).to_have_count(0)
+    assert len(shown) == 4
 
 
 AUDIO = "document.querySelector('audio[data-file]')"
@@ -1822,8 +1915,6 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     trash = tmp_path / "Trash"
     trash.mkdir()
     monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
-    opened = []
-    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: opened.append(Path(p).name))
     page.set_viewport_size({"width": 1320, "height": 840})
     page.goto(server + "#/rips")
     main = page.get_by_role("main")
@@ -1855,11 +1946,8 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     bar = page.locator("main + div")                                         # the action bar, under the page
     expect(bar.get_by_text("2 rips", exact=True)).to_be_visible()
     shoot(page, "5.1-rips")
-    bar.get_by_role("button", name="Show in Finder").click()
-    deadline = time.monotonic() + 10
-    while opened != ["out"]:
-        assert time.monotonic() < deadline, opened
-        page.wait_for_timeout(100)
+    # No "Show in Finder" in the bar (F4): a made file is shown in the Finder from its rip's Done.
+    expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
     # To review: both, each with its next step.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).click()

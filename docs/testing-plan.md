@@ -69,8 +69,8 @@ Measured on 10 December 2026, by coverage (lines missed / lines, per function):
 - `server/webbuild.py`: `build` and `up_to_date` (`needs_install` has a test).
 - `server/launch.py`: `lan_address`.
 - `coreaudio.py`: 29% on Linux. Its two tests run only on a Mac.
-- API routes no test calls: `POST /api/jobs/{id}/reveal`, `POST /api/open/{which}` (only its 404),
-  `GET /api/steps`. `POST /api/record/dismiss/{id}` is reached only through the browser test.
+- API routes no test calls: `GET /api/steps`. (`POST /api/jobs/{id}/reveal` has its test since F4 in
+  docs/mac-layout-plan.md, which also took `POST /api/open/{which}` away.) `POST /api/record/dismiss/{id}` is reached only through the browser test.
 
 The page (`web/src/`, about 5,400 lines of TypeScript) is tested only by the browser tests in `tests/test_e2e.py`. They never:
 
@@ -217,9 +217,8 @@ certain.
 
 ### C5. The untested routes, `webbuild` and `lan_address`
 
-- `POST /api/open/inbox` and `/api/open/output`, and `POST /api/jobs/{id}/reveal`: with `inputs.reveal`
-  replaced by a list's `append`, assert the folder asked for, and that a rip whose output folder is gone
-  answers with an error and opens nothing.
+- ~~`POST /api/open/inbox` and `/api/open/output`, and `POST /api/jobs/{id}/reveal`~~: done by F4 (the
+  Mac layout plan), which took `/api/open` away and tests `reveal` in `test_a_made_file_is_shown_in_the_finder`.
 - `GET /api/steps`: assert its shape against the steps a real rip's events name, so the page's checklist
   and the pipeline can't drift apart.
 - `POST /api/record/dismiss/{id}` in `test_record.py`: after a take with a message (the overflow in the
@@ -231,8 +230,7 @@ certain.
 - `launch.lan_address`: with `socket.socket` replaced, the address it reports, and what it does with no
   network.
 
-All of these are quick tests (no rip), except `reveal`, which needs files made: put it in an existing test
-that already has a made rip, such as the report test in `test_server.py`, to save 6 s.
+All of these are quick tests (no rip).
 
 ### C6. The browser tests' gaps
 

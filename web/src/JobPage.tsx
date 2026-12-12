@@ -187,7 +187,7 @@ export function JobPage({ id }: { id: string }) {
     }), (started) => { if (started) reconnect(); });
   const make = () => start("render", api.render);
   const retry = () => start("retry", api.retry);
-  const reveal = () => act("reveal", () => api.reveal(id), () => {});
+  const reveal = (file?: string) => act("reveal", () => api.reveal(id, file), () => {});
   const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
@@ -214,13 +214,13 @@ export function JobPage({ id }: { id: string }) {
         <>
           {stopped && <div className="mt-5"><StoppedNote job={job} made={rows.count} total={plan.tracks.length} /></div>}
           {job.status === "done"
-            ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} />
+            ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} revealing={busy === "reveal"} />
             : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
           {active && <p className="mt-4 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
         </>
       )}
-      {job.status === "done" && <ReportModal jobId={id} open={report} onClose={() => setReport(false)} onReveal={reveal} />}
+      {job.status === "done" && <ReportModal jobId={id} open={report} onClose={() => setReport(false)} />}
 
       {/* ID'ing that didn't finish says what happened, over the release info to try again with. */}
       {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} notice={stopped && (
@@ -281,9 +281,6 @@ export function JobPage({ id }: { id: string }) {
         {job.status === "done" && <>
           <Button variant="ghost" onClick={() => setView("review")}>Back to review</Button>
           <Button onClick={() => setReport(true)}>View report</Button>
-          <Button onClick={reveal} busy={busy === "reveal"}>
-            <Icon name="folder" /> Show in Finder
-          </Button>
         </>}
       </ActionBar>}
     </>

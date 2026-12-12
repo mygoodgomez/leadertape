@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from html import escape as html_escape
 from pathlib import Path
 from typing import Literal
 
@@ -279,15 +280,6 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         values = output.EXAMPLE
         path = spec.path(Path(*output.render(spec.folder, values)), output.file_name(spec.name, values), spec.formats[0])
         return {"path": path.as_posix(), "problem": ""}
-
-    @app.post("/api/open/{which}")
-    def open_folder(which: str) -> schemas.Opened:
-        folder = {"inbox": inbox, "output": out_root}.get(which)
-        if folder is None:
-            raise HTTPException(404, "No such folder.")
-        folder.mkdir(parents=True, exist_ok=True)
-        inputs.reveal(folder)
-        return {"opened": str(folder)}
 
     @app.get("/api/inbox")
     def list_inbox() -> list[schemas.InboxFile]:
@@ -661,12 +653,27 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")
-    def reveal(job_id: str) -> schemas.Opened:
-        job = job_or_404(job_id)
-        if not job.out_dir or not Path(job.out_dir).exists():
-            raise VinylripError("The output folder isn't there any more.")
-        inputs.reveal(job.out_dir)
-        return {"opened": job.out_dir}
+    def reveal(job_id: str, request: Request, body: schemas.Reveal | None = None) -> schemas.Opened:
+        """Show a made file in the Finder, selected: the one named (as the plan lists it), or the first. The
+        Finder is the one on the Mac vinylrip runs on, so it's refused to another device (--lan)."""
+        if not is_loopback(request):
+            raise HTTPException(403, "Show in Finder works only on the Mac vinylrip runs on.")
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None or jobs.made_plan(job_id) is None:
+            raise HTTPException(404, "Nothing made yet.")
+        files = [f for it in plan.items for f in it.files.values()]
+        if body and body.name is not None:
+            p = {f.name: f for f in files}.get(body.name)
+            if p is None or not p.exists():
+                raise HTTPException(404, "No such file.")
+        else:
+            # The first file that's still there (they're the person's, to move or delete), else their folder.
+            p = next((f for f in files if f.exists()), plan.out_dir)
+            if not p.exists():
+                raise VinylripError("The files aren't there any more.")
+        inputs.reveal(p)
+        return {"opened": str(p)}
 
     @app.patch("/api/jobs/{job_id}/plan")
     def edit_plan(job_id: str, body: schemas.PlanEdit) -> schemas.Plan:
@@ -903,13 +910,17 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     # --- the page ---------------------------------------------------------------------------------
 
-    def index() -> Response:
+    def index(request: Request) -> Response:
         page = STATIC / "index.html"
         if not page.exists():
             return HTMLResponse("<p style='font:16px system-ui;margin:3rem'>The web page hasn't been built. "
                                 "Install Node.js (<code>brew install node</code>), then start <code>vinylrip serve</code> "
                                 "again: it builds the page.</p>", status_code=503)
-        html = page.read_text().replace("__VINYLRIP_TOKEN__", token)
+        # The token; whether the page is on this Mac (only then can it show a file in the Finder); and the home
+        # folder, which a path the page shows is written from ("Music › vinylrip › …").
+        html = (page.read_text().replace("__VINYLRIP_TOKEN__", token)
+                .replace("__VINYLRIP_LOCAL__", "1" if is_loopback(request) else "0")
+                .replace("__VINYLRIP_HOME__", html_escape(str(Path.home()), quote=True)))
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     app.get("/")(index)

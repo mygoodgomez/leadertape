@@ -46,8 +46,8 @@ def trash(path: Path) -> None:
 
 
 def reveal(path: Path | str) -> None:
-    """Open a folder in the Finder."""
-    subprocess.run(["open", str(path)], check=False)
+    """Show a file in the Finder: its folder opened, with the file selected (`open -R`)."""
+    subprocess.run(["open", "-R", str(path)], check=False)
 
 
 def recording_date(path: Path) -> str:

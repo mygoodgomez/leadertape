@@ -85,13 +85,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
             {!waiting.length ? `${total}, none need you` : `${waiting.length} of ${total} need${waiting.length === 1 ? "s" : ""} you`}
           </span>
         ) : (
-          <>
-            <span className="mr-auto text-sm text-mute">{total}</span>
-            <Button onClick={() => api.openFolder("output").catch((e) => setError(problem(e)))}
-              {...help("Open the folder the files are made in")}>
-              <Icon name="folder" /> Show in Finder
-            </Button>
-          </>
+          <span className="mr-auto text-sm text-mute">{total}</span>
         )}
         <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>
       </ActionBar>

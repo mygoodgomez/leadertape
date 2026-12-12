@@ -141,11 +141,11 @@ export const api = {
   /** The take goes to the Trash; the rip waits for another. */
   startAgain: (id: string) => call<Job>("POST", `/api/jobs/${id}/again`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
-  reveal: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`),
+  /** Show a made file in the Finder, selected: the one named, or the first. Only from the Mac vinylrip runs on. */
+  reveal: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, name ? { name } : {}),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),
-  openFolder: (which: "inbox" | "output") => call<Opened>("POST", `/api/open/${which}`),
   /** Send a notification now, to see that macOS shows them. */
   testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),
