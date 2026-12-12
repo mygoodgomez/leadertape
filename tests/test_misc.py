@@ -86,7 +86,7 @@ def test_webbuild_reinstalls_when_the_lockfile_changes(tmp_path):
     assert webbuild.needs_install(tmp_path)                      # a dependency changed since
 
 
-@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token")])
+@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token. Check it in Settings")])
 def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
     import urllib.error
     import urllib.request
