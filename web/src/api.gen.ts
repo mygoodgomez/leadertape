@@ -117,6 +117,7 @@ export interface EqSettings {
 export interface FilesThere {
   detail: string;
   folder: string;
+  path: string;
   files: string[];
 }
 
@@ -579,6 +580,7 @@ export interface ReportTrack {
 
 export interface Reveal {
   name?: string | null;
+  there?: boolean;
 }
 
 /** A rip as the sidebar lists it: enough for its cover, name and status chip. */

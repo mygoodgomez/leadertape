@@ -851,6 +851,9 @@ it should be the way there. In a Mac app, "Show in Finder" belongs in a menu.
   keys, Enter, Escape; closes on a click outside).
 - `POST /api/jobs/{id}/reveal` takes an optional file name, one the plan lists (as `job_file` checks); with
   none, the first file.
+- **The question before replacing files** (F5's; added on 12 December, in the build): its folder and each file it
+  lists are controls too, to look at them or move them before answering. Pressing one shows it in Finder and
+  leaves the question open. (`reveal` takes `{"there": true}` for these, as they needn't be files this rip made.)
 - Revealing opens Finder on the Mac the server runs on, so a page opened from another device (`--lan`) doesn't
   offer it: the server tells the page whether it is local, and refuses the call from elsewhere.
 

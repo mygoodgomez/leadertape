@@ -287,8 +287,8 @@ const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".
  * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one.
  * `onReveal`: show a file in the Finder (the one named, or the first): pressing the folder line, or "Show in
  * Finder" in a row's menu (its "More" button, or a right-click on it). Only on the Mac vinylrip runs on. */
-export function FilesBox({ job, plan, onReport, onReveal, revealing = false }: {
-  job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void; revealing?: boolean;
+export function FilesBox({ job, plan, onReport, onReveal }: {
+  job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void;
 }) {
   const reveal = host.local ? onReveal : undefined;
   const player = useFilePlayer();
@@ -343,7 +343,7 @@ export function FilesBox({ job, plan, onReport, onReveal, revealing = false }: {
           })}
         </ol>
         <p className="mt-3 flex min-w-0 items-center gap-2 text-sm">
-          <PathButton path={plan.out_dir} onShow={reveal && (() => reveal())} busy={revealing} className="max-w-full shrink" />
+          <PathButton path={plan.out_dir} onShow={reveal && (() => reveal())} className="max-w-full shrink" />
           {plan.settings.output.archive && (
             <span className="min-w-0 shrink-[2] truncate text-mute">
               // the recording kept beside them as FLAC, with a cue sheet, and the report

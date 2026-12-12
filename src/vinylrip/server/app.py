@@ -470,9 +470,12 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         except FilesThere as e:
             root = jobs.output
             folder = e.folder.relative_to(root).parts if e.folder.is_relative_to(root) else e.folder.parts[-1:]
-            return JSONResponse({"detail": str(e), "folder": " › ".join([root.name, *folder]),
-                                 "files": [str(f.relative_to(e.folder)) if f.is_relative_to(e.folder) else f.name
-                                           for f in e.files]}, status_code=409)
+            return JSONResponse({"detail": str(e), "folder": " › ".join([root.name, *folder]), "path": str(e.folder),
+                                 "files": [name_in(e.folder, f) for f in e.files]}, status_code=409)
+
+    def name_in(folder: Path, f: Path) -> str:
+        """How Make files names a file it would replace: from the folder the files go in."""
+        return str(f.relative_to(folder)) if f.is_relative_to(folder) else f.name
 
     @app.post("/api/jobs/{job_id}/seen")
     def made_seen(job_id: str) -> schemas.Job:
@@ -682,19 +685,28 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
 
     @app.post("/api/jobs/{job_id}/reveal")
     def reveal(job_id: str, request: Request, body: schemas.Reveal | None = None) -> schemas.Opened:
-        """Show a made file in the Finder, selected: the one named (as the plan lists it), or the first. The
-        Finder is the one on the Mac vinylrip runs on, so it's refused to another device (--lan)."""
+        """Show a made file in the Finder, selected: the one named (as the plan lists it), or the first. With
+        `there`, a file that making the files would replace, before they're made (it may be from an earlier make, or
+        anything else of that name). The Finder is the one on the Mac vinylrip runs on, so it's refused to another
+        device (--lan)."""
         if not is_loopback(request):
             raise HTTPException(403, "Show in Finder works only on the Mac vinylrip runs on.")
         job_or_404(job_id)
         plan = jobs.plan(job_id)
-        if plan is None or jobs.made_plan(job_id) is None:
+        there = bool(body and body.there)
+        if plan is None or (not there and jobs.made_plan(job_id) is None):
             raise HTTPException(404, "Nothing made yet.")
-        files = [f for it in plan.items for f in it.files.values()]
+        if there:
+            tracks, rest = jobs.would_write(plan)
+            files = [*(f for made in tracks for f in made), *rest]
+        else:
+            files = [f for it in plan.items for f in it.files.values()]
         if body and body.name is not None:
-            p = {f.name: f for f in files}.get(body.name)
-            if p is None or not p.exists():
+            p = {name_in(plan.out_dir, f) if there else f.name: f for f in files}.get(body.name)
+            if p is None:
                 raise HTTPException(404, "No such file.")
+            if not p.exists():
+                raise HTTPException(404, f"“{p.name}” isn't there any more.")
         else:
             # The first file that's still there (they're the person's, to move or delete), else their folder.
             p = next((f for f in files if f.exists()), plan.out_dir)

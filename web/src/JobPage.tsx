@@ -9,6 +9,7 @@ import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, useTurning, watchRip } from "./activity";
 import { ActionBar } from "./frame";
+import { host } from "./host";
 import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
@@ -214,7 +215,7 @@ export function JobPage({ id }: { id: string }) {
         <>
           {stopped && <div className="mt-5"><StoppedNote job={job} made={rows.count} total={plan.tracks.length} /></div>}
           {job.status === "done"
-            ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} revealing={busy === "reveal"} />
+            ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} />
             : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
           {active && <p className="mt-4 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
@@ -233,7 +234,7 @@ export function JobPage({ id }: { id: string }) {
       {/* Over the review of a rip whose files are made: that they were, and how (the report). Nothing about the
           files as they are now: they're the person's. */}
       {reviewing && job.status === "done" && <MadeLine onReport={() => setReport(true)} />}
-      <ReplaceFiles there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
+      <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: playing it, then Delete rip and what's next. */}
       {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
@@ -526,12 +527,33 @@ function MadeLine({ onReport }: { onReport: () => void }) {
   );
 }
 
+/** A file or folder named in a sentence or a list, which shows it in the Finder when pressed (as `PathButton`, for
+ * a folder on a line of its own). On another device, where there's no Finder to show it in, its name. */
+function ShownPath({ path, onShow, className, children }: {
+  path: string; onShow: () => void; className?: string; children: string;
+}) {
+  if (!host.local) return <span className={className} {...help(path)}>{children}</span>;
+  return (
+    <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
+      className={cx("cursor-pointer text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
+      {children}
+    </button>
+  );
+}
+
 /** Asked before Make files replaces files of the same names already where they go (from an earlier make, or
- * anything else there): "Replace" makes them, over those; "Cancel" leaves everything as it is. */
-function ReplaceFiles({ there, files, onCancel, onReplace }: {
-  there: FilesThere | null; files: string; onCancel: () => void; onReplace: () => void;
+ * anything else there): "Replace" makes them, over those; "Cancel" leaves everything as it is. To look at them
+ * first, or move them out of the way, the folder and each name show it in the Finder; the question stays open. */
+function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
+  jobId: string; there: FilesThere | null; files: string; onCancel: () => void; onReplace: () => void;
 }) {
   const n = there?.files.length ?? 0;
+  const [error, setError] = useState<string | null>(null);      // here, as the page's own is behind this
+  useEffect(() => setError(null), [there]);
+  const show = (name?: string) => {
+    setError(null);
+    api.revealThere(jobId, name).catch((e) => setError(problem(e)));
+  };
   return (
     <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -539,11 +561,16 @@ function ReplaceFiles({ there, files, onCancel, onReplace }: {
     </>}>
       <p className="text-sm leading-relaxed">
         {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already
-        in <span className="font-medium">{there?.folder}</span>. Replace {n === 1 ? "it" : "them"}?
+        in {there && <ShownPath path={there.path} onShow={() => show()} className="font-medium">{there.folder}</ShownPath>}. Replace {n === 1 ? "it" : "them"}?
       </p>
       <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-y border-dashed border-line-strong py-1.5 text-xs text-ink-2">
-        {there?.files.map((f) => <li key={f} className="truncate" {...help(f)}>{f}</li>)}
+        {there?.files.map((f) => (
+          <li key={f} className="flex">
+            <ShownPath path={`${there.path}/${f}`} onShow={() => show(f)} className="min-w-0 truncate py-0.5">{f}</ShownPath>
+          </li>
+        ))}
       </ul>
+      {error && <p role="alert" className="mt-3 text-sm text-accent-ink">{error}</p>}
       <p className="mt-3 text-xs text-mute">Making the {files} writes them anew, from the rip as it is now.</p>
     </Modal>
   );

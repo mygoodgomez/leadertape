@@ -1142,16 +1142,16 @@ export function pathText(path: string, home: string | null = host.home): string 
  * before it. It reads as a path, not a button (no brackets or border; underlined under the pointer), and its help
  * balloon says what pressing it does, then the whole path. Where there's no Finder to show it in (`onShow`
  * missing: a page open on another device), the same line, as text. */
-export function PathButton({ path, onShow, busy = false, className }: {
-  path: string; onShow?: () => void; busy?: boolean; className?: string;
+export function PathButton({ path, onShow, className }: {
+  path: string; onShow?: () => void; className?: string;
 }) {
   const inner = <>
-    {busy ? <Spinner className="w-4 shrink-0" /> : <Icon name="folder" className="size-4 shrink-0" />}
+    <Icon name="folder" className="size-4 shrink-0" />
     <span className="min-w-0 truncate">{pathText(path)}</span>
   </>;
   if (!onShow) return <span className={cx("flex min-w-0 items-center gap-2", className)} {...help(path)}>{inner}</span>;
   return (
-    <button type="button" onClick={onShow} disabled={busy} {...help(`Show in Finder\n${path}`)}
+    <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
       className={cx("flex min-w-0 cursor-pointer items-center gap-2 text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
       {inner}
     </button>

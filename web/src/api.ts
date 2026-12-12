@@ -143,6 +143,8 @@ export const api = {
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
   /** Show a made file in the Finder, selected: the one named, or the first. Only from the Mac vinylrip runs on. */
   reveal: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, name ? { name } : {}),
+  /** The same for a file Make files would replace, named as `FilesThere` lists it; or, with no name, their folder. */
+  revealThere: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, { there: true, ...(name && { name }) }),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),

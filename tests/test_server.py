@@ -987,6 +987,7 @@ def test_the_files_made_are_exports(client):
     assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
                               "TEST Artist - TEST EP - vinylrip report.md"]
     assert there["folder"] == " › ".join([jobs.output.name, *out.relative_to(jobs.output).parts])
+    assert there["path"] == str(out)
     assert there["detail"] == f"3 files with these names are already in {out}."
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
     # Asked on disk, now: a file moved away isn't asked about.
@@ -1061,6 +1062,41 @@ def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
     r = phone.post(reveal)
     assert r.status_code == 403 and "Mac vinylrip runs on" in r.json()["detail"]
     assert len(shown) == n
+
+
+def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch):
+    """The question before replacing files shows each of those it lists, and their folder, in the Finder: whatever
+    they are, as a rip that has made nothing yet may ask about files that were there before it."""
+    shown = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p)))
+    output = {**client.get("/api/settings").json()["output"], "formats": ["mp3", "flac"]}
+    job_id = start(client, tracklist_text=TRACKLIST, output=output)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs, render, reveal = client.app.state.jobs, f"/api/jobs/{job_id}/render", f"/api/jobs/{job_id}/reveal"
+    plan = jobs.plan(job_id)
+    tracks, (report, *_) = jobs.would_write(plan)
+    theirs = [tracks[0][1], tracks[1][0], report]              # in two formats' folders, and beside them
+    for f in theirs:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("the person's own")
+    names = client.post(render).json()["files"]
+    assert len(names) == 3
+    for name, f in zip(names, theirs):
+        r = client.post(reveal, json={"there": True, "name": name})
+        assert r.status_code == 200 and shown[-1] == f, name
+    # No name (the folder): its first file, selected.
+    assert client.post(reveal, json={"there": True}).json()["opened"] == str(theirs[0])
+    # Only what making would write; and nothing has been made, so without `there` there's nothing to show.
+    for other in ("../job.json", str(report), "something else.mp3"):
+        assert client.post(reveal, json={"there": True, "name": other}).status_code == 404, other
+    assert client.post(reveal, json={"name": names[0]}).status_code == 404
+    # Moved away since it was asked about: it says so.
+    report.unlink()
+    r = client.post(reveal, json={"there": True, "name": names[2]})
+    assert r.status_code == 404 and r.json()["detail"] == f"“{report.name}” isn't there any more."
+    assert len(shown) == 4
+    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-vinylrip-token": TOKEN})
+    assert phone.post(reveal, json={"there": True, "name": names[0]}).status_code == 403 and len(shown) == 4
 
 
 def test_make_files_asks_about_the_recording_kept_beside_them(client):

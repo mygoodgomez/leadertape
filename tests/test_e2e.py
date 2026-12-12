@@ -971,6 +971,26 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3", "TEST Artist - First.mp3",
                                   "TEST Artist - Second.mp3"])
 
+    # Asked before replacing them: the folder and each file listed show it in the Finder, and the question stays. One
+    # moved away meanwhile says so, in the dialog.
+    page.get_by_role("button", name="Back to review").click()
+    page.get_by_role("button", name="Make MP3s").click()
+    ask = page.get_by_role("dialog", name="Replace files")
+    shown.clear()
+    ask.get_by_role("button", name=re.compile(r"^out › Vinyl Rips")).click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
+    second = ask.get_by_role("button", name="TEST Artist - Second.mp3")
+    expect(second).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/TEST Artist - Second\.mp3$"))
+    second.click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"])
+    report = live_jobs(server).plan(page.url.rsplit("/", 1)[1]).report_file
+    report.unlink()
+    ask.get_by_role("button", name=report.name).click()
+    expect(ask.get_by_role("alert")).to_have_text(f"“{report.name}” isn't there any more.")
+    shoot(page, "3-replace-shown")
+    ask.get_by_role("button", name="Cancel").click()
+    expect(ask).to_be_hidden()
+
     # Open on another device (`--lan`), where there's no Finder to show it in: the path as text, no menus. (Made
     # again first, as Done is shown once.)
     job = page.url.rsplit("/", 1)[1]
@@ -986,7 +1006,11 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     expect(files.get_by_role("button", name=re.compile("Vinyl Rips"))).to_have_count(0)
     rows.nth(1).hover()
     expect(files.get_by_role("button", name=re.compile("^More for"), include_hidden=True)).to_have_count(0)
-    assert len(shown) == 4
+    page.get_by_role("button", name="Back to review").click()
+    page.get_by_role("button", name="Make MP3s").click()
+    expect(ask.get_by_role("listitem")).to_have_count(3)
+    expect(ask.get_by_role("button")).to_have_text(["", "[Cancel]", "[Replace]"])            # (the first is Close)
+    assert len(shown) == 2
 
 
 AUDIO = "document.querySelector('audio[data-file]')"
