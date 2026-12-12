@@ -107,7 +107,7 @@ def cue_sheet(plan: Plan) -> str:
 
 def splits_doc(plan: Plan) -> dict:
     """Where each track is in the recording (s), exactly: its file's in and out points, and its music's."""
-    tracks, out_dir = [], plan.out_dir
+    tracks = []
     for n, it in enumerate(plan.items, 1):
         seg = it.segment
         rel = plan.releases[it.release_id]
@@ -116,7 +116,7 @@ def splits_doc(plan: Plan) -> dict:
             "artist": it.out_artist, "album": rel.album,
             "in": round(plan.offset + seg.cut_start, 6), "out": round(plan.offset + seg.cut_end, 6),
             "music_start": round(plan.offset + seg.music_start, 6), "music_end": round(plan.offset + seg.music_end, 6),
-            "files": [relative(p, out_dir) for p in it.files.values()],
+            "files": [relative(p, plan.folder) for p in it.files.values()],
         })
     return {"vinylrip": vinylrip_version(), "recording": plan.recording.name, "checksum": plan.checksum,
             "sample_rate": plan.info["sample_rate"], "channels": plan.info["channels"],

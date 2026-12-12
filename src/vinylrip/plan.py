@@ -6,6 +6,7 @@ person can review the work before anything is encoded. The CLI runs both halves 
 
 import dataclasses
 import json
+import os
 import time
 import types
 import typing
@@ -231,7 +232,17 @@ class Plan:
 
     def folder_of(self, it: Item) -> Path:
         """The folder a track's files go in (in a subfolder per format, with more than one)."""
-        return self.options.out_root.joinpath(*output.render(self.options.output.folder, self.values(it)))
+        return self.options.out_root.joinpath(*output.folders(self.options.output.folder, self.values(it)))
+
+    @property
+    def folders(self) -> list[Path]:
+        """Every folder the tracks' files go in, in the tracks' order: one, or one for each release, say."""
+        return list(dict.fromkeys(self.folder_of(it) for it in self.items)) or [self.options.out_root]
+
+    @property
+    def folder(self) -> Path:
+        """The folder all the files are in: the rip's, or the one its releases' folders share."""
+        return Path(os.path.commonpath(self.folders))
 
     def plan_files(self) -> list[dict[str, Path]]:
         """Each track's file per format, as the templates name them. Names that collide in a folder get

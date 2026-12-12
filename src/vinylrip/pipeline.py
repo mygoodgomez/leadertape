@@ -416,7 +416,7 @@ def render(plan: Plan) -> Path:
     out_dir = plan.out_dir
 
     # 8. Encode and tag
-    log(f"Making {spec.describe()} in {out_dir}…", step="encode")
+    log(f"Making {spec.describe()} in {plan.folder}…", step="encode")
     out_dir.mkdir(parents=True, exist_ok=True)
     art_files: dict[str, Path | None] = {}
     for key, rel in releases.items():
@@ -492,7 +492,7 @@ def render(plan: Plan) -> Path:
     log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
         with contextlib.suppress(OSError):      # the files are made either way
-            notify(f"{len(items)} tracks in “{out_dir.name}”"
+            notify(f"{len(items)} tracks in “{plan.folder.name}”"
                    + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
 

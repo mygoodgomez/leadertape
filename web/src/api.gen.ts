@@ -118,7 +118,6 @@ export interface EqSettings {
 /** Make files refused: files of these names are already where the files go. */
 export interface FilesThere {
   detail: string;
-  folder: string;
   path: string;
   files: string[];
 }
@@ -212,7 +211,7 @@ export interface MissingTrack {
   length: number | null;
 }
 
-/** Where a made-up track's first file would go (from the output folder), or what's wrong with the settings. */
+/** Where a made-up track's first file would go (its whole path), or what's wrong with the settings. */
 export interface NameExampleResult {
   path: string;
   problem: string;
@@ -299,7 +298,8 @@ export interface Plan {
   unrecorded: string[];
   chain: string[];
   cleanup: string[];
-  out_dir: string;
+  folder: string;
+  folders: PlanFolder[];
   settings: PlanSettings;
 }
 
@@ -321,6 +321,11 @@ export interface PlanEdit {
   eq?: EqEdit | null;
   output?: OutputEdit | null;
   covers?: Record<string, string | null>;
+}
+
+export interface PlanFolder {
+  path: string;
+  file: string | null;
 }
 
 export interface PlanRelease {

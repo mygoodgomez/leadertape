@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 import mutagen
 import numpy as np
@@ -772,7 +773,7 @@ def test_a_rips_own_low_end_choices_beat_the_defaults(client):
 def test_output_settings_and_names(client):
     s = client.get("/api/settings").json()
     assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
-                           "name": "{artist} - {title}", "folder": "Vinyl Rips {date}", "archive": False}
+                           "name": "{artist} - {title}", "folder": "{album_artist} - {album}", "archive": False}
     assert s["files_folder"].endswith("out")
     cdj = {**s["output"], "formats": ["aiff", "aiff", "mp3"], "rate": "max48", "name": "{position} {artist} - {title}"}
     s = client.put("/api/settings", json={"output": cdj}).json()
@@ -794,9 +795,10 @@ def test_output_settings_and_names(client):
     # The example is placed as the files will be: the first format's, in its own folder when there are several.
     names = {**cdj, "name": "{catno} - {artist} - {title}", "folder": "{label}/{album}"}
     ex = client.post("/api/names/example", json=names).json()
-    assert ex == {"path": "Label/Album EP/AIFF/CAT001 - Artist - Title (Original Mix).aiff", "problem": ""}
+    out = s["files_folder"]                      # the whole path, from the folder the files go in
+    assert ex == {"path": f"{out}/Label/Album EP/AIFF/CAT001 - Artist - Title (Original Mix).aiff", "problem": ""}
     ex = client.post("/api/names/example", json={"formats": ["alac"]}).json()
-    assert ex["path"].startswith("Vinyl Rips ") and ex["path"].endswith("/Artist - Title (Original Mix).m4a")
+    assert ex["path"] == f"{out}/Artist - Album EP/Artist - Title (Original Mix).m4a"
     ex = client.post("/api/names/example", json={**names, "name": "{artist} - {titel}"}).json()
     assert "{titel}" in ex["problem"] and not ex["path"]
 
@@ -811,7 +813,10 @@ def test_output_edits_and_files_left_behind(client):
     assert (first["tracks"][0]["file"], first["tracks"][0]["format"]) == ("TEST Artist - First.mp3", "mp3")
     # The review's Output box sums it up: what's made, and where the first track's file goes.
     assert first["making"] == "MP3 (320 kbps)"
-    assert first["first_file"].startswith("Vinyl Rips ") and first["first_file"].endswith("/TEST Artist - First.mp3")
+    out = client.get("/api/settings").json()["files_folder"]
+    assert first["first_file"] == f"{out}/TEST Artist - TEST EP/TEST Artist - First.mp3"
+    assert first["folder"] == f"{out}/TEST Artist - TEST EP"
+    assert first["folders"] == [{"path": first["folder"], "file": "TEST Artist - First.mp3"}]
     # What's made is an edit like any other: the rip stays made, and the next make makes the new ones.
     flac = {**first["settings"]["output"], "formats": ["flac", "mp3"], "level": "as-recorded"}
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"output": flac}).json()
@@ -835,7 +840,7 @@ def test_output_edits_and_files_left_behind(client):
     got = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac")
     assert got.status_code == 200 and got.headers["content-type"] == "audio/flac"
     # The MP3s made first, outside the formats' folders, are left as they were.
-    out = Path(plan["out_dir"])
+    out = Path(plan["folder"])
     assert all((out / f"TEST Artist - {t}.mp3").exists() for t in ("First", "Second"))
 
 
@@ -950,8 +955,7 @@ def test_the_files_made_are_exports(client, tmp_path):
     out, files = plan.out_dir, tmp_path / "out"
     assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
                               "TEST Artist - TEST EP - vinylrip report.md"]
-    assert there["folder"] == " › ".join([files.name, *out.relative_to(files).parts])
-    assert there["path"] == str(out)
+    assert there["path"] == str(out) == str(files / "TEST Artist - TEST EP")
     assert there["detail"] == f"3 files with these names are already in {out}."
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
     # Asked on disk, now: a file moved away isn't asked about.
@@ -1537,6 +1541,45 @@ def test_make_files_writes_into_the_folder_set_now(own_folders, tmp_path):
     made = wait(own_folders, rip, ("done", "failed"))
     second = Path(made["out_dir"])
     assert made["status"] == "done" and second.parent == tmp_path / "TEST made" and len(list(second.glob("*.mp3"))) == 2
+
+
+def test_the_names_are_shown_in_the_folder_set_now(own_folders, tmp_path):
+    """The example in Settings, and a rip's first file in its review, say where a make would put it now."""
+    rip = rip_of(own_folders, str(make_recording(tmp_path / "TEST side A.aif")), tracklist_text=TRACKLIST)
+    assert wait(own_folders, rip, ("review", "failed"))["status"] == "review"
+    for folder in (paths.files(), tmp_path / "TEST made"):
+        own_folders.put("/api/settings", json={"files_folder": str(folder)} if folder != paths.files() else {})
+        ex = own_folders.post("/api/names/example", json={}).json()
+        assert ex["path"] == str(folder / "Artist - Album EP" / "Artist - Title (Original Mix).mp3")
+        first = own_folders.get(f"/api/jobs/{rip}/plan").json()["first_file"]
+        assert first == str(folder / "TEST Artist - TEST EP" / "TEST Artist - First.mp3")
+
+
+def test_the_same_title_on_two_releases_is_two_files(client, monkeypatch, tmp_path):
+    """Each release's files go in its own folder, so two can have one name: the page tells them apart, to play, and
+    to show in the Finder; and Make files names each with its folder."""
+    shown = []
+    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p)))
+    job_id = start(client, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Same   0:35\n\n"
+                                          "Artist: TEST Artist\nAlbum: TEST LP\n\nB1  Same  0:20\n")
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    ep, lp = (tmp_path / "out" / f"TEST Artist - {album}" for album in ("TEST EP", "TEST LP"))
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    names = [t["file"] for t in plan["tracks"]]
+    assert names == ["TEST Artist - Same.mp3", "TEST Artist - TEST LP › TEST Artist - Same.mp3"]
+    assert plan["folder"] == str(tmp_path / "out")
+    assert plan["folders"] == [{"path": str(ep), "file": names[0]}, {"path": str(lp), "file": names[1]}]
+    for name, folder in zip(names, (ep, lp)):
+        url = f"/api/jobs/{job_id}/files/{quote(name)}"
+        assert client.get(url).content == (folder / "TEST Artist - Same.mp3").read_bytes()
+        assert client.get(f"{url}/peaks").status_code == 200
+        client.post(f"/api/jobs/{job_id}/reveal", json={"name": name})
+        assert shown[-1] == folder / "TEST Artist - Same.mp3"
+    there = client.post(f"/api/jobs/{job_id}/render").json()
+    assert there["path"] == str(tmp_path / "out") and there["files"][:2] == [
+        "TEST Artist - TEST EP/TEST Artist - Same.mp3", "TEST Artist - TEST LP/TEST Artist - Same.mp3"]
 
 
 def test_a_folder_is_checked_as_its_chosen(own_folders, tmp_path, monkeypatch):

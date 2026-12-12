@@ -1,6 +1,6 @@
 """What a rip makes: which formats, at what bit depth, sample rate and level, and what the files and folders
-are called. With nothing set it's what vinylrip has always made: 320 kbps MP3s at −1 dBFS, named
-'Artist - Title.mp3', in 'Vinyl Rips <date>/'.
+are called. With nothing set it's 320 kbps MP3s at −1 dBFS, named 'Artist - Title.mp3', in a folder per
+release, 'Artist - Album/'.
 
 Templates name the files and folders. A field with no value drops out together with the separator next
 to it, so '{catno} - {artist} - {title}' gives 'Artist - Title' when there's no catalogue number, and
@@ -43,7 +43,8 @@ LEVELS = {"peak": "peak −1 dBFS", "as-recorded": "as recorded"}
 FIELDS = ("artist", "title", "album", "album_artist", "label", "catno", "year", "genre", "position", "number",
           "total", "date")
 DEFAULT_NAME = "{artist} - {title}"
-DEFAULT_FOLDER = "Vinyl Rips {date}"
+DEFAULT_FOLDER = "{album_artist} - {album}"     # a folder per release
+NAMELESS_FOLDER = "Vinyl Rips {date}"           # for a track whose folder name comes out empty (see `folders`)
 FIELD = re.compile(r"\{(\w*)\}")
 SEPARATORS = " -–—_.,;:|·~+#"
 BRACKETS = {"(": ")", "[": "]"}
@@ -136,6 +137,13 @@ def render(template: str, values: dict[str, str]) -> list[str]:
     file name. Empty parts (a folder whose fields are all empty) are left out."""
     parts = [_fill(part, values) for part in re.split(r"[/\\]", template)]
     return [safe_filename(p) for p in parts if p.strip(SEPARATORS)]
+
+
+def folders(template: str, values: dict[str, str]) -> list[str]:
+    """The folder a track's files go in, from the template, as path parts. With a value for none of its fields
+    (a rip with no artist or album yet, by default), it's NAMELESS_FOLDER, so files never lie loose among the
+    folders."""
+    return render(template, values) or render(NAMELESS_FOLDER, values)
 
 
 def file_name(template: str, values: dict[str, str]) -> str:

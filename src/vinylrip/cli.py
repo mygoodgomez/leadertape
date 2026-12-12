@@ -20,7 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--start", default="0", help="ignore everything before this time: 0:09:322 (min:sec:ms), 0:09.322 or 9.322")
     ap.add_argument("--folder", type=Path, help="where to look for the newest files (default: the Recordings folder: the web "
                                                 "app's, or recordings/ in the repo)")
-    ap.add_argument("--out", type=Path, help="where the rip's folder ('Vinyl Rips <date>', or --folder-name) is created "
+    ap.add_argument("--out", type=Path, help="where the rip's folder ('Artist - Album', or --folder-name) is created "
                                              "(default: the web app's folder for processed files, or output/ in the repo)")
     ap.add_argument("--tracklist", metavar="FILE", help="the tracklist as a text file, or - to read it from standard input "
                          "(pbpaste | vinylrip --tracklist -): 'Artist:' and 'Album:' lines and one track per line, a release "

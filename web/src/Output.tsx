@@ -1,10 +1,10 @@
-// What a rip makes: the formats, their bit depth and sample rate, what the files and folders are called, and
-// whether the whole recording is kept too: for new rips in Settings, and for each rip in its review's inspector.
+// What a rip makes: the formats, their bit depth and sample rate, the cue sheet, and what the files and folders
+// are called: for new rips in Settings (the names in its Files pane), and for each rip in its review's inspector.
 // The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
-import { BRACKETED, Brackets, Group, Label, Row, Segmented, Select, Switch, Tip, cx, help } from "./ui";
+import { BRACKETED, Brackets, Group, Label, Row, Segmented, Select, Switch, Tip, cx, help, pathText } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -138,7 +138,6 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
           </div>
         </Row>
       )}
-      <Names value={value} onChange={onChange} />
       <Row label="Cue sheet" tip={ARCHIVE_TIP}>
         <label className="flex min-h-8 items-center gap-2 text-sm">
           <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
@@ -149,11 +148,13 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
   );
 }
 
-/** The file and folder name templates, saved when you leave the field, with an example as you type. */
-function Names({ value, onChange, stacked = false, made }: {
+/** The file and folder name templates, saved when you leave the field, with an example as you type: the whole path,
+ * from the folder the files go in. Rows of a grid in Settings; `stacked` in the review's inspector. */
+export function Names({ value, onChange, stacked = false, made, where }: {
   value: OutputSettings; onChange: (next: OutputSettings) => void;
   stacked?: boolean;          // labels over the fields, as in the review's inspector
   made?: string | null;       // what the saved names make of the rip's first track
+  where?: string;             // the folder the files go in, so a change of it changes the example
 }) {
   const [name, setName] = useState(value.name);
   const [folder, setFolder] = useState(value.folder);
@@ -164,7 +165,7 @@ function Names({ value, onChange, stacked = false, made }: {
   useEffect(() => {
     const t = setTimeout(() => api.nameExample({ ...value, name, folder }).then(setExample).catch(() => {}), 150);
     return () => clearTimeout(t);
-  }, [name, folder, formats]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [name, folder, formats, where]); // eslint-disable-line react-hooks/exhaustive-deps
   // Left empty, a name goes back to the default (the server fills it in).
   const commit = () => {
     if (example?.problem) return;
@@ -183,7 +184,9 @@ function Names({ value, onChange, stacked = false, made }: {
           <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
         </label>
         <p className={cx("text-xs break-words", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite">
-          {example?.problem || (typed || !made ? example && <>For example: {example.path}</> : <>First file: {made}</>)}
+          {example?.problem || (typed || !made
+            ? example && <>For example: <span {...help(example.path)}>{pathText(example.path)}</span></>
+            : <>First file: <span {...help(made)}>{pathText(made)}</span></>)}
         </p>
       </div>
     );
@@ -195,9 +198,8 @@ function Names({ value, onChange, stacked = false, made }: {
       </Row>
       <Row label="Folder" tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>
         <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
-        <p className={cx("mt-1.5 text-xs break-all", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite"
-          {...help(example?.problem || undefined)}>
-          {example?.problem || (example && <>For example <span className="font-mono">{example.path}</span></>)}
+        <p className={cx("mt-1.5 text-xs break-words", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite">
+          {example?.problem || (example && <>For example: <span {...help(example.path)}>{pathText(example.path)}</span></>)}
         </p>
       </Row>
     </>

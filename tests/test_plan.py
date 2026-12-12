@@ -291,7 +291,7 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
     # The page lists it under its release, as a row that wasn't recorded; the heading has the catalogue number.
     from vinylrip.server.app import summarise
-    page_rel = summarise(plan, "TEST")["releases"][0]
+    page_rel = summarise(plan, "TEST", plan.options.out_root)["releases"][0]
     assert page_rel["missing"] == [{"position": "", "number": 0, "title": "Longer One", "length": 160.0}]
     assert page_rel["catno"] == "TEST001"
     assert any("2 of its 3 tracks are on the recording" in n for n in plan.report.notes)

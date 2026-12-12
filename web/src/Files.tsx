@@ -257,12 +257,6 @@ export function StoppedNote({ job, made, total }: { job: Job; made: number; tota
 
 // --- done ------------------------------------------------------------------------------------------
 
-/** "Music › Vinyl Rips 2026-12-08": where the files are, from the folder they're in. (The header's; Done's folder
- * line writes the whole path, with `pathText`.) */
-export function folderName(dir: string): string {
-  return dir.split("/").filter(Boolean).slice(-2).join(" › ");
-}
-
 /** The folder a file is in. */
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
@@ -280,6 +274,7 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
   const player = useFilePlayer();
   const formats = plan.settings.output.formats;
   const n = plan.tracks.length;
+  const last = plan.folders.at(-1)!;
   const bytes = plan.tracks.reduce((sum, t) => sum + t.size, 0);
   const count = formats.length === 1 ? `${n} file${n === 1 ? "" : "s"}` : `${n} tracks × ${formats.length} formats`;
   const open = plan.tracks.find((t) => t.file && t.file === player.open);
@@ -328,8 +323,14 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
             );
           })}
         </ol>
+        {/* A folder for each release, with several: each shows the first of its files. */}
+        {plan.folders.slice(0, -1).map((f) => (
+          <p key={f.path} className="mt-3 -mb-1.5 flex min-w-0 text-sm">
+            <PathButton path={f.path} onShow={reveal && (() => reveal(f.file ?? undefined))} className="max-w-full shrink" />
+          </p>
+        ))}
         <p className="mt-3 flex min-w-0 items-center gap-2 text-sm">
-          <PathButton path={plan.out_dir} onShow={reveal && (() => reveal())} className="max-w-full shrink" />
+          <PathButton path={last.path} onShow={reveal && (() => reveal(last.file ?? undefined))} className="max-w-full shrink" />
           {plan.settings.output.archive && job.recording && (
             <span className="min-w-0 shrink-[2] truncate text-mute" {...help(folderOf(job.recording))}>
               // cue sheet in {pathText(folderOf(job.recording))}
