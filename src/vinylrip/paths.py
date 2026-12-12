@@ -1,15 +1,21 @@
 """Where vinylrip keeps things, all in one place. Each location is read when it's asked for, so an
 environment variable can move it (the tests move every one of them into a temporary folder).
 
-| What                      | Where                                          | Override           |
-|---------------------------|------------------------------------------------|--------------------|
-| rips, settings, LAN key   | <checkout>/data, or ~/Music/vinylrip/data when installed             | VINYLRIP_HOME   |
-| analysis and lookup cache | <checkout>/data/cache, or ~/Music/vinylrip/data/cache when installed | VINYLRIP_CACHE  |
-| Discogs token             | <checkout>/.env, or ~/Music/vinylrip/.env when installed             | VINYLRIP_ENV    |
-| recordings to process     | <checkout>/to-process, or ~/Music/vinylrip/to-process when installed | --folder        |
-| the files made            | <checkout>/output, or ~/Music/vinylrip/output when installed         | --out           |
+Run from a checkout (a clone of the repo), everything is kept in the repo, git-ignored. Installed, vinylrip's
+own things go where a Mac keeps an app's: its rips and settings in Application Support, and what can be made
+again in Caches (which macOS may empty; everything in it is made again when it's asked for).
 
-data/, .env, to-process/ and output/ are git-ignored.
+| What                      | In a checkout          | Installed                                    | Override        |
+|---------------------------|------------------------|----------------------------------------------|-----------------|
+| rips, settings, LAN key   | <checkout>/data        | ~/Library/Application Support/vinylrip       | VINYLRIP_HOME   |
+| Discogs token             | <checkout>/.env        | ~/Library/Application Support/vinylrip/.env  | VINYLRIP_ENV    |
+| analysis and lookup cache | <checkout>/data/cache  | ~/Library/Caches/vinylrip                    | VINYLRIP_CACHE  |
+| listening slices          | the cache's previews/<rip id>/, wherever the cache is                  | (the cache's)   |
+| recordings to process     | <checkout>/to-process  | ~/Music/vinylrip/to-process                  | --folder        |
+| the files made            | <checkout>/output      | ~/Music/vinylrip/output                      | --out           |
+
+data/, .env, to-process/ and output/ are git-ignored. Nothing is moved from where an installed copy kept its
+own things before (~/Music/vinylrip/data and ~/Music/vinylrip/.env): there was no such copy to move.
 """
 
 import os
@@ -23,7 +29,7 @@ def _env(name: str, default: Path) -> Path:
 
 
 def home() -> Path:
-    return _env("VINYLRIP_HOME", _work() / "data")
+    return _env("VINYLRIP_HOME", CHECKOUT / "data" if in_checkout() else _support())
 
 
 def jobs() -> Path:
@@ -39,12 +45,17 @@ def lan_key_file() -> Path:
 
 
 def cache() -> Path:
-    return _env("VINYLRIP_CACHE", _work() / "data" / "cache")
+    return _env("VINYLRIP_CACHE", CHECKOUT / "data" / "cache" if in_checkout() else _library() / "Caches" / "vinylrip")
+
+
+def previews() -> Path:
+    """The listening slices, a folder per rip (see server.app.PreviewCache)."""
+    return cache() / "previews"
 
 
 def env_file() -> Path:
     """Secrets, as NAME=value lines: DISCOGS_TOKEN."""
-    return _env("VINYLRIP_ENV", _work() / ".env")
+    return _env("VINYLRIP_ENV", CHECKOUT / ".env" if in_checkout() else _support() / ".env")
 
 
 def in_checkout() -> bool:
@@ -52,7 +63,16 @@ def in_checkout() -> bool:
     return (CHECKOUT / "pyproject.toml").exists()
 
 
+def _library() -> Path:
+    return Path.home() / "Library"
+
+
+def _support() -> Path:
+    return _library() / "Application Support" / "vinylrip"
+
+
 def _work() -> Path:
+    """Where the recordings and the files made are kept by default (until they become settings)."""
     return CHECKOUT if in_checkout() else Path.home() / "Music" / "vinylrip"
 
 
