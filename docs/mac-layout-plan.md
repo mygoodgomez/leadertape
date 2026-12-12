@@ -1,7 +1,8 @@
 # The Mac layout: implementation plan
 
 Written 11 December 2026, against `main` at 9a5ab40. The packages about files (F1 to F4) were added the same
-day, on `feature/mac-layout` at 2ccfabe, after a look at how the app takes in, keeps and makes files.
+day, on `feature/mac-layout` at 2ccfabe, after a look at how the app takes in, keeps and makes files. F5 (the
+files made are exports) and the update to Q1 and M1 were added on 12 December.
 
 vinylrip is getting the layout of a Mac app: a sidebar on the left, one window-sized page per state of a rip,
 an action bar along the foot, an inspector on the right of Review. The design was worked out as 37 mock
@@ -189,6 +190,7 @@ input ─────┘             ├─► L5 before ID (S4 lands with it)
 F1 vinylrip's own folders (any time)
 F2 the Recordings folder ──► F3 the Files pane (also needs L9)
 F4 the path is the control (needs L7 and L8)
+F5 the files made are exports (needs L7 and L8; before F4, or with it)
 
                  all of the above ──► Q1 the whole journey ──► M1 the Mac app
 ```
@@ -202,12 +204,14 @@ F4 the path is the control (needs L7 and L8)
 - **F1 to F4 came last** (11 December). F1 and F2 are mostly server work and can start any time. F3 needs F2
   (it shows F2's folder) and L9 (it is a Settings pane). F4 needs L7 and L8 (it changes Done). F3 and F4 both
   write paths as section 2 says: whichever comes first adds that to `ui.tsx`.
+- **F5 came on 12 December.** It narrows Done and Review, which F4 also changes: do F5 first, or both in one
+  pull request, so F4 isn't built for a strip that F5 takes away.
 - **S1 to S5 are small and independent of the layout.** They can be done at any point; each names the L
   package that shows it.
 
 Rough sizes, for planning: W1 medium, D0 small, L1 medium, L2 small, L3 medium, L4 medium, L5 medium,
 L6 large, L7 medium, L8 small, L9 medium, S1 medium, S2 small, S3 small, S4 small, S5 small, F1 small,
-F2 large, F3 medium, F4 medium, Q1 small, M1 large.
+F2 large, F3 medium, F4 medium, F5 medium, Q1 small, M1 large.
 
 
 ## 6. The packages
@@ -703,7 +707,9 @@ something to browse, and the Mac has places for those.
   Caches folder: everything in it is made again when it's asked for.
 - **Moving what's there:** at the first start that finds `~/Music/vinylrip/data` (or `.env`) and no
   Application Support folder, vinylrip moves them across and says so once in its log. Recordings and made
-  files are not touched.
+  files are not touched. **Open (12 December):** this only helps a copy installed with pip and run outside
+  the checkout. If no such copy exists (Nik runs from the checkout; is there a `~/Music/vinylrip` folder on
+  his Mac?), this step goes, and so does its test.
 - `docs/mac-app-plan.md`'s A3 sets these same places for the Mac app through the environment variables; after
   F1 they are what an installed copy uses anyway (see M1).
 
@@ -746,8 +752,9 @@ file), but this package sets up what M1 needs to stop copying.
   here and for an upload's copy (and for a v4 rip, whose recording sits in vinylrip's folder). "Delete rip" and
   "Start again" trash the recording only when it is (S5's update).
 - **Changing a folder moves nothing:** rips keep their paths; the next recording goes to the new folder.
-  Files already made stay where they were made (an installed copy's `~/Music/vinylrip/output` included); say in
-  the pull request what "Make files again" does for a rip made before a change of folder, and test it.
+  Files already made stay where they were made (an installed copy's `~/Music/vinylrip/output` included).
+  "Make files" on a rip made before a change of folder writes into the folder set now, as any make does: the
+  rip doesn't remember where its files went (F5, decided 12 December). Test it.
 - **"Keep the recording too" makes no copy** (decided 11 December): it writes the cue sheet and the exact splits
   beside the recording itself, named after it (`<recording>.cue`, `<recording> - splits.json`), the cue
   sheet's `FILE` line naming the recording as it is. No FLAC is made (`archive.write` loses its encode, and
@@ -826,12 +833,14 @@ it should be the way there. In a Mac app, "Show in Finder" belongs in a menu.
 **What:**
 
 - **Goes:** the four buttons; `/api/open/{which}` and `api.openFolder`.
-- **The folder line is the control:** on Done (the "Files" box's folder line), on the "made in" strip over
-  Review, and in the report, the path (F3's way of writing it, with the folder icon before it) is a button.
+- **The folder line is the control:** on Done (the "Files" box's folder line), the path (F3's way of
+  writing it, with the folder icon before it) is a button. (Narrowed on 12 December by F5: the "made in"
+  strip over Review is gone, and in the report the path is plain text, a record of where the files were
+  made, not a control.)
   Pressing it shows the files in Finder with the first one selected (`open -R`, in place of `inputs.reveal`'s
   `open` of the folder). It reads as a path: no brackets or button border; underlined on hover; its help
   balloon says "Show in Finder".
-- **Each file row** on Done gets a "More" button (⋯, `aria-haspopup="menu"`), shown on hover and focus as
+- **Each file row** on Done (the success screen, F5) gets a "More" button (⋯, `aria-haspopup="menu"`), shown on hover and focus as
   Delete is on Rips, and the same menu opens on a right-click on the row. Its one item for now is "Show in
   Finder", which selects that file in Finder. A menu is new to the kit: add `Menu` to `ui.tsx` once (arrow
   keys, Enter, Escape; closes on a click outside).
@@ -851,6 +860,53 @@ follow this.
 and by right-clicking the second: Finder selects each.
 
 
+### F5. The files made are exports
+
+**Why:** decided 12 December. A rip is the document: the recording, and everything decided about it (its
+splits, release info, cleanup and output settings). The files made from it are exports, as the PNGs
+exported from a PSD are: once made they are the person's, to rename, re-tag, move or delete, and vinylrip
+stops keeping track of them. Today it doesn't: a finished rip reopens to its files, plays them from where
+they were made, and says when they're "out of date". All of that goes stale the moment a file is touched,
+and "out of date" confused more than it helped.
+
+**What:**
+
+- **Done becomes the success screen**, shown after a make, with everything it has now (the files, playing
+  them and their waveforms, the folder line, the report). It lasts until it has been seen once: a make can
+  finish in the background (the "Files made" notification), so a finished rip opens to it the first time,
+  and to Review after that. A `Job` field (say `made_seen`) is set when the page shows the screen; a reload
+  while on it goes to Review, which is fine. A notification clicked after that also opens Review.
+- **A finished rip opens to Review**, with a quiet line where the "made in" strip was: "Made 12 Dec ·
+  View report". "View report" opens the report modal as now. The line says nothing about the files and
+  checks nothing on disk.
+- **"Make files" is always the button**, never "Make files again" (`JobPage.tsx`'s `again`). It is there on
+  Review for a finished rip too: today it only shows while the status is `review`.
+- **No "out of date":** the idea goes entirely. `Jobs.edit` no longer sends a finished rip back to review
+  (`back = stale and …` and the `stale` argument), so a made rip stays "Made" whatever is edited after, and
+  To review only ever holds rips that have never had files made. The "Files out of date" strip, the button
+  that puts the rip back as it was made, `POST /api/jobs/{id}/revert`, `Jobs.revert`, `revertible` in the
+  plan's schema and `api.revert` go. `plan-made.json` stays: the report is gathered from it.
+- **Asked before replacing:** "Make files" first works out the names it would write (the audio files and the
+  report) and, if any are already there, the page asks: "12 files with these names are already in
+  Processed Rips › Artist - Album. Replace them?" with "Replace" and "Cancel". The check is made at that
+  moment, on disk; nothing is remembered. (Say in the pull request how: a `replace` flag on the make call,
+  refused with the list without it, is one way.) The cue sheet and splits beside the recording (F2) are
+  vinylrip's own and are replaced without asking.
+- **The report stays** as it is: it says how the files were made, not where they are now, and is never
+  checked against the disk.
+- **The engine's file routes** (`/files/{name}`, its peaks, `/made/{index}`) stay as they are, used by the
+  success screen only.
+
+**Tests:** a make leaves `made_seen` unset, the page showing the success screen sets it, and the rip then
+opens to Review with the "Made" line; an edit to a made rip leaves it "Made"; no "again" and no "out of
+date" anywhere (the tests that look for either change); the revert route is gone; a make over existing
+files is refused without `replace` and asked on the page, and goes ahead with it; a make into an empty
+folder asks nothing.
+
+**In the browser:** make a rip's files; see the success screen; go to Rips and back: Review, with "Made …".
+Nudge a split: still "Made". "Make files": asked to replace; "Replace": the success screen again.
+
+
 ### Q1. The whole journey
 
 Needs everything above.
@@ -865,15 +921,25 @@ Compare every screen with its mock and list the differences: each is fixed, or w
 
 Then: update the README's screenshots and its "Web app" section; merge `feature/mac-layout` to `main`.
 
+**Update, 12 December.** Counted as done. `feature/mac-layout` was merged in PR #79, which says Nik went
+through most of the journey on a real turntable. Two parts weren't tried, and move elsewhere:
+
+- The help balloons in Safari: in `docs/mac-app-plan.md`'s A1, the Safari pass.
+- The run-out with auto-stop off: with the two fixes to run-out detection PR #79 proposed and didn't make
+  (a run-out missed when surface noise wavers more than 3 dB; a quiet passage taken for a locked groove).
+  To be one issue. It doesn't block M1, but matters before the app's Q2, which records a whole side with
+  the window closed.
+
 
 ### M1. The Mac app
 
 Last. Nothing above depends on it. Planned in detail in `docs/mac-app-plan.md` (written 11 December, merged
 to `main` in PR 82). The decisions about files made here afterwards (the F packages, and the bullets below
-marked "decided 11 December") are newer, and win where the two differ. That plan is to be brought in line:
+marked "decided 11 December") were newer; on 12 December that plan was brought in line with them, as
+follows:
 
 - **A3** sets the app's places for rips, settings and the cache through the environment variables; F1 makes
-  those the default for any installed copy, so A3 only has to pass on the two folders. A3's "Recordings:
+  those the default for any installed copy, and F2 makes the two folders settings, so A3 sets nothing. A3's "Recordings:
   not named anywhere, not movable from the page" is replaced: the person chooses the Recordings folder and
   the page names it (F2, F3). "Files made" moves from Settings › Output to the Files pane (F3). The defaults
   are `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips`, in place of A3's
@@ -884,8 +950,9 @@ marked "decided 11 December") are newer, and win where the two differ. That plan
 - **B8:** the folder panel serves both of the Files pane's folders, not only the one rips are saved in.
 - **Its rule "Don't name the folder recordings are kept in"** goes: the folder is the person's and is named
   as section 2 says.
-- **A3b** (bringing a checkout's rips over) overlaps F1's move of `~/Music/vinylrip/data`; F2 has rips keep
-  whole paths to their recordings, which A3b has to rewrite if it moves them.
+- **A3b** (bringing a checkout's rips over) isn't done: the app starts empty (decided 12 December).
+- **Added there on 12 December:** "Locate…" in A3 and B6, the window's drop and "Choose a file…" returning a
+  path (A5, B6), File › Show in Finder only on the success screen (F5), and two more questions for B0's spike.
 
 What's known here, besides that plan:
 
@@ -897,20 +964,21 @@ What's known here, besides that plan:
   icon; native notifications in place of the `osascript` ones; the microphone permission asked for the app
   itself, not Terminal.
 - **Files used where they are** (decided 11 December): a file dropped on the window or the Dock icon, or
-  picked with "Choose a file…" (an `NSOpenPanel`), is used where it is. The rip keeps its path (F2) and a
-  security-scoped bookmark, so it still finds the file after it's moved or renamed. Nothing is copied, and
-  "Delete rip" never trashes it (S5's update). The upload stays for the browser only.
+  picked with "Choose a file…" (an `NSOpenPanel`), is used where it is. The rip keeps its path (F2). No
+  bookmark (decided 12 December): a moved or renamed file is found again with "Locate…", below. Nothing is
+  copied, and "Delete rip" never trashes it (S5's update). The upload stays for the browser only.
 - **A recording that has gone missing:** the rip says "Can't find “name”." with "Locate…", as Ableton asks
   for a missing sample. The file picked must be the same recording (its sha256, which the analysis already
   works out for its cache), or the rip says it's a different file.
-- **Showing files:** File › Show in Finder (⇧⌘R, as in Music) for the open rip's files, beside F4's folder line
-  and row menu; and a file's row can be dragged out of the window, into the Finder or a DJ app.
+- **Showing files:** File › Show in Finder (⇧⌘R, as in Music) for the files on the success screen (F5), beside
+  F4's folder line and row menu, and only there. (Dragging a file's row out of the window was dropped on 12
+  December.)
 - **Choosing the folders:** the Files pane's folders (F3) get "Change…", which opens the Mac's folder picker.
 - **What must be bundled:** Python and the package's dependencies, and ffmpeg (check its licence terms for
   shipping; see `docs/before-launch.md` on licences).
-- **To decide then:** the wrapper (a Swift app with a web view is the likeliest; pywebview and Tauri are the
-  alternatives), signing and notarising, and how updates arrive. Where the app keeps its own data is
-  decided (F1); the folders for recordings and files are the person's (F2, F3).
+- **Decided in `docs/mac-app-plan.md`:** the wrapper (a Swift shell with a web view), signing and
+  notarising, and updates (Sparkle). Where the app keeps its own data is decided (F1); the folders for
+  recordings and files are the person's (F2, F3).
 
 
 ## 7. Decisions
@@ -941,7 +1009,20 @@ Settled on 11 December 2026, and written into the packages above:
 | Watching a folder | None: the folder watcher goes. Rips start from "Record" or a dropped or chosen file | S5, F2 |
 | The two folders' defaults | `~/Music/vinylrip/Raw Recordings` for recordings; `~/Music/vinylrip/Processed Rips` for the files made (each release's folder is made in it) | F2, F3 |
 
-Nothing is open as of 11 December.
+Then on 12 December:
+
+| | Decided | Where |
+|---|---|---|
+| The files made | Exports: vinylrip stops keeping track of them once the success screen has been seen | F5 |
+| The success screen (Done) | Shown after a make until it has been seen once; a finished rip opens to Review after that | F5 |
+| "Out of date" | Gone, with the button that put a rip back as it was made. A made rip stays "Made" whatever is edited after | F5 |
+| Making the files of a finished rip | The same "Make files" button, never "again" | F5 |
+| Files already there with the same names | Asked before replacing ("Replace" or "Cancel") | F5 |
+| The report | Kept: how the files were made, never checked against the disk | F5 |
+| A recording that has moved (in the app) | "Locate…" only, no bookmarks | M1 |
+| Dragging a made file out of the window | Not done | M1 |
+
+Open as of 12 December: F1's move of an installed copy's data (needed only if such a copy exists).
 
 
 ## 8. Not part of this
@@ -955,3 +1036,6 @@ Nothing is open as of 11 December.
   last side (step 4 of the record-first plan, still waiting).
 - A layout for phones.
 - The older static mock set (W screens) and the first Swift-style set: superseded by the screens here.
+- Keeping track of the files made after the success screen: where they went, whether they're still there,
+  or whether they match the rip (F5).
+- Dragging a made file out of the window (M1), and bookmarks for recordings (M1 uses "Locate…").
