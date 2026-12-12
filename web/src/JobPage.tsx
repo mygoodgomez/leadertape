@@ -99,7 +99,8 @@ export function JobPage({ id }: { id: string }) {
   // A make that stopped: where it got to, or its review. Done: the success screen, the first time it's seen
   // after a make, and the review after that (null: as the rip says, before the page has chosen).
   const [view, setView] = useState<"files" | "review" | null>(null);
-  const [replacing, setReplacing] = useState<FilesThere | null>(null);   // asked before Make files replaces them
+  // Asked before a make replaces files already there, and the make to go on with.
+  const [replacing, setReplacing] = useState<{ there: FilesThere; go: () => void } | null>(null);
   const [report, setReport] = useState(false);
   const confirmDelete = useConfirmDelete();
 
@@ -175,15 +176,17 @@ export function JobPage({ id }: { id: string }) {
     if (open && plan) setEditingRelease(plan.releases[n].id);
     setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
   };
-  // Make files: files of the same names already there are replaced only once the person says so (asked now,
-  // on disk: nothing's remembered).
-  const make = (replace = false) => act("render", () => api.render(id, replace).catch((e) => {
-    const there = filesThere(e);
-    if (!there) throw e;
-    setReplacing(there);
-    return null;
-  }), (made) => { if (made) reconnect(); });
-  const retry = () => act("retry", () => api.retry(id));
+  // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
+  // the person says so (asked now, on disk; not about those the stopped make wrote itself).
+  const start = (name: string, request: typeof api.render, replace = false) =>
+    act(name, () => request(id, replace).catch((e) => {
+      const there = filesThere(e);
+      if (!there) throw e;
+      setReplacing({ there, go: () => start(name, request, true) });
+      return null;
+    }), (started) => { if (started) reconnect(); });
+  const make = () => start("render", api.render);
+  const retry = () => start("retry", api.retry);
   const reveal = () => act("reveal", () => api.reveal(id), () => {});
   const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
@@ -230,15 +233,15 @@ export function JobPage({ id }: { id: string }) {
       {/* Over the review of a rip whose files are made: that they were, and how (the report). Nothing about the
           files as they are now: they're the person's. */}
       {reviewing && job.status === "done" && <MadeLine onReport={() => setReport(true)} />}
-      <ReplaceFiles there={replacing} files={files} onCancel={() => setReplacing(null)}
-        onReplace={() => { setReplacing(null); make(true); }} />
+      <ReplaceFiles there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
+        onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: playing it, then Delete rip and what's next. */}
       {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
         onEditRelease={setEditingRelease} onShowRelease={showRelease} bar={{
           deleting: busy === "delete", onDelete: remove,
-          // A make that stopped: back to where it got to, and on with it (Done's way back is with its files, over the review).
+          // A make that stopped: back to where it got to, and on with it.
           onBack: madeStop ? () => setView("files") : undefined,
-          next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${files}`} <span aria-hidden>→</span></>, busy: busy === "render", run: () => make() }
+          next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${files}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
             : madeStop ? { label: again, busy: busy === "retry", run: retry }
             : undefined,
         }} />}
@@ -266,17 +269,17 @@ export function JobPage({ id }: { id: string }) {
         {/* A make that stopped: where it got to, and its review. */}
         {madeStop && plan && (
           <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
-            {job.status === "cancelled" ? "Review" : "Back to review"}
+            Back to review
           </Button>
         )}
         {stopped && !before && (
           <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
         )}
         {job.status === "review" && (
-          <Button variant="primary" onClick={() => make()} busy={busy === "render"}>{`Make ${files}`}</Button>
+          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}`}</Button>
         )}
         {job.status === "done" && <>
-          <Button variant="ghost" onClick={() => setView("review")}>Review</Button>
+          <Button variant="ghost" onClick={() => setView("review")}>Back to review</Button>
           <Button onClick={() => setReport(true)}>View report</Button>
           <Button onClick={reveal} busy={busy === "reveal"}>
             <Icon name="folder" /> Show in Finder

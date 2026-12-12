@@ -874,7 +874,7 @@ def test_making_the_files_in_the_browser(server, page):
     shoot(page, "3-done")
     # Its review, which stays editable: that they were made, and nothing about the files as they are now (the
     # files made are exports, the person's own). No playing them from the track list, no way back to them.
-    page.get_by_role("button", name="Review", exact=True).click()
+    page.get_by_role("button", name="Back to review").click()
     expect(page.get_by_text("Made", exact=True)).to_be_visible()
     expect(page.get_by_text(re.compile("made in|out of date"))).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile(r"^(Play|Pause) MP3"))).to_have_count(0)
@@ -1073,6 +1073,9 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
         page.wait_for_timeout(100)
     expect(second).to_contain_text("Making")
     expect(making.get_by_text("Track 2 of 2")).to_be_visible()
+    play = first.get_by_role("button", name="Play “First”").bounding_box()
+    chip = first.locator("span.border", has_text="Made").bounding_box()
+    assert play["height"] == play["width"] == chip["height"] and play["y"] == chip["y"]      # the button as tall as the chip
     shoot(page, "3m-making")
     page.get_by_role("button", name="Stop", exact=True).click()
     expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
@@ -1082,8 +1085,8 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     expect(got.get_by_role("listitem").nth(1)).to_contain_text("not made")
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
     shoot(page, "3s-stopped")
-    # “Review” shows the review, and back.
-    page.get_by_role("button", name="Review", exact=True).click()
+    # “Back to review” shows the review, and back.
+    page.get_by_role("button", name="Back to review").click()
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
     page.get_by_role("button", name="Back to where it got to").click()
     expect(got).to_be_visible()
@@ -1106,9 +1109,23 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
     shoot(page, "3f-failed")
 
+    # A file of the person's where the make hadn't got to: “Try again” asks before replacing it (and not about the
+    # track the make had finished). Cancel leaves it.
+    theirs = jobs.plan(job).report_file
+    theirs.write_text("the person's own")
+    page.get_by_role("button", name="Try again").click()
+    ask = page.get_by_role("dialog", name="Replace file")
+    expect(ask).to_contain_text("1 file with this name is already in")
+    expect(ask.get_by_role("listitem")).to_have_text([theirs.name])
+    ask.get_by_role("button", name="Cancel").click()
+    expect(ask).to_be_hidden()
+    expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
+    assert theirs.read_text() == "the person's own"
+
     # Made again, this time to the end.
     go_on.set()
     page.get_by_role("button", name="Try again").click()
+    ask.get_by_role("button", name="Replace").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
 
 
@@ -1121,7 +1138,7 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
     jobs = live_jobs(server)
     jobs.hold = lambda: True
     try:
-        page.get_by_role("button", name="Review", exact=True).click()
+        page.get_by_role("button", name="Back to review").click()
         page.locator("#release-0").get_by_role("button", name="Edit release info").click()
         page.get_by_label("Genre").fill("Techno")
         page.get_by_label("Genre").press("Enter")
@@ -1235,7 +1252,7 @@ def test_the_report_in_the_browser(server, page):
         expect(report).to_be_hidden()
         expect(opener).to_be_focused()
     # And in the review, on the line that says they were made, with the review behind it.
-    page.get_by_role("button", name="Review", exact=True).click()
+    page.get_by_role("button", name="Back to review").click()
     # The report opens over the page, laid out, rather than as Markdown in a new tab.
     view = page.get_by_role("button", name="View report")
     view.click()

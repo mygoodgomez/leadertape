@@ -120,14 +120,15 @@ function useFilePlayer() {
 }
 
 /** `audio`: the element the file plays on. While it sounds, the button is a meter of it (Meter.tsx); under the
- * pointer it's the pause it always was, so it's plain what a click does. */
-function PlayButton({ playing, title, onClick, audio }: {
-  playing: boolean; title: string; onClick: () => void; audio?: RefObject<HTMLAudioElement | null>;
+ * pointer it's the pause it always was, so it's plain what a click does. `beside`: next to a chip, and as tall
+ * as one. */
+function PlayButton({ playing, title, onClick, audio, beside = false }: {
+  playing: boolean; title: string; onClick: () => void; audio?: RefObject<HTMLAudioElement | null>; beside?: boolean;
 }) {
   const bars = useFileMeter(playing ? audio : undefined);
   return (
     <button type="button" aria-label={`${playing ? "Pause" : "Play"} “${title}”`} onClick={onClick}
-      className={cx("group grid size-7 shrink-0 place-items-center border border-ink transition-colors",
+      className={cx("group grid shrink-0 place-items-center border border-ink transition-colors", beside ? "size-6" : "size-7",
         playing ? "bg-ink text-paper" : "bg-panel hover:bg-ink hover:text-paper")}>
       {bars ? <MeterBars bars={bars} /> : <Icon name={playing ? "pause" : "play"} className="size-3" />}
     </button>
@@ -201,7 +202,7 @@ export function MakingBox({ job, plan, events, title }: {
                 {r.state === "current" && <TrackBar job={job} />}
               </span>
               {r.state === "made" && (job.status === "rendering" || job.status === "queued") && (
-                <PlayButton playing={player.playing === String(i)} title={t.title}
+                <PlayButton beside playing={player.playing === String(i)} title={t.title}
                   onClick={() => player.toggle(String(i), api.madeUrl(job.id, i))} audio={player.audio} />
               )}
               <RowChip state={r.state} step={job.step} />

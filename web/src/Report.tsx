@@ -6,20 +6,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
 import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed, help } from "./ui";
 
-/** View report, and the report it opens. */
-export function ReportButton({ jobId, onReveal }: { jobId: string; onReveal?: () => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={() => setOpen(true)}>
-        <Brackets>View report</Brackets>
-      </button>
-      <ReportModal jobId={jobId} open={open} onClose={() => setOpen(false)} onReveal={onReveal} />
-    </>
-  );
-}
-
-/** The report, over the page, for a page with more than one way to open it. */
+/** The report, over the page. */
 export function ReportModal({ jobId, open, onClose, onReveal }: {
   jobId: string; open: boolean; onClose: () => void; onReveal?: () => void;
 }) {

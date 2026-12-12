@@ -441,8 +441,12 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         """Make the files. With files of the same names already there, it's refused (409, with their names)
         unless `replace`: the page asks first."""
         job_or_404(job_id)
+        return make(jobs.render, job_id, body)
+
+    def make(start: Callable, job_id: str, body: schemas.Make | None):
+        """Start a make (`jobs.render`, or `jobs.retry`), or refuse it with the files it would replace."""
         try:
-            return dataclasses.asdict(jobs.render(job_id, replace=bool(body and body.replace)))
+            return dataclasses.asdict(start(job_id, replace=bool(body and body.replace)))
         except FilesThere as e:
             root = jobs.output
             folder = e.folder.relative_to(root).parts if e.folder.is_relative_to(root) else e.folder.parts[-1:]
@@ -461,10 +465,12 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         job_or_404(job_id)
         return dataclasses.asdict(jobs.cancel(job_id))
 
-    @app.post("/api/jobs/{job_id}/retry")
-    def retry(job_id: str) -> schemas.Job:
+    @app.post("/api/jobs/{job_id}/retry", responses={409: {"model": schemas.FilesThere}})
+    def retry(job_id: str, body: schemas.Make | None = None) -> schemas.Job:
+        """Do again what failed or was stopped. A make is refused as `render` is, but not for the files it wrote
+        itself before it stopped."""
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.retry(job_id))
+        return make(jobs.retry, job_id, body)
 
     @app.get("/api/jobs/{job_id}/tracklist")
     def get_tracklist(job_id: str) -> schemas.RipTracklist:

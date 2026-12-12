@@ -131,7 +131,8 @@ export const api = {
   /** The success screen has been shown: the rip opens to its review from now on. */
   seen: (id: string) => call<Job>("POST", `/api/jobs/${id}/seen`),
   cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
-  retry: (id: string) => call<Job>("POST", `/api/jobs/${id}/retry`),
+  /** Again, after it failed or was stopped. A make is refused as `render` is, but not for files it wrote itself. */
+  retry: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/retry`, { replace }),
   /** The tracklist (or link) a rip was given, as text; and, before Find tracks, changing it. */
   tracklist: (id: string) => call<RipTracklist>("GET", `/api/jobs/${id}/tracklist`),
   setTracklist: (id: string, text: string | null) => call<Job>("PUT", `/api/jobs/${id}/tracklist`, { text }),

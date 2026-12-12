@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -422,6 +423,77 @@ def test_retry_after_a_failure(client, monkeypatch):
         jobs.hold = lambda: False
     assert client.post(f"/api/jobs/{job_id}/retry").json()["status"] == "queued"
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+
+
+def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeypatch):
+    """A make stopped half-way leaves files of its own: the track it finished, and the one it was on, part-written.
+    Trying it again replaces those without asking, but asks about any other file of those names: one it hadn't
+    got to, and one of its own that's been changed since."""
+    from vinylrip import events, pipeline
+    real, hold = pipeline.encode_track, threading.Event()
+    hold.set()
+
+    def held(it, *a, **k):
+        if it.out_title == "Second" and hold.is_set():
+            it.files["mp3"].write_bytes(b"part-written")
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                events.checkpoint()
+                time.sleep(0.02)
+        return real(it, *a, **k)
+    monkeypatch.setattr(pipeline, "encode_track", held)
+    jobs = client.app.state.jobs
+    job_id = start(client, tracklist_text=TRACKLIST)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    (first, second), (report,) = jobs.would_write(jobs.plan(job_id))
+    first, second = first[0], second[0]
+
+    def stop_at_the_second():
+        deadline = time.monotonic() + 60
+        while not (second.exists() and second.read_bytes() == b"part-written"
+                   and jobs.get(job_id).track == 2 and jobs.get(job_id).step == "encode"):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        client.post(f"/api/jobs/{job_id}/cancel")
+        assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
+
+    def retry(**body):
+        return client.post(f"/api/jobs/{job_id}/retry", json=body)
+
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    stop_at_the_second()
+    assert first.exists() and not report.exists()
+    # A file of the person's where the make hadn't got to: asked about, and only that one.
+    report.write_text("the person's own")
+    r = retry()
+    assert r.status_code == 409 and r.json()["files"] == [report.name]
+    assert jobs.get(job_id).status == "cancelled" and report.read_text() == "the person's own"
+    # The finished one changed since it was made (tagged again, say): the person's too now.
+    with first.open("ab") as f:
+        f.write(b"tagged again")
+    assert retry().json()["files"] == [first.name, report.name]
+    # As if vinylrip had been quit there: the same.
+    jobs.update(job_id, status="interrupted")
+    assert retry().json()["files"] == [first.name, report.name]
+
+    # Replace: made again, and stopped at the same place. Its own two files aren't asked about, and nor are they
+    # when that one's stopped in turn while it waits, before it's written anything.
+    report.unlink()
+    second.unlink()
+    assert retry(replace=True).status_code == 200
+    stop_at_the_second()
+    jobs.hold = lambda: True
+    try:
+        assert retry().status_code == 200
+        assert client.post(f"/api/jobs/{job_id}/cancel").json()["status"] == "cancelled"
+    finally:
+        jobs.hold = lambda: False
+    hold.clear()
+    assert retry().status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert second.read_bytes() != b"part-written"
+    # Made to the end, they're the person's: Make files asks about them all.
+    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [first.name, second.name, report.name]
 
 
 def test_interrupted_jobs_are_marked(offline_rip, tmp_path):

@@ -34,6 +34,17 @@ def test_every_job_version_loads():
     assert job.version == migrate.JOB_VERSION and job.settings.clean
 
 
+def test_a_rip_edited_after_its_files_were_made_is_done():
+    """Up to version 4, an edit put a made rip back to review; now it stays made, so those go back to done (and
+    open to their review). One whose files were never made still waits on the person."""
+    d = {**fixture("job-v4.json"), "status": "review", "stage": "render", "out_dir": "/TEST/Vinyl Rips 2026-12-06"}
+    job = Job.from_dict(d)
+    assert job.status == "done" and job.made_seen
+    assert Job.from_dict({**d, "stage": "analyse", "out_dir": None}).status == "review"
+    assert Job.from_dict({**d, "status": "cancelled"}).status == "cancelled"
+    assert Job.from_dict(fixture("job-v5.json")).status == "done"
+
+
 def test_upgrades_run_in_order(monkeypatch):
     monkeypatch.setattr(migrate, "PLAN_VERSION", 3)
     monkeypatch.setattr(migrate, "PLAN", {1: lambda d: {**d, "a": 1}, 2: lambda d: {**d, "b": d["a"] + 1}})

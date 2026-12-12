@@ -499,7 +499,7 @@ EQ off and on, change the output format, edit the release, hide the sidebar.
   "Cleaning"; "Waiting"). Action bar: "Recording waits while the files are made." and "Stop".
 - **Done** (4.2): "Files" box: a row per file (play, number, file name, length, LUFS), then the folder line
   and what was kept beside them. If the report has something, a dashed note: "1 thing in the report: …" with
-  "View report". Action bar: "Delete rip"; "Review" ("Review again" until F5), "View report", "New rip →".
+  "View report". Action bar: "Delete rip"; "Back to review" ("Review again" until F5), "View report", "New rip →".
   (F5: Done is the success screen, shown once after a make.) (The mock's "Show in
   Finder" goes: F4 makes the folder line the way to the files.)
 - **The report** (4.3): today's modal (`Report.tsx`), unchanged but for the words.
@@ -508,8 +508,8 @@ EQ off and on, change the output format, edit the release, hide the sidebar.
 - **Interrupted** (4.5): "**vinylrip was quit while the files were being made.** 2 of 4 were finished.
   “Carry on” picks up where things left off." and the per-track rows. Action bar: "Carry on".
 - **Stopped** (4.6): "**You stopped the file creation.** The recording, its release info, and your review are
-  kept along with the already generated files." and the rows. Action bar: "Delete rip"; "Review",
-  "Make AIFFs →".
+  kept along with the already generated files." and the rows. Action bar: "Delete rip"; "Back to
+  review", "Make AIFFs →".
 - Interrupted and stopped while ID'ing (not making files) need their own sentences: "vinylrip was quit while
   the tracks were being ID'd. “Carry on” starts that again." and "You stopped the ID'ing. The recording and
   its release info are kept."
@@ -900,6 +900,10 @@ and "out of date" confused more than it helped.
   without it, files of the same names there are a 409 with the folder and their names.) The cue sheet and
   splits beside the recording (F2) are vinylrip's own and are replaced without asking. Until F2 lands, they and
   the recording's FLAC are written beside the files, so they are asked about with them.
+  A make that stopped, tried again ("Try again", "Carry on", or its "Make files"), asks the same way, but not
+  about the files it wrote itself before it stopped (`written.json`, in the rip's folder until the make ends).
+- **Rips from before:** one that an edit had put back to review after its files were made goes back to "Made"
+  when it's opened (version 5 of `job.json`).
 - **The report stays** as it is: it says how the files were made, not where they are now, and is never
   checked against the disk.
 - **The engine's file routes** (`/files/{name}`, its peaks, `/made/{index}`) stay as they are, used by the
