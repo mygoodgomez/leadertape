@@ -1207,7 +1207,11 @@ def test_a_made_rip_stays_made_in_the_browser(server, page):
     while not live_jobs(server).get(job).made_seen:
         assert time.monotonic() < until_seen, "the success screen wasn't said to be seen"
         page.wait_for_timeout(50)
+    # Away for real before coming back: a goto that only changes the hash returns before the page has heard of
+    # it, and on a busy machine both hashchanges can be handled after the second, each reading the rip's hash.
+    # Then the page never leaves, and rightly keeps the success screen it's showing.
     page.goto(f"{server}#/rips")
+    expect(page.get_by_role("heading", name="Rips", exact=True)).to_be_visible()
     page.goto(f"{server}#/rip/{job}")
     expect(page.get_by_text("Made", exact=True)).to_be_visible(timeout=10_000)
     expect(files_box(page)).to_have_count(0)
