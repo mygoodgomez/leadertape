@@ -1,22 +1,23 @@
-// Settings, in six panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
+// Settings, in seven panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
 // own switches), Recording (the interface, its live meter, and auto-stop), Cleanup and Output (the defaults for
-// new rips), Notifications, and the Discogs token. A change is saved as it's made.
+// new rips), Files (where recordings and files go, and what they're called), Notifications, and the Discogs token. A change is saved as it's made.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
 import { host, type AppSwitch } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { useLiveCheck } from "./listening";
-import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
+import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
 import { setTheme, useTheme } from "./theme";
-import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help } from "./ui";
+import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help, homePath, pathText } from "./ui";
 
 const PANES = [
   { id: "general", label: "General" },
   { id: "recording", label: "Recording" },
   { id: "cleanup", label: "Cleanup" },
   { id: "output", label: "Output" },
+  { id: "files", label: "Files" },
   { id: "notifications", label: "Notifications" },
   { id: "discogs", label: "Discogs" },
 ] as const;
@@ -37,15 +38,18 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
     return () => clearTimeout(shown.current);
   }, []);
 
+  const done = (now: AppSettings) => {
+    setS(now);
+    setSaved(true);
+    clearTimeout(shown.current);
+    shown.current = setTimeout(() => setSaved(false), 1500);
+  };
   const save: Save = async (change) => {
     if (!s) return;
     setError(null);
     setSaved(false);
     try {
-      setS(await api.saveSettings(change));     // the server keeps what isn't given
-      setSaved(true);
-      clearTimeout(shown.current);
-      shown.current = setTimeout(() => setSaved(false), 1500);
+      done(await api.saveSettings(change));     // the server keeps what isn't given
     } catch (e) {
       setError(problem(e));
     }
@@ -67,6 +71,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
           : pane === "recording" ? <Recording s={s} save={save} />
           : pane === "cleanup" ? <Cleanup s={s} save={save} />
           : pane === "output" ? <Output s={s} save={save} />
+          : pane === "files" ? <Files s={s} save={save} onSaved={done} />
           : pane === "notifications" ? <Notifications s={s} onChange={(notify) => save({ notify })} />
           : <Discogs s={s} save={save} />}
       </div>
@@ -270,6 +275,104 @@ function Output({ s, save }: { s: AppSettings; save: Save }) {
         <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
       </Section>
       <p className="text-xs text-mute">Each rip can be changed in its review. Changing these doesn&apos;t change rips already started.</p>
+    </>
+  );
+}
+
+// --- Files --------------------------------------------------------------------------------------------
+
+/** Where things go: the two folders, and what the files and their folders are called. */
+function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
+  return (
+    <>
+      <Section title="Folders">
+        <div className="space-y-5">
+          <Row label="Recordings" hint="What “Record” records, and copies of the files you drop on New rip.">
+            <FolderField label="Recordings folder" name="recordings_folder" path={s.recordings_folder}
+              flag={s.recordings_folder_by_flag} onSaved={onSaved} />
+          </Row>
+          <Row label="Processed files" hint="The files made, in a folder for each release.">
+            <FolderField label="Processed files folder" name="files_folder" path={s.files_folder}
+              flag={s.files_folder_by_flag} onSaved={onSaved} />
+          </Row>
+        </div>
+      </Section>
+      <Section title="Names">
+        <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2 gap-y-4 [&_[tabindex]]:leading-8">
+          <Names value={s.output} onChange={(output) => save({ output })} where={s.files_folder} />
+        </div>
+      </Section>
+      <p className="text-xs text-mute">
+        Changing a folder moves nothing: what&apos;s there stays, and rips go on reading their recordings. The names can be
+        changed for each rip in its review.
+      </p>
+    </>
+  );
+}
+
+/** A folder, written as the page writes one ("Music › vinylrip › Raw Recordings") until you're in the field: then
+ * it's the path, to type over. It's checked and saved as you leave the field; if it can't be used, what you typed
+ * stays, with why under it and a button to check it again (once the folder's been made, or its disk plugged in).
+ * Emptied, it goes back to the folder vinylrip started with; Esc, to the one that's set. */
+function FolderField({ label, name, path, flag, onSaved }: {
+  label: string; name: "recordings_folder" | "files_folder"; path: string; flag: boolean; onSaved: (now: AppSettings) => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);         // while it's being typed, or refused
+  const [why, setWhy] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const left = useRef(false);                                       // Esc: leaving the field saves nothing
+  const commit = () => {
+    if (left.current || typed === null || typed.trim() === homePath(path)) {
+      left.current = false;
+      setTyped(null);
+      setWhy(null);
+    } else check(typed);
+  };
+  const check = async (folder: string) => {
+    try {
+      const now = await api.saveSettings({ [name]: folder.trim() });
+      setTyped(null);
+      setWhy(null);
+      onSaved(now);
+    } catch (e) {
+      setWhy(problem(e));
+    }
+  };
+  // The answer comes at once, and may be the same one: "Checking…" shows long enough to see that it was asked.
+  const again = async () => {
+    setChecking(true);
+    await new Promise((done) => setTimeout(done, 300));
+    await check(typed ?? "");
+    setChecking(false);
+  };
+  if (flag) {
+    return (
+      <p className="pt-1.5 text-sm">
+        <span {...help(path)}>{pathText(path)}</span> <span className="text-mute">// set by “vinylrip serve”</span>
+      </p>
+    );
+  }
+  return (
+    <>
+      <input value={typed ?? pathText(path)} aria-label={label} aria-invalid={!!why} spellCheck={false} autoComplete="off"
+        {...help(typed === null ? path : undefined)}
+        onFocus={() => setTyped((t) => t ?? homePath(path))}
+        onChange={(e) => setTyped(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") left.current = true;
+          if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur();
+        }}
+        className="h-8 w-full max-w-xl border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
+      {why && (
+        <p className="mt-1.5 max-w-xl text-xs text-accent-ink">
+          <span role="alert">{checking ? "Checking…" : why}</span>{" "}
+          <button type="button" onClick={again} disabled={checking} aria-label="Check the folder again"
+            {...help("Check the folder again")}
+            className="-my-1 inline-grid size-6 place-items-center align-middle transition-colors hover:text-ink">
+            <Icon name="reset" className="size-3.5" />
+          </button>
+        </p>
+      )}
     </>
   );
 }

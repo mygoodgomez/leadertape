@@ -8,7 +8,7 @@ vinylrip
 
 Or use the web app on this Mac: `vinylrip serve` (see [Web app](#web-app)).
 
-Put the recording and the tracklist (a `.txt` file) in the Recordings folder: `recordings/` in this repo (git-ignored), unless you've chosen another (see [The two folders](#the-two-folders)). With no arguments it takes the newest recording and the newest `.txt` there. By default it writes MP3s, all in one folder, to `output/Vinyl Rips <recording date>/` in this repo (git-ignored) as `Artist - Title.mp3`, plus a report named after the release (`Artist - Album - vinylrip report.md`, so rips recorded on the same day, which share the folder, each keep theirs). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
+Put the recording and the tracklist (a `.txt` file) in the Recordings folder: `recordings/` in this repo (git-ignored), unless you've chosen another (see [The two folders](#the-two-folders)). With no arguments it takes the newest recording and the newest `.txt` there. By default it writes MP3s to a folder named after the release, `output/Artist - Album/` in this repo (git-ignored), as `Artist - Title.mp3`, plus a report (`Artist - Album - vinylrip report.md`). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
 
 ## Quick start
 
@@ -129,7 +129,7 @@ Without a token, a Discogs link can't be read: paste the release's Discogs page 
 
 1. Put the recording (`.aif`, `.wav`, `.flac` or `.mp3`) and the tracklist (`.txt`) in `recordings/`, or give their paths. A lossless recording is best: an MP3 recording is decoded and encoded to MP3 again, which loses a little more (and making lossless files from it gains nothing).
 2. Run `vinylrip` (add cleanup options for a dirty record).
-3. Collect the files from `output/Vinyl Rips <date>/` and read the release's `vinylrip report.md` there.
+3. Collect the files from `output/Artist - Album/` and read the `vinylrip report.md` there.
 
 ```
 vinylrip [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -] [--start TIME] [--dry-run]
@@ -140,7 +140,7 @@ vinylrip [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -] [
 - The recording, the tracklist file and a link can be given in any order. A link alone is the whole release; with a `.txt` as well, it's that file's release.
 - `--tracklist FILE`: the tracklist file. `--tracklist -` reads it from standard input, so a page you've copied goes straight in: `pbpaste | vinylrip --tracklist -`.
 - `--folder DIR`: where to look for the newest recording and tracklist, instead of the Recordings folder.
-- `--out DIR`: where the `Vinyl Rips <date>` folder (or the one `--folder-name` names) goes, instead of the folder for processed files. See [The two folders](#the-two-folders).
+- `--out DIR`: where the `Artist - Album` folder (or the one `--folder-name` names) goes, instead of the folder for processed files. See [The two folders](#the-two-folders).
 - `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
 - `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
 - `--refresh`: redo the analysis and download the previews again instead of using the cache. The cache is in `data/cache/` in the repo (`~/Library/Caches/vinylrip/` if installed, or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
@@ -149,7 +149,7 @@ Running it again on the same recording overwrites the files it made before, with
 
 ### What's made
 
-With none of these options, a rip makes 320 kbps MP3s peaking at −1 dBFS, named `Artist - Title.mp3`, in `Vinyl Rips <date>/`, exactly as before they existed.
+With none of these options, a rip makes 320 kbps MP3s peaking at −1 dBFS, named `Artist - Title.mp3`, in `Artist - Album/`.
 
 ```
 vinylrip --format aiff,mp3 --bits 24 --rate max48 --name "{position} {artist} - {title}"
@@ -192,7 +192,7 @@ WAV files get a plain PCM header (some players refuse the extended kind ffmpeg w
 | `{total}` | how many tracks the release has | 4 |
 | `{date}` | the day the recording was made | 2026-12-07 |
 
-A field that's empty for a track drops out, with the separator next to it and any brackets around it, so `{catno} - {artist} - {title}` names a track with no catalogue number `Artist - Title`. In the folder name, `/` makes subfolders: `{album_artist}/{album} [{catno}]`. Characters a file name can't have are replaced with `-`, and a name that two tracks share gets ` (2)`. **Settings** in the web app shows what a track would be called as you type.
+A field that's empty for a track drops out, with the separator next to it and any brackets around it, so `{catno} - {artist} - {title}` names a track with no catalogue number `Artist - Title`. In the folder name, `/` makes subfolders: `{album_artist}/{album} [{catno}]`. Characters a file name can't have are replaced with `-`, and a name that two tracks share gets ` (2)`. A recording with two releases on it makes a folder for each, with the report in the first. If a folder name comes out empty (a rip with no artist or album, say), the folder is `Vinyl Rips <recording date>`. **Files**, in the web app's **Settings**, shows where a track would go, and what it would be called, as you type.
 
 #### The cue sheet
 
@@ -207,7 +207,7 @@ vinylrip keeps its own things (the rips, its settings, its cache) out of your wa
 | **Recordings**: what **Record** records, and copies of the files dropped on the web app | `recordings/` in the repo | `~/Music/vinylrip/Raw Recordings/` |
 | **Processed files**: a folder for each rip's files | `output/` in the repo | `~/Music/vinylrip/Processed Rips/` |
 
-Each can be another folder: `recordings_folder` and `files_folder` in the web app's settings, which the command line goes by too. (Until Settings has fields for them, they're set in `settings.json`, or for one run with `--folder` and `--out`.) If a folder isn't there it's made, and if it can't be written to, **Record** and **Make MP3s** say so before they start. Choosing another folder moves nothing: a rip goes on reading its recording where it is, the next recording goes in the new folder, and files are made in the folder that's set when you make them.
+Each can be another folder: type its path (`~/Music/…`, or `/Volumes/…` for another disk) under **Files** in the web app's **Settings**; emptied, a field goes back to the folder above. The command line goes by them too, and `--folder` and `--out` set them for one run. If a folder isn't there it's made, and if it can't be written to, **Record** and **Make MP3s** say so before they start. Choosing another folder moves nothing: a rip goes on reading its recording where it is, the next recording goes in the new folder, and files are made in the folder that's set when you make them.
 
 A file put in the Recordings folder by hand is left alone; nothing in it becomes a rip by itself. Recordings made before there was one, in the `to-process/` folder, stay there, and their rips go on reading them.
 
@@ -269,7 +269,7 @@ The same rip, in the browser. **New rip** is where a record starts, in two steps
    - **EQ**: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing, to match a record or cartridge to how the release should sound (too bright, dull, boomy or recessed). Drag a dot sideways for its frequency (low shelf 20–500 Hz, bell 100 Hz–10 kHz, high shelf 1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB); scroll over the bell's dot to make it wider or narrower (Q 0.3–4), and double-click a dot to make its band flat. Switched on, it starts as a high shelf cutting 4 dB above 11 kHz. You hear it straight away on **Cleaned** (the page runs the same filters ffmpeg will), and changing it switches to Cleaned; **Original** is the recording without it, to compare. **Reset** puts it back to where it starts. It's applied to every track before the volume, so the loudness target allows for it. It isn't part of the cleanup presets.
    - **Starts and ends**: each track's start and end are the lines flagged START and END on the waveform (dashed while automatic: the music plus 200 ms of silence), and what's between one track's end and the next's start is hatched. On the overview above, each track is a box over the waveform, ruled at its start and end, with its number in it: click one to bring its start into the zoomed view. Drag one (past the next track's start, it pushes that along, or the one before's end), click one to select it and nudge it 10 ms with ← and → (100 ms with ⇧), press I or O to set it at the playhead, or use **Set to playhead** in the track's editor, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the track's file, and the edge fades over at least 200 ms so the cut doesn't click. **Revert to auto-detected point** puts it back. The web app has no start time to skip: set the first track's start instead (`--start` stays on the command line).
    - **Cleanup**, beside the EQ: switch between **Original** (the recording, with no cleanup or EQ), **Cleaned** (as the track will sound) and **Removed** at the same spot while it plays, and change any step or the volume (peak, as recorded, or loudness) while listening. Zoomed in, the clicks that will be repaired are marked in red. The **Clean** column of the track list says which tracks get cleaned.
-   - **Output format**, at the foot: closed, a line saying what this rip makes and its first track's folder and file name (`Vinyl Rips 2026-12-03/Artist - Title.aiff`); click it to change them, for this rip: the format (one; `--format` can make several), MP3 quality, bit depth and sample rate, the file and folder names, and the archive, as under [What's made](#whats-made).
+   - **Output format**, at the foot: closed, a line saying what this rip makes and its first track's folder and file name (`Music › vinylrip › Processed Rips › Artist - Album › Artist - Title.aiff`); click it to change them, for this rip: the format (one; `--format` can make several), MP3 quality, bit depth and sample rate, the file and folder names, and the archive, as under [What's made](#whats-made).
 
    Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
 4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). The files are made a track at a time, each cleaned and then made before the next one starts. Meanwhile the page lists the tracks as a checklist: each is ticked off when it's made, with a play button for its file, and the one being made says what's being done to it ("Cleaning", "Making the file") with a bar for how far the track has got. The bar fills once for each track, cleaning and making it together, and is full when the track's done. The title bar's "Making files // 3 of 12" has a thin bar under it for how far the whole make is. Once they're made, the page shows them: a row per file, to play (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) with its waveform and loudness, the folder they're in, and **View report**, which opens the report over the page: what was made and where, anything to check first, the tracks, and how the cleanup and volume went, with **Download Markdown** for the same report as the file beside the tracks. That screen is shown once: a make that finishes while the page is closed (there's a notification) shows it the next time the rip is opened, and after that the rip opens to its review, with "Made · View report" over it.
@@ -307,7 +307,7 @@ The recording runs in its own process, through PortAudio, with a large buffer, s
 
 The first time, macOS asks whether the app that started `vinylrip serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.
 
-**Settings** sets what new rips start with (cleanup, volume, and what they make, with an example of the names; each rip's review can change them for that rip), the interface to record from and auto-stop, which notifications are sent, saves a Discogs token, and opens the folders. If the server stops, the page says so and reconnects by itself when it's back.
+**Settings** sets what new rips start with (cleanup, volume, what they make, and what the files are called; each rip's review can change them for that rip), where recordings and files go, the interface to record from and auto-stop, which notifications are sent, and saves a Discogs token. If the server stops, the page says so and reconnects by itself when it's back.
 
 ### Notifications
 

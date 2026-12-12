@@ -11,7 +11,7 @@ from pathlib import Path
 from . import clean, output
 from .clean import TrackCleanStats
 from .inputs import format_time
-from .plan import Plan, Report
+from .plan import Plan, Report, relative
 
 ALL_CLEAR = "Every track change had a clear gap, and nothing looks cut off or out of place."
 UNMODIFIED = "The original recording was not modified (checksum verified)."
@@ -95,7 +95,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
         tracks.append(ReportTrack(
             artist=it.out_artist, title=it.out_title,
             files=[f.name for f in files.values()], formats=[output.FORMATS[f].name for f in files],
-            folder=folder.name if files and folder != plan.out_dir else None,
+            folder=relative(folder, plan.folder) if files and folder != plan.folder else None,
             release=release_of[it.release_id],
             number=(it.track.number or None) if it.track else None,
             position=it.track.position if it.track and it.track.position else "",
@@ -108,7 +108,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             cap_hit=it.cap_hit, true_peak=it.out_peak))
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
-        recording=opts.audio.name, dry_run=dry_run, out_dir=str(plan.out_dir), making=spec.describe(),
+        recording=opts.audio.name, dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
         usual=spec.formats == ["mp3"] and spec.mp3 == "320", subfolders=spec.subfolders,
         as_recorded=spec.level == "as-recorded" and not opts.loud,
         releases=[ReportRelease(r.artist, r.album, r.year, r.genre, r.total) for r in plan.releases.values()],

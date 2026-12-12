@@ -84,6 +84,8 @@
      the wrapper, whose balloon says why it's disabled: not every browser lets a disabled control be pointed at. */
   [data-tip] > :disabled { pointer-events: none; }
   [data-tip]:has(> :disabled) { cursor: not-allowed; }
+  /* Whatever plays or pauses, wherever it is: the pointing hand. (A meter's button has its pause in it too.) */
+  button:enabled:has([data-icon="play"], [data-icon="pause"]) { cursor: pointer; }
   html {
     @apply bg-paper text-ink antialiased;
     font-size: 15px;

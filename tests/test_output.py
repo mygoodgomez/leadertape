@@ -139,7 +139,7 @@ def test_mp3_qualities(tmp_path, quality, kbps):
 
 def test_with_nothing_set_a_rip_makes_the_mp3s_it_always_has(job):
     plan = pipeline.analyse(job, offline())
-    assert plan.options.output == OutputSpec() and plan.out_dir.name.startswith("Vinyl Rips ")
+    assert plan.options.output == OutputSpec() and plan.out_dir == job.out_root / "TEST Artist - TEST EP"
     out = pipeline.render(plan)
     assert sorted(p.name for p in out.iterdir()) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
                                                      "TEST Artist - TEST EP - vinylrip report.md"]
@@ -214,6 +214,11 @@ def test_templates():
     assert output.render("../{album}", output.EXAMPLE) == ["Album EP"]
     assert output.render("/{album}", output.EXAMPLE) == ["Album EP"]
     assert output.render("{catno}", v) == []
+    # A folder per release; with nothing to call it, the day of the recording, never loose among the folders.
+    assert output.folders(output.DEFAULT_FOLDER, v) == ["Artist - Album EP"]
+    assert output.folders(output.DEFAULT_FOLDER, dict(v, album="")) == ["Artist"]
+    assert output.folders(output.DEFAULT_FOLDER, dict(v, album="", album_artist="")) == ["Vinyl Rips 2026-12-07"]
+    assert output.folders("{catno}/{position}", v) == ["Vinyl Rips 2026-12-07"]
     with pytest.raises(VinylripError, match=r"\{artsit\}"):
         OutputSpec(name="{artsit} - {title}").check()
     with pytest.raises(VinylripError, match="subfolders"):
@@ -230,6 +235,28 @@ def test_names_from_templates_collide_into_numbers(job):
     folder = job.out_root / "TEST Artist" / "TEST EP"
     assert [f["mp3"] for f in files] == [folder / "TEST EP.mp3", folder / "TEST EP (2).mp3"]
     assert plan.out_dir == folder
+
+
+def two_releases(job):
+    """The rip with a track from each of two releases, both with a track of the same name."""
+    job.tracklist_file.write_text("Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Same   0:35\n\n"
+                                  "Artist: TEST Artist\nAlbum: TEST LP\n\nB1  Same  0:20\n")
+    return job
+
+
+def test_each_release_gets_its_own_folder(job):
+    """Two releases on one recording: a folder each, in the one the files go in, which the report names, with each
+    track's folder."""
+    plan = pipeline.analyse(two_releases(job), offline())
+    ep, lp = job.out_root / "TEST Artist - TEST EP", job.out_root / "TEST Artist - TEST LP"
+    assert plan.folders == [ep, lp] and plan.folder == job.out_root and plan.out_dir == ep
+    pipeline.render(plan)
+    assert [it.file for it in plan.items] == [ep / "TEST Artist - Same.mp3", lp / "TEST Artist - Same.mp3"]
+    assert all(it.file.exists() for it in plan.items) and plan.report_file.parent == ep
+    text = plan.report_file.read_text()
+    assert f"Files are in `{job.out_root}`." in text
+    assert "| TEST Artist - TEST EP/TEST Artist - Same.mp3 |" in text
+    assert "| TEST Artist - TEST LP/TEST Artist - Same.mp3 |" in text
 
 
 def test_files_from_before_are_left_as_they_are(job):
@@ -317,7 +344,7 @@ def test_a_plan_from_before_still_makes_mp3s(job):
         del row["files"]
     d["items"][0]["file"] = str(job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3")
     old = Plan.from_dict(d)
-    assert old.options.output == OutputSpec(**migrate.MP3_OUTPUT) == OutputSpec()
+    assert old.options.output == OutputSpec(**migrate.MP3_OUTPUT) == OutputSpec(folder="Vinyl Rips {date}")
     assert old.items[0].files == {"mp3": job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3"}
     out = pipeline.render(old)
     assert sorted(p.name for p in out.glob("*.mp3")) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]

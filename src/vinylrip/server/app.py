@@ -320,8 +320,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         except VinylripError as e:
             return {"path": "", "problem": str(e)}
         values = output.EXAMPLE
-        path = spec.path(Path(*output.render(spec.folder, values)), output.file_name(spec.name, values), spec.formats[0])
-        return {"path": path.as_posix(), "problem": ""}
+        folder = files_folder.path.joinpath(*output.folders(spec.folder, values))
+        return {"path": str(spec.path(folder, output.file_name(spec.name, values), spec.formats[0])), "problem": ""}
 
     @app.post("/api/inbox")
     async def upload(files: list[UploadFile] = File(...)) -> schemas.Saved:
@@ -449,9 +449,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         try:
             return dataclasses.asdict(start(job_id, replace=bool(body and body.replace)))
         except FilesThere as e:
-            root = files_folder.path
-            folder = e.folder.relative_to(root).parts if e.folder.is_relative_to(root) else e.folder.parts[-1:]
-            return JSONResponse({"detail": str(e), "folder": " › ".join([root.name, *folder]), "path": str(e.folder),
+            return JSONResponse({"detail": str(e), "path": str(e.folder),
                                  "files": [name_in(e.folder, f) for f in e.files]}, status_code=409)
 
     def name_in(folder: Path, f: Path) -> str:
@@ -506,7 +504,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "The tracks haven't been found yet.")
-        return summarise(plan, job_id)
+        return summarise(plan, job_id, files_folder.path)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
     def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small", made: bool = False):
@@ -595,8 +593,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "Nothing made yet.")
-        allowed = {f.name: f for it in plan.items for f in it.files.values()}
-        p = allowed.get(name)
+        _, p = made_files(plan).get(name, (None, None))
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
         return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"))
@@ -609,8 +606,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "Nothing made yet.")
-        allowed = {f.name: (i, f) for i, it in enumerate(plan.items) for f in it.files.values()}
-        i, p = allowed.get(name, (None, None))
+        i, p = made_files(plan).get(name, (None, None))
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
         track = [f for f in plan.items[i].files.values() if f.exists()]
@@ -679,18 +675,18 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             raise HTTPException(404, "Nothing made yet.")
         if there:
             tracks, report = jobs.would_write(plan)
-            listed = [*(f for made in tracks for f in made), report]
+            named = {name_in(plan.folder, f): f for f in (*(f for made in tracks for f in made), report)}
         else:
-            listed = [f for it in plan.items for f in it.files.values()]
+            named = {name: f for name, (_, f) in made_files(plan).items()}
         if body and body.name is not None:
-            p = {name_in(plan.out_dir, f) if there else f.name: f for f in listed}.get(body.name)
+            p = named.get(body.name)
             if p is None:
                 raise HTTPException(404, "No such file.")
             if not p.exists():
                 raise HTTPException(404, f"“{p.name}” isn't there any more.")
         else:
             # The first file that's still there (they're the person's, to move or delete), else their folder.
-            p = next((f for f in listed if f.exists()), plan.out_dir)
+            p = next((f for f in named.values() if f.exists()), plan.folder)
             if not p.exists():
                 raise VinylripError("The files aren't there any more.")
         inputs.reveal(p)
@@ -724,7 +720,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 if key not in plan.releases:
                     raise VinylripError("That release isn't in this rip.")
                 plan.set_cover(key, jobs.cover_file(job_id, name) if name else None)
-        return summarise(jobs.edit(job_id, change), job_id)
+        return summarise(jobs.edit(job_id, change), job_id, files_folder.path)
 
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
@@ -962,10 +958,23 @@ def is_loopback(request: Request) -> bool:
     return request.client is not None and request.client.host in ("127.0.0.1", "::1", "testclient")
 
 
-def first_file(plan: Plan) -> str | None:
-    """Where the first track's file goes (its first format's), from the output folder: the names, for the page."""
+def first_file(plan: Plan, root: Path) -> str | None:
+    """Where the first track's file (its first format's) goes if it's made now, into `root`."""
     files = plan.plan_files()
-    return relative(files[0][plan.options.output.formats[0]], plan.options.out_root) if files else None
+    return str(root / relative(files[0][plan.options.output.formats[0]], plan.options.out_root)) if files else None
+
+
+def made_files(plan: Plan) -> dict[str, tuple[int, Path]]:
+    """The files made, by what the page calls each, with its track: its name, with its folder's before it if
+    another file has that name already (the same title on two releases, each in its own folder)."""
+    out: dict[str, tuple[int, Path]] = {}
+    for i, it in enumerate(plan.items):
+        for f in it.files.values():
+            name, above = f.name, f.parent
+            while name in out and above.name:
+                name, above = f"{above.name} › {name}", above.parent
+            out[name] = i, f
+    return out
 
 
 def made_size(files) -> int:
@@ -986,8 +995,9 @@ def missing_tracks(plan: Plan, key: str, rel) -> list[dict]:
             for t in rel.tracks if id(t) not in on]
 
 
-def summarise(plan: Plan, job_id: str) -> dict:
-    """What the page shows about a plan (and, after rendering, the results)."""
+def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
+    """What the page shows about a plan (and, after rendering, the results). `files_folder`: where files go now."""
+    names = {f: name for name, (_, f) in made_files(plan).items()}
     releases = []
     for n, (key, rel) in enumerate(plan.releases.items()):
         releases.append({
@@ -1019,7 +1029,7 @@ def summarise(plan: Plan, job_id: str) -> dict:
             "vs_release": seg.file_diff if seg.reference else None,
             "found_by_preview": it.found_at is not None,
             "has_preview": bool(it.track and it.track.clip_url),
-            "file": it.files[play].name if play else None, "format": play,
+            "file": names[it.files[play]] if play else None, "format": play,
             "size": made_size(it.files[key] for key in there),
             "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
             "cleaned": it.cleaned,
@@ -1041,10 +1051,13 @@ def summarise(plan: Plan, job_id: str) -> dict:
         "made": plan.result is not None and made,
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),
-        "first_file": first_file(plan),
+        "first_file": first_file(plan, files_folder),
         "report": plan.report_file.name,
         "notes": plan.notes(r), "unrecorded": plan.unrecorded,
-        "chain": r.chain, "cleanup": plain_cleanup(plan), "out_dir": str(plan.out_dir),
+        "chain": r.chain, "cleanup": plain_cleanup(plan), "folder": str(plan.folder),
+        "folders": [{"path": str(folder), "file": next(
+            (names[f] for it in plan.items if plan.folder_of(it) == folder for f in it.files.values() if f.exists()),
+            None)} for folder in plan.folders],
         "settings": {
             "clean": dataclasses.asdict(plan.options.clean) if plan.options.clean else None,
             "loud": dataclasses.asdict(plan.options.loud) if plan.options.loud else None,

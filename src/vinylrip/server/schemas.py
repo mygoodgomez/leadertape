@@ -196,7 +196,7 @@ class OutputSettings(Out):
 
 
 class NameExampleResult(Out):
-    """Where a made-up track's first file would go (from the output folder), or what's wrong with the settings."""
+    """Where a made-up track's first file would go (its whole path), or what's wrong with the settings."""
     path: str
     problem: str
 
@@ -213,8 +213,7 @@ class Reveal(BaseModel):
 class FilesThere(Out):
     """Make files refused: files of these names are already where the files go."""
     detail: str
-    folder: str                      # where, as the page writes it: "Processed Rips › Artist - Album"
-    path: str                        # and the whole path
+    path: str                        # the folder
     files: list[str]                 # their names, from that folder
 
 
@@ -634,6 +633,11 @@ class PlanSettings(Out):
     output: OutputSettings
 
 
+class PlanFolder(Out):
+    path: str
+    file: str | None                 # the first of its files still there, as PlanTrack.file names them
+
+
 class Plan(Out):
     """What the page shows about a rip's plan (and, after rendering, the results)."""
     recording: str
@@ -647,13 +651,14 @@ class Plan(Out):
                                      # screen, which plays them; nothing else looks at them)
     files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
     making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
-    first_file: str | None           # where the first track's file goes, from the output folder
+    first_file: str | None           # where the first track's file goes if it's made now: its whole path
     report: str                      # the report's name, in the output folder
     notes: list[str]
     unrecorded: list[str]
     chain: list[str]
     cleanup: list[str]
-    out_dir: str
+    folder: str                      # where the files go, or went when they were made
+    folders: list[PlanFolder]        # the folders in it, when the releases have one each; else just `folder`
     settings: PlanSettings
 
 

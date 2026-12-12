@@ -92,7 +92,7 @@ const paths = {
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
   const filled = name === "play" || name === "pause";
   return (
-    <svg className={className} viewBox="0 0 16 16" aria-hidden
+    <svg className={className} viewBox="0 0 16 16" aria-hidden data-icon={name}
       fill={filled ? "currentColor" : "none"} stroke="currentColor"
       strokeWidth={name === "dot" ? 4 : name === "more" ? 2 : 1.25} strokeLinecap="square" strokeLinejoin="miter">
       <path d={paths[name]} />
@@ -1143,6 +1143,12 @@ export function pathText(path: string, home: string | null = host.home): string 
   else rest = trimmed.replace(/^\/Volumes(?=\/)/, "");
   const parts = rest.split("/").filter(Boolean);
   return parts.length ? parts.join(" › ") : rest === "" && trimmed !== "/" ? "Home" : "/";
+}
+
+/** A path as a person types it: from the home folder, "~/Music/vinylrip", or whole. */
+export function homePath(path: string, home: string | null = host.home): string {
+  const top = home?.replace(/\/+$/, "");
+  return top && (path === top || path.startsWith(top + "/")) ? "~" + path.slice(top.length) : path;
 }
 
 /** The last part of a path: "Side A.wav". */

@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
-import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
+import { FilesBox, MakingBox, StoppedNote, rowsOf, useWaitingFor } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, useTurning, watchRip } from "./activity";
@@ -14,7 +14,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, showAndFlash, useConfirmDelete, when, help } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, pathText, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -293,7 +293,7 @@ export function JobPage({ id }: { id: string }) {
 function Header({ job, plan, rendering, several, release, saving }: {
   job: Job; plan: Plan | null; rendering: boolean; several?: Plan; release?: PlanRelease; saving: boolean;
 }) {
-  const line = rendering && plan ? [plan.releases.length > 1 ? "Various" : release?.artist, folderName(plan.out_dir), plan.making]
+  const line = rendering && plan ? [plan.releases.length > 1 ? "Various" : release?.artist, pathText(plan.folder), plan.making]
     .filter(Boolean).join(" // ")
     : takeLine(job);
   const turning = useTurning(job.id);
@@ -305,7 +305,7 @@ function Header({ job, plan, rendering, several, release, saving }: {
         <Label className="truncate"><span {...help(job.id)}>Rip <span className="text-faint">//</span> {when(job.created, true)}</span></Label>
         <h1 className="mt-1 truncate text-2xl font-bold tracking-tight">{ripName(job)}</h1>
         <p className="mt-1 truncate text-sm text-mute"
-          {...help(rendering && plan ? plan.out_dir : job.recording ?? undefined)}>
+          {...help(rendering && plan ? plan.folder : job.recording ?? undefined)}>
           {job.status === "recording" ? <>{job.artist && `${job.artist} // `}<RecordedSoFar job={job} /></> : line}
         </p>
       </div>
@@ -560,7 +560,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
     </>}>
       <p className="text-sm leading-relaxed">
         {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already
-        in {there && <ShownPath path={there.path} onShow={() => show()} className="font-medium">{there.folder}</ShownPath>}. Replace {n === 1 ? "it" : "them"}?
+        in {there && <ShownPath path={there.path} onShow={() => show()} className="font-medium">{pathText(there.path)}</ShownPath>}. Replace {n === 1 ? "it" : "them"}?
       </p>
       <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-y border-dashed border-line-strong py-1.5 text-xs text-ink-2">
         {there?.files.map((f) => (

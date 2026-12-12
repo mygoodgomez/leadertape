@@ -172,7 +172,7 @@ def stamp(path: Path) -> list[int] | None:
 
 
 class FilesThere(VinylripError):
-    """Making the files would replace files already there: `files`, in `folder` (the first track's)."""
+    """Making the files would replace files already there: `files`, in `folder` (or in folders in it)."""
 
     def __init__(self, folder: Path, files: list[Path]):
         self.folder, self.files = folder, files
@@ -495,7 +495,7 @@ class JobManager:
         there = [f for f in (*(f for files in tracks for f in files), report)
                  if (now := stamp(f)) and now != own.get(str(f))]
         if there:
-            raise FilesThere(plan.out_dir, there)
+            raise FilesThere(plan.folder, there)
 
     @staticmethod
     def would_write(plan: Plan) -> "tuple[list[list[Path]], Path]":         # (quoted: `list` is a method here)

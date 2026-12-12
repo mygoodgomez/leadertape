@@ -402,7 +402,7 @@ def test_rip_in_the_browser(server, tmp_path, page):
     page.get_by_role("button", name="Make MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
     # Where they are is the way there (F4): the folder line, not a "Show in Finder" button.
-    expect(files_box(page).get_by_role("button", name=re.compile(r"Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible()
+    expect(files_box(page).get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
 
@@ -463,7 +463,8 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
     expect(page.get_by_text("e.g. https://octoocta.bandcamp.com/album/resonant-body", exact=True)).to_be_visible()
     expect(page.get_by_text(re.compile(r"^e\.g\.\s+DJ Koze – Pick Up\s+A\s+Pick Up \(12\" Extended Disco Version\)\s+10:01"))).to_be_visible()
-    expect(page.get_by_text("By default, makes MP3 (320 kbps) with no cleanup applied and peaks at −1 dB.")).to_be_visible()
+    expect(page.get_by_text(re.compile(
+        r"^By default, makes MP3 \(320 kbps\) with no cleanup applied and peaks at −1 dB, in .+ › out\."))).to_be_visible()
     expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
     shoot(page, "1-home-empty")
     # A .txt chosen (or dropped) goes in the box; filled, the box shows what it read and the tracks it lists.
@@ -806,7 +807,7 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     fmt = out.get_by_role("combobox", name="Format")
     expect(fmt).to_have_text("MP3")
     expect(out).to_contain_text("Makes: MP3 (320 kbps)")
-    expect(out).to_contain_text("First file: Vinyl Rips 2026-12-03/TEST Artist - First.mp3")
+    expect(out).to_contain_text(re.compile(r"First file: .+ › out › TEST Artist - TEST EP › TEST Artist - First\.mp3"))
     shoot(page, "2e-review-output")
     # Each choice is saved, and comes back in the plan: what it makes says so once it has.
     pick(page, fmt, "AIFF")
@@ -902,11 +903,11 @@ def test_making_the_files_in_the_browser(server, page):
     expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
     expect(page.get_by_text("Recording waits while the files are made.")).to_be_visible()
     files = files_box(page)
-    expect(files.get_by_role("button", name=re.compile(r"Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible(timeout=120_000)
+    expect(files.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible(timeout=120_000)
     expect(files.get_by_role("listitem")).to_have_count(2)
     expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - Second (Edit).mp3")
     expect(files.get_by_role("listitem").last).to_contain_text("LUFS")
-    expect(files.get_by_text(re.compile(r"Vinyl Rips 2026-\d\d-\d\d"))).to_be_visible()
+    expect(files.get_by_text(re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
     expect(page.get_by_role("button", name="New rip")).to_have_count(0)     # not in the bar at the bottom (the sidebar's is a link)
     # The files play from Done.
     files.get_by_role("button", name="Play “First”").click()
@@ -958,9 +959,9 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
 
     # The folder line: the path from the home folder down (here, from the top: the test's folder isn't in it),
     # with the whole path in its balloon.
-    folder = files.get_by_role("button", name=re.compile(r"› out › Vinyl Rips \d{4}-\d\d-\d\d$"))
+    folder = files.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))
     expect(folder).not_to_contain_text("/")
-    expect(folder).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out/Vinyl Rips \d{4}-\d\d-\d\d$"))
+    expect(folder).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out/TEST Artist - TEST EP$"))
     folder.click()
     shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
 
@@ -1016,7 +1017,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     page.get_by_role("button", name="Make MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
     shown.clear()
-    ask.get_by_role("button", name=re.compile(r"^out › Vinyl Rips")).click()
+    ask.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$")).click()
     shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
     second = ask.get_by_role("button", name="TEST Artist - Second.mp3")
     expect(second).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/TEST Artist - Second\.mp3$"))
@@ -1042,8 +1043,8 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
         'name="vinylrip-local" content="1"', 'name="vinylrip-local" content="0"')))
     page.goto(rip)
     expect(files.get_by_role("listitem")).to_have_count(2)
-    expect(files.get_by_text(re.compile(r"› out › Vinyl Rips \d{4}-\d\d-\d\d$"))).to_be_visible()
-    expect(files.get_by_role("button", name=re.compile("Vinyl Rips"))).to_have_count(0)
+    expect(files.get_by_text(re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
+    expect(files.get_by_role("button", name=re.compile("› out ›"))).to_have_count(0)
     rows.nth(1).hover()
     expect(files.get_by_role("button", name=re.compile("^More for"), include_hidden=True)).to_have_count(0)
     page.get_by_role("button", name="Back to review").click()
@@ -1054,6 +1055,33 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
 
 
 AUDIO = "document.querySelector('audio[data-file]')"
+
+
+def cursor(button) -> str:
+    """The pointer's shape over `button`, and over what's drawn in it."""
+    over = button.evaluate("b => [b, ...b.querySelectorAll('*')].map((e) => getComputedStyle(e).cursor)")
+    assert len(set(over)) == 1, over
+    return over[0]
+
+
+def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
+    """Over a play or pause button the pointer's a hand, whichever it is now: on Done and in the review. A button
+    of another kind keeps the arrow."""
+    from playwright.sync_api import expect
+    made(page, server)
+    files = files_box(page)
+    play = files.get_by_role("button", name="Play “First”")
+    assert cursor(play) == "pointer"
+    play.click()
+    pause = files.get_by_role("button", name="Pause “First”")
+    expect(pause).to_be_visible()
+    assert cursor(pause) == "pointer"
+    page.get_by_role("button", name="Back to review").click()
+    play = page.get_by_role("button", name="Play", exact=True)
+    assert cursor(play) == "pointer"
+    play.click()
+    assert cursor(page.get_by_role("button", name="Pause", exact=True)) == "pointer"
+    assert cursor(page.get_by_role("button", name="Make MP3s")) == "default"
 
 
 def test_playing_a_made_file_in_the_browser(server, page):
@@ -2349,10 +2377,17 @@ def test_settings_and_offline(server, page):
     fmt.get_by_role("radio", name="AIFF").click()
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "true")
     expect(fmt.get_by_role("radio", name="MP3")).to_have_attribute("aria-checked", "false")
-    expect(page.get_by_text("Vinyl Rips 20", exact=False).filter(has_text=".aiff")).to_be_visible()
     fmt.get_by_role("radio", name="MP3").click()
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings")
+    expect(page.get_by_label("File name template")).to_have_count(0)                     # (on the Files pane)
+
+    # The folders given to `vinylrip serve` are shown, and not to be typed over.
+    tabs.get_by_role("link", name="Files").click()
+    main = page.get_by_role("main")
+    expect(main.get_by_text(re.compile(r"› inbox // set by “vinylrip serve”$"))).to_be_visible()
+    expect(main.get_by_text(re.compile(r"› out // set by “vinylrip serve”$"))).to_be_visible()
+    expect(page.get_by_label("Recordings folder")).to_have_count(0)
 
     # Auto-stop, on the Recording pane: off to start with, its time greyed out until it's on.
     tabs.get_by_role("link", name="Recording").click()
@@ -2551,6 +2586,116 @@ def test_settings_panes_in_the_browser(server, page):
     tabs.get_by_role("link", name="Discogs").click()
     expect(page.get_by_label("Discogs token")).to_be_visible()
     shoot(page, "5-settings-discogs")
+
+
+@pytest.fixture
+def own_folders(page, tmp_path, monkeypatch):
+    """A server that isn't told its folders, as installed: they're the ones chosen in Settings, in a home folder of
+    the test's own. (`page` first: Playwright looks for its browser in the real one.)"""
+    home = tmp_path / "person"
+    (home / "Music").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("vinylrip.paths._work", lambda: home / "Music" / "vinylrip")
+    monkeypatch.setattr("vinylrip.paths.recordings", lambda: home / "Music/vinylrip/Raw Recordings")
+    monkeypatch.setattr("vinylrip.paths.files", lambda: home / "Music/vinylrip/Processed Rips")
+    app = create_app(home=tmp_path / "home", notify=False, services=lambda opts: offline(), fake_input={"file": None})
+    for url in serve(app):
+        yield url, home
+
+
+def test_the_files_pane_in_the_browser(own_folders, page):
+    """Where recordings and files go, and what they're called: a folder reads as the page writes one, and is typed
+    over as a path; it's checked as you leave the field. The example's the whole path, as the names are typed."""
+    from playwright.sync_api import expect
+    server, home = own_folders
+    saved = lambda: page.request.get(server + "api/settings").json()                # noqa: E731
+    page.goto(server + "#/settings/files")
+    recordings, files = page.get_by_label("Recordings folder"), page.get_by_label("Processed files folder")
+    expect(recordings).to_have_value("Music › vinylrip › Raw Recordings")
+    expect(recordings).to_have_attribute("aria-description", str(home / "Music/vinylrip/Raw Recordings"))
+    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+    main = page.get_by_role("main")
+    example = "For example: Music › vinylrip › Processed Rips › Artist - Album EP › Artist - Title (Original Mix).mp3"
+    expect(main.get_by_text(example)).to_be_visible()
+    shoot(page, "f3-1-files-pane")
+
+    # In the field it's a path, to type over. Left as it was, nothing's saved, nor with Esc.
+    files.focus()
+    expect(files).to_have_value("~/Music/vinylrip/Processed Rips")
+    files.blur()
+    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+    files.focus()
+    files.fill("~/Elsewhere")
+    files.press("Escape")
+    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+    assert saved()["files_folder"] == str(home / "Music/vinylrip/Processed Rips") and not (home / "Elsewhere").exists()
+
+    # One that can't be used: why, with what was typed still there to put right.
+    files.focus()
+    files.fill("~/Nowhere/Rips")
+    files.press("Enter")
+    expect(main.get_by_role("alert")).to_have_text("There's no folder Nowhere to make “Rips” in.")
+    expect(files).to_have_value("~/Nowhere/Rips")
+    shoot(page, "f3-2-folder-refused")
+    # Checked again: the same answer while it's still so; once what it's to be made in is there, it's made and saved.
+    again = main.get_by_role("button", name="Check the folder again")
+    again.click()
+    expect(main.get_by_role("alert")).to_have_text("Checking…")
+    expect(main.get_by_role("alert")).to_have_text("There's no folder Nowhere to make “Rips” in.")
+    (home / "Nowhere").mkdir()
+    again.click()
+    expect(files).to_have_value("Nowhere › Rips")
+    expect(again).to_have_count(0)
+    assert (home / "Nowhere/Rips").is_dir() and saved()["files_folder"] == str(home / "Nowhere/Rips")
+    files.focus()
+    files.fill("~/Music/Rips")
+    files.press("Enter")
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+    expect(files).to_have_value("Music › Rips")
+    expect(main.get_by_role("alert")).to_have_count(0)
+    assert (home / "Music/Rips").is_dir() and saved()["files_folder"] == str(home / "Music/Rips")
+    # The example follows the folder, and the names as they're typed.
+    expect(main.get_by_text("For example: Music › Rips › Artist - Album EP › Artist - Title (Original Mix).mp3")).to_be_visible()
+    page.get_by_label("Folder name template").fill("{label}/{album}")
+    expect(main.get_by_text("For example: Music › Rips › Label › Album EP › Artist - Title (Original Mix).mp3")).to_be_visible()
+    page.get_by_label("Folder name template").blur()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+    assert saved()["output"]["folder"] == "{label}/{album}"
+    # Emptied, it's the folder it started as.
+    files.focus()
+    files.fill("")
+    files.press("Enter")
+    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+
+    # New rip says where its recording and its files go.
+    page.goto(server)
+    expect(page.get_by_text("The file is copied into Music › vinylrip › Raw Recordings and opens as a rip.")).to_be_visible()
+    expect(page.get_by_text("peaks at −1 dB, in Music › vinylrip › Processed Rips.")).to_be_visible()
+    shoot(page, "f3-3-new-rip")
+
+
+def test_two_releases_have_a_folder_each_in_the_browser(server, page):
+    """A recording with two releases on it: Done lists both folders, and plays two files of one name."""
+    from playwright.sync_api import expect
+    html = page.request.get(server).text()
+    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+        "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Same   0:35\n\nArtist: TEST Artist\nAlbum: TEST LP\n\nB1  Same  0:20\n"})
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    assert page.request.post(f"{server}api/jobs/{job}/render", headers=headers).ok
+    until(page, server, job, "done", timeout=120)
+    page.goto(f"{server}#/rip/{job}")
+    files = files_box(page)
+    expect(files.get_by_role("listitem")).to_have_count(2)
+    for album in ("TEST EP", "TEST LP"):
+        expect(files.get_by_role("button", name=re.compile(rf"› out › TEST Artist - {album}$"))).to_be_visible()
+    expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - TEST LP › TEST Artist - Same.mp3")
+    play = files.get_by_role("listitem").last.get_by_role("button", name="Play “Same”")
+    with page.expect_response(lambda r: "/files/" in r.url and "/peaks" not in r.url) as got:
+        play.click()
+    assert got.value.ok
+    shoot(page, "f3-4-two-releases")
 
 
 def test_settings_in_the_mac_app(server, new_context):

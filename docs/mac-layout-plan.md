@@ -840,6 +840,18 @@ fallback, in `tests/test_output.py`.
 **In the browser:** the Files pane; type a template and watch the whole path change; the inspector's example;
 New rip's line.
 
+**Decided as it was built (12 December):**
+
+- The fallback is a second template, `output.NAMELESS_FOLDER` (`Vinyl Rips {date}`), used whenever a folder
+  template comes out empty, not only the default one: files never lie loose among the releases' folders.
+- A recording with several releases now makes a folder for each, so the rip's folder is the one they share
+  (`Plan.folder`, with `Plan.folders`): the report says "Files are in" that one and gives each track's, the
+  question before replacing files names each from there, and Done lists every folder. Two files of one name, in
+  two releases' folders, are told apart on the page by their folder.
+- A folder field reads "Music › vinylrip › Raw Recordings" until it's in use; then it's `~/Music/…`, to type
+  over. Emptied, it goes back to the default; Esc leaves it as it was.
+- `FilesThere` lost its `folder`: the page writes every path itself, from the whole one.
+
 
 ### F4. The path is the control
 
