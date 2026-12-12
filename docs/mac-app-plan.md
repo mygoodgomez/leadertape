@@ -714,6 +714,8 @@ Answered on 12 December:
 3. **Should existing rips come over?** No: the app starts empty, and A3b isn't done.
 4. **Closing the window keeps the app running?** Yes, as B3 says.
 6. **Swift, and agents working on Nik's Mac?** Yes to both.
+7. **Is there a copy of vinylrip installed with pip** on Nik's Mac, outside the checkout? No: there's no
+   `~/Music/vinylrip` folder and no installed `vinylrip`, so the layout plan's F1 has no old data to move.
 
 Also settled that day: "Locate…" only, no bookmarks (A3); the files made aren't followed (the layout plan's
 F5).
@@ -723,8 +725,6 @@ Still open:
 5. **The domain**, for the feed's address and the bundle identifier (`com.<domain>.vinylrip`). Both are hard or
    impossible to change once the first copy ships. Without one, the feed lives at the `github.io` address and the
    identifier uses something like `io.github.mygoodgomez.vinylrip`.
-7. **Is there a copy of vinylrip installed with pip** on Nik's Mac, outside the checkout (a `~/Music/vinylrip`
-   folder)? If not, the layout plan's F1 drops its one-off move of old data.
 
 
 ## 8. Pros, cons and what lasts
