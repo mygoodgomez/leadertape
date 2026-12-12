@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import art, audio, wavfile
+from vinylrip import art, audio, paths, wavfile
 from vinylrip.server import found as found_py
 from vinylrip.server.app import create_app
 
@@ -605,8 +605,9 @@ def test_a_recording_can_be_heard_before_its_tracks_are_found(client):
     with wave.open(io.BytesIO(r.content)) as w:
         assert w.getframerate() == info["sample_rate"] and w.getsampwidth() == 2
         assert w.getnframes() == pytest.approx(2 * w.getframerate(), rel=0.01)
-    folder = client.app.state.jobs.folder(job_id) / "previews"
-    assert len(list((folder / "recording").glob("*.wav"))) == 1 and not list(folder.glob("*.wav"))   # kept apart
+    # Kept in the cache, in a folder of the rip's, not in the rip's own folder.
+    assert len(list((paths.previews() / job_id).glob("*.wav"))) == 1
+    assert not (client.app.state.jobs.folder(job_id) / "previews").exists()
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 61}).status_code == 400   # too long
     r = client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2, "variant": "cleaned"})
     assert r.status_code == 400 and "as it is" in r.json()["detail"]
@@ -615,6 +616,42 @@ def test_a_recording_can_be_heard_before_its_tracks_are_found(client):
     jobs.update(job_id, status="new", recording=None)
     assert client.get(f"/api/jobs/{job_id}/recording").status_code == 404
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2}).status_code == 404
+
+
+def test_listening_slices_have_one_limit_across_every_rip(client):
+    """The slices are kept in the cache, a folder per rip, under one limit across them all: past it, the slice
+    played longest ago goes first, whichever rip it's of, and one played again counts as new. Deleting a rip
+    removes its slices; if the cache is emptied, a slice is made again."""
+    one, two = (client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"] for _ in range(2))
+    previews = client.app.state.previews
+
+    def kept():
+        return set(paths.previews().glob("*/*.wav"))
+
+    def play(job_id, start):
+        before = kept()
+        r = client.get(f"/api/jobs/{job_id}/audio", params={"start": start, "end": start + 2})
+        assert r.status_code == 200 and r.content[:4] == b"RIFF"
+        time.sleep(0.02)            # a clear order by time, whatever the file system's clock is like
+        [made] = (kept() - before) or [p for p in kept() if p.parent.name == job_id and p.read_bytes() == r.content]
+        assert made.parent == paths.previews() / job_id
+        return made
+
+    a = play(one, 0)
+    previews.limit = int(2.5 * a.stat().st_size)    # room for two 2 s slices, not three
+    b = play(two, 2)
+    assert kept() == {a, b}
+    c = play(one, 4)                # three: the first, played longest ago, goes
+    assert kept() == {b, c}
+    assert play(two, 2) == b        # played again, so it's new
+    d = play(one, 6)                # and c, of the other rip, goes in its place
+    assert kept() == {b, d}
+
+    assert client.delete(f"/api/jobs/{one}").status_code == 200
+    assert not (paths.previews() / one).exists() and kept() == {b}
+
+    shutil.rmtree(paths.cache())    # as macOS may empty ~/Library/Caches
+    assert play(two, 2) == b and kept() == {b}
 
 
 @pytest.mark.cold_cache
@@ -677,7 +714,7 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
     assert sorted(made) == ["cleaned", "original", "removed"]
     for v in set(asks):
         assert len({r.content for r, a in zip(answers, asks) if a == v}) == 1
-    assert not [p for p in (tmp_path / "home" / "jobs" / job_id / "previews").iterdir() if p.name.startswith(".")]
+    assert not [p for p in (paths.previews() / job_id).iterdir() if p.name.startswith(".")]
     # Only the loudness changes; the cleanup stays.
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"loud": None}).json()
     assert plan["settings"]["loud"] is None and plan["settings"]["clean"]["dehiss"] == 6

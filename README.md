@@ -105,8 +105,10 @@ To check the setup, run the tests: `.venv/bin/playwright install chromium` once 
 
 Nothing moves between computers with the repo:
 - your rips and settings (`data/` in the repo, which git ignores);
-- the cache of analyses and previews (`data/cache/`);
-- the Discogs token.
+- the cache of analyses and previews, and the slices you listen to while reviewing (`data/cache/`);
+- the Discogs token (`.env`).
+
+Installed rather than run from a clone, vinylrip keeps those where a Mac keeps an app's own things: the rips, settings and Discogs token in `~/Library/Application Support/vinylrip/`, and the cache in `~/Library/Caches/vinylrip/`. macOS may empty the Caches folder; whatever was in it is made again when it's needed. `VINYLRIP_HOME`, `VINYLRIP_ENV` and `VINYLRIP_CACHE` move each of them.
 
 Every cleanup step and the limiter are vinylrip's own or ffmpeg's: no plugins are needed.
 
@@ -118,7 +120,7 @@ Discogs' API needs a personal access token for everything: reading a link, looki
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
-   - in Settings in the web app, which writes it to `.env` in the repo (git ignores it), or
+   - in Settings in the web app, which writes it to `.env` in the repo (git ignores it; installed, `~/Library/Application Support/vinylrip/.env`), or
    - yourself, as a line `DISCOGS_TOKEN=your-token` in `.env`, or in the `DISCOGS_TOKEN` environment variable.
 
 Without a token, a Discogs link can't be read: paste the release's Discogs page instead (see [The tracklist](#the-tracklist)), and give a cover with `Art:` if you want one.
@@ -141,7 +143,7 @@ vinylrip [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -] [
 - `--out DIR`: where the `Vinyl Rips <date>` folder (or the one `--folder-name` names) goes. The default is this repo's `output/`.
 - `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
 - `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
-- `--refresh`: redo the analysis and download the previews again instead of using the cache. The cache is in `data/cache/` in the repo (or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
+- `--refresh`: redo the analysis and download the previews again instead of using the cache. The cache is in `data/cache/` in the repo (`~/Library/Caches/vinylrip/` if installed, or `$VINYLRIP_CACHE`), keyed by the recording's checksum.
 
 Running it again on the same recording overwrites the files it made before, with the same names. Files made before under other names or formats are left as they are.
 

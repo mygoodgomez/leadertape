@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, archive, art, audio, clean, events, inputs, metadata, migrate, pipeline
+from .. import VinylripError, archive, art, audio, clean, events, inputs, metadata, migrate, paths, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
@@ -287,7 +287,7 @@ class JobManager:
     def delete(self, job_id: str) -> None:
         """The rip and its recording go to the Trash (Finder's Put Back brings them back), whether the recording
         was made here or brought in, unless another rip uses it too. A recording that's gone already is no
-        matter. The files made stay where they are."""
+        matter. Its listening slices are removed (they're only cache). The files made stay where they are."""
         with self.lock:
             job = self.get(job_id)
             if job.status == "recording":
@@ -299,6 +299,7 @@ class JobManager:
                     j.id != job_id and self.uses(j, job.recording) for j in self.list()):
                 inputs.trash(self.inbox / job.recording)
             inputs.trash(self.folder(job_id))
+            shutil.rmtree(paths.previews() / job_id, ignore_errors=True)
 
     # --- actions -----------------------------------------------------------------------------------
 
