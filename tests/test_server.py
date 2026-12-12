@@ -331,21 +331,15 @@ def test_full_rip(client):
     assert client.get(f"/api/jobs/{job_id}/files/..%2Fjob.json").status_code == 404
     assert plan["made"] and plan["report"] == "TEST Artist - TEST EP - vinylrip report.md"
     assert "TEST Artist" in client.get(f"/api/jobs/{job_id}/report").text
-    # Ticking off a check leaves the MP3s as they are; changing a track makes them out of date.
+    # The files made are exports: whatever's changed after (a check ticked off, a track's title, the EQ), the
+    # rip stays made, and there's no going back to what they were made with.
     if plan["checks"]:
         client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [plan["checks"][0]["text"]]})
-        assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
-    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}}).json()
-    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review" and plan["made"]
-    # Going back to what the MP3s were made with makes them up to date again.
-    assert plan["revertible"]
-    client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 11000, "high_shelf_db": -4}})
-    plan = client.post(f"/api/jobs/{job_id}/revert").json()
-    assert plan["tracks"][0]["title"] == "First" and plan["settings"]["eq"] is None and plan["made"]
+    client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 11000, "high_shelf_db": -4}}).json()
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
-    (client.app.state.jobs.folder(job_id) / "plan-made.json").unlink()       # MP3s made before it was kept
-    assert not client.get(f"/api/jobs/{job_id}/plan").json()["revertible"]
-    assert client.post(f"/api/jobs/{job_id}/revert").status_code == 400
+    assert "revertible" not in plan
+    assert client.post(f"/api/jobs/{job_id}/revert").status_code in (404, 405)
 
     assert client.delete(f"/api/jobs/{job_id}").status_code == 200
     assert client.get(f"/api/jobs/{job_id}").status_code == 404
@@ -743,15 +737,17 @@ def test_output_edits_and_files_left_behind(client):
     # The review's Output box sums it up: what's made, and where the first track's file goes.
     assert first["making"] == "MP3 (320 kbps)"
     assert first["first_file"].startswith("Vinyl Rips ") and first["first_file"].endswith("/TEST Artist - First.mp3")
-    # What's made is an edit like any other: the files are out of date until made again.
+    # What's made is an edit like any other: the rip stays made, and the next make makes the new ones.
     flac = {**first["settings"]["output"], "formats": ["flac", "mp3"], "level": "as-recorded"}
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"output": flac}).json()
     assert plan["settings"]["output"]["level"] == "as-recorded" and plan["files_word"] == "files"
     assert plan["making"] == "FLAC (24-bit, the recording's rate) and MP3 (320 kbps)"
     assert plan["first_file"].endswith("/FLAC/TEST Artist - First.flac")
-    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"output": {**flac, "rate": "22050"}}).status_code in (400, 422)
-    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    # New names for the tracks, but the report's is the same: asked, and replaced.
+    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == ["TEST Artist - TEST EP - vinylrip report.md"]
+    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     track = plan["tracks"][0]
@@ -805,7 +801,7 @@ def test_a_made_files_waveform_is_kept_until_its_made_again(client, monkeypatch)
 
     # Made again after an edit, the file's peaks are worked out again.
     client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
-    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     again = client.get(url)
     assert [n for n in read if n == name] == [name, name]
@@ -853,6 +849,77 @@ def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
     assert [e["track"] for e in made] == [1, 2] and all(e["lufs"] is not None and e["clicks"] is None for e in made)
 
 
+def test_the_files_made_are_exports(client):
+    """Once made, the files are the person's: the rip shows its success screen once (`made_seen`), and stays made
+    whatever's edited after. Make files asks before replacing files of the same names, looking on disk at that
+    moment: refused without `replace`, with their names; with it, made."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    # Into an empty folder: nothing asked.
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "done" and not job["made_seen"]
+    # The page shows the success screen and says so: from then on, the rip opens to its review.
+    assert client.post(f"/api/jobs/{job_id}/seen").json()["made_seen"]
+    assert client.get(f"/api/jobs/{job_id}").json()["made_seen"]
+    # An edit leaves it made.
+    client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+
+    # Made again over the files: asked first, with their names, where they are as the page writes it.
+    r = client.post(f"/api/jobs/{job_id}/render")
+    assert r.status_code == 409
+    there = r.json()
+    plan = jobs.plan(job_id)
+    out = plan.out_dir
+    assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
+                              "TEST Artist - TEST EP - vinylrip report.md"]
+    assert there["folder"] == " › ".join([jobs.output.name, *out.relative_to(jobs.output).parts])
+    assert there["detail"] == f"3 files with these names are already in {out}."
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
+    # Asked on disk, now: a file moved away isn't asked about.
+    (out / "TEST Artist - Second.mp3").rename(out.parent / "TEST moved.mp3")
+    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [
+        "TEST Artist - First.mp3", "TEST Artist - TEST EP - vinylrip report.md"]
+    # Replace: made, and the success screen is to be shown again.
+    r = client.post(f"/api/jobs/{job_id}/render", json={"replace": True})
+    assert r.status_code == 200 and not r.json()["made_seen"]
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert (out / "TEST Artist - Second.mp3").exists()
+    # With nothing of the same names there (moved or deleted by the person), nothing asked.
+    for f in list(out.iterdir()):
+        f.unlink()
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    # A rip made before `made_seen` was kept opens to its review, as its success screen is long past.
+    data = json.loads((jobs.folder(job_id) / "job.json").read_text())
+    assert not data.pop("made_seen")
+    (jobs.folder(job_id) / "job.json").write_text(json.dumps(data))
+    assert client.get(f"/api/jobs/{job_id}").json()["made_seen"]
+
+
+def test_only_a_finished_rips_success_screen_is_seen(client):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.app.state.jobs.get(job_id).made_seen          # (nothing made: there's nothing to show)
+    client.app.state.jobs.update(job_id, made_seen=False)
+    assert not client.post(f"/api/jobs/{job_id}/seen").json()["made_seen"]
+
+
+def test_make_files_asks_about_the_recording_kept_beside_them(client):
+    """Kept as FLAC beside the files (until F2 moves the cue sheet beside the recording), the recording, its cue
+    sheet and its splits are asked about too."""
+    output = {**client.get("/api/settings").json()["output"], "archive": True}
+    job_id = start(client, tracklist_text=TRACKLIST, output=output)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    names = client.post(f"/api/jobs/{job_id}/render").json()["files"]
+    assert names[-3:] == ["TEST Artist - TEST EP - recording.flac", "TEST Artist - TEST EP - recording.cue",
+                          "TEST Artist - TEST EP - splits.json"]
+
+
 def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
     """Queued behind something (here, as while a take records), a make has its own run in the log already, so
     the last make's tracks aren't read as this one's: nor if it's stopped before it starts."""
@@ -863,7 +930,7 @@ def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
     jobs = client.app.state.jobs
     jobs.hold = lambda: True
     try:
-        assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).json()["status"] == "queued"
         lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
         assert any(e["kind"] == "made" for e in lines)                 # the first make's
         assert (lines[-1]["kind"], lines[-1]["text"]) == ("stage", "render")
@@ -930,11 +997,11 @@ def test_the_report_as_data_says_what_the_markdown_says(client):
     assert data["releases"] == [{"artist": "TEST Artïst", "album": "TEST EP", "year": "", "genre": data["releases"][0]["genre"],
                                  "total": 0, "art_url": None}]
 
-    # A tag changed and a check ticked off after the make: the files are out of date, the report isn't changed.
+    # A tag changed and a check ticked off after the make: the rip stays made, and the report isn't changed.
     client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
     if data["to_check"]:
         client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [data["to_check"][0]]})
-    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
     assert client.get(f"/api/jobs/{job_id}/report/data").json() == data
     assert client.get(f"/api/jobs/{job_id}/report").text == md.text
 
@@ -958,7 +1025,7 @@ def apic(path):
 
 def test_choosing_a_cover(client, tmp_path):
     """An image kept with the rip, chosen as its cover with a plan edit: the page shows it, the files are tagged
-    with it as it is, and Revert (the plan's, and the cover's own) work as for any other tag."""
+    with it as it is, and choosing another (or the release's own) after the make works as for any other tag."""
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     rel = client.get(f"/api/jobs/{job_id}/plan").json()["releases"][0]
@@ -979,7 +1046,7 @@ def test_choosing_a_cover(client, tmp_path):
     assert rel["cover"] == name and rel["art_url"].startswith(f"/api/jobs/{job_id}/art/0?v=")
     assert not any(c["kind"] == "art" for c in plan["checks"])        # it has one now
     job = client.get(f"/api/jobs/{job_id}").json()
-    assert job["status"] == "review" and job["art_url"] == rel["art_url"]
+    assert job["status"] == "done" and job["art_url"] == rel["art_url"]      # made already: it stays so
     full = client.get(rel["art_full_url"])
     assert full.content == png and full.headers["content-type"] == "image/png"
     small = client.get(rel["art_url"])
@@ -987,18 +1054,18 @@ def test_choosing_a_cover(client, tmp_path):
     (tmp_path / "small.jpg").write_bytes(small.content)
     assert art.image_size(tmp_path / "small.jpg") == (400, 333)            # its shape kept, not cropped
 
-    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     made = client.app.state.jobs.plan(job_id)
     assert all(apic(it.file) == (png, "image/png") for it in made.items)
 
-    # Another, then Revert: the files' cover is back, and its file is still kept.
+    # Another (the rip stays made), then the first again: the files' cover is back, its file still kept.
     jpg = make_image(tmp_path / "TEST other.jpg", 300, 300)
     other = keep_cover(client, job_id, "TEST other.jpg", jpg).json()["name"]
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: other}}).json()
     assert plan["releases"][0]["cover"] == other and plan["releases"][0]["art_url"] != rel["art_url"]
-    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"
-    plan = client.post(f"/api/jobs/{job_id}/revert").json()
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: name}}).json()
     assert plan["releases"][0]["cover"] == name and client.get(plan["releases"][0]["art_full_url"]).content == png
     # The release's own: it has none here.
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"covers": {rel["id"]: None}}).json()

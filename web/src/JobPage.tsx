@@ -1,10 +1,11 @@
-// One rip: progress while it runs, then the found tracks to review, which stay editable once the files are
-// made (making them again when something's changed).
+// One rip: progress while it runs, then the found tracks to review. Once the files are made, the success
+// screen, once; after that the rip opens to its review, which stays editable: the rip is the document and the
+// files made from it are exports, the person's own, which nothing here keeps track of.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ACTIVE, STOPPED, api, problem, setOnline, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
+import { ACTIVE, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
 import { FilesBox, MakingBox, StoppedNote, folderName, rowsOf, useWaitingFor } from "./Files";
-import { ReportButton, ReportModal } from "./Report";
+import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, useTurning, watchRip } from "./activity";
 import { ActionBar } from "./frame";
@@ -12,7 +13,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when, help } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -90,13 +91,15 @@ export function JobPage({ id }: { id: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const onPlan = useCallback((p: Plan) => {
     setPlan(p);
-    api.job(id).then(setJob).catch(() => {});   // editing a finished rip puts it back to review
+    api.job(id).then(setJob).catch(() => {});   // its summary (title, tracks, to check) for the header and sidebar
   }, [id, setPlan, setJob]);
   const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open in Review
-  // Done, or a make that stopped: its files (or where it got to), or, after “Review again”, the review.
-  const [view, setView] = useState<"files" | "review">("files");
+  // A make that stopped: where it got to, or its review. Done: the success screen, the first time it's seen
+  // after a make, and the review after that (null: as the rip says, before the page has chosen).
+  const [view, setView] = useState<"files" | "review" | null>(null);
+  const [replacing, setReplacing] = useState<FilesThere | null>(null);   // asked before Make files replaces them
   const [report, setReport] = useState(false);
   const confirmDelete = useConfirmDelete();
 
@@ -112,8 +115,7 @@ export function JobPage({ id }: { id: string }) {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
   // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
-  // A make starting or ending shows its files (or where it got to) first; going back to what the files were
-  // made with (review to done) stays in the review.
+  // A make starting or ending shows its files (or where it got to) first.
   const was = useRef<Job["status"] | undefined>(undefined);
   useEffect(() => {
     if (job) refreshActivity();
@@ -121,6 +123,13 @@ export function JobPage({ id }: { id: string }) {
     if (job && (running(job.status) || running(was.current))) setView("files");
     was.current = job?.status;
   }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Files made and the success screen not seen yet (a make that finished here, or while the page was closed):
+  // it's shown, and said to be, so the rip opens to its review from now on.
+  useEffect(() => {
+    if (job?.status !== "done" || job.made_seen) return;
+    setView("files");
+    api.seen(id).then(setJob).catch(() => {});
+  }, [job?.status, job?.made_seen]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened while the files are made, or after a make stopped: the tracks, for the rows (the plan comes by itself
   // once the stream ends).
   const making = job?.stage === "render" && (ACTIVE.includes(job.status) || STOPPED.includes(job.status));
@@ -128,13 +137,13 @@ export function JobPage({ id }: { id: string }) {
     if (making && !plan) api.plan(id).then(setPlan).catch(() => {});
   }, [making]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function act(name: string, fn: () => Promise<unknown>, after?: () => void) {
+  async function act(name: string, fn: () => Promise<unknown>, after?: (result: unknown) => void) {
     setBusy(name);
     setActionError(null);
     try {
       const result = await fn();
       if (result && typeof result === "object" && "id" in result) setJob(result as Job);
-      after ? after() : reconnect();
+      after ? after(result) : reconnect();
     } catch (e) {
       setActionError((e as Error).message);
     } finally {
@@ -154,7 +163,10 @@ export function JobPage({ id }: { id: string }) {
   const stopped = STOPPED.includes(job.status);
   const rendering = job.stage === "render" && (active || stopped || job.status === "done");   // L7's: the files
   const madeStop = stopped && job.stage === "render";
-  const reviewing = plan && (job.status === "review" || ((job.status === "done" || madeStop) && view === "review"));
+  const shown = view ?? (job.status === "done" && job.made_seen ? "review" : "files");
+  const reviewing = plan && (job.status === "review" || ((job.status === "done" || madeStop) && shown === "review"));
+  // A finished rip opening to its review: nothing of the success screen while its plan comes.
+  const toReview = job.status === "done" && shown === "review";
   const release = plan?.releases[0];
   const several = plan && plan.releases.length > 1 ? plan : undefined;
   /** Open release `n`'s details under its heading in the tracks (or, `open` false, only go to it), scrolled
@@ -163,13 +175,15 @@ export function JobPage({ id }: { id: string }) {
     if (open && plan) setEditingRelease(plan.releases[n].id);
     setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
   };
-  const make = () => act("render", () => api.render(id));
+  // Make files: files of the same names already there are replaced only once the person says so (asked now,
+  // on disk: nothing's remembered).
+  const make = (replace = false) => act("render", () => api.render(id, replace).catch((e) => {
+    const there = filesThere(e);
+    if (!there) throw e;
+    setReplacing(there);
+    return null;
+  }), (made) => { if (made) reconnect(); });
   const retry = () => act("retry", () => api.retry(id));
-  const revert = () => act("revert", async () => {
-    const p = await api.revert(id);
-    editor.forget();
-    onPlan(p);
-  }, () => {});
   const reveal = () => act("reveal", () => api.reveal(id), () => {});
   const remove = () => confirmDelete.ask(ripName(job), () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
@@ -180,9 +194,9 @@ export function JobPage({ id }: { id: string }) {
     <>
       {confirmDelete.element}
       {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
-      {!reviewing && <Header job={job} plan={plan} rendering={rendering} several={several} release={release}
+      {!reviewing && !toReview && <Header job={job} plan={plan} rendering={rendering} several={several} release={release}
         saving={activity?.take?.job === id && (activity.take.phase === "stopping" || activity.take.phase === "saving")} />}
-      {!rendering && !reviewing && job.status !== "recording" && <StageStrip job={job} />}
+      {!rendering && !reviewing && !toReview && job.status !== "recording" && <StageStrip job={job} />}
 
       {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
 
@@ -213,24 +227,24 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )} />}
 
-      {/* Over the review of a rip whose files are made: where they are, or that they're out of date. */}
-      {reviewing && plan.made && !madeStop && (
-        <Made job={job} plan={plan} busy={busy} onRevert={revert} onReveal={reveal}
-          onBack={job.status === "done" ? () => setView("files") : undefined} />
-      )}
+      {/* Over the review of a rip whose files are made: that they were, and how (the report). Nothing about the
+          files as they are now: they're the person's. */}
+      {reviewing && job.status === "done" && <MadeLine onReport={() => setReport(true)} />}
+      <ReplaceFiles there={replacing} files={files} onCancel={() => setReplacing(null)}
+        onReplace={() => { setReplacing(null); make(true); }} />
       {/* The review has its own bar: playing it, then Delete rip and what's next. */}
       {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
         onEditRelease={setEditingRelease} onShowRelease={showRelease} bar={{
           deleting: busy === "delete", onDelete: remove,
           // A make that stopped: back to where it got to, and on with it (Done's way back is with its files, over the review).
           onBack: madeStop ? () => setView("files") : undefined,
-          next: job.status === "review" ? { label: <>{`Make ${files}${plan.made ? " again" : ""}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
+          next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${files}`} <span aria-hidden>→</span></>, busy: busy === "render", run: () => make() }
             : madeStop ? { label: again, busy: busy === "retry", run: retry }
             : undefined,
         }} />}
 
       {/* Before the tracks are ID'd, once the recording's in, BeforeTracks has the bar; the review has its own. */}
-      {job.status !== "recording" && !reviewing && !(before && job.status !== "new") && <ActionBar>
+      {job.status !== "recording" && !reviewing && !toReview && !(before && job.status !== "new") && <ActionBar>
         {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
         {active && job.stage === "render" && (
           <Button variant="danger" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
@@ -259,10 +273,10 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
         )}
         {job.status === "review" && (
-          <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}${plan?.made ? " again" : ""}`}</Button>
+          <Button variant="primary" onClick={() => make()} busy={busy === "render"}>{`Make ${files}`}</Button>
         )}
         {job.status === "done" && <>
-          <Button variant="ghost" onClick={() => setView("review")}>Review again</Button>
+          <Button variant="ghost" onClick={() => setView("review")}>Review</Button>
           <Button onClick={() => setReport(true)}>View report</Button>
           <Button onClick={reveal} busy={busy === "reveal"}>
             <Icon name="folder" /> Show in Finder
@@ -497,44 +511,40 @@ function linkify(text: string): React.ReactNode {
 
 // --- the files ------------------------------------------------------------------------------------
 
-/** Over the review of a rip whose files are made: where they are (with Show in Finder), or that they're out of
- * date after a change ("Make … again" is in the action bar, or go back to what they were made with), with the
- * report; and, on a done rip, the way back to its files. */
-function Made({ job, plan, busy, onRevert, onReveal, onBack }: {
-  job: Job; plan: Plan; busy: string | null; onRevert: () => void; onReveal: () => void; onBack?: () => void;
-}) {
-  const n = plan.tracks.filter((t) => t.file).length;
-  const fresh = job.status === "done";
-  const word = plan.files_word;
-  // "2 files", "1 file"; for several formats, the tracks ("2 tracks", in each format).
-  const made = `${n} ${word === "files" ? "track" : "file"}${n === 1 ? "" : "s"}`;
-  const folder = plan.out_dir.split("/").slice(-1)[0];
+/** Over the review of a finished rip: a quiet line that its files were made, and the report of how. It checks
+ * nothing: once made, the files are the person's, to rename, move or delete. */
+function MadeLine({ onReport }: { onReport: () => void }) {
   return (
-    <div className={cx("mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border bg-panel px-3 py-2 text-sm",
-      fresh ? "border-dashed border-line-strong" : "border-accent")}>
-      <span className={cx("grid size-5 shrink-0 place-items-center", fresh ? "bg-ink text-paper" : "bg-accent text-white")}>
-        <Icon name={fresh ? "check" : "alert"} className="size-3.5" />
-      </span>
-      <span className={cx("min-w-0 truncate", !fresh && "text-accent-ink")} {...help(fresh ? plan.out_dir : `The files are out of date: settings, splits or tags have changed since they were made.`)}>
-        {fresh
-          ? <>{made} made in <span className="font-medium">{folder}</span></>
-          : <>Files out of date: settings changed since they were made</>}
-      </span>
-      {!fresh && plan.revertible && (
-        <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onRevert} disabled={busy === "revert"}
-          {...help(`Go back to the settings, splits and tags the files were made with, so they're up to date again. The changes since are dropped.`)}>
-          <Brackets>Undo changes since</Brackets>
-        </button>
-      )}
-      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReveal} {...help(`Open ${plan.out_dir}`)}>
-        <Brackets>Show in Finder</Brackets>
+    <p className="mb-4 flex min-w-0 items-center gap-x-3 text-sm text-mute">
+      <Icon name="check" className="size-3.5 shrink-0" />
+      <span>Made</span>
+      <span aria-hidden>·</span>
+      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReport}>
+        <Brackets>View report</Brackets>
       </button>
-      <ReportButton jobId={job.id} onReveal={onReveal} />
-      {onBack && (
-        <button type="button" className={cx(BRACKETED, "ml-auto shrink-0")} onClick={onBack}>
-          <Brackets><Icon name="back" className="size-3.5" /> Back to the files</Brackets>
-        </button>
-      )}
-    </div>
+    </p>
+  );
+}
+
+/** Asked before Make files replaces files of the same names already where they go (from an earlier make, or
+ * anything else there): "Replace" makes them, over those; "Cancel" leaves everything as it is. */
+function ReplaceFiles({ there, files, onCancel, onReplace }: {
+  there: FilesThere | null; files: string; onCancel: () => void; onReplace: () => void;
+}) {
+  const n = there?.files.length ?? 0;
+  return (
+    <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
+      <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+      <Button variant="danger" onClick={onReplace}>Replace</Button>
+    </>}>
+      <p className="text-sm leading-relaxed">
+        {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already
+        in <span className="font-medium">{there?.folder}</span>. Replace {n === 1 ? "it" : "them"}?
+      </p>
+      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-y border-dashed border-line-strong py-1.5 text-xs text-ink-2">
+        {there?.files.map((f) => <li key={f} className="truncate" {...help(f)}>{f}</li>)}
+      </ul>
+      <p className="mt-3 text-xs text-mute">Making the {files} writes them anew, from the rip as it is now.</p>
+    </Modal>
   );
 }

@@ -9,11 +9,11 @@ import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup"
 import { EqPanel } from "./Eq";
 import { ActionBar, Inspector } from "./frame";
 import { khz } from "./interfaces";
-import { OutputGroup, formatName } from "./Output";
+import { OutputGroup } from "./Output";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { player, usePlayer } from "./player";
 import {
-  BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Segmented, Spinner, Switch, Tag, TitleBar, Tip, duration, showAndFlash, cx, num, signed, help,
+  BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Segmented, Spinner, Switch, Tag, TitleBar, Tip, duration, showAndFlash, cx, signed, help,
 } from "./ui";
 import {
   Waveform, changeAt, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type View,
@@ -73,10 +73,7 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const saveCover = useCallback((release: string, cover: string | null, before: string | null) =>
     edit({ covers: { [release]: cover } }, { covers: { [release]: before } }), [edit]);
 
-  /** After the plan is replaced wholesale (going back to what the files were made with): nothing to undo. */
-  const forget = useCallback(() => { history.current = []; }, []);
-
-  return { edit, undo, saveTags, saveCover, forget, saving, error, setError, canUndo: history.current.length > 0 };
+  return { edit, undo, saveTags, saveCover, saving, error, setError, canUndo: history.current.length > 0 };
 }
 export type PlanEditor = ReturnType<typeof usePlanEdits>;
 
@@ -107,7 +104,6 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const [shortcuts, setShortcuts] = useState(false);
   const [variant, setVariant] = useState<Variant>("original");
   const [marks, setMarks] = useState<number[] | null>(null);
-  const mp3 = useMp3(job.id);
   const version = cleanupKey(plan);
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
@@ -118,11 +114,6 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
     api.peaks(job.id).then(setPeaks).catch((e) => setError(problem(e)));
     return () => player.stop();
   }, [job.id, setError]);
-
-  // One thing plays at a time: the recording (with the cleanup and EQ as set) or a file as made.
-  useEffect(() => {
-    if (playerState.playing) mp3.stop();
-  }, [playerState.playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // With nothing to clean there's nothing removed, and with no EQ either, nothing but the original to hear.
   useEffect(() => {
@@ -420,7 +411,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
         <TitleBar title="Tracks" squeeze aside={
           <span className="tabular min-w-0 truncate">{counts}</span>
         } />
-        <TrackList plan={plan} editing={editing} current={current} onEdit={setEditing} onSave={editor.saveTags} mp3={mp3}
+        <TrackList plan={plan} editing={editing} current={current} onEdit={setEditing} onSave={editor.saveTags}
           editingRelease={editingRelease} onEditRelease={onEditRelease} jobId={job.id} onCover={editor.saveCover}
           onPlay={(a, b) => {
             // Zoom to what's playing (and a little either side, to see the cut) so the playhead can be followed.
@@ -531,36 +522,6 @@ function around(t: number, span: number, duration: number): View {
   const t0 = Math.min(Math.max(0, t - span / 2), duration - span);
   return { t0, t1: t0 + span };
 }
-
-// --- files as made ----------------------------------------------------------------------------------
-
-/** Playing the files as made (an MP3 or FLAC, where there is one: see the plan's `file`), from the track list. */
-function useMp3(jobId: string) {
-  const audio = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [at, setAt] = useState(0);
-  const toggle = (file: string) => {
-    const a = audio.current!;
-    if (playing === file) {
-      a.pause();
-      setPlaying(null);
-      return;
-    }
-    player.pause();
-    a.src = api.fileUrl(jobId, file);
-    a.play();
-    setPlaying(file);
-  };
-  const stop = () => {
-    audio.current?.pause();
-    setPlaying(null);
-  };
-  const element = (
-    <audio ref={audio} data-mp3 onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)} onEnded={() => setPlaying(null)} />
-  );
-  return { playing, at, toggle, stop, element };
-}
-type Mp3 = ReturnType<typeof useMp3>;
 
 // --- things to check --------------------------------------------------------------------------------
 
@@ -786,7 +747,7 @@ interface Column {
 const MIDDLING = "hidden @2xl:block";
 const WIDE = "hidden @3xl:block";
 
-function columns(made: string | null, unrecorded: boolean): Column[] {
+function columns(unrecorded: boolean): Column[] {
   return [
     { name: "", help: "", wide: "2.5rem", middling: "2.5rem", narrow: "2.5rem" },
     { name: "Title", help: "", wide: "minmax(0,1.5fr)", middling: "minmax(0,1.5fr)", narrow: "minmax(0,1.5fr)" },
@@ -797,9 +758,6 @@ function columns(made: string | null, unrecorded: boolean): Column[] {
     // Only when some of a release's tracks aren't on the recording: they're listed too, greyed.
     ...(unrecorded ? [{ name: "Rec'd", help: "Whether the track is on the recording. Those that aren't get no file.",
       wide: "3rem", middling: "3rem", narrow: "3rem" }] : []),
-    // Narrow, the file's play button only (its loudness is in its row's details).
-    ...(made ? [{ name: made, help: `Play the ${made === "File" ? "file" : made} as it was made, and its loudness (LUFS).`,
-      wide: "7rem", middling: "7rem", narrow: "2.5rem" }] : []),
   ];
 }
 
@@ -811,18 +769,16 @@ function shownAt(c: Column) {
 type TrimTo = number | null | "playhead";
 
 function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelease, jobId, onCover, onSave, onPlay, onClean,
-  loading, onTrim, onRevert, onAuto, selected, onSelectEdge, mp3 }: {
+  loading, onTrim, onRevert, onAuto, selected, onSelectEdge }: {
   plan: Plan; editing: number | null; current: number | null; onEdit: (i: number | null) => void;
   editingRelease: string | null; onEditRelease: (id: string | null) => void; jobId: string; onCover: OnCover;
   onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
   onPlay: (a: number, b: number) => void; onClean: (i: number) => void; loading: string | null;
   onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
-  selected: EdgeRef | null; onSelectEdge: (track: number, edge: Edge) => void; mp3: Mp3;
+  selected: EdgeRef | null; onSelectEdge: (track: number, edge: Edge) => void;
 }) {
-  const mp3s = plan.tracks.some((t) => t.file);
-  const kinds = [...new Set(plan.tracks.flatMap((t) => (t.format ? [formatName(t.format)] : [])))];
   const unrecorded = plan.releases.some((r) => r.missing.length > 0);
-  const cols = columns(mp3s ? (kinds.length === 1 ? kinds[0] : "File") : null, unrecorded);
+  const cols = columns(unrecorded);
   const widths = (w: (c: Column) => string | null) => cols.flatMap((c) => (w(c) ? [w(c)] : [])).join(" ");
   // The columns as the box has room for them (a container query on the box: the page's width says little,
   // with the sidebar and the inspector either side).
@@ -833,7 +789,6 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
   const col = (name: string) => shownAt(cols.find((c) => c.name === name)!);
   return (
     <>
-      {mp3.element}
       <div {...grid} className={cx(grid.className, "border-b border-ink py-2 text-[0.68rem] tracking-[0.12em] text-mute uppercase")}>
         {cols.map((c) => (
           <span key={c.name} className={cx("truncate", c.right && "text-right", shownAt(c))}><Tip tip={c.help}>{c.name}</Tip></span>
@@ -879,24 +834,6 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                   {t.vs_release === null ? "–" : clock(t.length - t.vs_release)}
                 </span>
                 {unrecorded && <span>Yes</span>}
-                {mp3s && (
-                  <span className="flex min-w-0 items-center gap-2">
-                    {t.file && (
-                      <>
-                        <button type="button" aria-label={`${mp3.playing === t.file ? "Pause" : "Play"} ${formatName(t.format!)}`}
-                          onClick={(e) => { e.stopPropagation(); mp3.toggle(t.file!); }}
-                          className={cx("grid size-6 shrink-0 place-items-center border border-current",
-                            mp3.playing === t.file ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
-                          <Icon name={mp3.playing === t.file ? "pause" : "play"} className="size-3" />
-                        </button>
-                        <span className={cx("tabular min-w-0 truncate text-xs", MIDDLING, !inverted && "text-mute")}
-                          {...help(t.lufs !== null ? `${num(t.lufs)} LUFS · ${num(t.true_peak ?? 0)} dBTP true peak` : undefined, true)}>
-                          {mp3.playing === t.file ? clock(mp3.at) : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                )}
               </div>
               {open && <TrackEditor plan={plan} track={t} onSave={onSave} onPlay={onPlay} loading={loading} onTrim={onTrim}
                 onRevert={onRevert} onAuto={onAuto} onClean={onClean} selected={selected} onSelectEdge={onSelectEdge}
@@ -912,7 +849,6 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 <span className="tabular text-right">–</span>
                 <span className={cx("tabular text-right", col("Release"))}>{m.length === null ? "–" : clock(m.length)}</span>
                 <span>No</span>
-                {mp3s && <span />}
               </li>
             ))}
             </Fragment>
@@ -1046,25 +982,12 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
           </button>
         )}
       </div>
-      {(track.file || s) && (
+      {s && (
         <dl className="mt-2 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 text-xs">
-          {track.file && track.lufs !== null && (
-            <>
-              <dt className="tracking-[0.12em] text-mute uppercase">{formatName(track.format!)}</dt>
-              <dd className="tabular">
-                {num(track.lufs)} LUFS · {num(track.true_peak ?? 0)} dBTP true peak{track.gain !== null && ` · gain ${signed(track.gain)} dB`}
-                {track.cap_hit && <span className="text-accent-ink"> · reached the limiting cap</span>}
-              </dd>
-            </>
-          )}
-          {s && (
-            <>
-              <dt className="tracking-[0.12em] text-mute uppercase">Cleanup</dt>
-              <dd className="tabular">
-                {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · 8–16 kHz {signed(s.hf_change_db)} dB
-              </dd>
-            </>
-          )}
+          <dt className="tracking-[0.12em] text-mute uppercase">Cleanup</dt>
+          <dd className="tabular">
+            {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · 8–16 kHz {signed(s.hf_change_db)} dB
+          </dd>
         </dl>
       )}
       <div className="mt-3 flex items-center gap-3 border-t border-dotted border-line-strong pt-3">

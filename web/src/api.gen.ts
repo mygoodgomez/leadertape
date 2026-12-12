@@ -113,6 +113,13 @@ export interface EqSettings {
   high_shelf_db: number;
 }
 
+/** Make files refused: files of these names are already where the files go. */
+export interface FilesThere {
+  detail: string;
+  folder: string;
+  files: string[];
+}
+
 export interface InboxFile {
   name: string;
   kind: "recording" | "tracklist";
@@ -166,6 +173,7 @@ export interface Job {
   take_problem: string | null;
   recorded: string | null;
   updated: string;
+  made_seen: boolean;
   version: number;
 }
 
@@ -198,6 +206,10 @@ export interface LoudSettings {
   target_lufs: number;
   ceiling_dbtp: number;
   max_gr_db: number;
+}
+
+export interface Make {
+  replace?: boolean;
 }
 
 /** A track on a release that isn't on the recording. */
@@ -291,7 +303,6 @@ export interface Plan {
   files_word: string;
   making: string;
   first_file: string | null;
-  revertible: boolean;
   report: string;
   notes: string[];
   unrecorded: string[];

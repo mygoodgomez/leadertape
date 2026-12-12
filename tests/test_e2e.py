@@ -849,9 +849,10 @@ def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
 
 
 def test_making_the_files_in_the_browser(server, page):
-    """A row per track while they're made, then Done: the files, played from there, and from the track list after
-    “Review again”. Got to with the cleanup and the corrected title the tests before this one leave the rip with:
-    the cleanup also keeps the make going long enough to see the rows."""
+    """A row per track while they're made, then Done, the success screen: the files, played from there. Its review
+    says they were made and nothing about them; Make MP3s there asks before replacing them. Got to with the cleanup
+    and the corrected title the tests before this one leave the rip with: the cleanup also keeps the make going
+    long enough to see the rows."""
     from playwright.sync_api import expect
     analysed(page, server, cleanup={"declick": "normal", "dehiss": 6}, tags={1: {"title": "Second (Edit)"}})
     page.get_by_role("button", name="Make MP3s").click()
@@ -871,14 +872,28 @@ def test_making_the_files_in_the_browser(server, page):
     page.wait_for_function("() => document.querySelector('audio[data-file]').currentTime > 0.2", timeout=10_000)
     files.get_by_role("button", name="Pause “First”").click()
     shoot(page, "3-done")
-    # And from the track list, which stays editable: “Review again”, and back.
-    page.get_by_role("button", name="Review again").click()
-    expect(page.get_by_text("2 files made in")).to_be_visible()
-    page.get_by_role("button", name="Play MP3", exact=True).first.click()
-    page.wait_for_function("() => document.querySelector('audio[data-mp3]').currentTime > 0.2", timeout=10_000)
-    page.get_by_role("button", name="Pause MP3", exact=True).click()
-    page.get_by_role("button", name="Back to the files").click()
-    expect(files.get_by_role("listitem")).to_have_count(2)
+    # Its review, which stays editable: that they were made, and nothing about the files as they are now (the
+    # files made are exports, the person's own). No playing them from the track list, no way back to them.
+    page.get_by_role("button", name="Review", exact=True).click()
+    expect(page.get_by_text("Made", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile("made in|out of date"))).to_have_count(0)
+    expect(page.get_by_role("button", name=re.compile(r"^(Play|Pause) MP3"))).to_have_count(0)
+    expect(page.locator("audio[data-mp3]")).to_have_count(0)
+    expect(page.get_by_role("button", name="Back to the files")).to_have_count(0)
+    shoot(page, "3-review-made")
+    # Make MP3s (never "again") asks before replacing the ones there: Cancel leaves everything as it was.
+    page.get_by_role("button", name="Make MP3s").click()
+    ask = page.get_by_role("dialog", name="Replace files")
+    expect(ask).to_contain_text("3 files with these names are already in")
+    expect(ask.get_by_role("listitem")).to_have_count(3)
+    expect(ask.get_by_role("listitem").last).to_have_text("TEST Artist - TEST EP - vinylrip report.md")
+    shoot(page, "3-replace")
+    ask.get_by_role("button", name="Cancel").click()
+    expect(ask).to_be_hidden()
+    expect(page.get_by_text("Made", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Make MP3s").click()
+    ask.get_by_role("button", name="Replace").click()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
 
 
 AUDIO = "document.querySelector('audio[data-file]')"
@@ -1106,7 +1121,7 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
     jobs = live_jobs(server)
     jobs.hold = lambda: True
     try:
-        page.get_by_role("button", name="Review again").click()
+        page.get_by_role("button", name="Review", exact=True).click()
         page.locator("#release-0").get_by_role("button", name="Edit release info").click()
         page.get_by_label("Genre").fill("Techno")
         page.get_by_label("Genre").press("Enter")
@@ -1116,7 +1131,8 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
             s.querySelector('h2')?.textContent === 'Making files'
             && [...s.querySelectorAll('li span')].some((x) => x.textContent === 'Made')); })
             .observe(document.body, { subtree: true, childList: true, characterData: true }); }""")
-        page.get_by_role("button", name="Make MP3s again").click()
+        page.get_by_role("button", name="Make MP3s").click()
+        page.get_by_role("dialog", name="Replace files").get_by_role("button", name="Replace").click()
         making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
         expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
         expect(making.get_by_role("listitem")).to_have_count(2)
@@ -1161,17 +1177,43 @@ def test_stopped_while_iding_in_the_browser(server, page):
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
 
 
-def test_files_out_of_date_after_an_edit_are_made_again_in_the_browser(server, page):
+def test_a_made_rip_stays_made_in_the_browser(server, page):
+    """The success screen is shown once after a make: the rip opens to its review after that, and stays made
+    whatever's changed (the files made are exports). Make MP3s from there, with nothing of the same names left,
+    asks nothing."""
     from playwright.sync_api import expect
-    made(page, server)
-    # Changing something after the MP3s are made (in the review, again) says they're out of date.
-    page.get_by_role("button", name="Review again").click()
+    plan_url = made(page, server)
+    job = plan_url.split("/")[-2]
+    # Seen once (once the page has said so: leaving before then, it'd be shown again), away and back, it's the
+    # review, with the quiet line and the report.
+    until_seen = time.monotonic() + 10
+    while not live_jobs(server).get(job).made_seen:
+        assert time.monotonic() < until_seen, "the success screen wasn't said to be seen"
+        page.wait_for_timeout(50)
+    page.goto(f"{server}#/rips")
+    page.goto(f"{server}#/rip/{job}")
+    expect(page.get_by_text("Made", exact=True)).to_be_visible(timeout=10_000)
+    expect(files_box(page)).to_have_count(0)
+    page.get_by_role("button", name="View report").click()
+    expect(page.get_by_role("dialog", name="Report")).to_be_visible()
+    page.keyboard.press("Escape")
+    # A change after the make: still made, with nothing said about the files.
     page.locator("#release-0").get_by_role("button", name="Edit release info").click()   # on its heading in the tracks
     page.get_by_label("Genre").fill("Techno")          # it was House, from the page's Tech House style
-    page.get_by_label("Genre").press("Enter")
-    expect(page.get_by_text("Files out of date")).to_be_visible(timeout=10_000)
-    page.get_by_role("button", name="Make MP3s again").click()     # beside it, in the bar at the bottom
+    with page.expect_response(lambda r: r.url.endswith("/plan") and r.request.method == "PATCH"):
+        page.get_by_label("Genre").press("Enter")
+    expect(page.get_by_text(re.compile("out of date"))).to_have_count(0)
+    expect(page.get_by_role("button", name=re.compile("Undo changes since"))).to_have_count(0)
+    assert live_jobs(server).get(job).status == "done"
+    page.reload()
+    expect(page.get_by_text("Made", exact=True)).to_be_visible(timeout=10_000)
+    # The person moved the files away: Make MP3s asks nothing, and shows the success screen again.
+    out = live_jobs(server).plan(job).out_dir
+    for f in list(out.iterdir()):
+        f.unlink()
+    page.get_by_role("button", name="Make MP3s").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
+    expect(page.get_by_role("dialog", name="Replace files")).to_have_count(0)
 
 
 def test_the_report_in_the_browser(server, page):
@@ -1192,8 +1234,8 @@ def test_the_report_in_the_browser(server, page):
         page.keyboard.press("Escape")
         expect(report).to_be_hidden()
         expect(opener).to_be_focused()
-    # And in the review again, beside the files made, with the review behind it.
-    page.get_by_role("button", name="Review again").click()
+    # And in the review, on the line that says they were made, with the review behind it.
+    page.get_by_role("button", name="Review", exact=True).click()
     # The report opens over the page, laid out, rather than as Markdown in a new tab.
     view = page.get_by_role("button", name="View report")
     view.click()
@@ -1446,7 +1488,9 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     expect(page.get_by_label("Release info")).to_have_value("")
     # Recent opens the rip.
     recent.click()
-    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    # (Made, and its success screen seen: its review, which says it was made.)
+    expect(page.get_by_text("Made", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Make MP3s")).to_be_visible()
     # Collapsed, the recent rips are their covers, each named after its rip, and open it.
     page.get_by_role("banner").get_by_role("button", name="Sidebar").click()
     expect(sidebar).to_have_attribute("data-state", "collapsed")
@@ -1456,7 +1500,8 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     sidebar.get_by_role("link", name="New rip").click()
     expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
     cover.click()
-    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    expect(page.get_by_text("Made", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_have_count(0)
     shoot(page, "4-sidebar-collapsed-a-rip")
 
 

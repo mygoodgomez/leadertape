@@ -34,7 +34,7 @@ from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
 from .found import Found
-from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, YOUR_TURN, JobManager, Settings, cover_url
+from .jobs import ACTIVE, NEEDS_RECORDING, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
 from .notices import Notifier
 from .recorder import Recorder
 from .webbuild import STATIC
@@ -436,10 +436,25 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         jobs.delete(job_id)
         return {"deleted": job_id}
 
-    @app.post("/api/jobs/{job_id}/render")
-    def render(job_id: str) -> schemas.Job:
+    @app.post("/api/jobs/{job_id}/render", responses={409: {"model": schemas.FilesThere}})
+    def render(job_id: str, body: schemas.Make | None = None) -> schemas.Job:
+        """Make the files. With files of the same names already there, it's refused (409, with their names)
+        unless `replace`: the page asks first."""
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.render(job_id))
+        try:
+            return dataclasses.asdict(jobs.render(job_id, replace=bool(body and body.replace)))
+        except FilesThere as e:
+            root = jobs.output
+            folder = e.folder.relative_to(root).parts if e.folder.is_relative_to(root) else e.folder.parts[-1:]
+            return JSONResponse({"detail": str(e), "folder": " › ".join([root.name, *folder]),
+                                 "files": [str(f.relative_to(e.folder)) if f.is_relative_to(e.folder) else f.name
+                                           for f in e.files]}, status_code=409)
+
+    @app.post("/api/jobs/{job_id}/seen")
+    def made_seen(job_id: str) -> schemas.Job:
+        """The page has shown the success screen: the rip opens to its review from now on."""
+        job_or_404(job_id)
+        return dataclasses.asdict(jobs.seen(job_id))
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str) -> schemas.Job:
@@ -481,13 +496,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "The tracks haven't been found yet.")
-        return summarise(plan, job_id, jobs.revertible(job_id))
-
-    @app.post("/api/jobs/{job_id}/revert")
-    def revert_plan(job_id: str) -> schemas.Plan:
-        """Put the plan back as it was when the files were made, which makes them up to date again."""
-        job_or_404(job_id)
-        return summarise(jobs.revert(job_id), job_id, True)
+        return summarise(plan, job_id)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
     def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small", made: bool = False):
@@ -681,8 +690,7 @@ def create_app(inbox: Path, out_root: Path, *, home: Path | None = None, notify:
                 if key not in plan.releases:
                     raise VinylripError("That release isn't in this rip.")
                 plan.set_cover(key, jobs.cover_file(job_id, name) if name else None)
-        stale = bool(body.model_fields_set - {"dismiss"})
-        return summarise(jobs.edit(job_id, change, stale=stale), job_id, jobs.revertible(job_id))
+        return summarise(jobs.edit(job_id, change), job_id)
 
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
@@ -940,7 +948,7 @@ def missing_tracks(plan: Plan, key: str, rel) -> list[dict]:
             for t in rel.tracks if id(t) not in on]
 
 
-def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
+def summarise(plan: Plan, job_id: str) -> dict:
     """What the page shows about a plan (and, after rendering, the results)."""
     releases = []
     for n, (key, rel) in enumerate(plan.releases.items()):
@@ -996,7 +1004,6 @@ def summarise(plan: Plan, job_id: str, revertible: bool = False) -> dict:
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),
         "first_file": first_file(plan),
-        "revertible": revertible,
         "report": plan.report_file.name,
         "notes": plan.notes(r), "unrecorded": plan.unrecorded,
         "chain": r.chain, "cleanup": plain_cleanup(plan), "out_dir": str(plan.out_dir),

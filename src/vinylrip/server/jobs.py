@@ -10,7 +10,8 @@ A job's folder holds `job.json` (its status), `events.jsonl` (every progress eve
 opens later can replay them), `tracklist/` (the tracklist text it was given, moved out of the
 to-process folder) and, once the tracks are found, `plan.json`. The files (MP3s, or others: see
 vinylrip.output) go to the output folder, as with the CLI; `plan-made.json` is the plan they were made from,
-to go back to.
+for the report. Once made, the files are the person's: nothing here looks at them again (see `render` for the
+one time it does, to ask before replacing them).
 """
 
 import dataclasses
@@ -27,7 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import VinylripError, art, audio, clean, events, inputs, metadata, migrate, pipeline
+from .. import VinylripError, archive, art, audio, clean, events, inputs, metadata, migrate, pipeline
 from .. import tracklist as vinylrip_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..output import OutputSpec
@@ -122,6 +123,8 @@ class Job:
     recorded: str | None = None      # when a recording brought in was made (inputs.recording_time); None: a take
                                      # made here, its rip started as it was (`created`), or a rip from before
     updated: str = ""
+    made_seen: bool = True           # the page has shown the success screen since the files were last made (a
+                                     # finished rip opens to it until then, and to its review after)
 
     version: int = migrate.JOB_VERSION
 
@@ -155,6 +158,15 @@ def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False, ma
         return None
     return (f"/api/jobs/{job_id}/art/{n}?v={inputs.sha256_text(str(which))[:8]}" + ("&size=full" if full else "")
             + ("&made=1" if made else ""))
+
+
+class FilesThere(VinylripError):
+    """Making the files would replace files already there: `files`, in `folder` (the first track's)."""
+
+    def __init__(self, folder: Path, files: list[Path]):
+        self.folder, self.files = folder, files
+        super().__init__(f"{len(files)} file{'s' if len(files) != 1 else ''} with these names "
+                         f"{'are' if len(files) != 1 else 'is'} already in {folder}.")
 
 
 class JobManager:
@@ -257,10 +269,6 @@ class JobManager:
         """The plan as it was when the files were last made, with that make's report."""
         path = self.folder(job_id) / MADE
         return Plan.load(path) if path.exists() else None
-
-    def revertible(self, job_id: str) -> bool:
-        """Whether the plan the MP3s were made from is kept (it is for MP3s made since vinylrip kept it)."""
-        return (self.folder(job_id) / MADE).exists()
 
     def events_file(self, job_id: str) -> Path:
         return self.folder(job_id) / "events.jsonl"
@@ -444,12 +452,33 @@ class JobManager:
         """Whether the job reads this file from the to-process folder."""
         return name == job.recording or (name in (job.screenshot, job.tracklist) and not self.kept(job, name))
 
-    def render(self, job_id: str) -> Job:
-        job = self.get(job_id)
-        if job.status not in ("review", "done"):
-            raise VinylripError("The tracks have to be found before the files can be made.")
-        self._queue(job_id, "render")
-        return self.get(job_id)
+    def render(self, job_id: str, replace: bool = False) -> Job:
+        """Make the files. Files of the same names already there (from an earlier make, or anything else) are
+        replaced only with `replace`; without it, `FilesThere` says which they are. Looked at now, on disk."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.status not in ("review", "done"):
+                raise VinylripError("The tracks have to be found before the files can be made.")
+            plan = self.plan(job_id)
+            if not replace and plan is not None and (there := [f for f in self.would_write(plan) if f.exists()]):
+                raise FilesThere(plan.out_dir, there)
+            self._queue(job_id, "render")
+            return self.get(job_id)
+
+    @staticmethod
+    def would_write(plan: Plan) -> "list[Path]":   # (quoted: `list` is a method here)
+        """Every file a make of `plan` writes where the files go: each track's in each format (and its removed
+        noise, when that's kept), the report, and the recording kept as FLAC with its cue sheet and splits."""
+        files: list[Path] = []
+        clean, keep = plan.options.clean, plan.options.keep_removed and plan.stages
+        for pos, (it, made) in enumerate(zip(plan.items, plan.plan_files()), 1):
+            files += made.values()
+            if keep and clean and (not clean.tracks or pos in clean.tracks) and made:
+                files.append(plan.folder_of(it) / "removed" / f"{next(iter(made.values())).stem} (removed).wav")
+        files.append(plan.report_file)
+        if plan.options.output.archive:
+            files += archive.names(plan)
+        return files
 
     def retry(self, job_id: str) -> Job:
         job = self.get(job_id)
@@ -474,10 +503,9 @@ class JobManager:
         """The status of a rip stopped by `cancel`: ID'ing stopped is as if it hadn't started."""
         return "recorded" if job.stage == "analyse" else "cancelled"
 
-    def edit(self, job_id: str, change, stale: bool = True) -> Plan:
-        """Apply `change(plan)` to a rip that isn't running, and save it. Editing a finished rip puts it
-        back to review, as its files no longer match, unless the change leaves them as they are (`stale`
-        false: ticking off things to check)."""
+    def edit(self, job_id: str, change) -> Plan:
+        """Apply `change(plan)` to a rip that isn't running, and save it. A finished rip stays finished: the
+        files made are the person's, and the next make makes them anew."""
         with self.lock:
             job = self.get(job_id)
             if job.status in ACTIVE:
@@ -487,29 +515,18 @@ class JobManager:
                 raise VinylripError("The tracks haven't been found yet.")
             change(plan)
             plan.save(self.folder(job_id) / "plan.json")
-            back = stale and job.status == "done"
-            self.update(job_id, status="review" if back else job.status,
-                        **self.summary_fields(job_id, plan))
+            self.update(job_id, **self.summary_fields(job_id, plan))
             return plan
 
-    def revert(self, job_id: str) -> Plan:
-        """Put the plan back as it was when the files were made, so they're up to date again."""
+    def seen(self, job_id: str) -> Job:
+        """The page has shown the success screen: from now on the rip opens to its review."""
         with self.lock:
-            job = self.get(job_id)
-            if job.status in ACTIVE:
-                raise VinylripError("Wait for the rip to finish, or stop it, before changing it.")
-            plan = self.made_plan(job_id)
-            if plan is None:
-                raise VinylripError("There's no record of what the files were made with: they were made before "
-                                    "vinylrip kept one. Make them again to start keeping it.")
-            plan.save(self.folder(job_id) / "plan.json")
-            self.update(job_id, status="done", **self.summary_fields(job_id, plan))
-            return plan
+            return self.update(job_id, made_seen=True) if self.get(job_id).status == "done" else self.get(job_id)
 
     def _queue(self, job_id: str, stage: str) -> None:
         with self.lock:
             self.update(job_id, status="queued", stage=stage, step=None, fraction=None, track=None, overall=None,
-                        error=None)
+                        error=None, **({"made_seen": False} if stage == "render" else {}))
             # A new run starts here in the log, so the page doesn't read the last one's tracks as made while this
             # one waits its turn, or if it's stopped (or vinylrip quit) before it starts. (`_run` marks it again.)
             with self.events_file(job_id).open("a") as f:
