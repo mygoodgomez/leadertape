@@ -144,12 +144,14 @@ class PreviewCache:
 def create_app(recordings: Path | None = None, files: Path | None = None, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
-               fake_input: dict | None = None, show_notification: Show | None = None) -> FastAPI:
+               fake_input: dict | None = None, show_notification: Show | None = None,
+               fake_host: bool = False) -> FastAPI:
     """`recordings`, `files`: the folders recordings and the made files go in, for this run, whatever Settings says
     (`leadertape serve --folder` and `--out`); without them, Settings' (see folders.py).
     `notify`: false under --no-notify, when no notification is sent, whatever Settings says.
     `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput).
-    `show_notification`: how a notification is shown, instead of osascript (the Mac app's: server/shell.py)."""
+    `show_notification`: how a notification is shown, instead of osascript (the Mac app's: server/shell.py).
+    `fake_host`: the page is given a pretend Mac app (`--fake-host`: web/src/fakehost.tsx)."""
     home = home or paths.home()
     defaults_file = home / "settings.json"
 
@@ -939,9 +941,14 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         html = (page.read_text().replace("__LEADERTAPE_TOKEN__", token)
                 .replace("__LEADERTAPE_LOCAL__", "1" if is_loopback(request) else "0")
                 .replace("__LEADERTAPE_HOME__", html_escape(str(Path.home()), quote=True)))
+        if fake_host:      # before the page's own script, so the pretend app is there when the page starts
+            html = html.replace('<script type="module"', f'{FAKE_HOST_SCRIPT}\n    <script type="module"', 1)
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     app.get("/")(index)
+    if fake_host:
+        app.get("/fakehost.js")(lambda: FileResponse(STATIC / "fakehost.js", media_type="text/javascript",
+                                                     headers={"Cache-Control": "no-store"}))
     if (STATIC / "assets").exists():
         app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
     return app
@@ -949,6 +956,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
 MEDIA_TYPES = {f.ext: f.mime for f in output.FORMATS.values()}
 PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF
+
+FAKE_HOST_SCRIPT = '<script type="module" src="/fakehost.js"></script>'
 
 LAN_COOKIE = "leadertape_lan"
 LAN_REFUSED = ("<p style='font:16px system-ui;margin:3rem'>Open Leadertape with the link or QR code it printed "

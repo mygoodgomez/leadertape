@@ -308,6 +308,25 @@ part appearing under `--fake-host` and each call being made.
 
 **Nik can:** `leadertape serve --fake-host`, and see Settings as the app will show it.
 
+**Built (12 December).** `leadertape serve --fake-host` (hidden). The stand-in is `web/src/fakehost.tsx`, a second
+script in the page's build (`fakehost.js`, beside `index.html`, not in `assets/`), so it's written in TypeScript with
+the page's own parts (`Modal`, `Button`). The server serves it, and puts it before the page's own script, only under
+the flag; a plain `leadertape serve` doesn't even have the address. What the plan left open, settled here for A5 to
+build on (`host.ts` says each):
+- **How the page talks to the app.** `window.leadertapeHost` carries the switches' values and a `post(message)`.
+  The page only ever calls `post`; in the app, the script the shell puts in the page passes it on to
+  `window.webkit.messageHandlers.leadertape`. So the page needn't know how WebKit carries it, and the stand-in
+  needs nothing of WebKit's.
+- **Answers** come back as a `leadertape:host` event, `{name: "answer", id, value}`: the same way in as everything
+  else the app sends.
+- **`host.native` is looked at when asked**, not when `host.ts` loads: the stand-in's script loads `host.ts` itself
+  (through `ui.tsx`) before it sets `window.leadertapeHost`.
+- **The switches** are the stand-in's, in memory, until the page is loaded again. The page keeps what it set
+  itself, so Settings shows them as left after going elsewhere and coming back.
+- **Not built yet:** the app's version (A5), and every other call and event in A5's tables. The stand-in already
+  answers `chooseFolder` and `chooseFile` (a path typed into a box, `open` or `locate` in its title), and
+  `send(name, detail)` sends any event, so A5 adds only the page's side and the stand-in's handling of the rest.
+
 
 ### A5. The bridge
 

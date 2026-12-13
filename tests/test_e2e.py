@@ -2636,6 +2636,7 @@ def test_settings_panes_in_the_browser(server, page):
     expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
     expect(page.get_by_role("heading", name="The app")).to_have_count(0)
     expect(page.get_by_text("Open Leadertape at login")).to_have_count(0)
+    assert page.locator("#sidebar-toggle").bounding_box()["x"] == 0         # no room for the window's buttons
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
     expect(page).to_have_url(re.compile(r"#/settings/recording$"))
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
@@ -2794,6 +2795,68 @@ def test_settings_in_the_mac_app(server, new_context):
     login.click()
     expect(login).to_have_attribute("aria-checked", "true")
     shoot(page, "5-settings-general-in-the-app")
+
+
+@pytest.fixture
+def fake_host_server(tmp_path):
+    """`leadertape serve --fake-host`: the page with a pretend Mac app in place of the real one. No interface."""
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
+    yield from serve(app)
+
+
+def test_the_pretend_app_in_the_browser(fake_host_server, page):
+    """Under `--fake-host` the page is as the Mac app shows it: room for the window's buttons in the title bar, and
+    the app's own switches in Settings, which the pretend app keeps. Every message to it is kept, in order; it
+    answers a folder or a file with a path typed into a box, and sends the page what the app would."""
+    from playwright.sync_api import expect
+    calls = lambda: page.evaluate("window.leadertapeHostCalls")
+    page.goto(fake_host_server + "#/settings")
+    expect(page.get_by_role("heading", name="The app")).to_be_visible()
+    assert page.locator("#sidebar-toggle").bounding_box()["x"] == 78         # the window's buttons go before it
+
+    login = page.get_by_role("switch", name="Open Leadertape at login")
+    menu_bar = page.get_by_role("switch", name="Show the recording in the menu bar")
+    expect(login).to_have_attribute("aria-checked", "false")
+    expect(menu_bar).to_have_attribute("aria-checked", "true")
+    login.click()
+    menu_bar.click()
+    expect(login).to_have_attribute("aria-checked", "true")
+    expect(menu_bar).to_have_attribute("aria-checked", "false")
+    assert calls() == [{"name": "setAppSwitch", "args": ["open_at_login", True]},
+                       {"name": "setAppSwitch", "args": ["menu_bar", False]}]
+    assert page.evaluate("window.leadertapeHost.switches") == {"open_at_login": True, "menu_bar": False,
+                                                               "dock_progress": True}
+    shoot(page, "a4-settings-in-the-pretend-app")
+    page.goto(fake_host_server + "#/")                    # Settings again: the switches as they were left
+    page.goto(fake_host_server + "#/settings")
+    expect(login).to_have_attribute("aria-checked", "true")
+    expect(menu_bar).to_have_attribute("aria-checked", "false")
+
+    # What the app would send the page.
+    page.evaluate("""() => { window.heard = [];
+        addEventListener("leadertape:host", (e) => window.heard.push(e.detail)); }""")
+    page.evaluate("""window.leadertapeHost.send("navigate", {hash: "#/rips"})""")
+    assert page.evaluate("window.heard") == [{"name": "navigate", "hash": "#/rips"}]
+
+    # A folder, answered with what's typed; a file, not answered (Esc).
+    page.evaluate("""window.leadertapeHost.post({name: "chooseFolder", args: ["/Volumes/Records"], id: 1})""")
+    panel = page.get_by_role("dialog", name="Choose a folder")
+    path = panel.get_by_role("textbox", name="Path")
+    expect(path).to_have_value("/Volumes/Records")
+    expect(path).to_be_focused()
+    shoot(page, "a4-the-pretend-folder-panel")
+    path.fill("~/Music/Vinyl")
+    panel.get_by_role("button", name="Choose").click()
+    expect(panel).to_have_count(0)
+    page.evaluate("""window.leadertapeHost.post({name: "chooseFile", args: ["locate"], id: 2})""")
+    panel = page.get_by_role("dialog", name="Locate the recording")
+    expect(panel.get_by_role("button", name="Choose")).to_be_disabled()      # nothing typed yet
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)     # gone, not only hidden: it answers as it closes, just after
+    assert page.evaluate("window.heard")[1:] == [{"name": "answer", "id": 1, "value": "~/Music/Vinyl"},
+                                                 {"name": "answer", "id": 2, "value": None}]
+    assert [c["name"] for c in calls()][2:] == ["chooseFolder", "chooseFile"]
 
 
 def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, page):

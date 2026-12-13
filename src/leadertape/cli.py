@@ -156,6 +156,9 @@ def serve(argv: list[str]) -> int:
     ap.add_argument("--fake-input", metavar="FILE", help=argparse.SUPPRESS)
     # Started by the Mac app's shell, which reads stdout and holds stdin open: see server/shell.py.
     ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
+    # For development: the page as the Mac app shows it, with a pretend app in place of the real one
+    # (docs/mac-app-plan.md, A4), so what only the app shows can be seen and tested in a browser.
+    ap.add_argument("--fake-host", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     shell = token = None
     if args.app:
@@ -192,7 +195,8 @@ def serve(argv: list[str]) -> int:
         print(problem, file=sys.stderr)
     key = launch.lan_key() if args.lan else None
     app = create_app(args.folder, args.out, home=home, notify=not args.no_notify, token=token,
-                     lan_key=key, fake_input=fake, show_notification=shell and shell.notify)
+                     lan_key=key, fake_input=fake, show_notification=shell and shell.notify,
+                     fake_host=args.fake_host)
     url = f"http://127.0.0.1:{args.port}/"
     if not shell:                              # (the shell is told by the ready line instead)
         print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)
