@@ -240,7 +240,7 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
   const presetRumble = s.clean !== "none";             // every preset but Off has the rumble filter on
   const rumble = s.derumble ?? presetRumble;
   return (
-    <Section title="New rips cleanup">
+    <Section title="Default cleanup settings">
       <div className="space-y-5">
         <Row label="Cleanup" hint="Clicks, crackle and hiss. Each rip can be changed in its review.">
           <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}

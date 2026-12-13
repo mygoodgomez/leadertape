@@ -1748,7 +1748,7 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
     expect(page.locator("[title]")).to_have_count(0)
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
-    expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
+    expect(page.get_by_role("heading", name="Default Cleanup Settings")).to_be_visible()
     expect(page.locator("[title]")).to_have_count(0)
     page.mouse.move(*AWAY)
     page.wait_for_timeout(600)                                  # long after the last balloon went: no hurry
@@ -2519,7 +2519,7 @@ def test_settings_and_offline(server, page):
     expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
     tabs.get_by_role("link", name="Cleanup").click()
     expect(page).to_have_url(re.compile(r"#/settings/cleanup$"))
-    expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
+    expect(page.get_by_role("heading", name="Default Cleanup Settings")).to_be_visible()
     page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
     expect(page.get_by_text("Saved", exact=True)).to_be_visible()
     # Loudness's target and limit go on a line of their own, under the choice.
