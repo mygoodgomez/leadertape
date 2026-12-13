@@ -927,7 +927,10 @@ def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     Leadertape had it."""
     from playwright.sync_api import expect
     bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
-    plan_url = analysed(page, server, eq=bands)
+    # Once the inspector's names have their example (asked for a moment after they're shown): the reload below
+    # would cut that off, which WebKit reports as an error in the page.
+    with page.expect_response(lambda r: r.url.endswith("/api/names/example")):
+        plan_url = analysed(page, server, eq=bands)
     plan = lambda: page.request.get(plan_url).json()
     on = page.get_by_role("switch", name="EQ", exact=True)
     expect(on).to_have_attribute("aria-checked", "true")
