@@ -807,3 +807,56 @@ them.
 - File counts and sizes on the Rips page.
 - Sides and the flip as things the app knows about; naming the recording after the release; stopping after the
   last side.
+
+
+## 10. B0's answers
+
+Found on 12 December 2026, on Nik's Mac (macOS 27.2, Apple silicon), with `mac/spike.sh`: a Swift shell, Python
+3.13.18 from python-build-standalone with Leadertape installed in it, Homebrew's ffmpeg 8.0 with its libraries,
+Sparkle 2.10.1, all signed ad hoc with the hardened runtime on. What the spike logs goes to
+`~/Library/Logs/Leadertape/spike.log`, the engine's output to `engine.log` beside it.
+
+1. **Xcode isn't needed.** The Command Line Tools alone (`swift build`, Swift 6.4) build an AppKit and WebKit app,
+   Sparkle included as a Swift package.
+2. **The microphone:** macOS asks in Leadertape's name (from `NSMicrophoneUsageDescription`), and the record worker,
+   two processes down, gets audio. **Only the app needs the audio-input entitlement**, not the bundled `python3`.
+   With it on `python3` alone, the recording is silent (−180 dBFS), and nothing says why. While macOS's question is
+   waiting on screen, Record fails with "The audio interface didn't start": the shell should ask for the
+   microphone itself (`AVCaptureDevice.requestAccess`) before the page can press Record (B2).
+3. **No entitlement for executable memory:** sounddevice's cffi callback runs under the hardened runtime as it
+   is. But signed ad hoc, a program has no team, so the hardened runtime lets it load no library: everything
+   here was given `disable-library-validation`, the app too (for Sparkle). Signed with a Developer ID (C1), all
+   share one team: drop that entitlement there, and check this answer again.
+4. **The page works in the window:** "Choose a file" (it needs the shell's open panel, `runOpenPanelWith`), a
+   Bandcamp link, playing, Original / Cleaned / Removed, the EQ live.
+5. **The title bar:** an empty toolbar in the unified compact style makes it 38px, with the window buttons in the
+   page's 78px. Dragging the window from a message the page sends didn't work: by then the press is over. What
+   works is the shell deciding in `mouseDown`, from where the page says its title bar and the things in it to
+   click are (it sends them whenever they may have moved). A double-click there zooms, as the Mac's setting says.
+6. **Not tried yet:** a side recorded with the window closed and the Mac left alone. The spike holds an activity
+   (`beginActivity`, user-initiated, idle sleep off) the whole time it runs; turn it off with
+   `defaults write app.leadertape SpikeNoActivity -bool YES` to see whether it's needed.
+7. **Trash and Show in Finder** work from inside the app, and macOS asks nothing for either.
+8. **Notifications** from the app itself work signed ad hoc. macOS asks once. While the app is in front, a
+   notification shows only if the app's notification delegate asks for it (`willPresent`): B4 needs that.
+9. **2.3 s** from double-click to the page the first time, 1.2 to 1.4 s after. The app is **310 MB** (112 MB
+   zipped): scipy 97 MB, ffmpeg's libraries 73 MB, numpy 34 MB, pip 12 MB (which B1 can leave out).
+10. **Sparkle works** as a Swift package with no Xcode project: "Check for Updates…" found a second build in a
+    feed served from the Mac, checked its EdDSA signature, replaced the app and reopened it, ad hoc signed. The
+    spike signs with a throwaway key (`mac/.cache`); the real one (C2) is kept in the keychain.
+11. **Files where they are:** the engine (a child process) read recordings in Downloads, Documents and Desktop,
+    dropped on the window or chosen with File › Open Recording…, and macOS asked nothing. After a restart, with no
+    drop, it read those in Downloads and Desktop again (the one in Documents had been moved). Not tried: an
+    external drive. Try these again once the app is Developer ID signed (C1).
+12. **A drop can be split by kind:** an audio file is taken by the shell (its path), and an image still reaches the
+    page as a file, so a cover can still be dropped.
+
+**Also found:**
+- Homebrew's ffmpeg is a GPL build that loads 91 libraries. It works copied in (`mac/bundle_dylibs.py`), but B1's
+  own build (LGPL parts, LAME and soxr) is still the plan.
+- Building fetches Sparkle from GitHub, and `swift-package` asked for keychain access (a saved GitHub login).
+  Denying it is fine: Sparkle is public.
+- **Signed ad hoc, macOS asks for the microphone again after every build, an update included**: the permission
+  is tied to the signature, and an ad-hoc one is new each time. As section 5 says (C1), develop with one signing
+  identity, so it's asked once.
+- Nothing in this changes B1 or B2's plan beyond the points above, so B1 can start.
