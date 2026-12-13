@@ -17,6 +17,8 @@
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
 #
+# Nothing of the app is seen while it's checked (LEADERTAPE_UNSEEN, in main.swift): it takes no focus, and its window,
+# though on the screen as the page needs, is transparent and lets clicks through. With --screenshot it's seen.
 # The screenshot is asked for, as it needs Screen Recording for the app this runs in (Terminal, say): without it,
 # macOS puts a question about it on the screen.
 #
@@ -46,7 +48,14 @@ ours() {
 }
 # On the way out, however it ends: the app this launched, quit.
 quit() { [ -z "${SHELL_PID:-}" ] || kill -TERM "$SHELL_PID" 2>/dev/null || true; }
-trap quit EXIT
+# On the way out, however it ends, the app is quit. And an end with nothing wrong that isn't the end (`finished`) is
+# a failure: macOS's bash (3.2), stopped by `set -u` on a variable that isn't set, exits with 0 when there's a trap.
+on_exit() {
+  local status=$?
+  quit
+  [ -n "${finished:-}" ] || [ "$status" -ne 0 ] || { echo "FAILED  check.sh stopped before its end (see above)"; exit 1; }
+}
+trap on_exit EXIT
 running=$(pgrep -fl "Leadertape.app/Contents/MacOS/Leadertape" || true)
 [ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
 
@@ -72,7 +81,8 @@ printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T
 # launch INFO SIDE: the app, with everything in $T, its pretend interface playing SIDE; INFO is where it says what it
 # shows. Its pid in $SHELL_PID once it has said.
 launch() {
-  open -n --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
+  open -n $([ -n "$shot" ] || echo -g) --env LEADERTAPE_UNSEEN="$([ -n "$shot" ] || echo 1)" \
+          --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
           --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$1" --env LEADERTAPE_FAKE_INPUT="$2" "$APP"
   for _ in $(seq 100); do [ -s "$1" ] && break; sleep 0.1; done
   [ -s "$1" ] || fail "the app didn't start within 10 s"
@@ -184,4 +194,5 @@ grep -q "no such side.wav isn't a recording that can be read" "$T/logs/engine.lo
 ok "an engine that can't start: the window says “Leadertape's engine stopped before it was ready.”, with its log"
 all_quit
 ok "quit: nothing of the app's left running"
+finished=1
 echo "All good, in $(( $(date +%s) - started )) s."

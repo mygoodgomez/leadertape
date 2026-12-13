@@ -133,8 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             window.setFrameAutosaveName("Main")                // its size and place, remembered
             if !placed { window.center() }
         }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if unseen {
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.orderFront(nil)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     /// Something over the page (or nothing: the page).
