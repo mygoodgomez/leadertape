@@ -5,6 +5,9 @@
 #   mac/check.sh --no-build      # checks dist/Leadertape.app as it is
 #   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
 #
+# First, what the bundle holds for the Dock and About: the icon Info.plist names, with every size, and the licences
+# About's "Acknowledgements" opens.
+#
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
 # It sees the launch screen come first, and go once the page says it has drawn (which it says through the bridge,
@@ -72,6 +75,23 @@ print("" if d is None else ",".join(map(str, d)) if isinstance(d, list) else d)'
 T=$(mktemp -d "${TMPDIR%/}/leadertape-check.XXXXXX")
 echo "The app: $APP"
 echo "Its data and logs: $T"
+
+# The icon Info.plist names (CFBundleIconFile, ".icns" or not), there, with every size iconutil makes one of.
+ICON=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist" 2>/dev/null) ||
+  fail "Info.plist names no icon (CFBundleIconFile)"
+ICON=$APP/Contents/Resources/${ICON%.icns}.icns
+[ -s "$ICON" ] || fail "Info.plist names the icon $(basename "$ICON"), and it isn't in Contents/Resources"
+iconutil -c iconset -o "$T/icon.iconset" "$ICON" || fail "iconutil can't read $(basename "$ICON")"
+for size in 16 32 128 256 512; do
+  for name in "icon_${size}x$size.png:$size" "icon_${size}x$size@2x.png:$((size * 2))"; do
+    got=$(sips -g pixelWidth "$T/icon.iconset/${name%:*}" 2>/dev/null | awk '/pixelWidth/ { print $2 }')
+    [ "$got" = "${name#*:}" ] || fail "the icon has no ${name%:*} of ${name#*:} px"
+  done
+done
+ok "the icon: $(basename "$ICON"), named by Info.plist, 16 to 1024 px"
+[ -s "$APP/Contents/Resources/licences/README.txt" ] || fail "no licences, with their README.txt, for About's Acknowledgements"
+ok "the licences, for About's Acknowledgements: $(ls "$APP/Contents/Resources/licences" | wc -l | tr -d ' ') in Contents/Resources/licences"
+
 mkdir -p "$T/home"
 printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T/Processed Rips" > "$T/home/settings.json"
 # The side: 40 s at 48 kHz, 24-bit, slightly different in each channel. Made with the app's own ffmpeg.

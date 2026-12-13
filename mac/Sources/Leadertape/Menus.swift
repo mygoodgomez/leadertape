@@ -38,7 +38,7 @@ extension AppDelegate {
         }
 
         menu("Leadertape", [
-            item("About Leadertape", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("About Leadertape", #selector(showAbout), mine: true),
             .separator(),
             go("Settings…", "#/settings", ","),
             .separator(),
