@@ -196,7 +196,7 @@ def serve(argv: list[str]) -> int:
     key = launch.lan_key() if args.lan else None
     app = create_app(args.folder, args.out, home=home, notify=not args.no_notify, token=token,
                      lan_key=key, fake_input=fake, show_notification=shell and shell.notify,
-                     fake_host=args.fake_host)
+                     fake_host=args.fake_host, app_shell=args.app)
     url = f"http://127.0.0.1:{args.port}/"
     if not shell:                              # (the shell is told by the ready line instead)
         print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)

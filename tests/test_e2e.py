@@ -3279,13 +3279,15 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     assert host_calls(page, "openNotificationSettings") == [{"name": "openNotificationSettings", "args": []}]
 
 
-def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_server, page):
-    """In the app, New rip's "Choose a file" is the Mac's file panel, not the browser's file box. Using the
-    recording where it is comes with A3; until then, the page says it can't be used yet."""
+def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_rip_server, offline_rip, tmp_path, page):
+    """In the app, New rip's "Choose a file" is the Mac's file panel, not the browser's file box, and the recording
+    chosen is a rip where it is: not copied into the Recordings folder."""
     from playwright.sync_api import expect
+    server = fake_host_rip_server
+    side = their_recording(offline_rip, tmp_path)
     boxes = []
     page.on("filechooser", lambda box: boxes.append(box))
-    page.goto(fake_host_server)
+    page.goto(server)
     page.get_by_role("button", name="Choose a file").click()
     panel = page.get_by_role("dialog", name="Choose a recording")
     expect(panel).to_be_visible()
@@ -3294,10 +3296,95 @@ def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_server, page
     expect(page.locator("dialog")).to_have_count(0)
     expect(page.get_by_role("alert")).to_have_count(0)
     page.get_by_role("button", name="Choose a file").click()
-    panel.get_by_role("textbox", name="Path").fill("/Users/someone/Music/side-a.wav")
+    panel.get_by_role("textbox", name="Path").fill(str(tmp_path / "TEST theirs" / "side-a.wav"))
     panel.get_by_role("button", name="Choose").click()
-    expect(page.get_by_text("“side-a.wav” can't be used where it is yet")).to_be_visible()
+    expect(page.get_by_text("There's no recording “side-a.wav”")).to_be_visible()
+    page.get_by_role("button", name="Choose a file").click()
+    panel.get_by_role("textbox", name="Path").fill(str(side))
+    panel.get_by_role("button", name="Choose").click()
+    page.wait_for_url(re.compile(r"#/rip/"))
+    rip = page.url.rsplit("/", 1)[1]
+    job = page.request.get(f"{server}api/jobs/{rip}").json()
+    assert job["recording"] == str(side) and not job["ours"]
+    assert sorted(p.name for p in (tmp_path / "inbox").iterdir()) == [RECORDING]          # no copy
     assert not boxes
+
+
+def their_recording(offline_rip, tmp_path, name="TEST side A.aif") -> Path:
+    """The test recording, as a file of the person's own, outside the Recordings folder."""
+    rec, _ = offline_rip
+    folder = tmp_path / "TEST theirs"
+    folder.mkdir(exist_ok=True)
+    return Path(shutil.copy(rec, folder / name))
+
+
+def checksum_read(page, server, rip):
+    """Until the rip's recording's checksum has been read (in the background, as the rip is made)."""
+    deadline = time.monotonic() + 30
+    while page.request.get(f"{server}api/jobs/{rip}").json()["checksum"] is None:
+        assert time.monotonic() < deadline, "the checksum wasn't read"
+        page.wait_for_timeout(50)
+
+
+def test_a_moved_recording_is_located_in_the_browser(fake_host_rip_server, offline_rip, tmp_path, page):
+    """A rip whose recording has been moved says it can't find it, and where it was. In the app, “Locate…” opens
+    the file panel at that folder; a different recording is refused, and the same one, where it is now, is taken."""
+    from playwright.sync_api import expect
+    server = fake_host_rip_server
+    side = their_recording(offline_rip, tmp_path)
+    page.goto(server)
+    token = page.locator('meta[name="leadertape-token"]').get_attribute("content")
+    r = page.request.post(f"{server}api/inbox/local", headers={"x-leadertape-token": token}, data={"path": str(side)})
+    assert r.ok, r.text()
+    rip = r.json()["id"]
+    checksum_read(page, server, rip)
+    moved = tmp_path / "TEST moved" / "TEST renamed.aif"
+    moved.parent.mkdir()
+    side.rename(moved)
+    other = their_recording(offline_rip, tmp_path, "TEST side B.aif")
+    with open(other, "r+b") as f:                                           # the same length, another recording
+        f.seek(-4, os.SEEK_END)
+        f.write(b"TEST")
+
+    page.goto(f"{server}#/rip/{rip}")
+    missing = page.get_by_text("Can't find “TEST side A.aif”.")
+    expect(missing).to_be_visible()
+    page.get_by_role("button", name="Locate…").click()
+    panel = page.get_by_role("dialog", name="Locate the recording")
+    expect(panel).to_be_visible()
+    assert host_calls(page, "chooseFile")[-1]["args"] == ["locate", str(side.parent)]
+    expect(panel.get_by_role("textbox", name="Path")).to_have_value(str(side.parent) + "/")
+    panel.get_by_role("textbox", name="Path").fill(str(other))
+    panel.get_by_role("button", name="Choose").click()
+    expect(page.get_by_role("alert").filter(has_text="That's a different recording.")).to_be_visible()
+    expect(missing).to_be_visible()
+    shoot(page, "6-rip-recording-missing-in-the-app")
+
+    page.get_by_role("button", name="Locate…").click()
+    panel.get_by_role("textbox", name="Path").fill(str(moved))
+    panel.get_by_role("button", name="Choose").click()
+    expect(missing).to_have_count(0)
+    assert page.request.get(f"{server}api/jobs/{rip}").json()["recording"] == str(moved)
+
+
+def test_a_missing_recording_in_a_browser(server, offline_rip, tmp_path, page):
+    """In a browser the rip says the same, but can't offer “Locate…”: a browser can't hand over a file's path. Put
+    back, the rip finds it again by itself."""
+    from playwright.sync_api import expect
+    side = their_recording(offline_rip, tmp_path)
+    page.goto(server)
+    token = page.locator('meta[name="leadertape-token"]').get_attribute("content")
+    r = page.request.post(f"{server}api/jobs", headers={"x-leadertape-token": token}, data={"recording": str(side)})
+    assert r.ok, r.text()
+    rip = r.json()["id"]
+    away = side.rename(tmp_path / "TEST away.aif")
+    page.goto(f"{server}#/rip/{rip}")
+    missing = page.get_by_text("Can't find “TEST side A.aif”.")
+    expect(missing).to_be_visible()
+    expect(page.get_by_text("Put it back there")).to_be_visible()
+    expect(page.get_by_role("button", name="Locate…")).to_have_count(0)
+    away.rename(side)                                                       # put back: seen as the page asks again
+    expect(missing).to_have_count(0, timeout=15_000)
 
 
 def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monkeypatch):

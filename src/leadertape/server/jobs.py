@@ -8,7 +8,9 @@ of the computer's attention.
 A job's folder holds `job.json` (its status), `events.jsonl` (every progress event, so a page that
 opens later can replay them), `tracklist/` (the tracklist text it was given) and, once the tracks are found,
 `plan.json`. The recording stays where it is, the rip keeping its whole path: in the Recordings folder, for one
-Leadertape wrote (a take, or the copy of a file dropped on the page), which is `ours`. The files (MP3s, or others:
+Leadertape wrote (a take, or the copy of a file dropped on the page), which is `ours`; anywhere, for a file of the
+person's used where it is (the Mac app's "Choose a file", `inbox/local`). The rip keeps the recording's checksum
+too, so that if the file is moved, "Locate…" can tell it from any other (`locate`). The files (MP3s, or others:
 see leadertape.output) go to the Processed files folder (folders.py), as with the CLI; `plan-made.json` is the plan
 they were made from, for the report. Once made, the files are the person's: nothing here looks at them again (see `render` for the
 one time it does, to ask before replacing them). While they're being made, and after a make that stopped,
@@ -128,6 +130,9 @@ class Job:
     updated: str = ""
     made_seen: bool = True           # the page has shown the success screen since the files were last made (a
                                      # finished rip opens to it until then, and to its review after)
+    checksum: str | None = None      # the recording's sha256, once read (worked out in the background as it comes
+                                     # in): how "Locate…" knows a moved recording. None: not read yet, or a rip
+                                     # from before it was kept (the plan's, once the tracks are ID'd)
 
     version: int = migrate.JOB_VERSION
 
@@ -144,6 +149,11 @@ class Job:
 def now() -> str:
     """To the millisecond: rips made in the same second still have an order, newest first. (Older rips' times are to the second; the two still sort together.)"""
     return dt.datetime.now().isoformat(timespec="milliseconds")
+
+
+def cant_find(job: "Job") -> str:
+    """What a rip says when its recording isn't where it was."""
+    return f"Can't find “{Path(job.recording or '').name}”."
 
 
 def given_text(text: str | None) -> str | None:
@@ -336,9 +346,28 @@ class JobManager:
         if text:
             self._keep_text(job, text)
         self.save(job)
+        self._read_checksum(job.id, recording)
         if job.tracklist and not problem:
             self._queue(job.id, "analyse")
         return self.get(job.id)
+
+    def _read_checksum(self, job_id: str, recording: Path) -> None:
+        """Read the recording's checksum, in a thread of its own (a recording can be gigabytes), and keep it on the
+        rip, if it still has that recording by then. ID'ing tracks needs it too, and waits for this read rather than
+        reading the file again (`pipeline.recording_checksum`)."""
+        def read() -> None:
+            try:
+                checksum = pipeline.recording_checksum(recording)
+            except OSError:                 # gone already: the rip says so (`missing`)
+                return
+            with self.lock:
+                try:
+                    job = self.get(job_id)
+                except KeyError:            # deleted meanwhile
+                    return
+                if job.checksum is None and self.uses(job, recording):
+                    self.update(job_id, checksum=checksum)
+        threading.Thread(target=read, name=f"checksum-{job_id}", daemon=True).start()
 
     def _new(self, settings: Settings, **fields) -> Job:
         """A rip's folder and job (not saved yet), after checking its settings."""
@@ -394,7 +423,8 @@ class JobManager:
         take (`problem`): the user looks first."""
         with self.lock:
             job = self.update(job_id, status="recorded", recording=str(take), length=seconds or self._length(take),
-                              take_problem=problem)
+                              take_problem=problem, checksum=None)
+            self._read_checksum(job_id, take)
             if job.tracklist and not problem:
                 self._queue(job_id, "analyse")
             return self.get(job_id)
@@ -402,7 +432,7 @@ class JobManager:
     def take_gone(self, job_id: str, problem: str | None = None) -> Job:
         """The take was thrown away (or lost): the rip waits for another."""
         return self.update(job_id, status="new", recording=None, length=None, take_problem=problem, step=None,
-                           error=None, stage="analyse")
+                           error=None, stage="analyse", checksum=None)
 
     def start_again(self, job_id: str) -> Job:
         """Put the take in the Trash (Finder's Put Back brings it back), keeping the rip, to record it again."""
@@ -442,6 +472,7 @@ class JobManager:
                                     else "The tracks have been ID'd.")
             if not job.tracklist:
                 raise LeadertapeError("Add the release info: a link to the release, or its tracklist.")
+            self.recording_there(job)
             self._queue(job_id, "analyse")
             return self.get(job_id)
 
@@ -472,6 +503,46 @@ class JobManager:
         """Whether this file is the job's recording."""
         return job.recording is not None and Path(job.recording).resolve() == Path(recording).resolve()
 
+    @staticmethod
+    def missing(job: Job) -> bool:
+        """Whether the rip's recording should be there and isn't: moved, renamed, deleted, or on a disk that isn't
+        plugged in. (Not while it's being recorded, or before it is.)"""
+        return bool(job.recording) and job.status not in ("new", "recording") and not Path(job.recording).is_file()
+
+    def recording_there(self, job: Job) -> None:
+        """Says it can't find the rip's recording, if it can't."""
+        if self.missing(job):
+            raise LeadertapeError(cant_find(job))
+
+    def locate(self, job_id: str, found: Path) -> Job:
+        """The rip's recording, moved: `found` is taken if it's the same recording (its checksum the rip's, or the
+        plan's), and the rip (and its plan) reads it there from now on."""
+        with self.lock:
+            job = self.get(job_id)
+            if not self.missing(job):
+                raise LeadertapeError("This rip's recording is where it was." if job.recording else
+                                      "This rip has no recording yet.")
+            if job.status in ACTIVE:
+                raise LeadertapeError("Stop the rip before locating its recording.")
+            plan = self.plan(job_id)
+            known = job.checksum or (plan.checksum if plan else None)
+        if not found.is_file():
+            raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
+        checksum = pipeline.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
+        if known and checksum != known:
+            # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
+            # recording went before it was read: then it's taken as it is.
+            raise LeadertapeError("That's a different recording.")
+        with self.lock:
+            job = self.update(job_id, recording=str(found), checksum=checksum)
+            for name in ("plan.json", MADE):        # (the plan made from reads it too: the report names it)
+                path = self.folder(job_id) / name
+                if path.exists():
+                    p = Plan.load(path)
+                    p.recording = found
+                    p.save(path)
+            return job
+
     def render(self, job_id: str, replace: bool = False) -> Job:
         """Make the files. Files of the same names already there (from an earlier make, or anything else) are
         replaced only with `replace`; without it, `FilesThere` says which they are. Looked at now, on disk."""
@@ -479,6 +550,7 @@ class JobManager:
             job = self.get(job_id)
             if job.status not in ("review", "done"):
                 raise LeadertapeError("The tracks have to be found before the files can be made.")
+            self.recording_there(job)
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
             if not replace:
                 self._refuse_if_there(job_id, {})
@@ -536,6 +608,7 @@ class JobManager:
             job = self.get(job_id)
             if job.status not in STOPPED:
                 raise LeadertapeError("Only a rip that failed or was stopped can be retried.")
+            self.recording_there(job)
             if job.stage == "render":
                 self.files.ready()
                 own = self._own(job)
@@ -662,11 +735,13 @@ class JobManager:
         sink(events.Event("stage", job.stage))
         try:
             with events.listening(sink, cancel):
+                self.recording_there(job)        # (it may have gone while the rip waited its turn)
                 if job.stage == "analyse":
                     opts = self.options(job)
                     plan = pipeline.analyse(opts, self.services(opts))
                     plan.save(self.folder(job.id) / "plan.json")
-                    self.update(job.id, status="review", step=None, fraction=None, **self.summary_fields(job.id, plan))
+                    self.update(job.id, status="review", step=None, fraction=None, checksum=plan.checksum,
+                                **self.summary_fields(job.id, plan))
                     self.notify("review", f"Ready to review: {self.name(job.id)}", job.id)
                 else:
                     self.files.ready()               # (it may have waited its turn for a while)

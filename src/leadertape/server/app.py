@@ -36,7 +36,7 @@ from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
+from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cant_find, cover_url
 from .notices import Notifier, Show
 from .recorder import Recorder
 from .webbuild import STATIC
@@ -145,13 +145,16 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
                fake_input: dict | None = None, show_notification: Show | None = None,
-               fake_host: bool = False) -> FastAPI:
+               fake_host: bool = False, app_shell: bool = False) -> FastAPI:
     """`recordings`, `files`: the folders recordings and the made files go in, for this run, whatever Settings says
     (`leadertape serve --folder` and `--out`); without them, Settings' (see folders.py).
     `notify`: false under --no-notify, when no notification is sent, whatever Settings says.
     `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput).
     `show_notification`: how a notification is shown, instead of osascript (the Mac app's: server/shell.py).
-    `fake_host`: the page is given a pretend Mac app (`--fake-host`: web/src/fakehost.tsx)."""
+    `fake_host`: the page is given a pretend Mac app (`--fake-host`: web/src/fakehost.tsx).
+    `app_shell`: started by the Mac app (`--app`). With it, or `fake_host`, a recording can be used where it is, by
+    its path (`inbox/local`), and found again where it was moved (`locate`): only the app can hand over a path."""
+    native = app_shell or fake_host
     home = home or paths.home()
     defaults_file = home / "settings.json"
 
@@ -225,6 +228,14 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         except KeyError:
             raise HTTPException(404, "No such rip.") from None
 
+    def out(job) -> dict:
+        """A rip as the page gets it: as saved, and whether its recording is missing (looked at now)."""
+        return {**dataclasses.asdict(job), "missing": jobs.missing(job)}
+
+    def native_only() -> None:
+        if not native:
+            raise HTTPException(403, "Only the Mac app can hand over a file's path.")
+
     def recording_name(name: str) -> str:
         """`name`, if a recording in the Recordings folder can be called that."""
         if not name or Path(name).name != name or name.startswith(".") or Path(name).suffix.lower() not in inputs.AUDIO_EXTS:
@@ -260,7 +271,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         by_id = {j.id: j for j in every}
 
         def job(job_id: str | None) -> dict | None:
-            return dataclasses.asdict(by_id[job_id]) if job_id in by_id else None
+            return out(by_id[job_id]) if job_id in by_id else None
         recent = [{k: getattr(j, k) for k in schemas.RipSummary.model_fields} for j in every[:RECENT]]
         return {"take": take, "running": job(running), "rips": len(every),
                 "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip)}
@@ -364,6 +375,28 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             saved.append(dest.name)
         return {"saved": saved, "already": already}
 
+    @app.post("/api/inbox/local")
+    def rip_where_it_is(body: schemas.LocalRecording) -> schemas.Job:
+        """A rip of a recording on this Mac, read where it is: not copied, and never put in the Trash with the rip
+        (`ours` false). Only in the Mac app (and `--fake-host`), which hands over the path of a file chosen in its
+        panel or dropped on it. The release info, if given, as `new_job`'s."""
+        native_only()
+        recording = Path(body.path).expanduser()
+        if not recording.is_absolute():
+            raise LeadertapeError("A recording's whole path is needed.")
+        if Path(recording.name).suffix.lower() not in inputs.AUDIO_EXTS:
+            raise LeadertapeError(f"“{recording.name}” isn't a recording Leadertape can use (WAV, AIFF, FLAC or MP3).")
+        if not recording.is_file():
+            raise LeadertapeError(f"There's no recording “{recording.name}” in {folders.shown(recording.parent)}.")
+        try:
+            audio.probe(recording)
+        except Exception as e:  # noqa: BLE001
+            raise LeadertapeError(f"“{recording.name}” can't be read as a recording.") from e
+        if rip := next((j for j in jobs.list() if jobs.uses(j, recording)), None):
+            raise LeadertapeError(f"“{recording.name}” is a rip already: “{jobs.name(rip.id)}”.")
+        job = jobs.create(recording, rip_settings(), body.tracklist_text, ours=False)
+        return out(job)
+
     def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
         return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
                 for b in t.blocks for r in b.rows]
@@ -404,7 +437,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     @app.get("/api/jobs")
     def list_jobs() -> list[schemas.Job]:
-        return [dataclasses.asdict(j) for j in jobs.list()]
+        return [out(j) for j in jobs.list()]
 
     @app.post("/api/jobs")
     def new_job(body: schemas.NewJob, request: Request) -> schemas.Job:
@@ -428,11 +461,11 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         ours = recording in uploaded or any(j.ours and jobs.uses(j, recording) for j in jobs.list())
         job = jobs.create(recording, settings, body.tracklist_text, ours=ours)
         uploaded.discard(recording)           # its rip says so now
-        return dataclasses.asdict(job)
+        return out(job)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> schemas.Job:
-        return dataclasses.asdict(job_or_404(job_id))
+        return out(job_or_404(job_id))
 
     @app.delete("/api/jobs/{job_id}")
     def delete_job(job_id: str) -> schemas.Deleted:
@@ -450,7 +483,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def make(start: Callable, job_id: str, body: schemas.Make | None):
         """Start a make (`jobs.render`, or `jobs.retry`), or refuse it with the files it would replace."""
         try:
-            return dataclasses.asdict(start(job_id, replace=bool(body and body.replace)))
+            return out(start(job_id, replace=bool(body and body.replace)))
         except FilesThere as e:
             return JSONResponse({"detail": str(e), "path": str(e.folder),
                                  "files": [name_in(e.folder, f) for f in e.files]}, status_code=409)
@@ -463,12 +496,12 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def made_seen(job_id: str) -> schemas.Job:
         """The page has shown the success screen: the rip opens to its review from now on."""
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.seen(job_id))
+        return out(jobs.seen(job_id))
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str) -> schemas.Job:
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.cancel(job_id))
+        return out(jobs.cancel(job_id))
 
     @app.post("/api/jobs/{job_id}/retry", responses={409: {"model": schemas.FilesThere}})
     def retry(job_id: str, body: schemas.Make | None = None) -> schemas.Job:
@@ -487,19 +520,27 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def set_tracklist(job_id: str, body: schemas.TracklistEdit) -> schemas.Job:
         """Before Find tracks (while recording, too): the tracklist or link it starts with."""
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.set_tracklist(job_id, body.text))
+        return out(jobs.set_tracklist(job_id, body.text))
 
     @app.post("/api/jobs/{job_id}/find")
     def find_tracks(job_id: str) -> schemas.Job:
         """Start Find tracks on a rip that was waiting for its tracklist, or that didn't finish finding them."""
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.find(job_id))
+        return out(jobs.find(job_id))
 
     @app.post("/api/jobs/{job_id}/again")
     def start_again(job_id: str) -> schemas.Job:
         """The take goes to the Trash; the rip (its tracklist, its settings) waits for another."""
         job_or_404(job_id)
-        return dataclasses.asdict(jobs.start_again(job_id))
+        return out(jobs.start_again(job_id))
+
+    @app.post("/api/jobs/{job_id}/locate")
+    def locate(job_id: str, body: schemas.LocalRecording) -> schemas.Job:
+        """The rip's recording, found where it was moved ("Locate…", in the Mac app): taken if it's the same
+        recording, by its checksum."""
+        native_only()
+        job_or_404(job_id)
+        return out(jobs.locate(job_id, Path(body.path).expanduser()))
 
     @app.get("/api/jobs/{job_id}/plan")
     def plan_summary(job_id: str) -> schemas.Plan:
@@ -578,7 +619,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                     job = jobs.get(job_id)
                 except KeyError:
                     return
-                snapshot = json.dumps(dataclasses.asdict(job), ensure_ascii=False)
+                snapshot = json.dumps(out(job), ensure_ascii=False)
                 if snapshot != last:
                     last = snapshot
                     yield f"event: job\ndata: {snapshot}\n\n"
@@ -731,7 +772,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         job_or_404(job_id)
         plan = jobs.plan(job_id)
         stage = next((s for s in plan.stages if s.step == "declick"), None) if plan else None
-        if stage is None:
+        if stage is None or not plan.recording.is_file():      # (a recording that's gone: the rip says so)
             return {"times": []}
         if not 0 < end - start <= 120:
             raise LeadertapeError("Look for clicks in at most 2 minutes at a time.")
@@ -757,6 +798,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         """How long the rip's recording is, and its sample rate and bit depth, once it's in."""
         job = job_or_404(job_id)
         src = Path(job.recording) if job.recording else None
+        if jobs.missing(job):
+            raise HTTPException(404, cant_find(job))
         if job.status in ("new", "recording") or src is None or not src.is_file():
             raise HTTPException(404, "The recording isn't in yet.")
         try:
@@ -798,6 +841,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         ID'd, once the recording is in, the recording as it is."""
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
+        if jobs.missing(job):
+            raise HTTPException(404, cant_find(job))
         if plan is None:
             src = Path(job.recording) if job.recording else None
             if job.status in ("new", "recording") or src is None or not src.is_file():

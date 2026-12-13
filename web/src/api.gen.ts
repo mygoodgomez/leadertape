@@ -165,6 +165,8 @@ export interface Job {
   recorded: string | null;
   updated: string;
   made_seen: boolean;
+  checksum: string | null;
+  missing: boolean;
   version: number;
 }
 
@@ -186,6 +188,12 @@ export interface ListedTrack {
   title: string;
   artist: string;
   time: string;
+}
+
+/** A recording on this Mac, by its whole path: to make a rip of it where it is (the Mac app's "Choose a file"), or to find a rip's recording where it was moved ("Locate…"). */
+export interface LocalRecording {
+  path: string;
+  tracklist_text?: string | null;
 }
 
 export interface LoudEdit {

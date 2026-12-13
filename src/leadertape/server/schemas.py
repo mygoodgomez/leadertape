@@ -157,6 +157,13 @@ class SettingsEdit(Defaults):
     discogs_token: str | None = None             # given: save it ("" removes it)
 
 
+class LocalRecording(BaseModel):
+    """A recording on this Mac, by its whole path: to make a rip of it where it is (the Mac app's "Choose a file"),
+    or to find a rip's recording where it was moved ("Locate…")."""
+    path: str
+    tracklist_text: str | None = Field(None, max_length=100_000)   # (a new rip's release info, as NewJob's)
+
+
 class NewJob(BaseModel):
     recording: str                               # its name in the Recordings folder, or its whole path
     tracklist_text: str | None = Field(None, max_length=100_000)   # none: the rip waits for it
@@ -458,6 +465,8 @@ class Job(Out):
     updated: str
     made_seen: bool                  # the success screen has been shown since the last make (a finished rip
                                      # opens to it until it has, and to its review after)
+    checksum: str | None             # the recording's sha256, once read: how "Locate…" knows it
+    missing: bool                    # its recording isn't where it was (moved, renamed, deleted, a disk unplugged)
     version: int
 
 

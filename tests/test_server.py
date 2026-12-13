@@ -1738,3 +1738,123 @@ def test_the_pretend_app_is_served_only_under_fake_host(tmp_path):
         else:
             assert script.status_code == 404
             assert "fakehost" not in page
+
+
+# --- the Mac app: recordings used where they are, and found again (docs/mac-app-plan.md, A3) ---------------------
+
+@pytest.fixture
+def app_client(tmp_path, catalogs, trash):
+    """A server as the Mac app starts it (here, its stand-in: `--fake-host`), so it takes a recording's path."""
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(catalogs=catalogs), fake_host=True)
+    with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
+        yield c
+    stop_jobs(app.state.jobs)
+
+
+def theirs(tmp_path, name="TEST side A.aif", parts=None) -> Path:
+    """A recording of the person's own, in a folder of theirs."""
+    folder = tmp_path / "TEST theirs"
+    folder.mkdir(exist_ok=True)
+    return make_recording(folder / name, *([parts] if parts else []))
+
+
+def checksum_read(client, rip, timeout=30):
+    """The rip's recording's checksum, once read (in the background, as the rip is made)."""
+    t0 = time.time()
+    while (c := client.get(f"/api/jobs/{rip}").json()["checksum"]) is None:
+        assert time.time() - t0 < timeout, "the checksum wasn't read"
+        time.sleep(0.05)
+    return c
+
+
+def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
+    """In the Mac app, a recording chosen in its panel is a rip where it is: not copied into the Recordings folder,
+    and left where it is when the rip is deleted. A file that isn't a recording, or is a rip already, isn't."""
+    side = theirs(tmp_path)
+    r = app_client.post("/api/inbox/local", json={"path": str(side), "tracklist_text": TRACKLIST})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["recording"] == str(side) and not job["ours"] and not job["recorded_here"] and not job["missing"]
+    assert wait(app_client, job["id"], ("review", "failed"))["status"] == "review"
+    assert checksum_read(app_client, job["id"]) == app_client.app.state.jobs.plan(job["id"]).checksum
+    assert not (tmp_path / "inbox").exists() or in_folder(tmp_path / "inbox") == []        # no copy made
+
+    def refused(path) -> str:
+        r = app_client.post("/api/inbox/local", json={"path": str(path)})
+        assert r.status_code == 400, r.text
+        return r.json()["detail"]
+    assert refused(side) == "“TEST side A.aif” is a rip already: “TEST Artist – TEST EP”."
+    (tmp_path / "TEST theirs" / "TEST notes.txt").write_text("TEST")
+    assert "isn't a recording Leadertape can use" in refused(tmp_path / "TEST theirs" / "TEST notes.txt")
+    (tmp_path / "TEST theirs" / "TEST broken.wav").write_bytes(b"TEST not audio")
+    assert refused(tmp_path / "TEST theirs" / "TEST broken.wav") == "“TEST broken.wav” can't be read as a recording."
+    assert refused(tmp_path / "TEST theirs" / "TEST gone.aif").startswith("There's no recording “TEST gone.aif”")
+    assert refused("TEST side A.aif") == "A recording's whole path is needed."
+
+    assert app_client.delete(f"/api/jobs/{job['id']}").status_code == 200
+    assert in_folder(trash) == [job["id"]] and side.is_file()                              # theirs stays
+
+
+def test_only_the_app_hands_over_a_path(client, offline_rip):
+    """A browser can't hand over a file's path, so without the Mac app (or its stand-in) neither is taken."""
+    rec, _ = offline_rip
+    assert client.post("/api/inbox/local", json={"path": str(rec)}).status_code == 403
+    rip = rip_of(client, rec.name)
+    assert client.post(f"/api/jobs/{rip}/locate", json={"path": str(rec)}).status_code == 403
+
+
+def test_a_moved_recording_is_found_again(app_client, tmp_path):
+    """A rip whose recording has been moved says it can't find it, and won't play it, ID its tracks or make its
+    files. "Locate…" takes it where it is now if it's the same recording (by its checksum), and not another."""
+    side = theirs(tmp_path)
+    rip = app_client.post("/api/inbox/local", json={"path": str(side), "tracklist_text": TRACKLIST}).json()["id"]
+    assert wait(app_client, rip, ("review", "failed"))["status"] == "review"
+    moved = tmp_path / "TEST moved" / "TEST renamed.aif"
+    moved.parent.mkdir()
+    side.rename(moved)
+
+    job = app_client.get(f"/api/jobs/{rip}").json()
+    assert job["missing"] and app_client.get("/api/activity", params={"rip": rip}).json()["open"]["missing"]
+    cant = "Can't find “TEST side A.aif”."
+    r = app_client.post(f"/api/jobs/{rip}/render")
+    assert r.status_code == 400 and r.json()["detail"] == cant
+    r = app_client.get(f"/api/jobs/{rip}/audio", params={"start": 1, "end": 2})
+    assert r.status_code == 404 and r.json()["detail"] == cant
+    assert app_client.get(f"/api/jobs/{rip}/peaks").status_code == 200        # the waveform is kept: it shows
+
+    other = theirs(tmp_path, "TEST side B.aif", ((2, 0.0005, 0), (20, 0.3, 300), (2, 0.0005, 0)))
+    r = app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(other)})
+    assert r.status_code == 400 and r.json()["detail"] == "That's a different recording."
+    assert app_client.get(f"/api/jobs/{rip}").json()["recording"] == str(side)
+
+    r = app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(moved)})
+    assert r.status_code == 200, r.text
+    assert r.json()["recording"] == str(moved) and not r.json()["missing"]
+    assert app_client.app.state.jobs.plan(rip).recording == moved
+    assert app_client.get(f"/api/jobs/{rip}/audio", params={"start": 1, "end": 2}).status_code == 200
+    assert app_client.post(f"/api/jobs/{rip}/render").status_code == 200
+    assert wait(app_client, rip, ("done", "failed"))["status"] == "done"
+
+    r = app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(moved)})
+    assert r.status_code == 400 and r.json()["detail"] == "This rip's recording is where it was."
+
+
+def test_a_moved_recording_is_found_before_its_tracks_are_IDd(app_client, tmp_path):
+    """A rip not ID'd yet has no plan to go by: its checksum is read as the rip is made, so "Locate…" knows it too.
+    Moved away, "ID tracks" says it can't find it."""
+    side = theirs(tmp_path)
+    rip = app_client.post("/api/inbox/local", json={"path": str(side)}).json()["id"]
+    checksum_read(app_client, rip)
+    moved = tmp_path / "TEST elsewhere.aif"
+    side.rename(moved)
+    app_client.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
+    r = app_client.post(f"/api/jobs/{rip}/find")
+    assert r.status_code == 400 and r.json()["detail"] == "Can't find “TEST side A.aif”."
+    r = app_client.get(f"/api/jobs/{rip}/recording")
+    assert r.status_code == 404 and r.json()["detail"] == "Can't find “TEST side A.aif”."
+    other = theirs(tmp_path, "TEST side B.aif", ((2, 0.0005, 0), (20, 0.3, 300), (2, 0.0005, 0)))
+    assert app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(other)}).status_code == 400
+    assert app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(moved)}).status_code == 200
+    assert app_client.post(f"/api/jobs/{rip}/find").status_code == 200
+    assert wait(app_client, rip, ("review", "failed"))["status"] == "review"

@@ -144,3 +144,13 @@ def test_the_current_plan_fixture_loads_as_saved():
     plan = Plan.from_dict(d)
     assert [s.engine for s in plan.stages] == ["targeted", "crackle", "fir", "ffmpeg"]
     assert plan.to_dict()["stages"] == d["stages"] and plan.report.chain == d["report"]["chain"]
+
+
+def test_a_rip_from_before_its_checksum_was_kept_has_none():
+    """Version 7 keeps the recording's checksum on the rip, for "Locate…". An older rip has none (its plan's is
+    used, once its tracks are ID'd); a current one loads as saved."""
+    job = Job.from_dict(fixture("job-v6.json"))
+    assert job.checksum is None and job.version == migrate.JOB_VERSION
+    d = fixture("job-v7.json")
+    job = Job.from_dict(dict(d))
+    assert job.checksum == d["checksum"] and job.recording == d["recording"] and not job.ours
