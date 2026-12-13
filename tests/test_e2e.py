@@ -2309,6 +2309,7 @@ def test_a_cover_safari_hasnt_decoded_yet_in_the_browser(server, tmp_path, new_c
     page.goto(f"{server}#/rip/{r.json()['id']}")
     cover = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP").locator(".cover")
     expect(cover).to_have_attribute("data-dither", "done")
+    expect(cover.locator("canvas")).to_have_count(1)       # (drawn once the cover knows its size: can be after done)
     [small] = page.evaluate(COVER_CANVASES, [cover.element_handle()])
     red, blue = small["left"], small["right"]
     assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
@@ -2396,6 +2397,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     covers = page.locator(".cover")
     expect(page.get_by_role("main").locator(".cover[data-dither=done]").first).to_be_visible()
     expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)
+    expect(page.locator(".cover:not(:has(canvas))")).to_have_count(0)    # (each drawn once it knows its size)
     shown = page.evaluate(COVER_CANVASES, covers.element_handles())
     big = [c for c in shown if c["inside"] >= 96]
     assert big and len(big) < len(shown), shown
