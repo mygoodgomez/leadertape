@@ -375,6 +375,8 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `themeChanged(theme)` | `light`, `dark` or `system`: the window's own parts follow | |
 | `notifications` | Whether macOS lets Leadertape notify | `allowed`, `denied` or `unasked` |
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
+| `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
+| `askForMicrophone` | "Ask again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
 
 Shell → page (a `leadertape:host` event; `detail.name`):
 
@@ -386,8 +388,10 @@ Shell → page (a `leadertape:host` event; `detail.name`):
 | `window`, with `fullscreen` | closes the 78px gap in full screen (the window buttons are gone), reopens it after |
 | `showInFinder` | File › Show in Finder: what the success screen's folder line does |
 | `shortcuts` | Help › Keyboard Shortcuts: what `?` does (on Review, its shortcuts shown). Added in B2 |
+| `microphone`, with `allowed` | what macOS allows changed (the shell checks whenever the window becomes key or the app active): New rip's line comes or goes. Added after B2 |
 
-`window.leadertapeHost` itself carries what the page needs at once: the app's version and the switches' values.
+`window.leadertapeHost` itself carries what the page needs at once: the app's version, the switches' values and
+(after B2) `microphone`, whether macOS lets it record.
 
 **In the page:** "Choose a file…" on New rip calls `chooseFile` and then `inbox/local` when `host.native`, and
 opens the browser's file box otherwise; the success screen tells the shell with `menus` as it comes and goes;
@@ -624,7 +628,7 @@ comments), `main.swift` saying which is which. As planned, and:
   launch, while the engine starts, and the page waits for the answer, so Record can't be pressed while macOS's
   question is up (B0's second answer). Not on the pretend interface (`LEADERTAPE_FAKE_INPUT`), so `check.sh` never
   puts the question on the screen. Refused, the shell only notes it in its log: the recording is silent, and nothing
-  says why (see below).
+  says why (see below: New rip says so now, since "The microphone refused").
 - **An engine that didn't start, or stopped:** "Leadertape couldn't start" or "Leadertape stopped", the reason in a
   sentence (stopped before it was ready; stopped; not ready within a minute; couldn't be started at all), the end of
   what that start wrote to `engine.log`, "Try again" (the engine again, behind the launch screen) and "Show the log"
@@ -655,6 +659,27 @@ comments), `main.swift` saying which is which. As planned, and:
   as usual, and the page was opened in WebKit (Playwright) on the engine the app started, by hand: it drew, and its
   pages and the pretend interface were there.
 - **Not done here:** what the person sees when the microphone is refused (the recording is silent); B3 to B9.
+
+**The microphone refused (13 December, after B2).** New rip says "Leadertape isn't allowed to record from your
+interface." on a line of its own where Record is, in the style of Settings' notifications line, with "Ask again"; the
+words are the page's (`MicrophoneRefused` in `Record.tsx`). The shell only says what macOS allows: in
+`window.leadertapeHost.microphone` as the page loads, in answer to `microphone` (New rip asks as it opens), and as the
+`microphone` event whenever it changes, checked each time the window becomes key or the app active, so the line goes
+by itself once it's allowed in System Settings. `restricted` (not the person's to allow) has the line without the
+button; `unasked` has nothing. On the pretend interface the shell says `allowed` and asks nothing.
+- **"Ask again" can have macOS ask again.** A process that isn't root can forget its own answer: on 13 December, on
+  macOS 27.2.1, as Nik's user, `/usr/bin/tccutil reset Microphone app.leadertape.tcc-probe-4441be17` (a throwaway
+  bundle, registered with LaunchServices and never launched) said "Successfully reset Microphone approval status for
+  …" and exited 0. A bundle id LaunchServices doesn't know (or one in a temporary folder) is refused: "No such bundle
+  identifier … (OSStatus error -10814.)", exit 64. So the button runs that for the app's own bundle id, and when the
+  answer is then "not asked", `AVCaptureDevice.requestAccess` puts the question on the screen again. If the reset
+  fails, or macOS still says refused, it opens System Settings › Privacy & Security › Microphone instead. What's
+  answered comes back as the `microphone` event. Not tried with a real refusal (that needs the question on the
+  screen): by eye, below.
+- **By eye:** refuse Leadertape in System Settings › Privacy & Security › Microphone, come back to the app (the line
+  is there on New rip); "Ask again" (macOS asks); Allow (the line goes); refuse it there again and allow it in System
+  Settings instead (the line goes as the window comes to the front). The pretend app (`--fake-host`) has
+  `leadertapeHost.refuseMicrophone()` for the browser.
 
 
 ### B3. Closing, quitting, sleeping

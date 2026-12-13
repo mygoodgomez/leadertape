@@ -6,13 +6,20 @@
 //
 // It plays the app's side of host.ts: it takes the page's messages, keeps the switches in memory, answers what the
 // app would answer (a folder or a file: a path typed into a box, where the app shows the Mac's panel; whether macOS
-// lets Leadertape notify: `window.leadertapeHost.answers.notifications`, "allowed" unless set), and sends the page
-// what the app would send: `window.leadertapeHost.send(name, detail)`, from the console or a test. Every message is
-// kept, in order, in `window.leadertapeHostCalls`.
+// lets Leadertape notify: `window.leadertapeHost.answers.notifications`, "allowed" unless set; whether it lets
+// Leadertape record: `answers.microphone`, the same), and sends the page what the app would send:
+// `window.leadertapeHost.send(name, detail)`, from the console or a test. Every message is kept, in order, in
+// `window.leadertapeHostCalls`.
+//
+// The microphone refused, from the console or a test: `window.leadertapeHost.refuseMicrophone()` (or with
+// "restricted"), as if it had been switched off in System Settings and the window had come back to the front.
+// "Ask again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless set).
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost, type NotificationsAllowed } from "./host";
+import {
+  APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost, type MicrophoneAllowed, type NotificationsAllowed,
+} from "./host";
 import { Button, Modal } from "./ui";
 
 declare global {
@@ -35,8 +42,15 @@ let ask: (q: Question) => void = (q) => answer(q.id, null);
 const calls: HostMessage[] = [];
 const switches = { ...APP_SWITCHES };
 /** What the pretend app answers that a test (or the console) may want otherwise: whether macOS lets Leadertape
- * notify. */
-const answers: { notifications: NotificationsAllowed } = { notifications: "allowed" };
+ * notify, and record; and what the person answers when macOS asks again about recording. */
+const answers: { notifications: NotificationsAllowed; microphone: MicrophoneAllowed; microphoneAgain: MicrophoneAllowed } =
+  { notifications: "allowed", microphone: "allowed", microphoneAgain: "allowed" };
+
+/** Whether macOS lets Leadertape record changed: the app tells the page. */
+function microphoneIs(allowed: MicrophoneAllowed): void {
+  answers.microphone = allowed;
+  send("microphone", { allowed });
+}
 
 /** The app's side of each message, by name. Those not here are only kept in `leadertapeHostCalls`. */
 const handlers: Record<string, (args: unknown[], id?: number) => void> = {
@@ -47,12 +61,17 @@ const handlers: Record<string, (args: unknown[], id?: number) => void> = {
     current: typeof folder === "string" && folder ? `${folder.replace(/\/$/, "")}/` : "", id,
   }),
   notifications: (_args, id) => answer(id, answers.notifications),
+  microphone: (_args, id) => answer(id, answers.microphone),
+  // The app forgets the refusal and macOS asks again: here, answered at once.
+  askForMicrophone: () => { if (answers.microphone === "denied") microphoneIs(answers.microphoneAgain); },
 };
 
-const standIn: LeadertapeHost & { send: typeof send; answers: typeof answers } = {
+const standIn: LeadertapeHost & { send: typeof send; answers: typeof answers; refuseMicrophone: typeof microphoneIs } = {
   version: "0.0.0 (pretend app)",
   switches,
+  microphone: answers.microphone,
   answers,
+  refuseMicrophone: (allowed: MicrophoneAllowed = "denied") => microphoneIs(allowed),
   post(message) {
     calls.push(message);
     handlers[message.name]?.(message.args ?? [], message.id);

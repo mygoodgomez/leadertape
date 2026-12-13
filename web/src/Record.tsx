@@ -6,6 +6,7 @@
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { refreshActivity, takeTold, useActivity, useTakeSeconds } from "./activity";
 import { ActionBar } from "./frame";
+import { host, useHostEvent, type MicrophoneAllowed } from "./host";
 import { useLiveCheck, type Listening } from "./listening";
 import { choiceKept, findDevice, keptIsHere, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import {
@@ -714,6 +715,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
           )}
         {/* Record, in its box: what happens at Stop beside it. */}
         <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-dashed border-line-strong pt-4">
+          <MicrophoneRefused />
           <p className="mr-auto min-w-0 text-sm text-ink-2">
             {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
               : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
@@ -728,6 +730,40 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
       </Section>
     </>
   );
+}
+
+/** In the Mac app, when macOS doesn't let Leadertape record: its Microphone permission covers the interface too, and
+ * refused, a recording is silent with nothing else to say why. Refused, macOS doesn't ask again by itself, so a
+ * button has it asked again (or opens System Settings where it can't be). Nothing in a browser. */
+function MicrophoneRefused() {
+  const allowed = useMicrophoneAllowed();
+  if (allowed !== "denied" && allowed !== "restricted") return null;
+  return (
+    <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
+      Leadertape isn't allowed to record from your interface.
+      {allowed === "denied" ? (
+        <Button variant="ghost" onClick={host.askForMicrophone}
+          {...help("macOS asks again whether Leadertape may record. Where it can't, System Settings opens at Microphone.")}>
+          Ask again
+        </Button>
+      ) : <span>This Mac's administrator decides that.</span>}
+    </p>
+  );
+}
+
+/** In the Mac app, whether macOS lets Leadertape record: as the app said when the page loaded, asked again as this
+ * opens, and then as the app tells it (it checks each time it comes to the front, so a change in System Settings is
+ * seen). Null in a browser. */
+function useMicrophoneAllowed(): MicrophoneAllowed | null {
+  const [allowed, setAllowed] = useState<MicrophoneAllowed | null>(host.microphoneAtLoad);
+  useEffect(() => {
+    if (!host.native) return;
+    let live = true;
+    host.microphone().then((a) => live && a && setAllowed(a));
+    return () => { live = false; };
+  }, []);
+  useHostEvent("microphone", (d) => setAllowed(d.allowed));
+  return allowed;
 }
 
 // --- recording ---------------------------------------------------------------------------------------

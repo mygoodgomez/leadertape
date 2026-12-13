@@ -2952,6 +2952,7 @@ def test_record_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     page.goto(record_server)                                          # New rip: recording starts here
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    expect(page.get_by_text("isn't allowed to record")).to_have_count(0)     # the app's microphone: not in a browser
     expect(page.get_by_role("combobox", name="Sample rate")).to_have_text("48 kHz")
     # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens when asked.
     expect(page.get_by_text("Not listening.")).to_be_visible()
@@ -3298,6 +3299,57 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     shoot(page, "a5-notifications-switched-off-in-system-settings")
     page.get_by_role("button", name="Open System Settings").click()
     assert host_calls(page, "openNotificationSettings") == [{"name": "openNotificationSettings", "args": []}]
+
+
+def test_the_microphone_refused_in_the_browser(fake_host_server, page):
+    """In the app, when macOS doesn't let Leadertape record (its Microphone permission covers the interface too, and
+    refused, a recording is silent), New rip says so where Record is, with “Ask again”, as macOS won't ask by itself.
+    The line goes by itself once it's allowed. The app says what macOS allows as the page loads, when New rip asks as
+    it opens, and whenever it changes (the app checks as it comes to the front)."""
+    from playwright.sync_api import expect
+    page.goto(fake_host_server + "#/")
+    expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
+    host_told(page, "microphone")
+    refused = page.get_by_text("Leadertape isn't allowed to record from your interface.")
+    again = page.get_by_role("button", name="Ask again")
+    expect(refused).to_have_count(0)                                  # allowed: nothing to say
+    page.evaluate("""() => { window.heard = [];
+        addEventListener("leadertape:host", (e) => e.detail.name === "microphone" && window.heard.push(e.detail.allowed)); }""")
+
+    # Refused in System Settings meanwhile: said as the app comes back to the front.
+    page.evaluate("window.leadertapeHost.refuseMicrophone()")
+    expect(refused).to_be_visible()
+    expect(again).to_be_visible()
+    shoot(page, "b2-microphone-refused")
+    # “Ask again”, and refused again: still said.
+    page.evaluate("window.leadertapeHost.answers.microphoneAgain = 'denied'")
+    again.click()
+    host_told(page, "askForMicrophone")
+    page.wait_for_function("window.heard.length === 2")
+    assert page.evaluate("window.heard") == ["denied", "denied"]
+    expect(refused).to_be_visible()
+    # Allowed this time: the line goes by itself.
+    page.evaluate("window.leadertapeHost.answers.microphoneAgain = 'allowed'")
+    again.click()
+    expect(refused).to_have_count(0)
+    assert page.evaluate("window.heard")[-1] == "allowed"
+    assert len(host_calls(page, "askForMicrophone")) == 2
+
+    # Refused while New rip wasn't showing: it asks as it opens.
+    page.evaluate("window.leadertapeHost.answers.microphone = 'denied'")
+    page.goto(fake_host_server + "#/rips")
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    asked = len(host_calls(page, "microphone"))
+    page.goto(fake_host_server + "#/")
+    expect(refused).to_be_visible()
+    assert len(host_calls(page, "microphone")) == asked + 1
+    # Not the person's to allow (`restricted`): said, without a button. Being asked (`unasked`): nothing.
+    page.evaluate("window.leadertapeHost.refuseMicrophone('restricted')")
+    expect(page.get_by_text("This Mac's administrator decides that.")).to_be_visible()
+    expect(refused).to_be_visible()
+    expect(again).to_have_count(0)
+    host_send(page, "microphone", allowed="unasked")
+    expect(refused).to_have_count(0)
 
 
 def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, page, tmp_path):

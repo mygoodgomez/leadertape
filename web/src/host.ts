@@ -13,6 +13,8 @@ export interface LeadertapeHost {
   version?: string;
   /** The switches' values as the app has them now. */
   switches?: Partial<Record<AppSwitch, boolean>>;
+  /** Whether macOS lets Leadertape record, as it was when the page loaded (see `MicrophoneAllowed`). */
+  microphone?: MicrophoneAllowed;
   /** Takes a message to the app: in the app, on to `window.webkit.messageHandlers.leadertape`. Without it, the app
    * is told nothing. */
   post?(message: HostMessage): void;
@@ -47,6 +49,8 @@ export interface HostEvents {
   showInFinder: Record<string, never>;
   /** Help › Keyboard Shortcuts: what `?` does (on Review, its shortcuts shown). */
   shortcuts: Record<string, never>;
+  /** Whether macOS lets Leadertape record changed (the app checks each time it comes to the front). */
+  microphone: { allowed: MicrophoneAllowed };
 }
 export type HostEventName = keyof HostEvents;
 
@@ -57,6 +61,11 @@ export const APP_SWITCHES: Record<AppSwitch, boolean> = { open_at_login: false, 
 
 /** Whether macOS lets Leadertape show notifications. */
 export type NotificationsAllowed = "allowed" | "denied" | "unasked";
+
+/** Whether macOS lets Leadertape record. Its Microphone permission covers every audio input, the interface too:
+ * refused (`denied`), or not the person's to give (`restricted`), a recording is silent and nothing else says why.
+ * `unasked` while macOS's question is still to come or on the screen. */
+export type MicrophoneAllowed = "allowed" | "denied" | "unasked" | "restricted";
 
 /** Where the page's title bar is, and where in it the things to click are, in CSS pixels from the window's top
  * left: the app moves the window on a press anywhere else in the bar, and zooms it on a double-click, deciding as
@@ -172,6 +181,13 @@ export const host = {
   notifications: (): Promise<NotificationsAllowed | null> => ask<NotificationsAllowed>("notifications"),
   /** System Settings, at Leadertape's notifications. */
   openNotificationSettings: (): void => post("openNotificationSettings"),
+  /** Whether macOS lets Leadertape record, as the app said when the page loaded; null in a browser. */
+  get microphoneAtLoad(): MicrophoneAllowed | null { return shell()?.microphone ?? null; },
+  /** Whether macOS lets Leadertape record now; null in a browser. A change comes as the `microphone` event. */
+  microphone: (): Promise<MicrophoneAllowed | null> => ask<MicrophoneAllowed>("microphone"),
+  /** Refused, macOS doesn't ask a second time: the app forgets the answer and has macOS ask again, or, if it
+   * can't, opens System Settings at Microphone. What's answered comes as the `microphone` event. */
+  askForMicrophone: (): void => post("askForMicrophone"),
 };
 
 /** In a text field, the field's own undo, for Edit › Undo; anywhere else, false, for the page to undo there. */
