@@ -388,6 +388,7 @@ How it works:
 
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
+- `mac/`: the Mac app's shell, in Swift, and `spike.sh`, which makes a trial app from this checkout (B0 in `docs/mac-app-plan.md`).
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
 - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
