@@ -14,3 +14,6 @@ data/
 src/leadertape/server/static/
 web/node_modules/
 web/tsconfig.tsbuildinfo
+
+# The Mac app, as mac/build.sh makes it
+/dist/

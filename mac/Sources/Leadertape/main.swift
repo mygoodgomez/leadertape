@@ -1,27 +1,35 @@
-// B0's spike (docs/mac-app-plan.md): the smallest app that can be put in front of a turntable. A window with a web
-// view showing the page of an engine it starts itself: the bundle's own Python, running `leadertape serve`. What it
-// finds out goes to ~/Library/Logs/Leadertape/spike.log, and the engine's output to engine.log beside it.
+// The Mac app's shell (docs/mac-app-plan.md): a window showing the page of an engine it starts itself, the bundle's
+// own Python running `leadertape serve --app` (server/shell.py says what that engine does).
 //
-// Spike only, for the questions in the plan: dragging the window by the page's title bar, an audio file dropped on the
-// window taken by the shell, File › Open Recording… and File › Test Notification.
+// For now, B1's: enough to make the app and check it (mac/build.sh, mac/check.sh). B2 makes it the real shell: the
+// launch screen, an engine that won't start said in the window, the menus, the bridge's messages. It knows nothing
+// about rips, and never will: it shows, starts, stops and relays.
+//
+// What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
+// engine.log beside it. LEADERTAPE_LOGS moves both.
+//
+// For mac/check.sh, from the environment it's started with:
+// - LEADERTAPE_SHELL_INFO: a file the shell writes, as JSON, what's needed to talk to the engine: its port and
+//   token, its pid and the shell's, the window's number, and whether the page has loaded.
+// - LEADERTAPE_FAKE_INPUT: passed on to the engine as --fake-input (a recording played as if from an interface).
+// - Everything else, LEADERTAPE_HOME and the rest included, is passed on to the engine as it is.
 
 import AppKit
-import Sparkle
-import UserNotifications
 import WebKit
 
-let port = 8766
 let launchedAt = Date()
-let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Leadertape")
+let environment = ProcessInfo.processInfo.environment
+let logs = environment["LEADERTAPE_LOGS"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Leadertape")
 let resources = Bundle.main.resourceURL!
 let python = resources.appendingPathComponent("python/bin/python3")
-let audioKinds: Set<String> = ["wav", "aif", "aiff", "flac", "mp3"]
+let preferredPort = 8766          // the page keeps its theme and sidebar per address, so the same one each launch
 
-/// A line in spike.log, with the seconds since launch.
+/// A line in shell.log, with the seconds since launch.
 func note(_ text: String) {
     try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     let line = String(format: "%7.2f  %@\n", Date().timeIntervalSince(launchedAt), text)
-    let file = logs.appendingPathComponent("spike.log")
+    let file = logs.appendingPathComponent("shell.log")
     if let h = try? FileHandle(forWritingTo: file) {
         h.seekToEndOfFile()
         h.write(line.data(using: .utf8)!)
@@ -31,18 +39,55 @@ func note(_ text: String) {
     }
 }
 
-/// The engine's environment: ffmpeg and ffprobe from the bundle first.
-func engineEnvironment() -> [String: String] {
-    var env = ProcessInfo.processInfo.environment
-    env["PATH"] = resources.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONNOUSERSITE"] = "1"
-    return env
+/// Whether nothing is listening on 127.0.0.1:`port`, so the engine can have it.
+func portIsFree(_ port: Int) -> Bool {
+    let s = socket(AF_INET, SOCK_STREAM, 0)
+    guard s >= 0 else { return false }
+    defer { close(s) }
+    var on: Int32 = 1          // as uvicorn binds: a port whose last connections are still closing (TIME_WAIT) is free
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(UInt16(port).bigEndian)
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    return withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    } == 0
 }
 
-/// The engine: `python3 -m leadertape serve`, as a child of the app.
+/// A new token each launch, for the engine to accept the shell's calls (and the page's) by.
+func newToken() -> String {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+        return (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
+    }
+    return bytes.map { String(format: "%02x", $0) }.joined()
+}
+
+/// The engine: `python3 -m leadertape serve --app`, as a child of the app. It says it's ready, and sends
+/// notifications, as JSON lines on its stdout; it stops when its stdin closes, which happens by itself if the app
+/// crashes, so nothing is left running.
 final class Engine {
+    let token = newToken()
+    private(set) var port: Int?
     private var process: Process?
+    private var stdin: Pipe?
+    private var pending = Data()
+    var onReady: ((Int) -> Void)?
+
+    var pid: Int32? { process?.processIdentifier }
+
+    /// The engine's environment: the app's, with ffmpeg and ffprobe from the bundle first, and no Python settings
+    /// from outside (a PYTHONPATH of the person's would reach into the bundle's Python).
+    func environment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("PYTHON") }
+        env["PATH"] = resources.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"      // nothing is written inside a signed bundle
+        env["PYTHONNOUSERSITE"] = "1"
+        env["LEADERTAPE_TOKEN"] = token
+        env.removeValue(forKey: "LEADERTAPE_FAKE_INPUT")
+        return env
+    }
 
     func start() throws {
         try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -50,79 +95,74 @@ final class Engine {
         if !FileManager.default.fileExists(atPath: logFile.path) {
             FileManager.default.createFile(atPath: logFile.path, contents: nil)
         }
-        let out = try FileHandle(forWritingTo: logFile)
-        out.seekToEndOfFile()
+        let log = try FileHandle(forWritingTo: logFile)
+        log.seekToEndOfFile()
+
+        var args = ["-m", "leadertape", "serve", "--app", "--port", String(portIsFree(preferredPort) ? preferredPort : 0)]
+        if let fake = ProcessInfo.processInfo.environment["LEADERTAPE_FAKE_INPUT"], !fake.isEmpty {
+            args += ["--fake-input", fake]
+        }
         let p = Process()
         p.executableURL = python
-        p.arguments = ["-m", "leadertape", "serve", "--port", String(port)]
-        p.environment = engineEnvironment()
-        p.standardOutput = out
-        p.standardError = out
+        p.arguments = args
+        p.environment = environment()
+        let input = Pipe(), output = Pipe()
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = log
+        output.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil } else { self?.received(data) }
+        }
         p.terminationHandler = { p in note("engine exited: \(p.terminationStatus)") }
         try p.run()
         process = p
-        note("engine started, pid \(p.processIdentifier)")
+        stdin = input
+        note("engine started, pid \(p.processIdentifier): \(args.joined(separator: " "))")
     }
 
-    /// Ctrl-C, as in a terminal; killed if it hasn't gone after 6 s.
+    private func received(_ data: Data) {
+        pending.append(data)
+        while let nl = pending.firstIndex(of: 0x0A) {
+            let line = pending[pending.startIndex..<nl]
+            pending.removeSubrange(pending.startIndex...nl)
+            guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let t = obj["t"] as? String
+            else {
+                note("engine said something that isn't a line for the shell: \(String(decoding: line, as: UTF8.self))")
+                continue
+            }
+            switch t {
+            case "ready":
+                guard let port = (obj["port"] as? NSNumber)?.intValue else { continue }
+                note("engine ready on port \(port), version \(obj["version"] ?? "?")")
+                DispatchQueue.main.async { self.port = port; self.onReady?(port) }
+            case "notify":      // B4 shows them; for now they're noted
+                note("notification (\(obj["kind"] ?? "?")): \(obj["text"] ?? "")")
+            default:
+                note("engine sent \(t)")
+            }
+        }
+    }
+
+    /// Stops the engine as it asks to be: its stdin closed. It gives itself a few seconds to finish (a recording is
+    /// kept); after 8 it's ended, and after 10 killed.
     func stop() {
         guard let p = process, p.isRunning else { return }
-        p.interrupt()
-        let deadline = Date().addingTimeInterval(6)
+        try? stdin?.fileHandleForWriting.close()
+        let deadline = Date().addingTimeInterval(8)
         while p.isRunning && Date() < deadline { usleep(50_000) }
-        if p.isRunning { p.terminate() }
-    }
-
-    /// Calls `ready` on the main thread once the engine answers.
-    func whenReady(_ ready: @escaping () -> Void) {
-        let url = URL(string: "http://127.0.0.1:\(port)/api/system")!
-        func poll() {
-            URLSession.shared.dataTask(with: url) { _, response, _ in
-                if (response as? HTTPURLResponse)?.statusCode == 200 {
-                    DispatchQueue.main.async(execute: ready)
-                } else {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: poll)
-                }
-            }.resume()
+        if p.isRunning {
+            note("engine didn't stop within 8 s: ended")
+            p.terminate()
+            usleep(2_000_000)
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         }
-        poll()
     }
 }
 
-/// Whether a child of the app (the bundle's Python, as the engine is) can read `url` where it is (question 11).
-func childCanRead(_ url: URL) -> String {
-    let p = Process()
-    p.executableURL = python
-    p.arguments = ["-c", "import sys; f = open(sys.argv[1], 'rb'); print(len(f.read(1 << 20)), 'bytes read')", url.path]
-    p.environment = engineEnvironment()
-    let pipe = Pipe()
-    p.standardOutput = pipe
-    p.standardError = pipe
-    do { try p.run() } catch { return "couldn't start Python: \(error)" }
-    p.waitUntilExit()
-    let said = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    let lastLine = said.split(separator: "\n").last.map(String.init) ?? ""
-    return (p.terminationStatus == 0 ? "yes: " : "no: ") + lastLine
-}
-
-func tellReadable(_ urls: [URL], how: String) {
-    let kept = UserDefaults.standard.stringArray(forKey: "SpikeFiles") ?? []
-    UserDefaults.standard.set(Array(Set(kept + urls.map(\.path))), forKey: "SpikeFiles")
-    let lines = urls.map { url -> String in
-        let shell = FileManager.default.isReadableFile(atPath: url.path) ? "yes" : "no"
-        let line = "\(how) \(url.path)\n  the shell can read it: \(shell)\n  the engine's Python can read it: \(childCanRead(url))"
-        note(line)
-        return line
-    }
-    let alert = NSAlert()
-    alert.messageText = "Spike: question 11"
-    alert.informativeText = lines.joined(separator: "\n\n")
-    alert.runModal()
-}
-
-/// The web view: an audio file dropped on it is taken by the shell; anything else (a cover) goes to the page. The
-/// page's title bar (its <header>) moves the window, as a Mac's does, except on its buttons and links: the page
-/// says where those are (`titleBar`), so a press can be told apart at once, while it's still a press.
+/// The web view. The page's title bar (its <header>) moves the window, as a Mac's does, except on its buttons and
+/// links: the script the shell puts in the page says where those are (`titleBar`), so a press can be told apart at
+/// once, while it's still a press (B0's fifth answer).
 final class WebView: WKWebView {
     var titleBar: (height: CGFloat, holes: [NSRect]) = (0, [])
 
@@ -142,65 +182,56 @@ final class WebView: WKWebView {
             window.performDrag(with: event)
         }
     }
-
-    private func audio(_ info: NSDraggingInfo) -> [URL]? {
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return !urls.isEmpty && urls.allSatisfy({ audioKinds.contains($0.pathExtension.lowercased()) }) ? urls : nil
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        audio(sender) != nil ? .copy : super.draggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        audio(sender) != nil ? .copy : super.draggingUpdated(sender)
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let urls = audio(sender) else { return super.performDragOperation(sender) }
-        DispatchQueue.main.async { tellReadable(urls, how: "dropped:") }
-        return true
-    }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler,
-                         UNUserNotificationCenterDelegate {
+/// What the shell puts in the page before it loads: `window.leadertapeHost`, so the page knows it's in the app
+/// (web/src/host.ts), with `post` for its messages; and the title bar's place, sent whenever it may have moved.
+let pageScript = """
+    window.leadertapeHost = { post: (message) => webkit.messageHandlers.leadertape.postMessage(message) };
+    (() => {
+      let queued = false;
+      const tell = () => {
+        queued = false;
+        const bar = document.querySelector("header");
+        const height = bar ? bar.getBoundingClientRect().bottom : 0;
+        const holes = bar ? [...bar.querySelectorAll("a, button, input, select, textarea, [role=button], [tabindex]:not([tabindex='-1'])")]
+          .map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
+          .map((r) => [r.x, r.y, r.width, r.height]) : [];
+        webkit.messageHandlers.leadertape.postMessage({ name: "titleBar", args: [height, holes] });
+      };
+      const soon = () => { if (!queued) { queued = true; requestAnimationFrame(tell); } };
+      addEventListener("resize", soon);
+      addEventListener("DOMContentLoaded", () => {
+        new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, attributes: true });
+        soon();
+      });
+    })();
+    """
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let engine = Engine()
-    // Question 10: updates, from the feed named in Info.plist (SUFeedURL), checked only when asked.
-    let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     var window: NSWindow!
     var web: WebView!
-    var activity: NSObjectProtocol?
-    var loadedOnce = false
+    var loaded = false
+    var sigterm: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         note("--- launched, \(Bundle.main.bundlePath)")
-        UNUserNotificationCenter.current().delegate = self
+        // SIGTERM (mac/check.sh, or the system) quits as Quit does, so the engine is stopped properly.
+        signal(SIGTERM, SIG_IGN)
+        sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sigterm?.setEventHandler { note("SIGTERM"); NSApp.terminate(nil) }
+        sigterm?.resume()
         makeMenus()
         makeWindow()
-        // Question 6: a closed window mustn't let macOS slow the engine down mid-side. Off with
-        // `defaults write app.leadertape SpikeNoActivity -bool YES`, to see what happens without it.
-        if !UserDefaults.standard.bool(forKey: "SpikeNoActivity") {
-            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
-                                                             reason: "Leadertape may be recording")
-        }
-        note("activity held: \(activity != nil)")
-        // Question 11, later: the files dropped or chosen before, read again with no drop this time.
-        DispatchQueue.global().async {
-            for path in UserDefaults.standard.stringArray(forKey: "SpikeFiles") ?? [] {
-                note("read again at launch: \(path)\n  the engine's Python can read it: \(childCanRead(URL(fileURLWithPath: path)))")
-            }
+        engine.onReady = { [self] port in
+            writeInfo()
+            web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
         }
         do {
             try engine.start()
         } catch {
             note("engine didn't start: \(error)")
-            return
-        }
-        engine.whenReady { [self] in
-            note("engine ready")
-            web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
         }
     }
 
@@ -216,40 +247,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return true
     }
 
+    /// LEADERTAPE_SHELL_INFO, for mac/check.sh: readable by this user only, as it holds the token.
+    func writeInfo() {
+        guard let path = ProcessInfo.processInfo.environment["LEADERTAPE_SHELL_INFO"], let port = engine.port else { return }
+        let info: [String: Any] = ["port": port, "token": engine.token, "engine_pid": engine.pid ?? 0,
+                                   "shell_pid": ProcessInfo.processInfo.processIdentifier,
+                                   "window": window.windowNumber, "loaded": loaded]
+        guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
+        FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600])
+    }
+
     // MARK: the window
 
     func makeWindow() {
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
-        let controller = config.userContentController
-        controller.add(self, name: "leadertape")
-        // The page knows it's in the app (host.ts), and tells the shell where its title bar is, and where in it
-        // the things to click are, whenever they may have moved.
-        controller.addUserScript(WKUserScript(source: """
-            window.leadertapeHost = { send: (name, detail) => webkit.messageHandlers.leadertape.postMessage({ name, detail }) };
-            (() => {
-              let queued = false;
-              const tell = () => {
-                queued = false;
-                const bar = document.querySelector("header");
-                const height = bar ? bar.getBoundingClientRect().bottom : 0;
-                const holes = bar ? [...bar.querySelectorAll("a, button, input, select, textarea, [role=button], [tabindex]:not([tabindex='-1'])")]
-                  .map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
-                  .map((r) => [r.x, r.y, r.width, r.height]) : [];
-                webkit.messageHandlers.leadertape.postMessage({ name: "titleBar", detail: { height, holes } });
-              };
-              const soon = () => { if (!queued) { queued = true; requestAnimationFrame(tell); } };
-              addEventListener("resize", soon);
-              addEventListener("DOMContentLoaded", () => {
-                new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, attributes: true });
-                soon();
-              });
-            })();
-            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Tab goes to every button and link, as in Chrome, not only to fields as in Safari (A1).
+        config.preferences.tabFocusesLinks = true
+        config.userContentController.add(self, name: "leadertape")
+        config.userContentController.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart,
+                                                                forMainFrameOnly: true))
         web = WebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
-        if #available(macOS 13.3, *) { web.isInspectable = true }
+        #if DEBUG
+        web.isInspectable = true
+        #endif
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -260,38 +283,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.toolbar = NSToolbar()              // an empty toolbar, so the title bar is 38px: the page's own
         window.toolbarStyle = .unifiedCompact
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 900, height: 600)
+        window.minSize = NSSize(width: 1100, height: 700)
         window.contentView = web
         window.setFrameAutosaveName("Main")
         window.center()
         window.makeKeyAndOrderFront(nil)
-        note("window shown")
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !loadedOnce {
-            loadedOnce = true
+        if !loaded {
+            loaded = true
             note("page loaded")
-            let bar = window.standardWindowButton(.closeButton)?.superview?.frame
-            note("title bar: \(bar.map { "\(Int($0.height))px" } ?? "?") high")
+            writeInfo()
         }
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let name = body["name"] as? String else { return }
-        if name == "titleBar", let d = body["detail"] as? [String: Any] {
-            let height = (d["height"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
-            let holes = (d["holes"] as? [[NSNumber]] ?? []).filter { $0.count == 4 }.map {
+        let args = body["args"] as? [Any] ?? []
+        if name == "titleBar", args.count == 2 {
+            let height = (args[0] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+            let holes = (args[1] as? [[NSNumber]] ?? []).filter { $0.count == 4 }.map {
                 NSRect(x: $0[0].doubleValue, y: $0[1].doubleValue, width: $0[2].doubleValue, height: $0[3].doubleValue)
             }
-            if web.titleBar.height != height { note("page's title bar: \(Int(height))px, \(holes.count) things to click") }
             web.titleBar = (height, holes)
         } else {
-            note("page sent \(name)")
+            note("page sent \(name)")         // the bridge's messages (A5) are B2's
         }
     }
 
-    // "Choose a file" in the page: the system's open panel.
+    // "Choose a file" and "Choose a cover image" in the page: the Mac's open panel (B0's fourth answer).
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let panel = NSOpenPanel()
@@ -310,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         completionHandler()
     }
 
-    // MARK: menus
+    // MARK: menus (B2 makes the real ones)
 
     func makeMenus() {
         let main = NSMenu()
@@ -327,19 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             return i
         }
         menu("Leadertape", [
-            item("Check for Updates…", #selector(SPUStandardUpdaterController.checkForUpdates(_:)), "", target: updater),
-            .separator(),
             item("Hide Leadertape", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
             item("Quit Leadertape", #selector(NSApplication.terminate(_:)), "q"),
         ])
-        menu("File", [
-            item("Open Recording…", #selector(openRecording), "o", target: self),
-            item("Test Notification", #selector(testNotification), "", target: self),
-            item("Show the Spike's Log", #selector(showLog), "", target: self),
-            .separator(),
-            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
-        ])
+        menu("File", [item("Close Window", #selector(NSWindow.performClose(_:)), "w")])
+        // Without these, ⌘C and ⌘V do nothing in a web view.
         menu("Edit", [
             item("Undo", Selector(("undo:")), "z"),
             item("Redo", Selector(("redo:")), "Z"),
@@ -358,38 +373,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc func showWindow() { window.makeKeyAndOrderFront(nil) }
-
-    @objc func showLog() { NSWorkspace.shared.open(logs) }
-
-    @objc func openRecording() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.beginSheetModal(for: window) { result in
-            if result == .OK { tellReadable(panel.urls, how: "chosen:") }
-        }
-    }
-
-    // macOS keeps an app's notifications to itself while it's in front, unless it says to show them.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        note("notification shown while in front")
-        done([.banner, .list, .sound])
-    }
-
-    // Question 8: a notification from the app itself, ad-hoc signed.
-    @objc func testNotification() {
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
-            note("notifications allowed: \(granted)\(error.map { ", \($0)" } ?? "")")
-            guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Leadertape"
-            content.body = "A notification from the spike."
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
-                note("notification sent\(error.map { ": \($0)" } ?? "")")
-            }
-        }
-    }
 }
 
 let app = NSApplication.shared

@@ -245,6 +245,28 @@ def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
         assert audio.probe(job["recording"])["duration"] >= 2
 
 
+def test_it_stops_at_once_after_a_recording_has_stopped(tmp_path):
+    """Stopping a recording (or a level check) sets the recorder a deadline, after which a recorder that hasn't
+    stopped is stopped. Leadertape stopping doesn't wait for it: the Mac app quits within a few seconds of a
+    record's side being recorded, not 20 s later (found by mac/check.sh)."""
+    take = pretend_take(tmp_path)
+    with engine(tmp_path, "--fake-input", str(take)) as (proc, lines):
+        port = said(lines)["port"]
+        status, started = ask(port, "POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
+                                                             "hostapi": "Test", "rate": 48000})
+        assert status == 200, started
+        deadline = time.monotonic() + 20
+        while (now := ask(port, "GET", "/api/record")[1])["seconds"] < 1:
+            assert time.monotonic() < deadline and now["error"] is None, now
+            time.sleep(0.1)
+        assert ask(port, "POST", "/api/record/stop")[0] == 200
+        while (now := ask(port, "GET", "/api/record")[1])["phase"] != "idle":
+            assert time.monotonic() < deadline, now
+            time.sleep(0.1)
+        proc.stdin.close()
+        assert proc.wait(5) == 0
+
+
 def test_the_app_is_handed_the_notifications_and_osascript_isnt_run(tmp_path):
     bin = tmp_path / "bin"
     bin.mkdir()

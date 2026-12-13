@@ -387,11 +387,34 @@ How it works:
 - **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
 - **Only declick, decrackle and the limiter have been checked by ear so far**, each on one real record. Dehiss and the loudness target are still starting points; see the last point under Cleaning up dirty vinyl.
 
+## The Mac app
+
+Leadertape is becoming an app you double-click, with the same page in a window of its own
+(`docs/mac-app-plan.md`). It isn't finished. To build it, on a Mac with Apple silicon, the Command Line Tools and
+Node.js:
+
+```
+mac/build.sh               # makes dist/Leadertape.app
+open dist/Leadertape.app
+mac/check.sh               # builds it, launches it on a pretend interface, records with it and quits it
+```
+
+There's nothing else to install. Python (from python-build-standalone), Leadertape's dependencies, the sources of
+ffmpeg and what it's built with, and the tools that build them are downloaded into `mac/.cache`, each checked
+against the checksum written in the scripts or in `mac/requirements.lock`. The first build takes a few minutes,
+as ffmpeg is built from source; after that it's under a minute. After changing a dependency in `pyproject.toml`,
+`mac/build.sh lock` writes the lock again, at the versions in `.venv`.
+
+The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing identity, so macOS asks for the
+microphone again after each build. It keeps its rips where an installed Leadertape does (see [Setup](#setup)),
+not in this checkout's `data/`, and writes what it does to `~/Library/Logs/Leadertape/` (`shell.log`, and the
+engine's own `engine.log`).
+
 ## Code layout
 
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
-- `mac/`: the Mac app's shell, in Swift, and `spike.sh`, which makes a trial app from this checkout (B0 in `docs/mac-app-plan.md`).
+- `mac/`: the Mac app (see [The Mac app](#the-mac-app)). `Sources/Leadertape/main.swift`: the shell, in Swift, a Swift package with no Xcode project. `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
 - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.

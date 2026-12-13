@@ -254,6 +254,7 @@ SLOW_WITHOUT_THEM = {
     "test_serve.py": {"test_ctrl_c_stops_it_with_the_record_page_open",
                       "test_the_app_is_told_its_ready_and_uses_its_own_token",
                       "test_the_app_closing_stdin_stops_it_keeping_the_recording",
+                      "test_it_stops_at_once_after_a_recording_has_stopped",
                       "test_the_app_is_handed_the_notifications_and_osascript_isnt_run",
                       "test_the_app_and_lan_dont_go_together_and_it_needs_its_token"},
 }
