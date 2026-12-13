@@ -845,7 +845,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
   );
 }
 
-/** Auto-stop's time, in words: "10 seconds", "1 minute", "5 minutes". */
+/** Auto-stop's time, in words: "30 seconds", "1 minute", "5 minutes". */
 function inWords(seconds: number) {
   const [n, unit] = seconds % 60 ? [seconds, "second"] : [seconds / 60, "minute"];
   return `${n} ${unit}${n === 1 ? "" : "s"}`;

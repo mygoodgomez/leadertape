@@ -211,7 +211,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             <SwitchLine label="Auto-stop recording when the record ends" checked={s.record_stop_at_end}
               onChange={(v) => save({ record_stop_at_end: v })} />
           </Row>
-          <Row label="After" hint="How long the needle sits in the run-out groove before the recording stops. From 10 seconds to 5 minutes. Flipping the record within that time carries the recording on.">
+          <Row label="After" hint="How long the needle sits in the run-out groove before the recording stops. From 30 seconds to 5 minutes. Flipping the record within that time carries the recording on.">
             <div className="flex items-center gap-3">
               <Select label="Auto-stop after" className="w-40" value={s.record_stop_after_s} options={stopAfter}
                 disabled={!s.record_stop_at_end} onChange={(v) => save({ record_stop_after_s: v })} />

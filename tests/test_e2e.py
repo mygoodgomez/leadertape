@@ -3,6 +3,8 @@
 Screenshots of each screen, light and dark, at two window sizes, go to $VINYLRIP_SHOTS if set.
 What a failed test saw (a screenshot of each page, the console, a trace) goes to $VINYLRIP_FAILURES if set,
 or to failed/ in $VINYLRIP_SHOTS.
+
+The browser is Chromium, or $VINYLRIP_E2E_BROWSER: `webkit`, the engine of Safari and of the Mac app's window.
 """
 
 import os
@@ -25,6 +27,10 @@ playwright = pytest.importorskip("playwright.sync_api", reason="Playwright isn't
 # skip then, rather than run against an older page left in static/.
 page_problem = os.environ.get("VINYLRIP_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
 pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
+
+ENGINE = os.environ.get("VINYLRIP_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
+# To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
+TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
 
 # Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
 PAGE = """TEST Artist – TEST EP
@@ -66,7 +72,7 @@ def browser():
     ever: the driver's process is stopped instead, and the browser goes with it."""
     pw = playwright.sync_playwright().start()
     try:
-        yield pw.chromium.launch()
+        yield getattr(pw, ENGINE).launch()
     finally:
         if still_running(pw):
             pw.stop()                              # closes the browser too
@@ -985,7 +991,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     # focus is back on More; the arrow keys stay on the one item; Enter shows the file.
     page.mouse.move(0, 0)
     rows.first.get_by_role("button", name="Play “First”").focus()
-    page.keyboard.press("Tab")
+    page.keyboard.press(TAB)
     first_more = rows.first.get_by_role("button", name="More for “First”")
     expect(first_more).to_be_focused()
     page.keyboard.press("Enter")
@@ -1422,6 +1428,34 @@ def test_a_made_rip_stays_made_in_the_browser(server, page):
     expect(page.get_by_role("dialog", name="Replace files")).to_have_count(0)
 
 
+def test_the_browser_stopping_the_sound_in_the_browser(server, page):
+    """Safari's two ways of stopping the sound. It won't play without a click first: the play button's a play button
+    again, not loading for ever. And the Mac sleeping, or another app taking the sound, leaves it "interrupted": the
+    next play wakes it."""
+    from playwright.sync_api import expect
+    page.add_init_script("""() => {
+        const play = HTMLMediaElement.prototype.play, resume = AudioContext.prototype.resume;
+        window.refuse = true; window.woken = 0;
+        HTMLMediaElement.prototype.play = function () {
+          return window.refuse ? Promise.reject(new DOMException("not yet", "NotAllowedError")) : play.call(this); };
+        AudioContext.prototype.resume = function () { window.woken++; return resume.call(this); };
+    }""".strip().removeprefix("() => {").removesuffix("}"))
+    analysed(page, server)
+    play = page.get_by_role("button", name="Play", exact=True)
+    play.click()
+    expect(page.get_by_role("main").get_by_role("status")).to_have_count(0)
+    expect(play).to_be_visible()
+    page.evaluate("() => { window.refuse = false; }")
+    play.click()
+    pause = page.get_by_role("button", name="Pause", exact=True)
+    expect(pause).to_be_visible(timeout=15_000)
+    pause.click()
+    page.evaluate("""() => { window.woken = 0;
+        Object.defineProperty(AudioContext.prototype, "state", { configurable: true, get: () => "interrupted" }); }""")
+    play.click()
+    page.wait_for_function("() => window.woken > 0")
+
+
 def test_the_report_in_the_browser(server, page):
     """The report opens over the page: its keys, a click outside it, the download, and a phone's width."""
     from playwright.sync_api import expect
@@ -1435,6 +1469,7 @@ def test_the_report_in_the_browser(server, page):
     for n, opener in enumerate(page.get_by_role("button", name="View report").all()):
         opener.click()
         expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
+        assert page.evaluate("() => !document.activeElement.matches(':focus-visible')")     # a click's: no focus ring
         if not n:
             shoot(page, "3a-report")
         page.keyboard.press("Escape")
@@ -1528,9 +1563,9 @@ def test_help_balloons_in_the_browser(server, page):
     clicks = page.get_by_text("Clicks", exact=True)
     clicks.focus()
     expect(balloon).to_have_text(re.compile(r"^Repairs clicks and pops"))
-    page.keyboard.press("Tab")                                  # to its control
+    page.keyboard.press(TAB)                                  # to its control
     expect(balloon).to_have_count(0)
-    page.keyboard.press("Tab")
+    page.keyboard.press(TAB)
     crackle = page.get_by_text("Crackle", exact=True)
     expect(crackle).to_be_focused()
     expect(balloon).to_have_text(re.compile(r"^Repairs the many small ticks of crackle"))
@@ -1538,8 +1573,8 @@ def test_help_balloons_in_the_browser(server, page):
     expect(balloon).to_have_count(0)
     expect(crackle).to_be_focused()
     # A scroll puts it away: the label moves from under it.
-    page.keyboard.press("Shift+Tab")
-    page.keyboard.press("Tab")
+    page.keyboard.press(BACK_TAB)
+    page.keyboard.press(TAB)
     expect(balloon).to_have_count(1)
     crackle.evaluate("""(el) => { let box = el.parentElement;
         while (box.scrollHeight <= box.clientHeight) box = box.parentElement;
@@ -1920,8 +1955,8 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
     long = recent.get_by_role("link", name=re.compile(r"^Recording, "))
     short = recent.get_by_role("link", name=re.compile(r"^TEST Artist – TEST EP"))
+    expect(short).to_be_visible()            # first: until its release info is read, it's a “Recording, …” too
     expect(long).to_be_visible()
-    expect(short).to_be_visible()
     ticker, fits = long.locator("[data-ticker]"), short.locator("[data-ticker]")
     expect(ticker).to_have_attribute("data-ticker", "cut")          # measured: too long for the row
     expect(fits).to_have_attribute("data-ticker", "fits")
@@ -1982,12 +2017,12 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     # The keyboard's focus moves it too; a click's doesn't, once the pointer has gone.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).focus()
     for _ in range(5):
-        page.keyboard.press("Tab")
+        page.keyboard.press(TAB)
         if long.evaluate("a => a === document.activeElement"):
             break
     expect(long).to_be_focused()
     expect(ticker).to_have_attribute("data-ticker", "moving")
-    page.keyboard.press("Shift+Tab")
+    page.keyboard.press(BACK_TAB)
     expect(ticker).to_have_attribute("data-ticker", "cut")
     long.click()
     expect(page.get_by_role("heading", name=title, level=1)).to_be_visible()
@@ -2293,12 +2328,12 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     page.emulate_media(reduced_motion="no-preference")
     # Focused with the keyboard: the image too.
     page.locator("#release-0").get_by_role("button", name="Edit release info").focus()
-    page.keyboard.press("Shift+Tab")
+    page.keyboard.press(BACK_TAB)
     expect(header).to_be_focused()
     assert header.evaluate("(el) => el.matches(':focus-visible')")
     expect(cover).to_have_attribute("data-reveal", "image")
     assert header.locator("canvas").evaluate(visibility) == "hidden"
-    page.keyboard.press("Tab")
+    page.keyboard.press(TAB)
     expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
     assert header.locator("canvas").evaluate(visibility) == "visible"
 

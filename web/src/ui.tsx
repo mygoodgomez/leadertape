@@ -101,7 +101,8 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
 }
 
 /** vinylrip's mark: half a record, in pixels, turning into level bars; the one orange for its label.
- *  On a 16-unit grid, so at its title-bar size each square is one pixel. index.html's favicon is the same drawing. */
+ *  On a 16-unit grid, so its size is a multiple of 16px (not `size-4`, which is 15px here): between pixels, Safari fills
+ *  every one a square touches. index.html's favicon is the same drawing. */
 export function Mark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
@@ -119,8 +120,9 @@ const pixels = {
   gear: "M6 4h4v1H6zM5 5h6v1H5zM4 6h2v4H4zM10 6h2v4h-2zM5 10h6v1H5zM6 11h4v1H6zM7 2h2v2H7zM7 12h2v2H7zM2 7h2v2H2zM12 7h2v2h-2zM3 3h2v2H3zM11 3h2v2h-2zM3 11h2v2H3zM11 11h2v2h-2z",
 } as const;
 
-/** An icon in pixels, in the ink around it (so it turns over with a selected row): the sidebar's, collapsed. */
-export function PixelIcon({ name, className = "size-4" }: { name: keyof typeof pixels; className?: string }) {
+/** An icon in pixels, in the ink around it (so it turns over with a selected row): the sidebar's, collapsed. Sized
+ * as the mark is. */
+export function PixelIcon({ name, className = "size-[16px]" }: { name: keyof typeof pixels; className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
       <path className="fill-current" d={pixels[name]} />
@@ -1015,6 +1017,13 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
   useLayoutEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
+    // It gives its first button the focus. Opened by a click, that has no focus ring: Safari draws one, and only
+    // losing the focus and getting it back takes it off.
+    const first = document.activeElement as HTMLElement | null;
+    if (opener && !opener.matches(":focus-visible") && first?.matches(":focus-visible")) {
+      first.blur();
+      first.focus({ focusVisible: false } as FocusOptions);
+    }
     const root = document.documentElement;
     const overflow = root.style.overflow;
     root.style.overflow = "hidden";       // the page behind doesn't scroll under a trackpad either

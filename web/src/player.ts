@@ -18,6 +18,12 @@ export interface PlayerState {
   error: string | null;
 }
 
+/** Starts the audio context if it isn't running: not started yet, or stopped by the system. (Safari calls that
+ * "interrupted": the Mac slept, say, or another app took the sound.) */
+function wake(ctx: AudioContext) {
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
+}
+
 class Player {
   private audio = new Audio();
   private listeners = new Set<() => void>();
@@ -86,7 +92,7 @@ class Player {
   meter(el: HTMLMediaElement): AnalyserNode | null {
     try {
       const ctx = this.graph();
-      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      wake(ctx);
       let an = this.metered.get(el);
       if (!an) {
         an = ctx.createAnalyser();
@@ -123,7 +129,7 @@ class Player {
   /** Play `url`, which holds the recording from `start` to `end`, beginning `from` (recording time). */
   play(url: string, start: number, end: number, from = start) {
     const ctx = this.graph();
-    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    wake(ctx);
     const same = this.audio.src.endsWith(url);
     if (!same) {
       this.pending = true;
@@ -131,7 +137,10 @@ class Player {
       this.set({ start, end, loading: true, playing: false, error: null });
     }
     this.audio.currentTime = Math.max(0, from - start);
-    this.audio.play().catch(() => {});
+    this.audio.play().catch((e) => {
+      // The browser won't play without a click first: not loading, then. (Stopped by another stretch: that one is.)
+      if (e instanceof DOMException && e.name === "NotAllowedError") this.settle({ playing: false });
+    });
   }
 
   pause() {
