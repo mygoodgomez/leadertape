@@ -10,7 +10,7 @@
 #    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests), and every .py is compiled
 #    to its .pyc, never checked against the .py again (nothing may be written inside a signed app).
 # 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
-# 4. The shell (`swift build`), and Info.plist from Info.plist.in.
+# 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.svg), and Info.plist from Info.plist.in.
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
 #    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
@@ -159,6 +159,9 @@ cp "$(swift build -c release --arch arm64 --show-bin-path)/Leadertape" "$APP/Con
 sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$(git -C "$ROOT" rev-list --count HEAD)/" -e "s/@MACOS@/$MACOS/" \
     Info.plist.in > "$APP/Contents/Info.plist"
 plutil -lint -s "$APP/Contents/Info.plist"
+# The icon is made from its SVG on each build (a second or so), never kept made: the SVG is the one to redraw.
+"$MAC/icon/make.sh" "$WORK/icon" >/dev/null
+cp "$WORK/icon/Leadertape.icns" "$RES/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 say "The licences"

@@ -9,6 +9,7 @@
 //   WebView.swift      the web view: the title bar's drag, the right-click menu, the script put in the page
 //   Bridge.swift       the page's messages (web/src/host.ts) and the events sent back
 //   Menus.swift        the menus
+//   About.swift        About Leadertape
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.

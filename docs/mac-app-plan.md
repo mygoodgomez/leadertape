@@ -765,6 +765,25 @@ what it is, and "Acknowledgements", which opens the bundled licences.
 
 **Nik can:** see Leadertape in the Dock, in ⌘-Tab and in Finder under its own face.
 
+**Built (13 December).** As planned, and:
+- **The icon** (`mac/icon/Leadertape.svg`) is the mark on a piece of the page's paper (its colour and its dots), on
+  Apple's icon grid: the 1024 canvas, the plate 824 square in its middle, with continuous corners of radius 185.4,
+  and a soft shadow under it. The mark's 16 units are 32 px each, centred, so its squares fall on whole pixels at
+  32 px and up; at 16 px (Finder's list on a screen that isn't Retina) its three bars run together.
+- **How it's drawn:** `mac/icon/make.sh` runs `render.swift`, which draws the SVG with macOS's own SVG renderer
+  (`NSImage`, the one Finder and Quick Look use: `sips` draws with it too), each of the ten sizes from the SVG
+  itself, and then `iconutil`. Nothing from Homebrew or PyPI. Drawn without its shadow, the 1024 is WebKit's to
+  within 1/255 (checked with Playwright). That renderer draws no SVG filters and no `rgb(… / …)` colours, so the
+  shadow is drawn by `render.swift`, and an SVG with either is refused rather than drawn wrong.
+- **Made on each build**, not committed: it takes about a second, and the SVG stays the one thing to redraw, with no
+  `.icns` to forget to make again. `build.sh` puts it in `Contents/Resources`; `CFBundleIconFile` names it. The
+  PNGs are left in `mac/build/icon/Leadertape.iconset` to look at.
+- **About Leadertape** is AppKit's own panel: the icon, "Version 0.1.0 (n)", the copyright, then "Rip vinyl into
+  tagged tracks." and "Acknowledgements", a link that opens `Contents/Resources/licences` (with its `README.txt`)
+  in Finder (`About.swift`).
+- **`check.sh`** also sees the icon Info.plist names in the bundle, with all ten sizes, and the licences there.
+- **By eye only:** the Dock, ⌘-Tab, Finder, the About panel and its link.
+
 
 ### C1. Signing and handing it over
 
