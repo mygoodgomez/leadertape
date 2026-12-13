@@ -3,6 +3,8 @@ name = "leadertape"
 version = "0.1.0"
 description = "Rip vinyl into tagged tracks: split a recording into MP3, AIFF, WAV, FLAC or ALAC files, using its tracklist: a Discogs, Apple Music or Bandcamp link, a pasted Discogs page, or a list typed by hand."
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
@@ -22,7 +24,7 @@ dev = ["pytest>=8", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "httpx>=0.27", "
 leadertape = "leadertape.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]     # the first to read `license` as an SPDX expression
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
