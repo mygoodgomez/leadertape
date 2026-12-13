@@ -84,11 +84,11 @@ def steady(secs, peak=0.35, seed=6):
     return np.stack([x + r.normal(0, GROOVE, n), x + r.normal(0, GROOVE, n)], axis=1)
 
 
-def fade(x, out=True, db=50.0):
-    """Music faded out (or in) over its length, by `db`."""
+def fade(x, out=True, db=50.0, noise=None):
+    """Music faded out (or in) over its length, by `db`, into groove noise (`noise`, if given)."""
     g = 10 ** (-np.linspace(0, db, len(x)) / 20)
     g = (g if out else g[::-1])[:, None]
-    return x * g + rng(7).normal(0, GROOVE, x.shape) * (1 - g)
+    return x * g + (rng(7).normal(0, GROOVE, x.shape) if noise is None else noise) * (1 - g)
 
 
 def clipped_music(secs, over=2.0, **kw):

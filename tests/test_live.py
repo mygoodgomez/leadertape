@@ -140,7 +140,7 @@ def wavering_side(last=None):
 
 @pytest.mark.parametrize("name, last", [
     ("the music stops", None),
-    ("the music fades out", lambda: T.fade(T.music(10, seed=11))),
+    ("the music fades out", lambda: T.fade(T.music(10, seed=11), noise=T.wavering(10, seed=11))),
 ])
 def test_a_run_out_whose_noise_wavers_is_the_run_out(name, last):
     """The lead-in and the run-out are surface noise that wavers by more than 3 dB within every second, as a real
