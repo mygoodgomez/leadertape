@@ -10,10 +10,12 @@
   from Finder), as the page does.
 - **Closing stdin stops it**, as Ctrl-C does, so an app that crashes leaves nothing running. What's being recorded
   is kept, as the recorder keeps it on Ctrl-C.
-- **What's running, as it changes**: `{"t": "activity", "busy": "Recording"}` when a recording, an ID or a make
-  starts or ends (`busy` as /api/activity has it: null once nothing is). While it isn't null, the app keeps the Mac
-  from falling asleep by itself (docs/mac-app-plan.md, B3). What it asks before quitting is /api/activity's `quit`,
-  asked for when it quits: the words, like everything about rips, are the engine's.
+- **What's running, as it changes**: `{"t": "activity", "busy": "Recording", "recording": true}` when a recording,
+  an ID or a make starts or ends (`busy` as /api/activity has it: null once nothing is). While it isn't null, the app
+  keeps the Mac from falling asleep by itself (docs/mac-app-plan.md, B3). What it asks before quitting is
+  /api/activity's `quit`, asked for when it quits: the words, like everything about rips, are the engine's.
+  `recording` is true from a recording's start until it's saved: the app's menu bar item (B5) shows it meanwhile,
+  from /api/record/events, as the page does.
 """
 
 import importlib.metadata
@@ -65,18 +67,18 @@ class Shell:
             stop()
         threading.Thread(target=watch, name="shell-stdin", daemon=True).start()
 
-    def follow(self, busy: Callable[[], str | None], every: float = 0.5) -> None:
-        """Tells the shell what's running (`busy()`, see `busy` below) each time it changes, looked at every `every`
-        seconds from a thread of its own: an `activity` line. Nothing is said while nothing has started."""
+    def follow(self, activity: Callable[[], dict], every: float = 0.5) -> None:
+        """Tells the shell what's running (`activity()`, see `activity_now` below) each time it changes, looked at every
+        `every` seconds from a thread of its own: an `activity` line. Nothing is said while nothing has started."""
         def watch() -> None:
-            said = None
+            said = activity_now(None, None)
             while True:
                 try:
-                    now = busy()
+                    now = activity()
                 except Exception:  # noqa: BLE001  (a rip deleted as it's looked at, say: looked at again next time)
                     now = said
                 if now != said:
-                    self.line(t="activity", busy=now)
+                    self.line(t="activity", **now)
                     said = now
                 time.sleep(every)
         threading.Thread(target=watch, name="shell-activity", daemon=True).start()
@@ -97,6 +99,12 @@ def busy(take: str | None, stage: str | None) -> str | None:
     if stage:
         return "ID'ing tracks" if stage == "analyse" else "Making files"
     return None
+
+
+def activity_now(take: str | None, stage: str | None) -> dict:
+    """The shell's `activity` line: what's running (`busy`), and whether a recording is (from its start until it's
+    saved). `take` and `stage` as for `busy`."""
+    return {"busy": busy(take, stage), "recording": take is not None}
 
 
 def quit_question(take: str | None, stage: str | None, rip: str | None) -> dict | None:

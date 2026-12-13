@@ -226,7 +226,7 @@ def serve(argv: list[str]) -> int:
             app.state.stopping.set()
             server.should_exit = True
         shell.on_stdin_closed(on_stdin_closed)
-        shell.follow(app.state.busy)           # what's running, as it changes: the app keeps the Mac awake for it
+        shell.follow(app.state.activity)       # what's running, as it changes: the app keeps the Mac awake for it
     try:
         server.run()
     except KeyboardInterrupt:                  # uvicorn passes Ctrl-C on once it has stopped cleanly

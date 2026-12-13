@@ -792,6 +792,45 @@ same stream and the same call the page uses, so the two can't disagree.
 found the tools for it, else from `mac/check.sh`; by eye: appears, counts, meters move, Stop stops, with the
 window closed throughout.
 
+**Built (13 December),** in `mac/Sources/Leadertape/MenuBar.swift`, with a line or two in `AppDelegate.swift`,
+`Engine.swift`, `Switches.swift` and `main.swift`. As planned, and:
+- **The words are the engine's.** The status line moved from the page (`STATES` in `Record.tsx`) into the engine:
+  `status_line` in `recorder.py`, on each `status` and `messages` of the stream (and `/api/record`): "Waiting for the
+  needle", "Lead-in", "Playing", "Between tracks", "Run-out", "Needle up", and "Starting", "Stopping", "Saving the
+  recording"; null for a level check. The Recording page shows the same field, so the two can't disagree. The shell
+  only formats the time (as the page's clock: rounded to the second, `07:42`, `1:02:03` past an hour) and draws the bars.
+- **When it's there:** the engine's `activity` line (B3) says `recording` too, true from a recording's start until it's
+  saved. While that's true and the switch is on, the shell follows `/api/record/events` and shows the item from its
+  first `snapshot`; otherwise it lets the stream go, so it never keeps a level check on New rip listening once the
+  page has left it (the recorder stops a check when no one watches). So the item stays through "Stopping" and
+  "Saving the recording", with "Stop Recording" disabled then (as the page's “Stop”), and goes once the recording's
+  saved. The switch takes it away, or brings it back, at once.
+- **Clicking it opens the menu**, as the plan says, not the window: the status line (greyed, as macOS shows a line
+  that isn't a command), the levels, then "Stop Recording" and "Open Leadertape". The levels are the page's meters,
+  smaller: −60 to 0 dBFS, the target (−12 to −6) shaded in the page's orange, L and R (M for one channel), redrawn ten
+  times a second as the meters come, even while the menu is open. No peak hold or clip lights: the plan asks for two
+  bars. "Open Leadertape" brings the window forward (out of the Dock, or open again if it was closed) at the rip being
+  recorded. The dot is in the page's orange, as its REC light; the time is in the menu bar's own font with
+  fixed-width digits.
+- **"Stop Recording"** is `POST /api/record/stop`, the page's call. Release info being typed on the rip is saved by
+  the page 0.6 s after the last key, as now; if a Stop from the menu bar ever got there first, the text is still
+  kept, and the rip waits for “ID tracks” instead of starting it.
+- **Tests:** `swift test` (a test target in `mac/Package.swift`, `mac/Tests/LeadertapeTests`; Xcode's tools on Nik's
+  Mac run it, and `mac/check.sh` does first) checks what's shown from the stream's lines: the time, the status line,
+  the bars, mono, a new take, the stream in pieces. In the engine: the words, and the `activity` line's `recording`.
+- **A launch by `check.sh`:** under LEADERTAPE_UNSEEN there's no item in the menu bar at all; what it shows (or would)
+  goes into the info file as `menu_bar`, and the `.do` file of B7 can say `press` to press an item of its menu.
+  `check.sh` sees: no item with nothing recording, nor while recording with the switch off (and the stream not
+  followed); the item at once when switched on, gone and back as it's switched off and on; its time the engine's to
+  the second, its status line the engine's, its levels the pretend side's (the right channel steady at −10.5 dBFS,
+  the left moving) ten times a second; "Open Leadertape" taking the page to the rip; "Stop Recording" stopping the
+  first recording (which is then checked as before), and the item gone once it's saved; and, in the launch that
+  closes its window, the item there while it records.
+- **By eye** (nothing of it can be seen in a check): the item appears as a recording starts, counts, the meters move
+  with the menu open, the status line changes as the needle drops and lifts, "Stop Recording" stops it, "Open
+  Leadertape" brings the window back; all with the window closed; the switch in Settings taking it away and back;
+  light and dark menu bars.
+
 
 ### B6. Files from Finder, the Dock and the window
 

@@ -38,7 +38,7 @@ from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
 from .notices import Notifier, Show, rip_name
-from .shell import busy as busy_words, quit_question
+from .shell import activity_now, busy as busy_words, quit_question
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -299,13 +299,14 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 "busy": busy_words(phase, stage),
                 "quit": quit_question(phase, stage, run and rip_name(run.title, run.recorded or run.created))}
 
-    def busy_now() -> str | None:
-        """/api/activity's `busy`, without listing the rips: looked at every half second for the Mac app."""
+    def shell_activity() -> dict:
+        """/api/activity's `busy`, and whether a recording is being made, without listing the rips: looked at every
+        half second for the Mac app (shell.py)."""
         with recorder.lock:
             phase = recorder.phase if recorder.mode == "record" and recorder.busy else None
         running = jobs.running
-        return busy_words(phase, running and jobs.get(running).stage)
-    app.state.busy = busy_now
+        return activity_now(phase, running and jobs.get(running).stage)
+    app.state.activity = shell_activity
 
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:

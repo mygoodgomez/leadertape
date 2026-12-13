@@ -46,6 +46,19 @@ LET_GO_S = 15.0            # (s) the most Record waits for a check to stop
 QUIET_S = 3.0              # (s) at start, how long a take left behind must have been still: a recorder that outlived
                            # Leadertape may still be saving it
 
+# What's happening, in a few words, as the Recording page's status line and the Mac app's menu bar item give it
+# (`status_line`). The state is the take's as `live` hears it.
+STATES = {"waiting": "Waiting for the needle", "lead_in": "Lead-in", "playing": "Playing", "between": "Between tracks",
+          "run_out": "Run-out", "needle_up": "Needle up"}
+
+
+def status_line(phase: str, state: str | None) -> str | None:
+    """The take's status line: what's happening while it records, then that it's stopping and being saved. None for
+    a level check, and with nothing recording."""
+    if phase == "recording":
+        return STATES.get(state, "Starting") if state else "Starting"
+    return {"starting": "Starting", "stopping": "Stopping", "saving": "Saving the recording"}.get(phase)
+
 
 class Wave:
     """The take's waveform: the louder channel's peak (dBFS) per point, a point being `per` 50 ms frames. It
@@ -119,11 +132,15 @@ class Recorder:
         with self.lock:
             return {"phase": self.phase, "mode": self.mode, "device": self.device, "rate": self.rate,
                     "channels": self.channels, "file": self.file, "seconds": self.seconds, "state": self.state,
+                    "status_line": self._line(),
                     "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
                     "free_bytes": free_bytes(self.folder if self.busy else self.recordings.path),
                     "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
                     "stop_at_end": self.stop_at_end, "stop_after_s": self.stop_after_s, "job": self.job,
                     "error": self.error, "result": self.result}
+
+    def _line(self) -> str | None:
+        return status_line(self.phase, self.state) if self.mode == "record" else None
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -410,7 +427,8 @@ class Recorder:
                 self._event("status", self.status())
             elif t == "messages":
                 self.messages, self.state = msg["messages"], msg["state"]
-                self._event("messages", {"messages": self.messages, "state": self.state})
+                self._event("messages", {"messages": self.messages, "state": self.state,
+                                         "status_line": self._line()})
             elif t == "saving":
                 self.phase, self.file, self.seconds = "saving", msg["file"], msg["seconds"]
                 self._event("status", self.status())

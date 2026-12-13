@@ -442,6 +442,7 @@ export interface RecordMessage {
 export interface RecordMessages {
   messages: RecordMessage[];
   state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
+  status_line: string | null;
 }
 
 /** The meters since the last (/api/record/events, as `meter`): each channel's peak (dBFS) per 50 ms, and whether each reached the top in them. */
@@ -468,6 +469,7 @@ export interface RecordSnapshot {
   file: string | null;
   seconds: number;
   state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
+  status_line: string | null;
   messages: RecordMessage[];
   dropouts: number;
   disk_seconds: number | null;
@@ -504,6 +506,7 @@ export interface RecordStatus {
   file: string | null;
   seconds: number;
   state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
+  status_line: string | null;
   messages: RecordMessage[];
   dropouts: number;
   disk_seconds: number | null;

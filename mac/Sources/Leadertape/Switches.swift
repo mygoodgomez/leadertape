@@ -9,7 +9,8 @@
 //
 // For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, which keeps nothing of its own), SIGUSR2 has the shell run
 // JavaScript in the page: `eval` in `<info file>.do`, a JSON object, whose result (a string) goes into the info file
-// with the object's `n`, as `in_page: {n, said}`.
+// with the object's `n`, as `in_page: {n, said}`. Or, with `press` instead of `eval`, the shell presses that item of
+// the menu bar item's menu (MenuBar.swift): `said` is what's wrong, or "" once it's pressed.
 
 import AppKit
 import WebKit
@@ -129,6 +130,10 @@ extension AppDelegate {
             return note("SIGUSR2, and nothing to do in \(file)")
         }
         let n = (what["n"] as? NSNumber)?.intValue ?? 0
+        if let title = what["press"] as? String {
+            inPage = ["n": n, "said": menuBar.press(title)]
+            return writeInfo()
+        }
         guard let script = what["eval"] as? String else {
             inPage = ["n": n, "said": NSNull()]
             return writeInfo()
