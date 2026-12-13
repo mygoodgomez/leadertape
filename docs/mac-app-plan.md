@@ -336,16 +336,16 @@ Needs A4.
 shell's side can be built apart. The page's side is built and tested here against A4's stand-in; B2 to B8
 build the shell's side.
 
-Page → shell (each a message `{name, args, id}`; those that answer do so by `id`):
+Page → shell (each a message `{name, args, id}`, given to `window.leadertapeHost.post`; those that answer do so
+by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 
 | Name | Does | Answer |
 |---|---|---|
 | `ready` | The page has drawn; the shell takes its launch screen away | |
 | `setAppSwitch(name, on)` | Open at login, menu bar, Dock progress | |
-| `dragWindow` | Mouse down on an empty part of the title bar: the window moves with the mouse | |
-| `zoomWindow` | Double-click there: zoom, as a title bar does | |
-| `chooseFolder(current)` | The Mac's folder panel | the path, or nothing |
-| `chooseFile(purpose)` | The Mac's file panel, for a recording: `open` ("Choose a file…" on New rip) or `locate` (at the recording's old folder) | the path, or nothing |
+| `titleBar(place)` | Where the page's title bar is and the things to click in it, `{height, holes: [[x, y, width, height], …]}` in CSS pixels from the window's top left, sent whenever they may have moved. The shell decides in `mouseDown`: a press in the bar outside every hole drags the window, a double-click there zooms it, as the Mac's setting says (B0's answer 5). This replaces the `dragWindow` and `zoomWindow` messages first planned, which come too late | |
+| `chooseFolder(current)` | The Mac's folder panel, opened at `current` | the path, or `null` |
+| `chooseFile(purpose, folder?)` | The Mac's file panel, for a recording: `open` ("Choose a file" on New rip) or `locate` (opened at `folder`, the recording's old one) | the path, or `null` |
 | `menus(state)` | What the menus can do now: `{showInFinder: true}` only while the success screen is up | |
 | `themeChanged(theme)` | `light`, `dark` or `system`: the window's own parts follow | |
 | `notifications` | Whether macOS lets Leadertape notify | `allowed`, `denied` or `unasked` |
@@ -365,7 +365,7 @@ Shell → page (a `leadertape:host` event; `detail.name`):
 
 **In the page:** "Choose a file…" on New rip calls `chooseFile` and then `inbox/local` when `host.native`, and
 opens the browser's file box otherwise; the success screen tells the shell with `menus` as it comes and goes;
-the title bar tells the shell about drags (only when `host.native`); the theme switch tells it; the key listener in `Shell.tsx` leaves ⌘, and ⌃⌘S to the shell when `host.native` (the menus have them,
+the title bar tells the shell where it is (only when `host.native`); the theme switch tells it; the key listener in `Shell.tsx` leaves ⌘, and ⌃⌘S to the shell when `host.native` (the menus have them,
 and they'd fire twice); Settings › Notifications says "Notifications are switched off for Leadertape in System
 Settings" with a button when the answer is `denied`.
 
@@ -374,6 +374,35 @@ drop gives the page a file's bytes, not its path. Anything else dropped (a cover
 release info) still reaches the page as now.
 
 **Tests:** in the browser, under `--fake-host`: each call made at the right moment, each event obeyed.
+
+**Built (12 December).** The whole contract above is in `web/src/host.ts`: `host.ready()`, `titleBar`, `chooseFolder`,
+`chooseFile`, `menus`, `themeChanged`, `notifications` and `openNotificationSettings` beside A4's switches, and
+`onHost(name, fn)` (or `useHostEvent`) for the events. A call that's answered is a promise; in a browser it's `null`
+at once. A4's stand-in answers each, and `window.leadertapeHost.answers.notifications` sets what it says macOS
+allows. Where each is used:
+- **`ready` and `themeChanged`**: `main.tsx`, once the page has drawn, and the theme at once (so `themeChanged`
+  comes first) and each time it's chosen.
+- **`titleBar`**: `Shell.tsx`, from the header, at most once a frame and only when it's changed: the window
+  resized, something running or not, the fonts loaded. A hole is anything to click in it (links, buttons). The
+  spike's shell (`main.swift`) worked this out in a script of its own and posted `{name: "titleBar", detail:
+  {height, holes}}`; B2 takes the page's message instead, `args[0]` in place of `detail`, and drops that script.
+- **`chooseFolder`**: "Change…" beside each of Settings › Files' folders, shown only in the app. A3 listed this
+  button, but it needs nothing of A3's, so it's here. The folder chosen is checked and saved as a typed one is.
+- **`chooseFile("open")`**: "Choose a file" on New rip, in the app, instead of the browser's file box. The path goes
+  to one function, `ripWhereItIs` in `Home.tsx`, which A3 makes send it to `inbox/local`; until then it says the
+  file can't be used where it is yet. `locate` waits for A3's "Locate…".
+- **`menus`**: the success screen (`FilesBox`) says `{showInFinder: true}` as it comes, `false` as it goes; the
+  `showInFinder` event does what its folder line does.
+- **`notifications`**: asked when Settings › Notifications opens and each time the window comes back to the front.
+  `denied` (with notifications on in Settings) shows "Notifications are switched off for Leadertape in System
+  Settings." and "Open System Settings". The test notification's sentence no longer sends people to Script
+  Editor in the app.
+- **The events**: `navigate` takes only the page's own addresses (`#/…`); `toggleSidebar` is ⌃⌘S's; `undo` is the
+  focused field's own undo there, and on Review (outside a field or a modal) the review's ⌘Z; `window` with
+  `fullscreen` closes the 78px gap; `showInFinder` as above.
+- **Keys:** in the app the page leaves ⌘, and ⌃⌘S alone (the menus have them). Review's ⌘Z stays the page's, with
+  `preventDefault`, which should keep it from the menu; B2 checks that Edit › Undo doesn't undo twice there.
+- **The app's version** shows in Settings › General › The app.
 
 
 ### B0. The spike

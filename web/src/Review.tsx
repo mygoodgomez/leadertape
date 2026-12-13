@@ -7,6 +7,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
+import { useHostEvent } from "./host";
 import { ActionBar, Inspector } from "./frame";
 import { khz } from "./interfaces";
 import { OutputGroup } from "./Output";
@@ -273,6 +274,22 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   };
   const showCleanup = () => showAndFlash(document.getElementById("cleanup"));
 
+  /** ⌘Z, or Edit › Undo in the Mac app. */
+  const undoHere = () => {
+    if (nudge.current) {
+      // A nudge not yet sent to be saved: undoing it is not sending it.
+      clearTimeout(nudge.current);
+      nudge.current = null;
+      setDraft(null);
+    } else {
+      undo();
+    }
+  };
+  // Edit › Undo, from the Mac app's menu: a text field's is the field's own (main.tsx); in a modal, nothing here.
+  useHostEvent("undo", () => {
+    if (!(document.activeElement as HTMLElement | null)?.closest("input, textarea, select, [contenteditable], dialog")) undoHere();
+  });
+
   // Keyboard: space plays, J/K go to the previous or next start or end (track 1's start, its end, track 2's
   // start…), arrows nudge the selected one, ⌘Z undoes.
   useEffect(() => {
@@ -287,15 +304,8 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       } else if (e.key === "Escape") {
         setShortcuts(false);
       } else if ((e.metaKey || e.ctrlKey) && e.key === "z") {
-        e.preventDefault();
-        if (nudge.current) {
-          // A nudge not yet sent to be saved: undoing it is not sending it.
-          clearTimeout(nudge.current);
-          nudge.current = null;
-          setDraft(null);
-        } else {
-          undo();
-        }
+        e.preventDefault();          // (so in the Mac app, Edit › Undo doesn't do it again)
+        undoHere();
       } else if (e.key === " ") {
         e.preventDefault();
         playOrPause();
