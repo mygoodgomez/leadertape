@@ -1,4 +1,4 @@
-// The release info (a release link, or the tracklist): the box it's typed or pasted into, what vinylrip makes of it
+// The release info (a release link, or the tracklist): the box it's typed or pasted into, what Leadertape makes of it
 // as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
@@ -38,7 +38,7 @@ function FormatGuide() {
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
       <Part title="A link">
-        <p>To the release on Bandcamp, Apple Music or Discogs. A link is the whole release: vinylrip works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
+        <p>To the release on Bandcamp, Apple Music or Discogs. A link is the whole release: Leadertape works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
         <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)
 https://music.apple.com/…/album/…
 https://www.discogs.com/release/…   (or /master/…)`}</div>
@@ -76,7 +76,7 @@ B1  Another One      4:30`}</div>
   );
 }
 
-/** What vinylrip makes of `text`, asked a moment after typing stops; null while there's nothing to ask about. */
+/** What Leadertape makes of `text`, asked a moment after typing stops; null while there's nothing to ask about. */
 export function useCheck(text: string): Checked | null {
   const [check, setCheck] = useState<Checked | null>(null);
   useEffect(() => {
@@ -88,10 +88,10 @@ export function useCheck(text: string): Checked | null {
   return check;
 }
 
-/** What vinylrip makes of `text`: the text it was asked about, which typing since may have changed. */
+/** What Leadertape makes of `text`: the text it was asked about, which typing since may have changed. */
 export type Checked = TracklistCheck & { text: string };
 
-/** Whether the text can go to the rip: nothing (none), or something vinylrip reads. */
+/** Whether the text can go to the rip: nothing (none), or something Leadertape reads. */
 export function sendable(text: string, check: TracklistCheck | null): boolean {
   return !text.trim() || (check !== null && check.readable);
 }
@@ -107,7 +107,7 @@ const HINTS: [string, string, string?][] = [
 
 /** The release info box, the same on New rip, while recording, and on a rip before its tracks are ID'd: a label
  * (with the guide by it), the field at full width, a line for a link and growing with typed lines; under it, what
- * vinylrip made of it. Empty: the three ways to give it (or `empty`, instead). A question (is this line the
+ * Leadertape made of it. Empty: the three ways to give it (or `empty`, instead). A question (is this line the
  * artist or the album?): the question at the left, with a button for each answer, and the tracks as read so far
  * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
  * at the right, then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
@@ -181,7 +181,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
 }
 
 /** A release as the release info gives it: its cover (or the disc), album, artist, label // cat // year, and
- * what vinylrip will do with it. A link on its own has only the last. */
+ * what Leadertape will do with it. A link on its own has only the last. */
 function Release({ release: r, cover }: { release: ReleaseRead; cover: string | null }) {
   const named = r.artist || r.album;
   const details = [r.label, r.catno, r.year].filter(Boolean).join(" // ");

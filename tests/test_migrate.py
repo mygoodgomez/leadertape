@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from vinylrip import VinylripError, migrate, paths
-from vinylrip.plan import Plan
-from vinylrip.server.jobs import Job
+from leadertape import LeadertapeError, migrate, paths
+from leadertape.plan import Plan
+from leadertape.server.jobs import Job
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -46,7 +46,7 @@ def test_a_rip_edited_after_its_files_were_made_is_done():
 
 
 def test_a_job_from_before_the_folders_has_its_recordings_whole_path():
-    """Up to version 5 a recording was a name in the to-process folder, where vinylrip had put it."""
+    """Up to version 5 a recording was a name in the to-process folder, where Leadertape had put it."""
     d = fixture("job-v5.json")
     job = Job.from_dict(d)
     assert job.recording == str(paths.to_process() / d["recording"]) and job.ours
@@ -62,11 +62,11 @@ def test_upgrades_run_in_order(monkeypatch):
 
 
 def test_newer_and_broken_formats_are_refused():
-    with pytest.raises(VinylripError, match="newer vinylrip"):
+    with pytest.raises(LeadertapeError, match="newer Leadertape"):
         migrate.upgrade({"version": 99}, 1, {}, "plan")
-    with pytest.raises(VinylripError, match="No upgrade"):
+    with pytest.raises(LeadertapeError, match="No upgrade"):
         migrate.upgrade({"version": 1}, 2, {}, "plan")
-    with pytest.raises(VinylripError, match="unknown version"):
+    with pytest.raises(LeadertapeError, match="unknown version"):
         migrate.upgrade({"version": "x"}, 1, {}, "plan")
 
 
@@ -109,7 +109,7 @@ def test_a_rip_from_before_takes_were_its_own_was_not_recorded_here():
     assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5
 
 
-def test_a_plan_set_to_plugin_decrackle_uses_vinylrips_own():
+def test_a_plan_set_to_plugin_decrackle_uses_leadertapes_own():
     """Before 3, decrackle was a decrackle plugin (or ffmpeg's stand-in, folded into dehiss), with a backend to choose."""
     d = fixture("plan-v2.json")
     d["options"]["clean"] = {"derumble": False, "declick": None, "decrackle": "strong", "dehiss": 6.0,
@@ -125,10 +125,10 @@ def test_a_plan_set_to_plugin_decrackle_uses_vinylrips_own():
     assert [(s.step, s.engine) for s in plan.stages] == [("decrackle", "crackle"), ("dehiss", "ffmpeg")]
     assert plan.options.clean.decrackle == "strong" and plan.options.clean.tracks == {2}
     assert plan.gap == (1.0, 3.0)
-    assert plan.report.chain[0].startswith("decrackle (vinylrip") and plan.report.chain[2:] == [
+    assert plan.report.chain[0].startswith("decrackle (Leadertape") and plan.report.chain[2:] == [
         "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
 
-    # The stand-in alone needed a noise profile; vinylrip's decrackle doesn't.
+    # The stand-in alone needed a noise profile; Leadertape's decrackle doesn't.
     d["options"]["clean"] = {"decrackle": "gentle", "backend": "ffmpeg"}
     d["stages"] = [{"step": "decrackle", "engine": "ffmpeg", "params": {"nr": 4, "gs": 8}}]
     d["report"]["chain"] = ["decrackle (ffmpeg: nr 4, gs 8)", "noise profile learned from 0:01–0:03"]

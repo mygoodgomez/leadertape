@@ -7,8 +7,8 @@ import time
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, audio, events, pipeline
-from vinylrip.plan import Plan
+from leadertape import LeadertapeError, audio, events, pipeline
+from leadertape.plan import Plan
 
 from conftest import LONGER, longer, make_recording, offline
 
@@ -75,7 +75,7 @@ def test_edit_then_render(job, tmp_path):
     assert files == ["TEST Artist - First.mp3", "TEST Artist - Second (Edit).mp3"]
     assert abs(audio.probe(out / files[0])["duration"] - 35.42) < 0.1
     # The report is named after the release, so another rip on the same day doesn't replace it.
-    assert plan.report_file == out / "TEST Artist - TEST EP - vinylrip report.md"
+    assert plan.report_file == out / "TEST Artist - TEST EP - Leadertape report.md"
     report = plan.report_file.read_text()
     assert "Second (Edit)" in report and "Techno" in report
     # A second render doesn't pile up warnings or reuse the first one's results.
@@ -104,10 +104,10 @@ def test_trim_sets_where_a_track_starts_and_ends(job, tmp_path):
 
 def test_trim_is_refused_outside_the_track_or_too_short(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
-    with pytest.raises(VinylripError, match="outside"):
+    with pytest.raises(LeadertapeError, match="outside"):
         plan.set_trim(1, start=10.0)                                # before the split, in the first track
     plan.set_trim(0, end=20.0)
-    with pytest.raises(VinylripError, match="shorter than"):
+    with pytest.raises(LeadertapeError, match="shorter than"):
         plan.set_trim(0, start=19.5)
     assert (plan.items[0].trim_in, plan.items[0].trim_out) == (None, 20.0)
 
@@ -124,7 +124,7 @@ def test_an_edge_pushed_with_its_split_lands_on_it(job):
     plan.set_trim(1, start=to)
     assert plan.items[0].segment.cut_end == pytest.approx(split)
     assert plan.items[1].segment.cut_start == pytest.approx(to - plan.offset)
-    with pytest.raises(VinylripError, match="outside"):
+    with pytest.raises(LeadertapeError, match="outside"):
         plan.set_trim(0, end=to + 0.05)                             # more than a frame past: still refused
 
 
@@ -138,7 +138,7 @@ def test_moving_a_split_drops_a_trim_that_no_longer_fits(job):
 
 
 def test_eq_is_applied_and_reported(job, tmp_path):
-    from vinylrip.clean import EqSpec
+    from leadertape.clean import EqSpec
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.set_eq(EqSpec(high_shelf_hz=5000, high_shelf_db=-4))
     path = tmp_path / "plan.json"
@@ -152,7 +152,7 @@ def test_eq_is_applied_and_reported(job, tmp_path):
 
 def test_eq_saved_before_the_low_shelf_and_bell_loads_flat_for_them(job, tmp_path):
     """Plans saved when the EQ was only a high shelf."""
-    from vinylrip.clean import EqSpec
+    from leadertape.clean import EqSpec
     plan, _ = quiet(pipeline.analyse, job, offline())
     path = tmp_path / "plan.json"
     plan.save(path)
@@ -165,7 +165,7 @@ def test_eq_saved_before_the_low_shelf_and_bell_loads_flat_for_them(job, tmp_pat
 
 def test_move_split_outside_the_gap_is_refused(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
-    with pytest.raises(VinylripError):
+    with pytest.raises(LeadertapeError):
         plan.move_split(0, 0.5)            # before the first track's music
 
 
@@ -185,7 +185,7 @@ def test_cancel_kills_a_child_process():
 
 
 def test_previews(job, tmp_path):
-    from vinylrip import clean, preview
+    from leadertape import clean, preview
     job.clean = clean.CleanSpec(declick="normal", decrackle="normal", dehiss=6.0)
     plan, _ = quiet(pipeline.analyse, job, offline())
     assert [s.step for s in plan.stages] == ["declick", "decrackle", "dehiss"] and plan.gap
@@ -207,7 +207,7 @@ def test_previews(job, tmp_path):
     long_plan, _ = quiet(pipeline.analyse, pipeline.Options(
         audio=long, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45\n",
         notify=False, out_root=tmp_path / "out"), offline())
-    with pytest.raises(VinylripError):
+    with pytest.raises(LeadertapeError):
         preview.preview(long_plan, 0, 90, "original", tmp_path / "long.wav")
 
 
@@ -235,7 +235,7 @@ def test_cancel_kills_a_child_that_isnt_reading_its_input():
 
 
 def test_checks_follow_their_tracks(job, tmp_path):
-    from vinylrip.plan import Report
+    from leadertape.plan import Report
     r = Report()
     r.warn("about the first", "preview", 0)
     r.warn("about the second", "not_found", 1)
@@ -290,7 +290,7 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
     assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
     # The page lists it under its release, as a row that wasn't recorded; the heading has the catalogue number.
-    from vinylrip.server.app import summarise
+    from leadertape.server.app import summarise
     page_rel = summarise(plan, "TEST", plan.options.out_root)["releases"][0]
     assert page_rel["missing"] == [{"position": "", "number": 0, "title": "Longer One", "length": 160.0}]
     assert page_rel["catno"] == "TEST001"
@@ -336,7 +336,7 @@ def test_a_tracklist_that_cant_be_read_says_what_to_add(job, tmp_path):
     bad = tmp_path / "bad.txt"
     bad.write_text("Modem\n1. Modem 5:41\n")
     job.tracklist_file = bad
-    with pytest.raises(VinylripError, match="the artist or the album"):
+    with pytest.raises(LeadertapeError, match="the artist or the album"):
         quiet(pipeline.analyse, job, offline())
 
 
@@ -471,8 +471,8 @@ def test_a_preview_is_its_own_tracks_whatever_was_ripped_before(offline_rip, tmp
     """Previews are kept with the recording's cache. Ripped again with another tracklist, a track gets its
     own preview, not the one at its place in the earlier list."""
     import subprocess
-    from vinylrip import metadata
-    from vinylrip.services import Services
+    from leadertape import metadata
+    from leadertape.services import Services
     rec, _ = offline_rip
 
     def excerpt(start):        # 10 s of the recording, as a preview would be of the track there

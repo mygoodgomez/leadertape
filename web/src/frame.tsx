@@ -30,7 +30,7 @@ export function Inspector({ children }: { children: ReactNode }) {
 
 // --- the sidebar's state ------------------------------------------------------------------------------
 
-const KEY = "vinylrip.sidebar";
+const KEY = "leadertape.sidebar";
 const WIDE = "(min-width: 1100px)";
 
 function storedCollapsed(): boolean {

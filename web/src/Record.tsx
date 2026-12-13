@@ -1,6 +1,6 @@
 // Recording: from the audio interface, a whole record side after side, into the Recordings folder, with advice
 // while it records. Set up and Record on New rip (or on a rip waiting for its take); the take then shows on its
-// rip. The recording happens in the server (see src/vinylrip/server/recorder.py), so it carries on if this page
+// rip. The recording happens in the server (see src/leadertape/server/recorder.py), so it carries on if this page
 // is closed, and a phone (with --lan) can be the remote at the turntable.
 
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -549,7 +549,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
               </p>
             )}
           </div>
-          {checking && <p className="mt-1 text-xs text-mute">The meter holds the peak (clicks don't count). vinylrip can't change the interface's gain: turn its knob by about that much.</p>}
+          {checking && <p className="mt-1 text-xs text-mute">The meter holds the peak (clicks don't count). Leadertape can't change the interface's gain: turn its knob by about that much.</p>}
         </div>
 
         <div>
@@ -567,7 +567,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </span>
         <p className="min-w-0 flex-1 text-xs text-mute">
           {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-            : waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music."}
+            : waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music."}
         </p>
       </div>
     </Section>
@@ -604,7 +604,7 @@ export function CheckLine({ status, live, kept, onMeasureAgain }: {
       {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
       <span className="min-w-0 flex-1 leading-6">
         {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
-        <Tip tip={advice && !right ? "vinylrip can't change the interface's gain: turn its knob by about that much." : undefined}
+        <Tip tip={advice && !right ? "Leadertape can't change the interface's gain: turn its knob by about that much." : undefined}
           className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
         <span className={quiet}>The meter holds the peak; clicks don't count.</span>{" "}
         <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>{" "}
@@ -718,7 +718,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
             {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
               : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
           </p>
-          <span {...help(waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how vinylrip tells the needle up from the groove and the music.")}>
+          <span {...help(waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
             <Button variant="accent" onClick={record} busy={busy}
               disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
               {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record

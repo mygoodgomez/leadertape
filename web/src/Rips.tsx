@@ -1,6 +1,6 @@
 // Rips: the rip waiting on you, if one is, then every rip, newest first, as a grid of covers. To review
 // (`only: "review"`): the same, only the rips waiting on you, each with its one action. Before the first rip,
-// one panel that says what vinylrip does.
+// one panel that says what Leadertape does.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { refreshActivity, ripName, useTurning } from "./activity";
@@ -112,7 +112,7 @@ function recorded(seconds: number): string {
 }
 
 /** A rip's name as the list gives it, with the line under it: the release and its artist, once known; else when
- * it was recorded, and how much. (A rip from before vinylrip kept the artist apart has its whole title.) */
+ * it was recorded, and how much. (A rip from before Leadertape kept the artist apart has its whole title.) */
 function names(j: Job): { name: string; by: string | null } {
   if (j.album) return { name: j.album, by: j.artist };
   return { name: ripName(j), by: !j.title && j.length ? recorded(j.length) : null };
@@ -238,7 +238,7 @@ function RipRow({ job: j, onNext, onDelete }: { job: Job; onNext: () => void; on
   );
 }
 
-/** Before the first rip: what vinylrip does, and where to start. The page's own height, less the title bar
+/** Before the first rip: what Leadertape does, and where to start. The page's own height, less the title bar
  * (38px) and the page's padding (4rem), so it sits in the middle. */
 function NoRips() {
   return (
@@ -246,7 +246,7 @@ function NoRips() {
       <Mark className="size-[80px]" />
       <h1 className="mt-8 text-2xl font-bold tracking-tight">No rips yet</h1>
       <p className="mt-4 max-w-[31rem] text-sm text-mute">
-        Put a record on and press “Record”. vinylrip records the side, works out where each track starts and ends,
+        Put a record on and press “Record”. Leadertape records the side, works out where each track starts and ends,
         and makes a tagged file for each.
       </p>
       <Button variant="primary" className="mt-6" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>

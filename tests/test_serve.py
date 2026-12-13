@@ -1,4 +1,4 @@
-"""`vinylrip serve` stops on Ctrl-C, even with a page open whose event stream never ends by itself (Record's).
+"""`leadertape serve` stops on Ctrl-C, even with a page open whose event stream never ends by itself (Record's).
 With --fake-input, it records a file instead of an audio interface, or has none."""
 
 import contextlib
@@ -14,7 +14,7 @@ from http.client import HTTPConnection
 
 import numpy as np
 
-from vinylrip import audio
+from leadertape import audio
 
 import takes as T
 
@@ -26,13 +26,13 @@ def free_port() -> int:
 
 
 def own_home(tmp_path) -> dict:
-    """The environment for a `vinylrip serve` of the test's own: its rips and settings in `tmp_path`, never in the
+    """The environment for a `leadertape serve` of the test's own: its rips and settings in `tmp_path`, never in the
     checkout's data/ (where the real ones are)."""
-    return {**os.environ, "VINYLRIP_HOME": str(tmp_path / "home")}
+    return {**os.environ, "LEADERTAPE_HOME": str(tmp_path / "home")}
 
 def test_ctrl_c_stops_it_with_the_record_page_open(tmp_path):
     port = free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "vinylrip", "serve", "--port", str(port),
+    proc = subprocess.Popen([sys.executable, "-m", "leadertape", "serve", "--port", str(port),
                              "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out")],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=own_home(tmp_path))
     try:
@@ -59,9 +59,9 @@ def test_ctrl_c_stops_it_with_the_record_page_open(tmp_path):
 
 @contextlib.contextmanager
 def serving(tmp_path, *args):
-    """`vinylrip serve` with `args`, started; yields `call(method, path, body=None) -> (status, JSON)`."""
+    """`leadertape serve` with `args`, started; yields `call(method, path, body=None) -> (status, JSON)`."""
     port = free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "vinylrip", "serve", "--port", str(port), "--no-notify",
+    proc = subprocess.Popen([sys.executable, "-m", "leadertape", "serve", "--port", str(port), "--no-notify",
                              "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out"), *args],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=own_home(tmp_path))
 
@@ -80,12 +80,12 @@ def serving(tmp_path, *args):
             except OSError:
                 assert time.monotonic() < deadline and proc.poll() is None, "the server didn't start"
                 time.sleep(0.2)
-        token = re.search(r'name="vinylrip-token" content="([^"]+)"', page)[1]      # as the page has it
+        token = re.search(r'name="leadertape-token" content="([^"]+)"', page)[1]      # as the page has it
 
         def call(method, path, body=None):
             conn = HTTPConnection("127.0.0.1", port, timeout=30)
             conn.request(method, path, body=None if body is None else json.dumps(body),
-                         headers={"content-type": "application/json", "x-vinylrip-token": token})
+                         headers={"content-type": "application/json", "x-leadertape-token": token})
             r = conn.getresponse()
             return r.status, json.loads(r.read())
         yield call
@@ -134,5 +134,5 @@ def test_fake_input_none_is_no_interface(tmp_path):
         assert call("GET", "/api/record/inputs") == (200, {"devices": [], "problem": None})
         status, said = call("POST", "/api/record", {"device": "TEST interface", "rate": 48000})
         assert status == 400, said
-        assert said["detail"] == "There's no audio interface (vinylrip serve --fake-input none)."
+        assert said["detail"] == "There's no audio interface (leadertape serve --fake-input none)."
         assert call("GET", "/api/record")[1]["phase"] == "idle"

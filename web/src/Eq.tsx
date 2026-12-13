@@ -89,7 +89,7 @@ const fullSummary = (e: EqSettings) => ORDER.filter((b) => e[BANDS[b].db]).map((
 
 /** The bands a rip's EQ had when it was last on, kept in this browser: turning it off sends no EQ, and turning it
  * back on sends these again. */
-const KEPT = (jobId: string) => `vinylrip.eq.${jobId}`;
+const KEPT = (jobId: string) => `leadertape.eq.${jobId}`;
 function kept(jobId: string): EqSettings | null {
   try {
     const v = localStorage.getItem(KEPT(jobId));

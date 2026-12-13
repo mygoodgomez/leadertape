@@ -59,7 +59,7 @@ export function NewRipPage() {
     if (texts.length) setText(await texts[0].text());
     if (audio.length > 1) return setError("Drop one recording at a time: each is a rip of its own.");
     if (!audio.length) {
-      if (!texts.length && files.length) setError(`“${files[0].name}” isn't a recording vinylrip can use (WAV, AIFF, FLAC or MP3).`);
+      if (!texts.length && files.length) setError(`“${files[0].name}” isn't a recording Leadertape can use (WAV, AIFF, FLAC or MP3).`);
       return;
     }
     setUpload(0);

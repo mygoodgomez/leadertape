@@ -3,9 +3,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import paths
-from vinylrip.server import launch
-from vinylrip.server.app import LAN_COOKIE, create_app
+from leadertape import paths
+from leadertape.server import launch
+from leadertape.server.app import LAN_COOKIE, create_app
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def test_lan_needs_the_key(lan_app):
     phone.cookies.set(LAN_COOKIE, "TEST-key")
     assert phone.get("/api/system").status_code == 200
     assert phone.put("/api/settings", json={"model": "opus"}).status_code == 403
-    assert phone.put("/api/settings", json={"model": "opus"}, headers={"x-vinylrip-token": "T"}).status_code == 200
+    assert phone.put("/api/settings", json={"model": "opus"}, headers={"x-leadertape-token": "T"}).status_code == 200
 
 
 def test_lan_keeps_this_mac_as_it_was(lan_app):
@@ -57,17 +57,17 @@ def test_qr_code():
 
 
 def test_the_page_knows_whether_its_on_this_mac(lan_app):
-    """The page is told whether it's open on the Mac vinylrip runs on (only there can it show a file in the
+    """The page is told whether it's open on the Mac Leadertape runs on (only there can it show a file in the
     Finder), and the home folder, which it writes paths from."""
     import os
     from pathlib import Path
     from html import escape
-    from vinylrip.server.webbuild import STATIC
-    if os.environ.get("VINYLRIP_PAGE_PROBLEM") or not (STATIC / "index.html").exists():
+    from leadertape.server.webbuild import STATIC
+    if os.environ.get("LEADERTAPE_PAGE_PROBLEM") or not (STATIC / "index.html").exists():
         pytest.skip("the page isn't built")
     mac = TestClient(lan_app).get("/").text
-    assert '<meta name="vinylrip-local" content="1"' in mac
-    assert f'<meta name="vinylrip-home" content="{escape(str(Path.home()), quote=True)}"' in mac
+    assert '<meta name="leadertape-local" content="1"' in mac
+    assert f'<meta name="leadertape-home" content="{escape(str(Path.home()), quote=True)}"' in mac
     phone = TestClient(lan_app, client=("192.168.1.20", 50000), base_url="http://192.168.1.5:8765")
     phone.cookies.set(LAN_COOKIE, "TEST-key")
-    assert '<meta name="vinylrip-local" content="0"' in phone.get("/").text
+    assert '<meta name="leadertape-local" content="0"' in phone.get("/").text

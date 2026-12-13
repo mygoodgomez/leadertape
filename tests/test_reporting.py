@@ -1,8 +1,8 @@
 """The report: gathered as data, and written out from it as the Markdown beside the files."""
 
-from vinylrip import pipeline, reporting
-from vinylrip.clean import TrackCleanStats
-from vinylrip.reporting import ReportCleanup, ReportData, ReportRelease, ReportTrack
+from leadertape import clean, pipeline, reporting
+from leadertape.clean import TrackCleanStats
+from leadertape.reporting import ReportCleanup, ReportData, ReportRelease, ReportTrack
 
 from conftest import offline
 
@@ -24,7 +24,7 @@ def report(**given) -> ReportData:
 
 
 def test_the_markdown_of_a_plain_rip():
-    assert reporting.markdown(report()) == """# vinylrip: TEST recording.aif
+    assert reporting.markdown(report()) == """# Leadertape: TEST recording.aif
 
 Files are in `/out/Vinyl Rips`.
 
@@ -69,13 +69,14 @@ def test_the_markdown_of_everything_at_once():
 
 def test_a_rip_made_with_a_limiter_no_longer_used_still_has_its_report(job):
     """Rips made before 7 Dec 2026 were limited by the limiter plugin (or pedalboard's limiter), and their plans say so: their
-    reports name it, as one from a limiter vinylrip doesn't know names it as saved, rather than failing."""
+    reports name it, as one from a limiter Leadertape doesn't know names it as saved, rather than failing."""
     plan = pipeline.analyse(job, offline())
-    for it, limiter in zip(plan.items, ("plugin", "something else")):
+    for it, limiter in zip(plan.items, ("plugin", "vinylrip")):
         it.limiter, it.limiting_db = limiter, 1.5
     r = reporting.gather(plan, dry_run=False)
-    assert [t.limiter for t in r.tracks] == ["a limiter plugin", "something else"]
-    assert reporting.markdown(r).startswith("# vinylrip: ")      # and it writes out
+    assert [t.limiter for t in r.tracks] == ["a limiter plugin", "Leadertape's true-peak limiter"]     # (its old name)
+    assert clean.limiter_name("something else") == "something else"
+    assert reporting.markdown(r).startswith("# Leadertape: ")      # and it writes out
 
 
 def test_a_dry_run_lists_the_planned_files(job):

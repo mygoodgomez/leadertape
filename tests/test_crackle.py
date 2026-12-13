@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from vinylrip import crackle
+from leadertape import crackle
 
 SR = 48000
 

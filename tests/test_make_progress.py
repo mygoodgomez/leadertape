@@ -4,7 +4,7 @@ far the make has got."""
 import numpy as np
 import pytest
 
-from vinylrip import clean, events, pipeline
+from leadertape import clean, events, pipeline
 
 from conftest import longer, offline
 
@@ -95,7 +95,7 @@ def test_only_the_tracks_asked_for_are_cleaned(cleaned_plan):
 
 def test_a_failed_cleanup_leaves_the_rest_uncleaned(cleaned_plan, monkeypatch):
     plan = cleaned_plan
-    monkeypatch.setattr(clean.Cleaner, "span", lambda *a, **k: (_ for _ in ()).throw(clean.VinylripError("no")))
+    monkeypatch.setattr(clean.Cleaner, "span", lambda *a, **k: (_ for _ in ()).throw(clean.LeadertapeError("no")))
     _, got = quiet(pipeline.render, plan)
     assert [(e.step, e.track) for e in got if e.kind == "step"][1:] == [("clean", 1), ("encode", 1), ("encode", 2)]
     assert not any(it.cleaned for it in plan.items) and all(it.file.exists() for it in plan.items)

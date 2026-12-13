@@ -8,8 +8,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import VinylripError, events
-from vinylrip.server.app import create_app
+from leadertape import LeadertapeError, events
+from leadertape.server.app import create_app
 
 import takes as T
 from conftest import REAL_MACOS, offline, recorded, stop_jobs
@@ -23,12 +23,12 @@ TITLE = "TEST Artist – TEST EP"
 @pytest.fixture
 def sent(monkeypatch):
     shown: list[str] = []
-    monkeypatch.setattr("vinylrip.pipeline.notify", shown.append)
+    monkeypatch.setattr("leadertape.pipeline.notify", shown.append)
     return shown
 
 
 def serve(tmp_path, monkeypatch, offline_rip, notify=True):
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     rec, _ = offline_rip
     inbox = tmp_path / "inbox"
     inbox.mkdir(exist_ok=True)
@@ -36,7 +36,7 @@ def serve(tmp_path, monkeypatch, offline_rip, notify=True):
     fake: dict = {}
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=notify, token=TOKEN,
                      services=lambda opts: offline(), fake_input=fake)
-    client = TestClient(app, headers={"x-vinylrip-token": TOKEN})
+    client = TestClient(app, headers={"x-leadertape-token": TOKEN})
     client.fake, client.recorder, client.inbox = fake, app.state.recorder, inbox
     return app, client
 
@@ -105,15 +105,15 @@ def test_a_switch_off_stops_only_its_kind(client, sent):
 @pytest.mark.cold_cache
 def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypatch):
     def broken(*a, **k):
-        raise VinylripError("TEST broken")
-    monkeypatch.setattr("vinylrip.pipeline.analyse", broken)
+        raise LeadertapeError("TEST broken")
+    monkeypatch.setattr("leadertape.pipeline.analyse", broken)
     job = wait(client, start(client), ("failed",))
     assert job["error"] == "TEST broken"
     assert len(heard(sent)) == 1 and sent[0].startswith("ID'ing tracks failed: Recording, ")     # no title before the tracks
 
     def bug(*a, **k):
         raise ZeroDivisionError("TEST bug")
-    monkeypatch.setattr("vinylrip.pipeline.analyse", bug)
+    monkeypatch.setattr("leadertape.pipeline.analyse", bug)
     wait(client, start(client), ("failed",))
     assert len(heard(sent, 2)) == 2 and sent[1].startswith("ID'ing tracks failed: ")           # a bug looks the same from afar
 
@@ -121,7 +121,7 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
         for _ in range(200):
             events.emit("log", "waiting")
             time.sleep(0.05)
-    monkeypatch.setattr("vinylrip.pipeline.analyse", slowly)
+    monkeypatch.setattr("leadertape.pipeline.analyse", slowly)
     job_id = start(client)
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
@@ -134,8 +134,8 @@ def test_making_the_files_failing_says_so(client, sent, monkeypatch):
     wait(client, job_id, ("review",))
 
     def broken(*a, **k):
-        raise VinylripError("TEST broken")
-    monkeypatch.setattr("vinylrip.pipeline.render", broken)
+        raise LeadertapeError("TEST broken")
+    monkeypatch.setattr("leadertape.pipeline.render", broken)
     client.post(f"/api/jobs/{job_id}/render")
     wait(client, job_id, ("failed",))
     assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"Making the files failed: {TITLE}"]
@@ -145,7 +145,7 @@ def test_a_notification_that_cant_be_sent_doesnt_fail_the_rip(client, monkeypatc
     """Not a Mac (no osascript): the rip goes on as if it had been sent; the test button says why."""
     def no_osascript(text):
         raise FileNotFoundError("osascript")
-    monkeypatch.setattr("vinylrip.pipeline.notify", no_osascript)
+    monkeypatch.setattr("leadertape.pipeline.notify", no_osascript)
     assert wait(client, start(client), ("review", "failed"))["status"] == "review"
     r = client.post("/api/notify/test")
     assert r.status_code == 400 and "couldn't be sent" in r.json()["detail"]
@@ -197,8 +197,8 @@ def test_the_test_notification_is_sent_with_every_switch_off(client, sent):
     client.put("/api/settings", json={"notify": {k: False for k in
                                                 ("review", "made", "failed", "take_stopped", "take_end")}})
     r = client.post("/api/notify/test")
-    assert r.status_code == 200 and r.json() == {"sent": "vinylrip notifications are working"}
-    assert sent == ["vinylrip notifications are working"]
+    assert r.status_code == 200 and r.json() == {"sent": "Leadertape notifications are working"}
+    assert sent == ["Leadertape notifications are working"]
 
 
 def test_no_notify_sends_nothing_whatever_the_switches_say(tmp_path, monkeypatch, offline_rip, sent):
@@ -263,7 +263,7 @@ def test_a_recorder_that_dies_mid_take_notifies(client, sent, tmp_path, monkeypa
     said = '{"t": "ready", "device": "Test input", "rate": 48000, "channels": 2, "file": "dying.wav"}'
     script.write_text(f"#!/bin/sh\nread job\necho '{said}'\nsleep 1\nexit 1\n")
     script.chmod(0o755)
-    monkeypatch.setattr("vinylrip.server.recorder.sys.executable", str(script))
+    monkeypatch.setattr("leadertape.server.recorder.sys.executable", str(script))
     rip = client.post("/api/record", json={}).json()["job"]
     assert len(heard(sent)) == 1 and sent[0].startswith("Recording stopped unexpectedly at 0:00: Recording, ")
     assert "Nothing of the recording was saved" in client.get(f"/api/jobs/{rip}").json()["take_problem"]
@@ -275,8 +275,8 @@ def test_a_recorder_stuck_after_stop_doesnt_notify(client, sent, tmp_path, monke
     said = '{"t": "ready", "device": "Test input", "rate": 48000, "channels": 2, "file": "stuck.wav"}'
     script.write_text(f"#!/bin/sh\nread job\necho '{said}'\nexec sleep 60\n")
     script.chmod(0o755)
-    monkeypatch.setattr("vinylrip.server.recorder.sys.executable", str(script))
-    monkeypatch.setattr("vinylrip.server.recorder.STOP_S", 0.5)
+    monkeypatch.setattr("leadertape.server.recorder.sys.executable", str(script))
+    monkeypatch.setattr("leadertape.server.recorder.STOP_S", 0.5)
     client.post("/api/record", json={})
     client.post("/api/record/stop")
     assert "didn't stop when asked" in client.recorder.wait(10)["error"]
@@ -285,7 +285,7 @@ def test_a_recorder_stuck_after_stop_doesnt_notify(client, sent, tmp_path, monke
 
 
 def _name(created: str) -> str:
-    from vinylrip.server.notices import rip_name
+    from leadertape.server.notices import rip_name
     return rip_name(None, created)
 
 
@@ -293,7 +293,7 @@ def test_a_rip_with_no_release_is_named_after_when_it_was_recorded():
     """As the page names it: "Recording, Today at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at
     21:06"; a title, once there is one, wins."""
     import datetime as dt
-    from vinylrip.server.notices import rip_name
+    from leadertape.server.notices import rip_name
     now = dt.datetime.now().replace(hour=21, minute=6, second=0, microsecond=0)
     assert rip_name(None, now.isoformat()) == "Recording, Today at 21:06"
     assert rip_name(None, (now - dt.timedelta(days=1)).isoformat()) == "Recording, Yesterday at 21:06"
@@ -306,14 +306,14 @@ def test_a_rip_with_no_release_is_named_after_when_it_was_recorded():
 def test_any_text_reaches_osascript_as_it_is(monkeypatch):
     """The text is osascript's argument, not part of its script: an en dash, curly quotes or an accent once made
     the script unreadable, and the notification silently didn't show."""
-    from vinylrip import pipeline
+    from leadertape import pipeline
     ran = []
 
     class Done:
         returncode, stderr = 0, ""
 
     monkeypatch.setattr("subprocess.run", lambda args, **kw: ran.append(args) or Done())
-    monkeypatch.setattr("vinylrip.pipeline.notify", REAL_MACOS["notify"])     # past the backstop: osascript isn't run
+    monkeypatch.setattr("leadertape.pipeline.notify", REAL_MACOS["notify"])     # past the backstop: osascript isn't run
     text = f"Ready to review: {TITLE} “é” \"q\" \\ -x"
     pipeline.notify(text)
     assert ran[0][0] == "osascript" and ran[0][-2:] == ["--", text]
@@ -328,6 +328,6 @@ def test_any_text_reaches_osascript_as_it_is(monkeypatch):
 def test_the_notification_script_is_good_applescript():
     """The script osascript is given compiles, as it is (osacompile, so nothing's shown)."""
     import subprocess
-    from vinylrip import pipeline
+    from leadertape import pipeline
     done = subprocess.run(["osacompile", "-o", "/dev/null", *pipeline.NOTIFY], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

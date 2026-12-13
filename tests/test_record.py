@@ -14,9 +14,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vinylrip import audio, inputs, levels, paths, record_worker, wavfile
-from vinylrip.server.app import create_app
-from vinylrip.server.jobs import Settings
+from leadertape import audio, inputs, levels, paths, record_worker, wavfile
+from leadertape.server.app import create_app
+from leadertape.server.jobs import Settings
 
 import takes as T
 from conftest import offline, recorded, stop_jobs
@@ -34,11 +34,11 @@ def write(path, x):
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     """A server whose recorder records `fake` (set it before starting a take)."""
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     fake: dict = {}
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
                      services=lambda opts: offline(), fake_input=fake)
-    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+    with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
         c.fake, c.recorder, c.inbox = fake, app.state.recorder, tmp_path / "inbox"
         yield c
     stop_jobs(app.state.jobs)
@@ -103,7 +103,7 @@ def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, mo
     """The take goes to the Trash, under its own name, so Put Back gives a recording in the Recordings folder.
     The rip, with its tracklist, waits for another take, recorded into it."""
     trashed = []
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append((p.name, p.stat().st_size)), p.unlink()))
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: (trashed.append((p.name, p.stat().st_size)), p.unlink()))
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     recorded(server.recorder, 4)
@@ -176,7 +176,7 @@ def test_stop_without_a_tracklist_waits_for_one(server, tmp_path, monkeypatch):
 def test_start_again_after_stop(server, tmp_path, monkeypatch):
     """The needle was in the wrong place: the take recorded goes to the Trash and the rip waits for another."""
     trashed = []
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: (trashed.append(p.name), p.unlink()))
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=10, tracks=1)))))
     rip = server.post("/api/record", json={}).json()["job"]
     name = server.recorder.wait(30)["result"]["file"]
@@ -327,7 +327,7 @@ def test_checks_join_and_record_waits_for_one_stopping(server, tmp_path):
 def test_a_check_stops_once_no_page_watches(server, tmp_path, monkeypatch):
     """A check's lease: once the last page on the event stream has gone (a tab closed, the Mac asleep), it stops
     by itself. A take recording doesn't."""
-    monkeypatch.setattr("vinylrip.server.recorder.LEASE_S", 0.3)
+    monkeypatch.setattr("leadertape.server.recorder.LEASE_S", 0.3)
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(30, peak=0.05)))), speed=2)
     with server.recorder.watched():
         with server.recorder.watched():
@@ -350,12 +350,12 @@ def test_the_interfaces_are_listed_afresh_while_a_check_listens(tmp_path, monkey
         return {"name": name, "hostapi": "Core Audio", "channels": 2, "default_rate": 48000, "rates": [48000],
                 "default": True}
     answers = iter([[device("TEST A")], [device("TEST B")]])
-    monkeypatch.setattr("vinylrip.server.app.subprocess.run",
+    monkeypatch.setattr("leadertape.server.app.subprocess.run",
                         lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(answers)), ""))
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
                      services=lambda opts: offline())
     names = lambda: [d["name"] for d in c.get("/api/record/inputs").json()["devices"]]   # noqa: E731
-    with TestClient(app, headers={"x-vinylrip-token": TOKEN}) as c:
+    with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
         rec = app.state.recorder
         assert names() == ["TEST A"]
         rec.phase, rec.mode = "checking", "check"
@@ -439,16 +439,16 @@ def test_nothing_starts_while_a_take_records(server, tmp_path):
     jobs.running = None
 
 
-def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch):
-    """vinylrip or the Mac stopped while recording: the file reads up to its last header, and when vinylrip
+def test_a_take_left_when_leadertape_stopped_goes_to_its_rip(tmp_path, monkeypatch):
+    """Leadertape or the Mac stopped while recording: the file reads up to its last header, and when Leadertape
     starts again it's made whole and given to its rip, saying what happened; a take with no rip gets one."""
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.unlink())
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
     inbox = tmp_path / "inbox"
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
                      services=lambda opts: offline(), fake_input={})
     jobs = app.state.jobs
     jobs.stop()
-    name = "vinylrip [2026-12-07 184012].wav"
+    name = "Leadertape [2026-12-07 184012].wav"
     rip = jobs.take_started(inbox / name, Settings(), TRACKLIST).id
     w = wavfile.Writer(inbox / f".{name}.recording", 2, T.SR)
     w.write(wavfile.quantise(T.take(T.up(2))))
@@ -471,7 +471,7 @@ def test_a_take_left_when_vinylrip_stopped_goes_to_its_rip(tmp_path, monkeypatch
     jobs = again.state.jobs
     job = jobs.get(rip)
     assert job.status == "recorded" and job.recording == str(inbox / name) and job.length == pytest.approx(3.0)
-    assert job.take_problem.startswith("vinylrip stopped while this was recording.")
+    assert job.take_problem.startswith("Leadertape stopped while this was recording.")
     assert audio.probe(inbox / name)["duration"] == pytest.approx(3.0)
     new = next(j for j in jobs.list() if j.recording == str(inbox / "no rip.wav"))
     assert new.status == "recorded" and new.recorded_here and new.ours and new.tracklist is None
@@ -493,7 +493,7 @@ def test_events_say_what_happened_since_a_page_last_looked(server, tmp_path):
     assert frames == rec.wave.frames == len(T.take(T.up(3), *T.side(music_secs=10, tracks=1))) // (T.SR // 20)
     assert rec.since(-10_000) is None or len(rec.log) < rec.log.maxlen      # too far back: the snapshot again
     # The stream isn't checked by FastAPI, so each kind is checked against the shape the page is generated from.
-    from vinylrip.server import schemas
+    from leadertape.server import schemas
     shapes = {"status": schemas.RecordStatus, "meter": schemas.RecordMeter, "messages": schemas.RecordMessages}
     for _, name, data in new:
         shapes[name].model_validate({k: v for k, v in data.items() if k != "t"})
@@ -547,13 +547,13 @@ def test_a_take_is_saved_when_letting_go_of_the_input_hangs(server, tmp_path):
 
 
 def test_the_take_is_saved_when_the_server_goes_away(tmp_path):
-    """vinylrip killed mid-take: the recorder stops, and saves the take, with no one left to tell."""
+    """Leadertape killed mid-take: the recorder stops, and saves the take, with no one left to tell."""
     import json
     import sys
     take = write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))
     folder = tmp_path / "inbox"
     folder.mkdir()
-    proc = subprocess.Popen([sys.executable, "-m", "vinylrip.record_worker"], stdin=subprocess.PIPE,
+    proc = subprocess.Popen([sys.executable, "-m", "leadertape.record_worker"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     proc.stdin.write(json.dumps({"mode": "record", "folder": str(folder), "name": "take [TEST].wav",
                                  "fake": {"file": str(take), "speed": 4}}) + "\n")
@@ -575,13 +575,13 @@ def stuck(tmp_path, monkeypatch):
         said = '{"t": "ready", "device": "Test input", "rate": 48000, "channels": 2, "file": "stuck.wav"}'
         script.write_text("#!/bin/sh\nread job\n" + (f"echo '{said}'\n" if ready else "") + "exec sleep 60\n")
         script.chmod(0o755)
-        monkeypatch.setattr("vinylrip.server.recorder.sys.executable", str(script))
+        monkeypatch.setattr("leadertape.server.recorder.sys.executable", str(script))
     return make
 
 
 def test_a_recorder_that_doesnt_start_is_stopped(server, stuck, monkeypatch):
     stuck(ready=False)
-    monkeypatch.setattr("vinylrip.server.recorder.READY_S", 0.5)
+    monkeypatch.setattr("leadertape.server.recorder.READY_S", 0.5)
     r = server.post("/api/record", json={})
     assert r.status_code == 400 and "didn't start" in r.json()["detail"]
     status = server.get("/api/record").json()
@@ -592,7 +592,7 @@ def test_a_recorder_that_doesnt_start_is_stopped(server, stuck, monkeypatch):
 def test_a_recorder_that_doesnt_stop_is_stopped(server, stuck, monkeypatch):
     """Its take goes to its rip as far as it got, rather than the page waiting on Stopping for ever."""
     stuck()
-    monkeypatch.setattr("vinylrip.server.recorder.STOP_S", 0.5)
+    monkeypatch.setattr("leadertape.server.recorder.STOP_S", 0.5)
     status = server.post("/api/record", json={}).json()
     assert status["phase"] == "recording"
     assert server.post("/api/record/stop").json()["phase"] == "stopping"
