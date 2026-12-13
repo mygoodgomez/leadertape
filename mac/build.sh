@@ -10,7 +10,7 @@
 #    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests), and every .py is compiled
 #    to its .pyc, never checked against the .py again (nothing may be written inside a signed app).
 # 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
-# 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.svg), and Info.plist from Info.plist.in.
+# 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in.
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
 #    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
@@ -19,8 +19,9 @@
 # silicon and the oldest macOS the app runs on, at the versions in .venv when there is one (the ones the tests run
 # with). Run it after changing a dependency, and commit the lock.
 #
-# Needs the Command Line Tools, Node.js (as Leadertape's own setup does) and the network the first time; downloads
-# and ffmpeg's build are kept in mac/.cache, the build's work in mac/build, and the app in dist/ (all git-ignored).
+# Needs the Command Line Tools (or Xcode 26 or later, for the icon's Liquid Glass), Node.js (as Leadertape's own setup
+# does) and the network the first time; downloads and ffmpeg's build are kept in mac/.cache, the build's work in
+# mac/build, and the app in dist/ (all git-ignored).
 # Apple silicon only.
 
 set -euo pipefail
@@ -159,9 +160,15 @@ cp "$(swift build -c release --arch arm64 --show-bin-path)/Leadertape" "$APP/Con
 sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$(git -C "$ROOT" rev-list --count HEAD)/" -e "s/@MACOS@/$MACOS/" \
     Info.plist.in > "$APP/Contents/Info.plist"
 plutil -lint -s "$APP/Contents/Info.plist"
-# The icon is made from its SVG on each build (a second or so), never kept made: the SVG is the one to redraw.
-"$MAC/icon/make.sh" "$WORK/icon" >/dev/null
+# The icon is made from its Icon Composer document on each build (a few seconds), never kept made: the document is
+# the one to redraw. With Xcode it has Liquid Glass (Assets.car, CFBundleIconName); without, it's drawn flat.
+MACOS=$MACOS "$MAC/icon/make.sh" "$WORK/icon" >/dev/null
 cp "$WORK/icon/Leadertape.icns" "$RES/"
+if [ -f "$WORK/icon/Assets.car" ]; then
+  cp "$WORK/icon/Assets.car" "$RES/"
+else
+  echo "(The icon is flat, without Liquid Glass: that needs Xcode 26 or later, as xcode-select chooses it.)"
+fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 say "The licences"

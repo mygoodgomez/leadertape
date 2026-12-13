@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The record's label: the mark's one orange (the page's accent), on the same grid as record.svg. -->
+  <rect transform="translate(64 64) scale(56)" x="6" y="6" width="2" height="4" fill="#ff4f00"/>
+</svg>

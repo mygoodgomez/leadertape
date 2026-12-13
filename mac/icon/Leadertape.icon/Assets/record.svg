@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The record and its level bars: the page's mark (`Mark` in web/src/ui.tsx) without its label, in ink. Its 16
+       units are 56 each, centred (64 to 960), so the mark itself (units 1 to 15) is 784 wide: 0.77 of the plate. -->
+  <path transform="translate(64 64) scale(56)" fill="#111111" d="M6 1h2v1H6zM4 2h2v1H4zM3 3h1v1H3zM2 4h1v2H2zM1 6h1v4H1zM2 10h1v2H2zM3 12h1v1H3zM4 13h2v1H4zM6 14h2v1H6zM9 1h1v14H9zM11 2h1v12h-1zM13 4h1v8h-1z"/>
+</svg>

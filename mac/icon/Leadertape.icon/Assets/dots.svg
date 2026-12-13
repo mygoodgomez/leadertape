@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The page's dots, one every 32, centred. Black here: icon.json gives them their opacity, and white in Dark. -->
+  <defs>
+    <pattern id="dots" x="0" y="0" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="16" cy="16" r="1.9" fill="#000000"/>
+    </pattern>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#dots)"/>
+</svg>
