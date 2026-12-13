@@ -1258,6 +1258,70 @@ def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path,
     expect(recording.locator("[data-meter]")).to_have_count(0)
 
 
+# Where the playhead is, sampled every 50 ms by the page's clock for 3 s from when it first moves (10 s at most for
+# that; showing up where the click was isn't moving): [ms, x]. `where` is a function, as JavaScript source, giving the
+# playhead's x now (null while there's none).
+PLAYHEAD_RUN = """(where) => new Promise((done, fail) => {
+  const at = (0, eval)(where);
+  const t0 = performance.now(), out = [];
+  let moved = null, last = at();
+  const tick = () => {
+    const now = performance.now(), x = at();
+    if (moved === null && x !== null && last !== null && x !== last) moved = now;
+    else if (moved === null && now - t0 > 10000) return fail(new Error("the playhead didn't move"));
+    last = x;
+    if (moved !== null) out.push([now - moved, x]);
+    if (moved !== null && now - moved > 3000) return done(out);
+    setTimeout(tick, 50);
+  };
+  tick();
+})"""
+
+
+def plays_on(page, where: str) -> None:
+    """Once the playhead moves, it keeps moving: in no 150 ms of the next 3 s does it stand still."""
+    run = page.evaluate(PLAYHEAD_RUN, where)
+    stood = [(round(t), x) for i, (t, x) in enumerate(run)
+             for later in [next(((u, y) for u, y in run[i:] if u - t >= 150), None)]
+             if later and not later[1] > x]
+    assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
+
+
+def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
+    """A click in a waveform plays from there, and it plays on: the playhead doesn't stop a moment after it starts and
+    then carry on, in the Recording box nor in the review's zoomed view. (In WebKit, the engine of the Mac app's window,
+    sound sent from an <audio> element into the page's audio graph stopped for a quarter of a second, a third of a
+    second into each stretch.) A second click, on a stretch of its own, the same."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    choose(page, tmp_path / "inbox" / RECORDING)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page.get_by_role("button", name="Play")).to_be_enabled(timeout=15_000)
+    wave = page.get_by_test_id("recording-wave")
+    box = wave.bounding_box()
+    line = """() => { const l = document.querySelector('[data-testid=recording-wave] > [aria-hidden]');
+                      return getComputedStyle(l).display === 'none' ? null : l.getBoundingClientRect().x; }"""
+    for at in (0.3, 0.6):
+        page.mouse.click(box["x"] + box["width"] * at, box["y"] + 20)
+        plays_on(page, line)
+        page.get_by_role("button", name="Pause").click()
+        expect(page.get_by_role("button", name="Play")).to_be_visible()
+
+    analysed(page, server)
+    zoomed = page.get_by_label(re.compile(r"^Zoomed view"))
+    box = zoomed.bounding_box()
+    # The zoomed view's playhead, drawn on its canvas of its own: the first column with anything in it.
+    head = """() => { const c = document.querySelectorAll('[aria-label^="Zoomed view"] canvas')[1];
+                      const px = c.getContext('2d').getImageData(0, 0, c.width, 1).data;
+                      for (let x = 0; x < c.width; x++) if (px[x * 4 + 3]) return x;
+                      return null; }"""
+    for at in (0.15, 0.55):
+        page.mouse.click(box["x"] + box["width"] * at, box["y"] + 60)
+        plays_on(page, head)
+        page.get_by_role("button", name="Pause", exact=True).click()
+        expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+
+
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     """Stopped while the second track is made: where it got to, the first track made with its loudness and
     clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
@@ -1459,12 +1523,17 @@ def test_the_browser_stopping_the_sound_in_the_browser(server, page):
     again, not loading for ever. And the Mac sleeping, or another app taking the sound, leaves it "interrupted": the
     next play wakes it."""
     from playwright.sync_api import expect
+    # Not yet allowed: the page's audio context stays suspended, and asking it to start is refused, as Safari does
+    # before a click. (The review plays through the context, not an <audio> element.)
     page.add_init_script("""() => {
-        const play = HTMLMediaElement.prototype.play, resume = AudioContext.prototype.resume;
+        const resume = AudioContext.prototype.resume;
+        const state = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "state").get;
         window.refuse = true; window.woken = 0;
-        HTMLMediaElement.prototype.play = function () {
-          return window.refuse ? Promise.reject(new DOMException("not yet", "NotAllowedError")) : play.call(this); };
-        AudioContext.prototype.resume = function () { window.woken++; return resume.call(this); };
+        Object.defineProperty(AudioContext.prototype, "state", { configurable: true,
+          get() { return window.refuse ? "suspended" : state.call(this); } });
+        AudioContext.prototype.resume = function () {
+          window.woken++;
+          return window.refuse ? Promise.reject(new DOMException("not yet", "NotAllowedError")) : resume.call(this); };
     }""".strip().removeprefix("() => {").removesuffix("}"))
     analysed(page, server)
     play = page.get_by_role("button", name="Play", exact=True)
