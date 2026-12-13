@@ -12,7 +12,8 @@
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
 # It sees the launch screen come first, and go once the page says it has drawn (which it says through the bridge,
 # with its theme and its title bar), and the microphone not asked for (on the pretend interface, nothing would be
-# recorded from it, and the question would be on the screen). Then, through the engine the app started and with
+# recorded from it, and the question would be on the screen), and New rip asking through the bridge whether it may
+# record (allowed, on the pretend interface, so it says nothing). Then, through the engine the app started and with
 # the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. It ends
 # the engine, as if it had crashed, and sees the window say so. It quits the app (SIGTERM, as logging out does), and
 # checks that nothing of the app's is left running and the rip is still there.
@@ -140,6 +141,8 @@ ok "the launch screen first, gone once the page said it was ready"
 [ "$(field "$T/shell.json" microphone)" = "not asked (the pretend interface)" ] ||
   fail "the microphone: $(field "$T/shell.json" microphone)"
 ok "the microphone not asked for, on the pretend interface"
+until_said "$T/shell.json" microphone_told allowed 10
+ok "New rip asked the shell whether it may record: allowed (the pretend interface)"
 until_said "$T/shell.json" title_bar 38 10
 [ "$(field "$T/shell.json" theme)" = system ] || fail "the page's theme came as $(field "$T/shell.json" theme)"
 ok "the page told the shell its theme (system) and its title bar (38 px)"

@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var loaded = false
     var microphoneAnswered = false
     var microphone = "not asked"
+    /// What the page was last told about the microphone (`microphoneNow`).
+    var microphoneTold: String?
     var pageAsked = false
     var fullScreen = false
     var loadTries = 0
@@ -65,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// (B0's second answer). So it's asked before the page is shown, and the page waits for the answer. Not on the
     /// pretend interface, which records from no microphone: so mac/check.sh never puts the question on screen.
     func askForMicrophone() {
+        // Allowed in System Settings meanwhile, or refused there: the page is told when the app comes back to the front.
+        for (name, object) in [(NSApplication.didBecomeActiveNotification, nil), (NSWindow.didBecomeKeyNotification, window)] {
+            NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tellMicrophone() }
+            }
+        }
         let answered = { [weak self] (what: String) in
             guard let self else { return }
             self.microphone = what
@@ -82,6 +90,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 DispatchQueue.main.async { answered(ok ? "allowed, asked now" : "refused, asked now") }
             }
         @unknown default: answered("unknown")
+        }
+    }
+
+    /// Whether macOS lets Leadertape record, as the page names it (`MicrophoneAllowed`, web/src/host.ts). On the pretend
+    /// interface, allowed: nothing is recorded from a microphone there.
+    func microphoneNow() -> String {
+        if fakeInput != nil { return "allowed" }
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .notDetermined: return "unasked"
+        default: return "allowed"
+        }
+    }
+
+    /// The page told, if it's changed since it was last told (or asked).
+    func tellMicrophone() {
+        let now = microphoneNow()
+        guard screen == "page", now != microphoneTold else { return }
+        microphoneTold = now
+        note("the microphone, told the page: \(now)")
+        send("microphone", ["allowed": now])
+        writeInfo()
+    }
+
+    /// The page's "Ask for permission again": refused once, macOS doesn't ask a second time, so the refusal is
+    /// forgotten first (`tccutil reset Microphone`, for this app alone, which needs no administrator) and the question
+    /// asked again.
+    /// Where that can't be done, System Settings opens at Microphone instead.
+    func askForMicrophoneAgain() {
+        guard fakeInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .denied else {
+            note("the microphone isn't refused: not asked again")
+            return tellMicrophone()
+        }
+        let app = Bundle.main.bundleIdentifier ?? "app.leadertape"
+        DispatchQueue.global().async {
+            let reset = Process()
+            reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            reset.arguments = ["reset", "Microphone", app]
+            let out = Pipe()
+            reset.standardOutput = out
+            reset.standardError = out
+            var said: String
+            do {
+                try reset.run()
+                reset.waitUntilExit()
+                said = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                said += " (\(reset.terminationStatus))"
+            } catch {
+                said = error.localizedDescription
+            }
+            DispatchQueue.main.async { [self] in
+                note("tccutil reset Microphone \(app): \(said)")
+                guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
+                    note("the microphone: System Settings opened instead")
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                    return
+                }
+                tellMicrophone()           // unasked, while macOS's question is on the screen
+                AVCaptureDevice.requestAccess(for: .audio) { ok in
+                    DispatchQueue.main.async { [self] in
+                        note("the microphone, asked again: \(ok ? "allowed" : "refused")")
+                        tellMicrophone()
+                    }
+                }
+            }
         }
     }
 
@@ -181,8 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         writeInfo()
         let scripts = web.configuration.userContentController
         scripts.removeAllUserScripts()      // the switches as they are now
-        scripts.addUserScript(WKUserScript(source: pageScript(switches: switches()), injectionTime: .atDocumentStart,
-                                           forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: pageScript(switches: switches(), microphone: microphoneNow()),
+                                           injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
     }
 
@@ -227,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "shell_pid": ProcessInfo.processInfo.processIdentifier, "window": window?.windowNumber ?? NSNull(),
             "loaded": loaded, "screen": screen, "screens": screens, "failure": failure ?? NSNull(),
             "microphone": microphone, "theme": theme, "title_bar": web.map { $0.titleBar.height } ?? NSNull(),
+            "microphone_told": microphoneTold ?? NSNull(),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])
