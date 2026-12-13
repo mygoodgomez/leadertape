@@ -197,19 +197,22 @@ def serve(argv: list[str]) -> int:
     app = create_app(args.folder, args.out, home=home, notify=not args.no_notify, token=token,
                      lan_key=key, fake_input=fake, show_notification=shell and shell.notify,
                      fake_host=args.fake_host, app_shell=args.app)
-    url = f"http://127.0.0.1:{args.port}/"
-    if not shell:                              # (the shell is told by the ready line instead)
+    def listening(port: int) -> None:
+        """Said once the server is listening, so the page can be opened straight away, on the port it's really on
+        (with --port 0, the free one it was given). The shell is told by the ready line instead."""
+        url = f"http://127.0.0.1:{port}/"
         print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)
-    if key:
-        phone = f"http://{launch.lan_address()}:{args.port}/?key={key}"
-        print(f"\nOn a phone on the same network, scan this or open {phone}\n"
-              f"(anyone with this link can use Leadertape; the connection isn't encrypted, so use it at home "
-              f"or over Tailscale)\n{launch.qr_text(phone)}", flush=True)
-    if args.open:
-        threading.Timer(1.0, webbrowser.open, [url]).start()
+        if key:
+            phone = f"http://{launch.lan_address()}:{port}/?key={key}"
+            print(f"\nOn a phone on the same network, scan this or open {phone}\n"
+                  f"(anyone with this link can use Leadertape; the connection isn't encrypted, so use it at home "
+                  f"or over Tailscale)\n{launch.qr_text(phone)}", flush=True)
+        if args.open:
+            threading.Thread(target=webbrowser.open, args=[url], daemon=True).start()
     # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
     # (it waits for every request to finish); anything else still going is cut off after a few seconds.
-    server_class = app_shell.server_class(shell.ready) if shell else uvicorn.Server
+    from .server.shell import server_class as listening_server
+    server_class = listening_server(shell.ready if shell else listening)
     server = server_class(uvicorn.Config(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port,
                                          log_level="warning", timeout_graceful_shutdown=5))
     handle_exit = server.handle_exit

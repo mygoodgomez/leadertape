@@ -50,6 +50,7 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     server.fake.update(file=str(write(tmp_path / "take.wav", take)), overflows=[20.0])
     server.put("/api/settings", json={"output": {"formats": ["aiff"]}})   # what Settings says is made
     assert server.get("/api/record/inputs").json()["devices"][0]["name"] == "Test input"
+    today = time.strftime("%Y-%m-%d")                                    # (or tomorrow, recorded over midnight)
     r = server.post("/api/record", json={"device": "Test input", "hostapi": "Test", "rate": 48000,
                                          "tracklist_text": TRACKLIST})
     assert r.status_code == 200, r.text
@@ -61,7 +62,7 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     assert [m["id"] for m in status["messages"]] == ["dropouts"] and status["dropouts"] == 1
     # The file: a 24-bit WAV named with its date, all of the take, nothing left hidden.
     f = server.inbox / result["file"]
-    assert inputs.recording_date(f) == time.strftime("%Y-%m-%d")
+    assert inputs.recording_date(f) in (today, time.strftime("%Y-%m-%d"))
     info = audio.probe(f)
     assert info["bits"] == 24 and info["duration"] == pytest.approx(len(take) / T.SR, abs=1e-3)
     assert not list(server.inbox.glob(".*"))

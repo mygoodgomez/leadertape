@@ -19,6 +19,7 @@ import pytest
 import uvicorn
 
 from leadertape.server.app import STATIC, create_app
+from leadertape.server.recorder import READY_S
 
 from conftest import make_recording, offline, stop_jobs
 
@@ -28,6 +29,9 @@ playwright = pytest.importorskip("playwright.sync_api", reason="Playwright isn't
 page_problem = os.environ.get("LEADERTAPE_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
 pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 
+# How long Record may take to answer, and so to open the rip's page: as long as the app lets the recorder take to
+# start (a process of its own, which on a busy machine can take more than the 5 s an expect waits by default).
+STARTS = READY_S * 1000
 ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
@@ -2974,7 +2978,7 @@ def test_record_in_the_browser(record_server, page):
     page.get_by_role("button", name="Listen", exact=True).click()
     expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
     page.get_by_role("button", name="Record", exact=True).click()
-    expect(page).to_have_url(re.compile(r"#/rip/"))                  # the rip exists from Record
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)   # the rip exists from Record
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
     banner = page.get_by_role("banner")
     expect(banner.get_by_text("REC", exact=True)).to_be_visible()                # what's running, on every page
@@ -3040,7 +3044,7 @@ def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     page.goto(record_server)
     page.get_by_role("button", name="Record", exact=True).click()
-    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
     expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
     wave = page.get_by_label("The recording's waveform")
     pressed = wave.locator("xpath=..").get_by_text("Start", exact=True)
@@ -3082,7 +3086,7 @@ def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     page.goto(record_server)
     page.get_by_role("button", name="Record", exact=True).click()
-    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
     rip_page = page.url
     turning = page.locator(".disc-turn")
     recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
@@ -3148,7 +3152,7 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
     page.goto(unplugged_server + "#/record")                        # (the old address: New rip)
     page.get_by_label("Release info").fill("TEST Artist – TEST EP\nA1  First  0:30\n")
     page.get_by_role("button", name="Record", exact=True).click()
-    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
     expect(page.get_by_text("What was recorded is kept.")).to_be_visible(timeout=30_000)
     expect(page.get_by_role("main").get_by_text("Check the recording")).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")

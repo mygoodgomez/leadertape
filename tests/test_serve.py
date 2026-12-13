@@ -9,7 +9,6 @@ import os
 import queue
 import re
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -23,70 +22,72 @@ from leadertape import audio
 import takes as T
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def own_home(tmp_path) -> dict:
     """The environment for a `leadertape serve` of the test's own: its rips and settings in `tmp_path`, never in the
     checkout's data/ (where the real ones are)."""
     return {**os.environ, "LEADERTAPE_HOME": str(tmp_path / "home")}
 
+
+class Serve:
+    """`leadertape serve --port 0` with `args`, started, its stdout and stderr read a line at a time as they come.
+    On port 0 it's given a free port, and says which once it's listening. (A port found free by the test and
+    handed over could be taken, by another test running alongside, before the server got to it: then the server
+    didn't start, or the test talked to another test's.)"""
+
+    def __init__(self, tmp_path, *args, env=None):
+        self.proc = subprocess.Popen([sys.executable, "-m", "leadertape", "serve", "--port", "0",
+                                      "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out"), *args],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     env={**own_home(tmp_path), **(env or {})})
+        self.lines: list[str] = []
+        self._read = threading.Thread(target=lambda: self.lines.extend(self.proc.stdout), daemon=True)
+        self._read.start()
+
+    def port(self, timeout=20) -> int:
+        """The port, once it's listening."""
+        deadline = time.monotonic() + timeout
+        while not (m := re.search(r"running at http://127\.0\.0\.1:(\d+)/", "".join(self.lines))):
+            assert time.monotonic() < deadline and self.proc.poll() is None, f"the server didn't start: {self.output()}"
+            time.sleep(0.05)
+        return int(m[1])
+
+    def output(self, timeout=10) -> str:
+        """All it wrote, once it has stopped (or `timeout` has passed)."""
+        self._read.join(timeout)
+        return "".join(self.lines)
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+
 def test_ctrl_c_stops_it_with_the_record_page_open(tmp_path):
-    port = free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "leadertape", "serve", "--port", str(port),
-                             "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out")],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=own_home(tmp_path))
+    serve = Serve(tmp_path)
     try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:                                     # (on this machine: http.client, not the urlopen tests block)
-                conn = HTTPConnection("127.0.0.1", port, timeout=5)
-                conn.request("GET", "/api/record/events")
-                stream = conn.getresponse()
-                break
-            except OSError:
-                assert time.monotonic() < deadline and proc.poll() is None, "the server didn't start"
-                time.sleep(0.2)
+        conn = HTTPConnection("127.0.0.1", serve.port(), timeout=5)   # (http.client, not the urlopen tests block)
+        conn.request("GET", "/api/record/events")
+        stream = conn.getresponse()
         assert stream.readline().startswith(b"event: snapshot")       # the page is listening
-        proc.send_signal(signal.SIGINT)
-        out, _ = proc.communicate(timeout=4)                           # well before the 5 s cut-off
-        assert proc.returncode == 130 and "Traceback" not in out and "timeout graceful shutdown" not in out, out
+        serve.proc.send_signal(signal.SIGINT)
+        serve.proc.wait(timeout=4)                                     # well before the 5 s cut-off
+        out = serve.output()
+        assert serve.proc.returncode == 130 and "Traceback" not in out and "timeout graceful shutdown" not in out, out
         conn.close()
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        serve.stop()
 
 
 @contextlib.contextmanager
 def serving(tmp_path, *args, notify=False, env=None):
     """`leadertape serve` with `args` (and --no-notify, unless `notify`), started; yields `call(method, path,
     body=None) -> (status, JSON)`."""
-    port = free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "leadertape", "serve", "--port", str(port),
-                             *(() if notify else ("--no-notify",)),
-                             "--folder", str(tmp_path / "in"), "--out", str(tmp_path / "out"), *args],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            env={**own_home(tmp_path), **(env or {})})
-
-    def get(path):
-        conn = HTTPConnection("127.0.0.1", port, timeout=10)
-        conn.request("GET", path)
-        r = conn.getresponse()
-        return r.status, r.read().decode()
-
+    serve = Serve(tmp_path, *(() if notify else ("--no-notify",)), *args, env=env)
+    proc = serve.proc
     try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                page = get("/")[1]
-                break
-            except OSError:
-                assert time.monotonic() < deadline and proc.poll() is None, "the server didn't start"
-                time.sleep(0.2)
+        port = serve.port()
+        conn = HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", "/")
+        page = conn.getresponse().read().decode()
         token = re.search(r'name="leadertape-token" content="([^"]+)"', page)[1]      # as the page has it
 
         def call(method, path, body=None):
@@ -99,10 +100,9 @@ def serving(tmp_path, *args, notify=False, env=None):
     finally:
         proc.send_signal(signal.SIGINT)
         try:
-            proc.communicate(timeout=10)
+            proc.wait(10)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            serve.stop()
 
 
 def pretend_take(tmp_path):
