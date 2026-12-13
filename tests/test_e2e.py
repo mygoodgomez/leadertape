@@ -2392,12 +2392,21 @@ COVER_CANVASES = """(covers) => covers.map((cover) => {
     const colours = new Set();
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) colours.add(at(x, y));
     const q = Math.floor(c.width / 4);
-    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side).
-    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect();
+    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side), and where the
+    // canvas and the image under it are (CSS pixels, from the window's top left), and the screen's pixels to one.
+    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect(), ir = cover.querySelector("img").getBoundingClientRect();
     const off = [((cr.left - br.left) + (cr.right - br.right)) / 2, ((cr.top - br.top) + (cr.bottom - br.bottom)) / 2];
     return { width: c.width, height: c.height, shown: parseFloat(c.style.width), inside: cover.clientWidth,
-             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width) };
+             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width),
+             canvas: [cr.x, cr.y, cr.width, cr.height], img: [ir.x, ir.y, ir.width, ir.height], dpr: devicePixelRatio };
 })"""
+
+
+def lined_up(c) -> None:
+    """A cover's dither and its image, as COVER_CANVASES measured them, line up: the image is exactly where the
+    canvas is, the same size, and the canvas is centred on the cover to within half a screen pixel."""
+    assert c["img"] == c["canvas"], c
+    assert max(abs(o) * c["dpr"] for o in c["off"]) <= 0.5, c
 
 
 # Each step a cover takes on its way to its image when pointed at, or back to its dither on leaving: the step
@@ -2467,7 +2476,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     # A cell to each CSS pixel at this size (a 9-unit square), the canvas as big as the cover or a part of a cell over,
     # and centred on it (to the screen's pixel), so the dither sits where the image does.
     assert small["shown"] == small["width"] and 0 <= small["width"] - small["inside"] < 1, small
-    assert max(map(abs, small["off"])) <= 0.5, small
+    lined_up(small)
     assert len(small["colours"]) <= 4, small
     red, blue = small["left"], small["right"]
     assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
@@ -2526,11 +2535,38 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     for c in shown:
         cell = 2 if c["inside"] >= 96 else 1
         assert c["shown"] == c["width"] * cell and 0 <= c["width"] * cell - c["inside"] < cell, c
-        assert max(map(abs, c["off"])) <= 0.5, c
+        lined_up(c)
     assert len({colour for c in shown for colour in c["colours"]}) <= 4, shown
     # None of them developed: they were there when the page drew them.
     stages = page.evaluate("window.coverStages")
     assert "done" in stages and not {"placeholder", "coarse", "finer"} & set(stages), stages
+
+
+@pytest.mark.parametrize("dpr", [1, 2, 1.5])
+def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path, new_context, dpr):
+    """Pointed at, a cover's image shows exactly where its dither was, at every size a cover is shown, on a screen of
+    1, 2 or 1.5 pixels to a CSS pixel, in a window whose width puts the grid's covers between pixels. (The dither is
+    whole cells, a little bigger than the cover; the image filled the cover alone, so the two were different sizes,
+    a pixel apart at an edge.)"""
+    from playwright.sync_api import expect
+    art = two_colour_cover(tmp_path / "TEST cover.png")
+    page = new_context(viewport={"width": 1203, "height": 900}, device_scale_factor=dpr).new_page()
+    html = page.request.get(server).text()
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+        f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
+    assert r.ok, r.text()
+    until(page, server, r.json()["id"], "review", timeout=60)
+    for where in (f"#/rip/{r.json()['id']}", "#/rips"):
+        page.goto(server + where)
+        covers = page.locator(".cover")
+        expect(page.get_by_role("main").locator(".cover[data-dither=done]").first).to_be_visible()
+        expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)
+        expect(page.locator(".cover:not(:has(canvas))")).to_have_count(0)
+        shown = page.evaluate(COVER_CANVASES, covers.element_handles())
+        assert any(c["exact"] % 1 for c in shown), shown          # (some of them a fraction of a pixel in size)
+        for c in shown:
+            lined_up(c)
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
