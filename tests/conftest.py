@@ -250,7 +250,11 @@ SLOW_WITHOUT_THEM = {
                      "test_music_first_isnt_taken_for_the_needle_up"},
     "test_record.py": {"test_the_take_is_saved_when_the_server_goes_away"},
     "test_rig.py": {"test_wrong_speed_in_a_rip", "test_setup_checks_in_a_rip"},
-    "test_serve.py": {"test_ctrl_c_stops_it_with_the_record_page_open"},
+    "test_serve.py": {"test_ctrl_c_stops_it_with_the_record_page_open",
+                      "test_the_app_is_told_its_ready_and_uses_its_own_token",
+                      "test_the_app_closing_stdin_stops_it_keeping_the_recording",
+                      "test_the_app_is_handed_the_notifications_and_osascript_isnt_run",
+                      "test_the_app_and_lan_dont_go_together_and_it_needs_its_token"},
 }
 QUICK_WITH_THEM = {
     "test_notifications.py": {"test_the_switches_are_kept_one_at_a_time",

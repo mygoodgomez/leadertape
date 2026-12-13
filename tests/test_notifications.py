@@ -27,7 +27,7 @@ def sent(monkeypatch):
     return shown
 
 
-def serve(tmp_path, monkeypatch, offline_rip, notify=True):
+def serve(tmp_path, monkeypatch, offline_rip, notify=True, show=None):
     monkeypatch.setattr("leadertape.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     rec, _ = offline_rip
     inbox = tmp_path / "inbox"
@@ -35,7 +35,7 @@ def serve(tmp_path, monkeypatch, offline_rip, notify=True):
     shutil.copy(rec, inbox / rec.name)
     fake: dict = {}
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=notify, token=TOKEN,
-                     services=lambda opts: offline(), fake_input=fake)
+                     services=lambda opts: offline(), fake_input=fake, show_notification=show)
     client = TestClient(app, headers={"x-leadertape-token": TOKEN})
     client.fake, client.recorder, client.inbox = fake, app.state.recorder, inbox
     return app, client
@@ -149,6 +149,28 @@ def test_a_notification_that_cant_be_sent_doesnt_fail_the_rip(client, monkeypatc
     assert wait(client, start(client), ("review", "failed"))["status"] == "review"
     r = client.post("/api/notify/test")
     assert r.status_code == 400 and "couldn't be sent" in r.json()["detail"]
+
+
+def test_the_app_shows_them_with_the_rip_theyre_about(tmp_path, monkeypatch, offline_rip, sent):
+    """Started by the Mac app (`leadertape serve --app`), each is handed to the app's shell to show
+    (server/shell.py), with the rip it's about, for clicking it to open; osascript isn't run."""
+    shown: list[tuple] = []
+    app, c = serve(tmp_path, monkeypatch, offline_rip, show=lambda *n: shown.append(n))
+    with c:
+        job_id = start(c)
+        assert wait(c, job_id, ("review", "failed"))["status"] == "review"
+        assert heard(shown) == [("review", f"Ready to review: {TITLE}", job_id)]
+        script = tmp_path / "dying-recorder"                # a recording's, from the recorder
+        said = '{"t": "ready", "device": "Test input", "rate": 48000, "channels": 2, "file": "dying.wav"}'
+        script.write_text(f"#!/bin/sh\nread job\necho '{said}'\nsleep 1\nexit 1\n")
+        script.chmod(0o755)
+        monkeypatch.setattr("leadertape.server.recorder.sys.executable", str(script))
+        rip = c.post("/api/record", json={}).json()["job"]
+        assert len(heard(shown, 2)) == 2 and shown[1][0] == "take_stopped" and shown[1][2] == rip, shown
+        assert c.post("/api/notify/test").json() == {"sent": "Leadertape notifications are working"}
+        assert heard(shown, 3)[2] == ("test", "Leadertape notifications are working", None)
+    stop_jobs(app.state.jobs)
+    assert sent == []
 
 
 # --- the settings --------------------------------------------------------------------------------

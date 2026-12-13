@@ -470,7 +470,7 @@ class Recorder:
             name = self.jobs.name(rip)
         except KeyError:                         # the rip was deleted in the meantime
             return
-        self.jobs.notify(kind, text(name))
+        self.jobs.notify(kind, text(name), rip)
 
     def _to_rip(self, change: Callable) -> None:
         """Tell the rip what happened to its take; if that can't be done, the take is still kept, and said where."""

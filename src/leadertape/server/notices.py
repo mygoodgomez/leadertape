@@ -11,6 +11,9 @@ with --no-notify. The kinds, and what each is for:
   almost full, the recorder stopped unexpectedly): the record's still playing and nothing's recording it.
 - take_end: a recording stopped by itself at the end of the record (Auto-stop recording when the record ends, in
   Settings).
+
+They're shown by osascript, or, started by the Mac app (`leadertape serve --app`), handed to the app to show
+(server/shell.py).
 """
 
 import datetime as dt
@@ -22,19 +25,23 @@ KINDS = ("review", "made", "failed", "take_stopped", "take_end")
 LONGEST = 200          # characters: a notification shows about two lines, and osascript wants a short string
 
 
-class Notifier:
-    def __init__(self, on: bool = True, wants: Callable[[str], bool] = lambda kind: True) -> None:
-        """`on`: false under --no-notify, when nothing is sent. `wants(kind)`: whether that kind is switched on
-        (and notifications are, in Settings)."""
-        self.on, self.wants = on, wants
+Show = Callable[[str, str, str | None], None]       # (kind, text, rip)
 
-    def __call__(self, kind: str, text: str) -> None:
-        """Send `text`, if notifications are on and this kind is wanted. A notification that can't be sent (no
-        osascript: not a Mac) is let go; it mustn't fail what it was about."""
+
+class Notifier:
+    def __init__(self, on: bool = True, wants: Callable[[str], bool] = lambda kind: True, show: Show | None = None) -> None:
+        """`on`: false under --no-notify, when nothing is sent. `wants(kind)`: whether that kind is switched on
+        (and notifications are, in Settings). `show(kind, text, rip)`: shows one; osascript unless given (the Mac
+        app's shell gives its own)."""
+        self.on, self.wants, self.show = on, wants, show or osascript
+
+    def __call__(self, kind: str, text: str, rip: str | None = None) -> None:
+        """Send `text`, about the rip `rip`, if notifications are on and this kind is wanted. A notification that
+        can't be sent (no osascript: not a Mac) is let go; it mustn't fail what it was about."""
         assert kind in KINDS, kind
         if self.on and self.wants(kind):
             try:
-                send(text)
+                self.show(kind, text[:LONGEST], rip)
             except LeadertapeError:
                 pass
 
@@ -42,8 +49,12 @@ class Notifier:
         """Settings' Send a test notification: sent whichever kinds are switched on, so it shows macOS lets them
         through (the caller checks notifications aren't off altogether). Returns what was sent."""
         text = "Leadertape notifications are working"
-        send(text)
+        self.show("test", text, None)
         return text
+
+
+def osascript(kind: str, text: str, rip: str | None) -> None:
+    send(text)
 
 
 def send(text: str) -> None:
