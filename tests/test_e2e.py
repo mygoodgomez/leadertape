@@ -1354,6 +1354,8 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
     line = """() => { const l = document.querySelector('[data-testid=recording-wave] > [aria-hidden]');
                       return getComputedStyle(l).display === 'none' ? null : l.getBoundingClientRect().x; }"""
     for at in (0.3, 0.6):
+        # Clicked once there's no playhead: one still where it was drawn last would jump to the click, not move.
+        page.wait_for_function(f"() => ({line})() === null")
         page.mouse.click(box["x"] + box["width"] * at, box["y"] + 20)
         plays_on(page, line)
         page.get_by_role("button", name="Pause").click()
@@ -1368,6 +1370,7 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
                       for (let x = 0; x < c.width; x++) if (px[x * 4 + 3]) return x;
                       return null; }"""
     for at in (0.15, 0.55):
+        page.wait_for_function(f"() => ({head})() === null")
         page.mouse.click(box["x"] + box["width"] * at, box["y"] + 60)
         plays_on(page, head)
         page.get_by_role("button", name="Pause", exact=True).click()
