@@ -508,6 +508,53 @@ the shell wrote for it, records ten seconds, stops, sees the rip, quits the app,
 
 **Nik can:** `mac/build.sh && open dist/Leadertape.app`.
 
+**Built (12 December).** `mac/build.sh` and `mac/check.sh`, as above. From nothing, a build takes about two and a
+half minutes (two of them building ffmpeg); after that, about 30 s. The app is 235 MB (the spike's was 310), 96 MB
+zipped: scipy 90 MB, numpy 31, ffmpeg and ffprobe 45, the rest of Python and its packages about 70. What it holds, and
+what differs from the plan:
+- **Python** 3.13.18 from python-build-standalone (20261211), checked against the checksum in the script. The
+  dependencies come from `mac/requirements.lock`, which pins each to the very file, by its hash. `mac/build.sh lock`
+  writes it, for Apple silicon and macOS 13, at the versions in `.venv` (the ones the tests run with). Taken out: pip,
+  Tk and its libraries, IDLE, the headers, the dependencies' tests, sounddevice's PortAudio for Windows. Every `.py`
+  is compiled with `--invalidation-mode unchecked-hash`: its `.pyc` is used without looking at the `.py`, so
+  nothing is checked or written at run time.
+- **macOS 13 has a price.** For macOS 14 and later, numpy and scipy are built on Apple's Accelerate. For 13 they
+  carry OpenBLAS: about 40 MB more, and not the build the tests run with on this Mac (theirs is the macOS 14 one).
+  `MACOS`, at the top of `build.sh`, moves both the wheels and `LSMinimumSystemVersion`. Worth deciding before C1.
+- **ffmpeg** (`mac/build-ffmpeg.sh`): ffmpeg 9.1, LAME 4.1, soxr 0.1.3, and dav1d 1.5.5 for AVIF covers, which ffmpeg
+  can't decode by itself. Each source is checked against the checksum Homebrew's formula has for it. Static, LGPL,
+  loading nothing but macOS's own libraries, and `ffmpeg -buildconf` doesn't name the folders it was built in. The
+  tools that build it (cmake, meson, ninja, pkg-config) come from PyPI into `mac/.cache`, made with the build's own
+  Python: nothing from Homebrew. The whole suite with it first on `PATH`: 518 passed, 1 skipped (the AVIF cover
+  test makes its AVIF with SVT-AV1, an encoder this build doesn't have; reading one works).
+- **The shell, only as far as B1 needs it.** It starts the engine as A2 says: `--app`, a new token, port 8766 or any
+  free one, `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE`, no `PYTHON…` variable from outside. It
+  waits for the ready line, notes the notify lines (B4 shows them), and quits on SIGTERM as on Quit, closing the
+  engine's stdin. For `check.sh`: `LEADERTAPE_SHELL_INFO` (where it writes the port, the token, the pids and the
+  window) and `LEADERTAPE_LOGS`. Its log is `shell.log`. Kept from the spike for B2: the 38px title bar, dragging
+  the window from the page, the open panel. Also, as A1 asked, `tabFocusesLinks`, so Tab reaches buttons and links.
+  Taken out: Sparkle (C2 brings it back; `mac/spike.sh` at 998d639 shows how: the framework copied in, signed inside
+  out, a feed), the activity held all the time (B3), the drop of an audio file (B6), and the spike's own menu items.
+  `spike.sh` and `bundle_dylibs.py` are gone: `build.sh` does their job.
+- **Signed** inside out: the app with the audio-input entitlement only; `python3.13` with
+  `disable-library-validation` only while ad hoc; ffmpeg and ffprobe with nothing, as they load no library. With
+  `LEADERTAPE_SIGN_IDENTITY`, a secure timestamp and no `disable-library-validation`: not tried yet, as there's no
+  Developer ID yet.
+- **The licences**, in `Contents/Resources/licences`, with a `README.txt` saying what's what: Leadertape's; Python's
+  and what it's built with (from the release's full build, less Tk's); each package's, as its wheel carries them
+  (numpy's and scipy's name OpenBLAS and the GCC runtime they carry); PortAudio's, from `mac/licences/`, as
+  sounddevice doesn't carry it; ffmpeg's, LAME's, soxr's and dav1d's; the font's. Not yet: the source that goes with
+  each release (C1).
+- **`check.sh`**: everything to a temporary folder, a made-up side on the pretend interface, launched with `open
+  --env`, ten seconds recorded, Stop, the rip seen with its recording, SIGTERM, then no process running anything from
+  inside the app (found by the file it runs, so ffmpeg too) and the rip still there. The screenshot is
+  `--screenshot`, as it needs Screen Recording for the app the script runs in, and macOS asks.
+- **Found on the way:** Leadertape took 20 s to stop after any recording or level check. Stopping one sets a timer
+  that would stop a recorder that hung, and Python waited for it on the way out. So the app took 8 s to quit after
+  a side, then ended the engine. The timer is a daemon now (`server/recorder.py`), and a test says so.
+- **Not checked:** the app recording from a real interface (the microphone question comes with each ad hoc build);
+  B0's sixth question, a side with the window closed.
+
 
 ### B2. The shell
 

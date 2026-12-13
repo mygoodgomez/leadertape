@@ -1,0 +1,134 @@
+#!/bin/bash
+# ffmpeg and ffprobe for the app (docs/mac-app-plan.md, B1), built from source at pinned versions:
+#
+# - static: they load nothing but macOS's own libraries, so the app needs no others beside them;
+# - LGPL: never --enable-gpl, never --enable-nonfree (the app couldn't be given out at all with that);
+# - with LAME (MP3s), soxr (the resampler Leadertape asks for when it's there: audio.resampler) and dav1d (AVIF
+#   covers), and all of ffmpeg's own decoders and filters: people drop all kinds of files;
+# - no ffplay, no docs; Apple silicon, macOS 13 and later.
+#
+#   mac/build-ffmpeg.sh       # prints the folder holding bin/ffmpeg and bin/ffprobe
+#
+# Built once, then kept in mac/.cache (git-ignored), under a name made from the versions and this script, so a
+# change to either builds afresh. Each source is checked against the checksum written here (the same as Homebrew's
+# formula for that version). The build tools (cmake, meson, ninja, pkg-config) come from PyPI, at pinned versions, into
+# mac/.cache/tools, made with the Python in BUILD_PYTHON (mac/build.sh gives it its own), or else python3 if it's 3.10
+# or newer: nothing to install first but the Command Line Tools.
+
+set -euo pipefail
+cd "$(dirname "$0")"
+
+FFMPEG=9.1        FFMPEG_SHA=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+LAME=4.1          LAME_SHA=9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11
+SOXR=0.1.3        SOXR_SHA=b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889
+DAV1D=1.5.5       DAV1D_SHA=afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0ff76f3a45c8b9
+TOOLS="cmake==4.5.1 meson==1.12.1 ninja==1.13.2 pkgconf==3.0.7.post0"
+JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
+
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH=   # nothing from Homebrew finds its way in
+
+key=$(cat "$0" | shasum -a 256 | cut -c1-10)
+OUT=$PWD/.cache/ffmpeg-$FFMPEG-$key
+if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ]; then
+  echo "$OUT"
+  exit
+fi
+
+log() { printf '== %s\n' "$*" >&2; }
+started=$(date +%s)
+
+fetch() {        # fetch NAME URL SHA256: into .cache/src, checked
+  local file=.cache/src/$1
+  mkdir -p .cache/src
+  if [ ! -f "$file" ]; then
+    curl -fsSL -o "$file.part" "$2"
+    mv "$file.part" "$file"
+  fi
+  local got
+  got=$(shasum -a 256 "$file" | cut -d' ' -f1)
+  if [ "$got" != "$3" ]; then
+    echo "$1: checksum $got, not $3" >&2
+    rm -f "$file"
+    exit 1
+  fi
+  echo "$PWD/$file"
+}
+
+log "build tools: $TOOLS"
+have=$(.cache/tools/bin/pip freeze 2>/dev/null || true)
+if [ -n "$(comm -23 <(tr ' ' '\n' <<< "$TOOLS" | sort) <(sort <<< "$have"))" ]; then
+  PY=${BUILD_PYTHON:-$(command -v python3 || true)}
+  if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+    echo "The build tools need Python 3.10 or newer: set BUILD_PYTHON, or run mac/build.sh, which gives its own." >&2
+    exit 1
+  fi
+  rm -rf .cache/tools
+  "$PY" -m venv .cache/tools
+  .cache/tools/bin/pip install -q --disable-pip-version-check $TOOLS >&2
+fi
+export PATH=$PWD/.cache/tools/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+work=$PWD/.cache/ffmpeg-work
+rm -rf "$work" "$OUT"
+mkdir -p "$work"
+DEPS=$work/deps
+CFLAGS="-O2 -mmacosx-version-min=13.0"
+
+log "LAME $LAME"
+tar -xzf "$(fetch lame-$LAME.tar.gz https://downloads.sourceforge.net/project/lame/lame/$LAME/lame-$LAME.tar.gz $LAME_SHA)" -C "$work"
+(cd "$work/lame-$LAME" &&
+  # (Its decoder needs libmpg123: ffmpeg decodes MP3s itself.) LAME still calls undeclared legacy ID3 functions, which don't compile as C23 (as Homebrew's formula says).
+  ac_cv_prog_cc_c23=no CFLAGS="$CFLAGS -Wno-implicit-function-declaration" \
+    ./configure -q --prefix="$DEPS" --disable-shared --enable-static --disable-frontend --disable-decoder --disable-dependency-tracking \
+                --disable-debug >&2 &&
+  make -s -j"$JOBS" >&2 && make -s install >&2)
+
+log "soxr $SOXR"
+tar -xJf "$(fetch soxr-$SOXR-Source.tar.xz https://downloads.sourceforge.net/project/soxr/soxr-$SOXR-Source.tar.xz $SOXR_SHA)" -C "$work"
+(cd "$work/soxr-$SOXR-Source" &&
+  cmake -S . -B build -Wno-dev -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DBUILD_SHARED_LIBS=OFF \
+        -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_LSR_BINDINGS=OFF -DWITH_OPENMP=OFF >&2 &&
+  cmake --build build -j "$JOBS" >&2 && cmake --install build >&2)
+
+log "dav1d $DAV1D"
+tar -xjf "$(fetch dav1d-$DAV1D.tar.bz2 https://code.videolan.org/videolan/dav1d/-/archive/$DAV1D/dav1d-$DAV1D.tar.bz2 $DAV1D_SHA)" -C "$work"
+(cd "$work/dav1d-$DAV1D" &&
+  meson setup build --prefix="$DEPS" --libdir=lib --buildtype=release --default-library=static \
+        -Denable_tools=false -Denable_tests=false -Dc_args="-mmacosx-version-min=13.0" >&2 &&
+  meson compile -C build >&2 && meson install -C build >&2)
+
+log "ffmpeg $FFMPEG"
+tar -xJf "$(fetch ffmpeg-$FFMPEG.tar.xz https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz $FFMPEG_SHA)" -C "$work"
+(cd "$work/ffmpeg-$FFMPEG" &&
+  PKG_CONFIG_LIBDIR=$DEPS/lib/pkgconfig ./configure --prefix="$OUT" \
+    --pkg-config=pkg-config --pkg-config-flags=--static \
+    --disable-autodetect --enable-audiotoolbox --enable-videotoolbox --enable-zlib --enable-bzlib --enable-iconv \
+    --enable-libmp3lame --enable-libsoxr --enable-libdav1d \
+    --disable-ffplay --disable-doc --disable-debug --disable-shared --enable-static \
+    --extra-cflags="-I$DEPS/include $CFLAGS" --extra-ldflags="-L$DEPS/lib -mmacosx-version-min=13.0" \
+    --extra-libs=-liconv >&2 &&
+  # `ffmpeg -buildconf` repeats the configure line: without the folders it was built in, which name this Mac's user.
+  sed -i '' -e "s|$DEPS|DEPS|g" -e "s|$OUT|PREFIX|g" config.h &&
+  make -s -j"$JOBS" >&2 && make -s install >&2)
+
+# What they load: macOS's own, and nothing else.
+for p in "$OUT/bin/ffmpeg" "$OUT/bin/ffprobe"; do
+  if otool -L "$p" | tail -n +2 | grep -v -E '^\s+(/usr/lib/|/System/)' | grep -q .; then
+    echo "$p loads a library that isn't macOS's own:" >&2
+    otool -L "$p" >&2
+    exit 1
+  fi
+done
+"$OUT/bin/ffmpeg" -hide_banner -buildconf | grep -q -- --enable-gpl && { echo "a GPL build" >&2; exit 1; }
+rm -rf "$OUT/include" "$OUT/lib" "$OUT/share"           # the libraries are inside the programs
+mkdir -p "$OUT/licences"
+cp "$work/ffmpeg-$FFMPEG/LICENSE.md" "$OUT/licences/ffmpeg-LICENSE.md"
+cp "$work/ffmpeg-$FFMPEG/COPYING.LGPLv2.1" "$OUT/licences/ffmpeg-COPYING.LGPLv2.1"
+cp "$work/lame-$LAME/COPYING" "$OUT/licences/lame-COPYING"
+cp "$work/soxr-$SOXR-Source/LICENCE" "$OUT/licences/soxr-LICENCE"
+cp "$work/dav1d-$DAV1D/COPYING" "$OUT/licences/dav1d-COPYING"
+rm -rf "$work"
+log "ffmpeg built in $(( $(date +%s) - started )) s"
+echo "$OUT"

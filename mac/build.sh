@@ -1,0 +1,249 @@
+#!/bin/bash
+# Makes dist/Leadertape.app from this checkout (docs/mac-app-plan.md, B1), the same way every time:
+#
+#   mac/build.sh               # then: open dist/Leadertape.app
+#   mac/build.sh lock          # writes mac/requirements.lock again (see below)
+#
+# 1. The page (npm ci, npm run build) and Leadertape's wheel.
+# 2. A whole Python, from python-build-standalone (pinned, checked), with Leadertape and its dependencies installed in
+#    it: each dependency at the version and the very file mac/requirements.lock names, checked by its hash. What
+#    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests), and every .py is compiled
+#    to its .pyc, never checked against the .py again (nothing may be written inside a signed app).
+# 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
+# 4. The shell (`swift build`), and Info.plist from Info.plist.in.
+# 5. The licences of everything in the app, in Contents/Resources/licences.
+# 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
+#    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
+#
+# requirements.lock is made by `mac/build.sh lock`: Leadertape's dependencies (pyproject.toml), resolved for Apple
+# silicon and the oldest macOS the app runs on, at the versions in .venv when there is one (the ones the tests run
+# with). Run it after changing a dependency, and commit the lock.
+#
+# Needs the Command Line Tools, Node.js (as Leadertape's own setup does) and the network the first time; downloads
+# and ffmpeg's build are kept in mac/.cache, the build's work in mac/build, and the app in dist/ (all git-ignored).
+# Apple silicon only.
+
+set -euo pipefail
+cd "$(dirname "$0")"
+MAC=$PWD
+ROOT=$(cd .. && pwd)
+
+MACOS=13.0                         # the oldest macOS the app runs on: LSMinimumSystemVersion, and the wheels chosen
+PBS_TAG=20261211
+PBS_URL=https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_TAG
+PYTHON=3.13.18
+PBS_FILE=cpython-$PYTHON+$PBS_TAG-aarch64-apple-darwin-install_only_stripped.tar.gz
+PBS_SHA=20f92cc152f5aa46ea47acace237833feb7c1b2a538e7845cca186aa69f99041
+# The same build in full: only its licences are used (those of what it's built with: OpenSSL, SQLite, libffi…).
+PBS_FULL=cpython-$PYTHON+$PBS_TAG-aarch64-apple-darwin-pgo+lto-full.tar.zst
+PBS_FULL_SHA=7fd2e4d0fee46ba2d4d4d26aae9259fb3934a6da412c6e8bb4978eec3fea486b
+WHEELS=(--only-binary=:all: --platform "macosx_${MACOS%%.*}_0_arm64" --python-version 3.13 --implementation cp --abi cp313)
+
+APP=$ROOT/dist/Leadertape.app
+RES=$APP/Contents/Resources
+WORK=$MAC/build
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml")
+
+say() { printf '\n== %s\n' "$*"; }
+
+[ "$(uname -m)" = arm64 ] || { echo "Leadertape's app is built on, and for, Apple silicon."; exit 1; }
+
+fetch() {        # fetch FILE SHA256: from the python-build-standalone release into .cache/src, checked
+  local file=.cache/src/$1
+  mkdir -p .cache/src
+  if [ ! -f "$file" ]; then
+    curl -fsSL -o "$file.part" "$PBS_URL/$1"
+    mv "$file.part" "$file"
+  fi
+  local got
+  got=$(shasum -a 256 "$file" | cut -d' ' -f1)
+  if [ "$got" != "$2" ]; then
+    echo "$1: checksum $got, not $2" >&2
+    rm -f "$file"
+    exit 1
+  fi
+  echo "$MAC/$file"
+}
+
+python_in() {    # python_in FOLDER: the pinned Python, unpacked there (as FOLDER/python)
+  rm -rf "$1" && mkdir -p "$1"
+  tar -xzf "$(fetch "$PBS_FILE" $PBS_SHA)" -C "$1"
+}
+
+if [ "${1:-}" = lock ]; then
+  say "Resolving Leadertape's dependencies for macOS $MACOS on Apple silicon"
+  python_in "$WORK/lock"
+  PY=$WORK/lock/python/bin/python3
+  constraints=()
+  if [ -x "$ROOT/.venv/bin/python" ]; then
+    "$ROOT/.venv/bin/python" -m pip freeze --exclude-editable > "$WORK/lock/constraints.txt"
+    constraints=(-c "$WORK/lock/constraints.txt")
+    echo "at the versions in .venv, where it has them"
+  fi
+  "$PY" - "$ROOT/pyproject.toml" > "$WORK/lock/wanted.txt" <<'PY'
+import sys, tomllib
+print("\n".join(tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]))
+PY
+  PIP_DISABLE_PIP_VERSION_CHECK=1 "$PY" -m pip install -q --dry-run --ignore-installed --target "$WORK/lock/t" \
+    "${WHEELS[@]}" "${constraints[@]}" --report "$WORK/lock/report.json" -r "$WORK/lock/wanted.txt"
+  "$PY" - "$WORK/lock/report.json" "$MACOS" > requirements.lock <<'PY'
+import json, sys
+report, macos = json.load(open(sys.argv[1])), sys.argv[2]
+print(f"# Leadertape's dependencies in the app, each the very file to install: made by `mac/build.sh lock`, for")
+print(f"# Apple silicon and macOS {macos} on. Don't edit it by hand.")
+for item in sorted(report["install"], key=lambda i: i["metadata"]["name"].lower()):
+    m, info = item["metadata"], item["download_info"]
+    sha = info["archive_info"]["hashes"]["sha256"]
+    print(f"{m['name']}=={m['version']} --hash=sha256:{sha}    # {info['url'].rsplit('/', 1)[-1]}")
+PY
+  rm -rf "$WORK/lock"
+  cat requirements.lock
+  exit
+fi
+
+started=$(date +%s)
+rm -rf "$WORK" "$APP"
+mkdir -p "$WORK" "$APP/Contents/MacOS" "$RES"
+
+say "The page, and Leadertape's wheel"
+npm ci --prefix "$ROOT/web" --no-audit --no-fund --loglevel=error
+npm run build --prefix "$ROOT/web" --silent
+# A Python with pip, for building: Leadertape's wheel, and ffmpeg's build tools. Kept, as those tools are made with it.
+BUILDER=$MAC/.cache/python-$PYTHON-$PBS_TAG
+[ -x "$BUILDER/python/bin/python3" ] || python_in "$BUILDER"
+PIP_DISABLE_PIP_VERSION_CHECK=1 "$BUILDER/python/bin/python3" -m pip wheel -q --no-deps -w "$WORK/wheel" "$ROOT"
+ls "$WORK"/wheel/leadertape-"$VERSION"-*.whl >/dev/null
+
+say "Python, with Leadertape in it"
+tar -xzf "$(fetch "$PBS_FILE" $PBS_SHA)" -C "$RES"           # makes python/
+PY=$RES/python/bin/python3
+export PIP_DISABLE_PIP_VERSION_CHECK=1
+"$PY" -m pip download -q --no-deps "${WHEELS[@]}" --require-hashes -r requirements.lock -d "$WORK/wheels"
+"$PY" -m pip install -q --no-index --find-links "$WORK/wheels" --no-deps --require-hashes -r requirements.lock
+"$PY" -m pip install -q --no-index --no-deps "$WORK"/wheel/leadertape-*.whl
+"$PY" -m pip check
+
+say "What the app doesn't need, taken out"
+P=$RES/python
+SITE=$P/lib/python3.13/site-packages
+"$PY" -m pip uninstall -q -y pip
+rm -rf "$P"/bin/{idle3*,pip*,pydoc3*,python3*-config} "$P"/include "$P"/share "$P"/lib/pkgconfig \
+       "$P"/lib/{tcl,tk,itcl,thread,libtcl}* "$P"/lib/libpython3*.dylib \
+       "$P"/lib/python3.13/{config-3.13-darwin,ensurepip,idlelib,tkinter,turtledemo,turtle.py} \
+       "$P"/lib/python3.13/lib-dynload/_tkinter.*
+find "$SITE" -type d -name tests -prune -exec rm -rf {} +
+rm -f "$SITE"/_sounddevice_data/portaudio-binaries/*.dll           # PortAudio for Windows
+find "$P" -name __pycache__ -type d -prune -exec rm -rf {} +
+"$PY" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$P/lib/python3.13" >/dev/null
+# Every module of Leadertape's imports, in the app's Python as it is now, and the native parts of its dependencies.
+# (Not __main__, which would rip. And none of the person's own things: everything Leadertape keeps is pointed here.)
+T=$WORK/check
+PYTHONDONTWRITEBYTECODE=1 LEADERTAPE_HOME=$T LEADERTAPE_CACHE=$T/cache LEADERTAPE_ENV=$T/.env "$PY" -I -B - <<'PY'
+import importlib, pkgutil
+import leadertape
+mods = [m.name for m in pkgutil.walk_packages(leadertape.__path__, "leadertape.") if m.name != "leadertape.__main__"]
+for m in mods:
+    importlib.import_module(m)
+import numpy, scipy.signal, sounddevice, pydantic_core  # noqa: F401
+print(f"{len(mods)} of Leadertape's modules import; numpy {numpy.__version__}, PortAudio {sounddevice.get_portaudio_version()[1]}")
+PY
+
+say "ffmpeg and ffprobe"
+FFMPEG=$(BUILD_PYTHON="$BUILDER/python/bin/python3" "$MAC/build-ffmpeg.sh")
+mkdir -p "$RES/bin"
+cp "$FFMPEG/bin/ffmpeg" "$FFMPEG/bin/ffprobe" "$RES/bin/"
+
+say "The shell"
+swift build -c release --arch arm64 2>&1 | grep -v "search path .* not found" | tail -1
+cp "$(swift build -c release --arch arm64 --show-bin-path)/Leadertape" "$APP/Contents/MacOS/Leadertape"
+sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$(git -C "$ROOT" rev-list --count HEAD)/" -e "s/@MACOS@/$MACOS/" \
+    Info.plist.in > "$APP/Contents/Info.plist"
+plutil -lint -s "$APP/Contents/Info.plist"
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+say "The licences"
+L=$RES/licences
+mkdir -p "$L/python" "$L/python-packages" "$L/ffmpeg"
+cp "$ROOT/LICENSE" "$L/Leadertape-LICENSE.txt"
+tar -xf "$(fetch "$PBS_FULL" $PBS_FULL_SHA)" -C "$WORK" python/licenses
+# Tk and what it draws with (X11, fonts) were taken out, and their licences with them.
+for f in "$WORK"/python/licenses/LICENSE.*.txt; do
+  case $(basename "$f") in
+    LICENSE.tcl.txt | LICENSE.tix.txt | LICENSE.libX*.txt | LICENSE.libxcb.txt | LICENSE.fontconfig.txt | LICENSE.freetype.txt) ;;
+    *) cp "$f" "$L/python/" ;;
+  esac
+done
+cp "$FFMPEG"/licences/* "$L/ffmpeg/"
+cp "$ROOT/web/node_modules/@fontsource-variable/jetbrains-mono/LICENSE" "$L/JetBrains-Mono-OFL.txt"
+"$PY" -I -B - "$SITE" "$L/python-packages" <<'PY'
+# Each package's own licence files, as its wheel carries them (named in its METADATA as License-File, in the
+# dist-info folder or its licenses/ folder), and anything else that's a licence beside its code.
+import email, pathlib, shutil, sys
+site, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for info in sorted(site.glob("*.dist-info")):
+    meta = email.message_from_string((info / "METADATA").read_text())
+    name = meta["Name"]
+    if name == "leadertape":
+        continue
+    found = [p for p in info.rglob("*") if p.is_file() and any(w in p.name.upper() for w in ("LICEN", "COPYING", "NOTICE", "AUTHORS"))]
+    if not found:
+        sys.exit(f"{name} carries no licence file")
+    for p in found:
+        dest = out / f"{name}-{meta['Version']}" / p.relative_to(info / "licenses" if p.is_relative_to(info / "licenses") else info)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(p, dest)
+PY
+cp licences/PortAudio-LICENSE.txt "$L/python-packages/sounddevice-"*/      # (sounddevice carries PortAudio, not its licence)
+cat > "$L/README.txt" <<EOF
+Leadertape $VERSION is free software, under the GNU General Public License, version 3 or (at your option) any later
+version: Leadertape-LICENSE.txt. Its source: https://github.com/mygoodgomez/vinylrip
+
+It's made with these, each under its own licence, in the folder named:
+
+- python: Python $PYTHON (python-build-standalone $PBS_TAG), and what it's built with.
+- python-packages: the Python packages Leadertape uses, each in its own folder, with the libraries their wheels
+  carry (numpy's and scipy's licence files name them; sounddevice carries PortAudio).
+- ffmpeg: ffmpeg and ffprobe, built under the LGPL, version 2.1 or later, with LAME (LGPL), soxr (LGPL) and dav1d
+  (BSD).
+- JetBrains-Mono-OFL.txt: the page's font, under the SIL Open Font License 1.1.
+EOF
+
+say "Signed, inside out, with the hardened runtime"
+IDENTITY=${LEADERTAPE_SIGN_IDENTITY:--}
+entitlements() {
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'
+  for k in "$@"; do printf '  <key>%s</key><true/>\n' "$k"; done
+  printf '</dict></plist>\n'
+}
+# Only the app asks for the microphone; the Python under it gets the audio all the same (B0's second answer).
+entitlements com.apple.security.device.audio-input > "$WORK/app.entitlements"
+if [ "$IDENTITY" = - ]; then
+  # Signed ad hoc, a program has no team, and the hardened runtime then lets it load no library that isn't
+  # macOS's own: Python's extension modules need this (B0's third answer). Not with a Developer ID.
+  entitlements com.apple.security.cs.disable-library-validation > "$WORK/python.entitlements"
+  stamp=(--timestamp=none)
+  echo "ad hoc (LEADERTAPE_SIGN_IDENTITY is unset)"
+else
+  entitlements > "$WORK/python.entitlements"
+  stamp=(--timestamp)
+  echo "as $IDENTITY"
+fi
+sign() { codesign --force --sign "$IDENTITY" --options runtime "${stamp[@]}" "$@" 2>&1 | { grep -v "replacing existing signature" || true; } >&2; }
+n=0
+while IFS= read -r -d '' f; do
+  case $(file -b "$f") in
+    *Mach-O*executable*) ;;                                     # the programs after the libraries they load
+    *Mach-O*) sign "$f"; n=$((n + 1)) ;;
+  esac
+done < <(find "$RES" -type f -print0)
+sign "$RES/bin/ffmpeg" "$RES/bin/ffprobe"                         # static: no libraries but macOS's own
+sign --entitlements "$WORK/python.entitlements" "$P/bin/python3.13"
+leftover=$(find "$RES" -type f -perm +111 -print0 | xargs -0 file | grep 'Mach-O.*executable' | cut -d: -f1 |
+           grep -v -x -e "$RES/bin/ffmpeg" -e "$RES/bin/ffprobe" -e "$P/bin/python3.13" || true)
+[ -z "$leftover" ] || { echo "programs signed by nothing here: $leftover"; exit 1; }
+sign --entitlements "$WORK/app.entitlements" "$APP"
+codesign --verify --deep --strict "$APP"
+echo "$n libraries signed, then ffmpeg, ffprobe, python3.13 and the app"
+
+say "Built in $(( $(date +%s) - started )) s: $(du -sh "$APP" | cut -f1)"
+echo "open $APP"

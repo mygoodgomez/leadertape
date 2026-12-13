@@ -1,0 +1,139 @@
+#!/bin/bash
+# The check every Mac package runs (docs/mac-app-plan.md, section 3), on the app mac/build.sh makes:
+#
+#   mac/check.sh                 # builds the app, then checks it
+#   mac/check.sh --no-build      # checks dist/Leadertape.app as it is
+#   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
+#
+# It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
+# (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
+# Then, through the engine the app started and with the token it made, as the page would: it records ten seconds,
+# stops, and sees the rip with its recording. It quits the app (SIGTERM, as logging out does), and checks that
+# nothing of the app's is left running and the rip is still there.
+#
+# The screenshot is asked for, as it needs Screen Recording for the app this runs in (Terminal, say): without it,
+# macOS puts a question about it on the screen.
+#
+# What a script can't see is for the eyes: the menus, the Dock, a notification, a permission prompt.
+
+set -euo pipefail
+cd "$(dirname "$0")"
+APP=$(cd .. && pwd)/dist/Leadertape.app
+build=1 shot=
+for arg in "$@"; do
+  case $arg in
+    --no-build) build= ;;
+    --screenshot) shot=1 ;;
+    *) echo "mac/check.sh [--no-build] [--screenshot]"; exit 2 ;;
+  esac
+done
+[ -z "$build" ] || ./build.sh
+[ -d "$APP" ] || { echo "There's no app at $APP: mac/build.sh makes it."; exit 1; }
+
+ok() { printf '  ok  %s\n' "$*"; }
+fail() { printf 'FAILED  %s\n' "$*"; quit; [ -n "${T:-}" ] && { echo "--- engine.log"; tail -20 "$T/logs/engine.log" 2>/dev/null; echo "--- shell.log"; tail -20 "$T/logs/shell.log" 2>/dev/null; echo "(all in $T)"; }; exit 1; }
+
+# The processes running a program from inside this app: the shell, its Python (the engine, the recorder) and
+# ffmpeg, which is started by name and so is found by the file it runs.
+ours() {
+  lsof -d txt -Fpn 2>/dev/null | awk -v app="$APP/" '/^p/ { pid = substr($0, 2) } /^n/ { if (index(substr($0, 2), app) == 1) print pid }' | sort -u
+}
+# On the way out, however it ends: the app this launched, quit.
+quit() { [ -z "${SHELL_PID:-}" ] || kill -TERM "$SHELL_PID" 2>/dev/null || true; }
+trap quit EXIT
+running=$(pgrep -fl "Leadertape.app/Contents/MacOS/Leadertape" || true)
+[ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
+
+# A field of a JSON file: field FILE a.b.0.c (empty for null).
+field() {
+  /usr/bin/python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."):
+    d = d[int(k)] if isinstance(d, list) else d[k]
+print("" if d is None else d)' "$1" "$2"
+}
+
+T=$(mktemp -d "${TMPDIR%/}/leadertape-check.XXXXXX")
+echo "The app: $APP"
+echo "Its data and logs: $T"
+mkdir -p "$T/home"
+printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T/Processed Rips" > "$T/home/settings.json"
+# The side: 40 s at 48 kHz, 24-bit, slightly different in each channel. Made with the app's own ffmpeg.
+"$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi \
+  -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=40" -c:a pcm_s24le "$T/side.wav"
+
+started=$(date +%s)
+open -n --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
+        --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$T/shell.json" \
+        --env LEADERTAPE_FAKE_INPUT="$T/side.wav" "$APP"
+for _ in $(seq 600); do
+  [ -f "$T/shell.json" ] && [ "$(field "$T/shell.json" loaded)" = True ] && break
+  sleep 0.1
+done
+[ -f "$T/shell.json" ] && [ "$(field "$T/shell.json" loaded)" = True ] || fail "the page didn't load within 60 s"
+PORT=$(field "$T/shell.json" port)
+TOKEN=$(field "$T/shell.json" token)
+SHELL_PID=$(field "$T/shell.json" shell_pid)
+ok "launched: the engine ready on port $PORT and the page loaded, $(( $(date +%s) - started )) s after open"
+
+# api METHOD PATH [BODY]: the answer in $T/answer.json; fails unless it's 200.
+api() {
+  local status
+  status=$(curl -s -o "$T/answer.json" -w '%{http_code}' -X "$1" -H "X-Leadertape-Token: $TOKEN" \
+                -H 'Content-Type: application/json' ${3:+--data "$3"} "http://127.0.0.1:$PORT$2")
+  [ "$status" = 200 ] || fail "$1 $2 answered $status: $(cat "$T/answer.json")"
+}
+api GET /api/system
+api GET /api/record/inputs
+DEVICE=$(field "$T/answer.json" devices.0.name)
+[ -n "$DEVICE" ] || fail "no pretend interface"
+ok "the interface: $DEVICE"
+
+api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
+RIP=$(field "$T/answer.json" job)
+for _ in $(seq 300); do
+  api GET /api/record
+  [ -z "$(field "$T/answer.json" error)" ] || fail "the recording: $(field "$T/answer.json" error)"
+  awk "BEGIN { exit !($(field "$T/answer.json" seconds) >= 10) }" && break
+  sleep 0.1
+done
+SECONDS_IN=$(field "$T/answer.json" seconds)
+awk "BEGIN { exit !($SECONDS_IN >= 10) }" || fail "10 s weren't recorded within 30 s ($SECONDS_IN s)"
+api POST /api/record/stop
+for _ in $(seq 300); do
+  api GET /api/record
+  [ "$(field "$T/answer.json" phase)" = idle ] && break
+  sleep 0.1
+done
+[ "$(field "$T/answer.json" phase)" = idle ] || fail "the recording didn't stop within 30 s"
+api GET "/api/jobs/$RIP"
+[ "$(field "$T/answer.json" status)" = recorded ] || fail "the rip is $(field "$T/answer.json" status), not recorded"
+RECORDING=$(field "$T/answer.json" recording)
+case $RECORDING in "$T/Recordings/"*) ;; *) fail "the recording is at $RECORDING, not in the Recordings folder set" ;; esac
+LENGTH=$("$APP/Contents/Resources/bin/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$RECORDING")
+awk "BEGIN { exit !($LENGTH >= 9.5) }" || fail "the recording is $LENGTH s long"
+ok "recorded and stopped: rip $RIP, $(basename "$RECORDING"), $LENGTH s"
+
+WINDOW=$(field "$T/shell.json" window)
+if [ -z "$shot" ]; then
+  :
+elif screencapture -x -o -l "$WINDOW" "$T/window.png" 2>/dev/null && [ -s "$T/window.png" ]; then
+  ok "a screenshot of the window: $T/window.png"
+else
+  echo "  --  no screenshot (screencapture needs Screen Recording for the app this runs in)"
+fi
+
+kill -TERM "$SHELL_PID"
+for _ in $(seq 200); do
+  [ -z "$(ours)" ] && break
+  sleep 0.1
+done
+left=$(ours)
+[ -z "$left" ] || fail "still running 20 s after quitting: $(ps -o pid=,command= -p "$(echo $left | tr ' ' ',')")"
+ok "quit: nothing of the app's left running"
+grep -q '"status": *"recorded"' "$T/home/jobs/$RIP/job.json" || fail "the rip wasn't kept as recorded"
+ok "the rip kept"
+grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
+ok "no traceback in the engine's log"
+echo "All good, in $(( $(date +%s) - started )) s."

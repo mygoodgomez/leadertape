@@ -278,7 +278,11 @@ class Recorder:
                 self.phase = "stopping"
                 self._command(cmd)
                 self._event("status", self.status())
-                threading.Timer(STOP_S, self._unstick, [self.proc]).start()
+                # A daemon, as the lease's: otherwise Leadertape, stopping, would wait the whole STOP_S for it after
+                # every recording or level check. Stopping, close() sees the recorder stopped instead.
+                unstick = threading.Timer(STOP_S, self._unstick, [self.proc])
+                unstick.daemon = True
+                unstick.start()
             return self.status()
 
     def _unstick(self, proc: subprocess.Popen) -> None:
