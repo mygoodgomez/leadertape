@@ -289,6 +289,8 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   useHostEvent("undo", () => {
     if (!(document.activeElement as HTMLElement | null)?.closest("input, textarea, select, [contenteditable], dialog")) undoHere();
   });
+  // Help › Keyboard Shortcuts, from the Mac app's menu: the shortcuts, as `?` shows them.
+  useHostEvent("shortcuts", () => setShortcuts(true));
 
   // Keyboard: space plays, J/K go to the previous or next start or end (track 1's start, its end, track 2's
   // start…), arrows nudge the selected one, ⌘Z undoes.

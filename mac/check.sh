@@ -7,9 +7,15 @@
 #
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
-# Then, through the engine the app started and with the token it made, as the page would: it records ten seconds,
-# stops, and sees the rip with its recording. It quits the app (SIGTERM, as logging out does), and checks that
-# nothing of the app's is left running and the rip is still there.
+# It sees the launch screen come first, and go once the page says it has drawn (which it says through the bridge,
+# with its theme and its title bar), and the microphone not asked for (on the pretend interface, nothing would be
+# recorded from it, and the question would be on the screen). Then, through the engine the app started and with
+# the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. It ends
+# the engine, as if it had crashed, and sees the window say so. It quits the app (SIGTERM, as logging out does), and
+# checks that nothing of the app's is left running and the rip is still there.
+#
+# Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
+# with the engine's own words in its log, and quits it again, with nothing left running.
 #
 # The screenshot is asked for, as it needs Screen Recording for the app this runs in (Terminal, say): without it,
 # macOS puts a question about it on the screen.
@@ -51,7 +57,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."):
     d = d[int(k)] if isinstance(d, list) else d[k]
-print("" if d is None else d)' "$1" "$2"
+print("" if d is None else ",".join(map(str, d)) if isinstance(d, list) else d)' "$1" "$2"
 }
 
 T=$(mktemp -d "${TMPDIR%/}/leadertape-check.XXXXXX")
@@ -63,19 +69,50 @@ printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T
 "$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi \
   -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=40" -c:a pcm_s24le "$T/side.wav"
 
+# launch INFO SIDE: the app, with everything in $T, its pretend interface playing SIDE; INFO is where it says what it
+# shows. Its pid in $SHELL_PID once it has said.
+launch() {
+  open -n --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
+          --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$1" --env LEADERTAPE_FAKE_INPUT="$2" "$APP"
+  for _ in $(seq 100); do [ -s "$1" ] && break; sleep 0.1; done
+  [ -s "$1" ] || fail "the app didn't start within 10 s"
+  SHELL_PID=$(field "$1" shell_pid)
+}
+# until INFO FIELD VALUE SECONDS: waits until the app says FIELD is VALUE; fails if it doesn't in time.
+until_said() {
+  for _ in $(seq $(( $4 * 10 ))); do
+    [ "$(field "$1" "$2")" = "$3" ] && return
+    sleep 0.1
+  done
+  fail "the app's $2 is $(field "$1" "$2"), not $3, after $4 s"
+}
+# all_quit: quits the app (SIGTERM), and checks that nothing of the app's is left running 20 s later.
+all_quit() {
+  kill -TERM "$SHELL_PID"
+  for _ in $(seq 200); do
+    [ -z "$(ours)" ] && break
+    sleep 0.1
+  done
+  left=$(ours)
+  [ -z "$left" ] || fail "still running 20 s after quitting: $(ps -o pid=,command= -p "$(echo $left | tr ' ' ',')")"
+  SHELL_PID=
+}
+
 started=$(date +%s)
-open -n --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
-        --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$T/shell.json" \
-        --env LEADERTAPE_FAKE_INPUT="$T/side.wav" "$APP"
-for _ in $(seq 600); do
-  [ -f "$T/shell.json" ] && [ "$(field "$T/shell.json" loaded)" = True ] && break
-  sleep 0.1
-done
-[ -f "$T/shell.json" ] && [ "$(field "$T/shell.json" loaded)" = True ] || fail "the page didn't load within 60 s"
+launch "$T/shell.json" "$T/side.wav"
+until_said "$T/shell.json" screen page 60
+[ "$(field "$T/shell.json" loaded)" = True ] || fail "the page said it was ready before it had loaded"
 PORT=$(field "$T/shell.json" port)
 TOKEN=$(field "$T/shell.json" token)
-SHELL_PID=$(field "$T/shell.json" shell_pid)
-ok "launched: the engine ready on port $PORT and the page loaded, $(( $(date +%s) - started )) s after open"
+ok "launched: the engine ready on port $PORT and the page drawn, $(( $(date +%s) - started )) s after open"
+[ "$(field "$T/shell.json" screens)" = launch,page ] || fail "the window showed $(field "$T/shell.json" screens)"
+ok "the launch screen first, gone once the page said it was ready"
+[ "$(field "$T/shell.json" microphone)" = "not asked (the pretend interface)" ] ||
+  fail "the microphone: $(field "$T/shell.json" microphone)"
+ok "the microphone not asked for, on the pretend interface"
+until_said "$T/shell.json" title_bar 38 10
+[ "$(field "$T/shell.json" theme)" = system ] || fail "the page's theme came as $(field "$T/shell.json" theme)"
+ok "the page told the shell its theme (system) and its title bar (38 px)"
 
 # api METHOD PATH [BODY]: the answer in $T/answer.json; fails unless it's 200.
 api() {
@@ -124,16 +161,27 @@ else
   echo "  --  no screenshot (screencapture needs Screen Recording for the app this runs in)"
 fi
 
-kill -TERM "$SHELL_PID"
-for _ in $(seq 200); do
-  [ -z "$(ours)" ] && break
-  sleep 0.1
-done
-left=$(ours)
-[ -z "$left" ] || fail "still running 20 s after quitting: $(ps -o pid=,command= -p "$(echo $left | tr ' ' ',')")"
+# The engine ended as if it had crashed: the window says it stopped.
+ENGINE_PID=$(field "$T/shell.json" engine_pid)
+kill -KILL "$ENGINE_PID"
+until_said "$T/shell.json" screen stopped 10
+[ "$(field "$T/shell.json" failure)" = "Leadertape's engine stopped." ] || fail "it said: $(field "$T/shell.json" failure)"
+ok "the engine ended: the window says “Leadertape's engine stopped.”, with “Try again” and “Show the log”"
+
+all_quit
 ok "quit: nothing of the app's left running"
 grep -q '"status": *"recorded"' "$T/home/jobs/$RIP/job.json" || fail "the rip wasn't kept as recorded"
 ok "the rip kept"
 grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
 ok "no traceback in the engine's log"
+
+# An engine that can't start: its pretend side isn't there, so it stops at once, saying why.
+launch "$T/shell-failed.json" "$T/no such side.wav"
+until_said "$T/shell-failed.json" screen failed 60
+[ "$(field "$T/shell-failed.json" failure)" = "Leadertape's engine stopped before it was ready." ] ||
+  fail "it said: $(field "$T/shell-failed.json" failure)"
+grep -q "no such side.wav isn't a recording that can be read" "$T/logs/engine.log" || fail "the engine's log doesn't say why"
+ok "an engine that can't start: the window says “Leadertape's engine stopped before it was ready.”, with its log"
+all_quit
+ok "quit: nothing of the app's left running"
 echo "All good, in $(( $(date +%s) - started )) s."

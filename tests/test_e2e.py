@@ -3300,6 +3300,23 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     assert host_calls(page, "openNotificationSettings") == [{"name": "openNotificationSettings", "args": []}]
 
 
+def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, page, tmp_path):
+    """A menu that goes to another page (Settings…, New Rip, Rips) leaves the field being typed in first, as ⌘, does in
+    a browser: a field that saves as it's left is saved, not taken away with what was typed."""
+    from playwright.sync_api import expect
+    server = fake_host_folders_server
+    page.goto(server + "#/settings/files")
+    field = page.get_by_role("textbox", name="Recordings folder")
+    typed = tmp_path / "Typed recordings"
+    field.focus()
+    field.fill(str(typed))
+    with page.expect_response(lambda r: r.request.method != "GET" and r.url == server + "api/settings") as saved:
+        host_send(page, "navigate", hash="#/rips")
+    assert saved.value.ok, saved.value.text()
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    assert page.request.get(server + "api/settings").json()["recordings_folder"] == str(typed)
+
+
 def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_rip_server, offline_rip, tmp_path, page):
     """In the app, New rip's "Choose a file" is the Mac's file panel, not the browser's file box, and the recording
     chosen is a rip where it is: not copied into the Recordings folder."""
@@ -3411,7 +3428,7 @@ def test_a_missing_recording_in_a_browser(server, offline_rip, tmp_path, page):
 def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monkeypatch):
     """The success screen tells the app File › Show in Finder can be used while it's up, and does what the folder
     line does when it's chosen; gone, it tells the app so. Edit › Undo undoes the review's last edit, as ⌘Z
-    does."""
+    does, and Help › Keyboard Shortcuts shows the review's, as ? does."""
     from playwright.sync_api import expect
     server = fake_host_rip_server
     shown = []
@@ -3436,3 +3453,8 @@ def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monke
         host_send(page, "undo")
     answer.value.finished()
     assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
+
+    shortcuts = page.get_by_role("dialog", name="Keyboard shortcuts")
+    expect(shortcuts).to_have_count(0)
+    host_send(page, "shortcuts")
+    expect(shortcuts).to_be_visible()

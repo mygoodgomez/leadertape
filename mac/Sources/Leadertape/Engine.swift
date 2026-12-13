@@ -1,0 +1,191 @@
+// The engine: `python3 -m leadertape serve --app`, as a child of the app (docs/mac-app-plan.md, A2). It says it's
+// ready, and sends notifications, as JSON lines on its stdout; it stops when its stdin closes, which happens by
+// itself if the app crashes, so nothing is left running. Its stderr is its log, engine.log.
+
+import Foundation
+
+/// The page keeps its theme and sidebar per address (localStorage), so the engine is asked for the same port each
+/// launch: 8766, or if something else has that, the first free one of the next few, so the address stays the same
+/// from one launch to the next even then. Only with all of those taken is it any free port.
+let ports = Array(8766...8775)
+let python = resources.appendingPathComponent("python/bin/python3")
+let engineLog = logs.appendingPathComponent("engine.log")
+
+/// Whether nothing is listening on 127.0.0.1:`port`, so the engine can have it.
+func portIsFree(_ port: Int) -> Bool {
+    let s = socket(AF_INET, SOCK_STREAM, 0)
+    guard s >= 0 else { return false }
+    defer { close(s) }
+    var on: Int32 = 1          // as uvicorn binds: a port whose last connections are still closing (TIME_WAIT) is free
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(UInt16(port).bigEndian)
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    return withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    } == 0
+}
+
+/// A new token each launch, for the engine to accept the shell's calls (and the page's) by.
+func newToken() -> String {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+        return (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
+    }
+    return bytes.map { String(format: "%02x", $0) }.joined()
+}
+
+final class Engine {
+    let token = newToken()
+    private(set) var port: Int?
+    private var process: Process?
+    private var stdin: Pipe?
+    private var pending = Data()
+    private var stopping = false
+    private var readyBy: DispatchWorkItem?
+    /// Where this start's output begins in engine.log, for the end of it to be shown if it stops.
+    private var logFrom: UInt64 = 0
+
+    /// Once it's listening, on the main queue.
+    var onReady: ((Int) -> Void)?
+    /// It ended, or never started, without the shell asking: whether it had been ready, and what's known of why.
+    var onFailed: ((_ wasReady: Bool, _ why: String) -> Void)?
+    /// A notification it sent, `{"t": "notify", "kind", "text", "rip"}`, on the main queue: B4 shows them.
+    var onNotify: (([String: Any]) -> Void)?
+
+    var pid: Int32? { process?.processIdentifier }
+    var running: Bool { process?.isRunning ?? false }
+
+    /// The engine's environment: the app's, with ffmpeg and ffprobe from the bundle first, and no Python settings
+    /// from outside (a PYTHONPATH of the person's would reach into the bundle's Python).
+    private func environment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("PYTHON") }
+        env["PATH"] = resources.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"      // nothing is written inside a signed bundle
+        env["PYTHONNOUSERSITE"] = "1"
+        env["LEADERTAPE_TOKEN"] = token
+        env.removeValue(forKey: "LEADERTAPE_FAKE_INPUT")
+        env.removeValue(forKey: "LEADERTAPE_SHELL_INFO")
+        return env
+    }
+
+    /// Starts it, and waits a minute at most for it to say it's ready. Whatever goes wrong is said by `onFailed`.
+    func start() {
+        stopping = false
+        port = nil
+        pending = Data()
+        let p = Process()
+        do {
+            try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+            freshen(engineLog)
+            if !FileManager.default.fileExists(atPath: engineLog.path) {
+                FileManager.default.createFile(atPath: engineLog.path, contents: nil)
+            }
+            let log = try FileHandle(forWritingTo: engineLog)
+            logFrom = log.seekToEndOfFile()
+
+            let free = ports.first(where: portIsFree) ?? 0
+            var args = ["-m", "leadertape", "serve", "--app", "--port", String(free)]
+            if let fakeInput { args += ["--fake-input", fakeInput] }
+            p.executableURL = python
+            p.arguments = args
+            p.environment = environment()
+            let input = Pipe(), output = Pipe()
+            p.standardInput = input
+            p.standardOutput = output
+            p.standardError = log
+            output.fileHandleForReading.readabilityHandler = { [weak self] h in
+                let data = h.availableData
+                if data.isEmpty { h.readabilityHandler = nil } else { self?.received(data) }
+            }
+            p.terminationHandler = { [weak self] p in
+                DispatchQueue.main.async { self?.ended(p) }
+            }
+            try p.run()
+            try? log.close()          // (the engine has its own copy)
+            process = p
+            stdin = input
+            note("engine started, pid \(p.processIdentifier): \(args.joined(separator: " "))")
+        } catch {
+            note("engine didn't start: \(error)")
+            onFailed?(false, "Leadertape's engine couldn't be started: \(error.localizedDescription)")
+            return
+        }
+        let late = DispatchWorkItem { [weak self] in
+            guard let self, self.process === p, self.port == nil else { return }
+            note("engine not ready after 60 s: stopped")
+            self.stop()
+            self.onFailed?(false, "Leadertape's engine didn't get ready within a minute.")
+        }
+        readyBy = late
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: late)
+    }
+
+    private func ended(_ p: Process) {
+        note("engine exited: \(p.terminationStatus)")
+        guard process === p else { return }
+        process = nil
+        readyBy?.cancel()
+        if stopping { return }
+        let wasReady = port != nil
+        onFailed?(wasReady, wasReady ? "Leadertape's engine stopped." : "Leadertape's engine stopped before it was ready.")
+    }
+
+    private func received(_ data: Data) {
+        pending.append(data)
+        while let nl = pending.firstIndex(of: 0x0A) {
+            let line = pending[pending.startIndex..<nl]
+            pending.removeSubrange(pending.startIndex...nl)
+            guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let t = obj["t"] as? String
+            else {
+                note("engine said something that isn't a line for the shell: \(String(decoding: line, as: UTF8.self))")
+                continue
+            }
+            switch t {
+            case "ready":
+                guard let port = (obj["port"] as? NSNumber)?.intValue else { continue }
+                note("engine ready on port \(port), version \(obj["version"] ?? "?")")
+                DispatchQueue.main.async {
+                    self.readyBy?.cancel()
+                    self.port = port
+                    self.onReady?(port)
+                }
+            case "notify":
+                note("notification (\(obj["kind"] ?? "?")): \(obj["text"] ?? "")")
+                DispatchQueue.main.async { self.onNotify?(obj) }
+            default:
+                note("engine sent \(t)")
+            }
+        }
+    }
+
+    /// The end of what this start of the engine wrote to its log: at most `lines` lines.
+    func logTail(lines: Int = 14) -> String {
+        guard let h = try? FileHandle(forReadingFrom: engineLog) else { return "" }
+        defer { try? h.close() }
+        let end = h.seekToEndOfFile()
+        let from = max(logFrom, end > 16_384 ? end - 16_384 : 0)
+        h.seek(toFileOffset: from)
+        let text = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
+        return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines + 1)
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Stops the engine as it asks to be: its stdin closed. It gives itself a few seconds to finish (a recording is
+    /// kept); after 8 it's ended, and after 10 killed.
+    func stop() {
+        stopping = true
+        readyBy?.cancel()
+        guard let p = process, p.isRunning else { return }
+        try? stdin?.fileHandleForWriting.close()
+        let deadline = Date().addingTimeInterval(8)
+        while p.isRunning && Date() < deadline { usleep(50_000) }
+        if p.isRunning {
+            note("engine didn't stop within 8 s: ended")
+            p.terminate()
+            usleep(2_000_000)
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+    }
+}

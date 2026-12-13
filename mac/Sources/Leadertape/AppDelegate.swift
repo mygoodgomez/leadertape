@@ -1,0 +1,358 @@
+// The app: one window, showing the launch screen until the page has drawn, then the page; or, when the engine
+// didn't start or stopped, the screen that says so.
+
+import AppKit
+import AVFoundation
+import WebKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+    let engine = Engine()
+    var window: NSWindow!
+    var web: WebView!
+    /// Over the web view while it isn't showing the page: the launch screen, or the engine's failure.
+    var cover: NSView?
+    var sigterm: DispatchSourceSignal?
+
+    /// What the window shows: `launch`, `page`, `failed` (the engine didn't start) or `stopped` (it stopped
+    /// after); and each in turn since launch, for mac/check.sh.
+    var screen = "launch" { didSet { if screen != oldValue { screens.append(screen) }; writeInfo() } }
+    var screens = ["launch"]
+    var failure: String?
+    var loaded = false
+    var microphoneAnswered = false
+    var microphone = "not asked"
+    var pageAsked = false
+    var fullScreen = false
+    var loadTries = 0
+    /// What the page has said (`Bridge.swift`).
+    var theme = "system"
+    var menuState: [String: Bool] = [:]
+    var panelOpen = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        note("--- launched, \(Bundle.main.bundlePath), \(appVersion)")
+        // SIGTERM (mac/check.sh, or the system) quits as Quit does, so the engine is stopped properly.
+        signal(SIGTERM, SIG_IGN)
+        sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sigterm?.setEventHandler { note("SIGTERM"); NSApp.terminate(nil) }
+        sigterm?.resume()
+
+        NSWindow.allowsAutomaticWindowTabbing = false       // one window, so no tabs
+        makeMenus()
+        makeWindow()
+        engine.onReady = { [weak self] _ in self?.loadPage() }
+        engine.onFailed = { [weak self] wasReady, why in self?.engineFailed(wasReady: wasReady, why: why) }
+        askForMicrophone()
+        engine.start()
+        writeInfo()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        engine.stop()
+        note("quit")
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    // MARK: the microphone
+
+    /// macOS asks once whether Leadertape may record, in its name; while that question is on screen, Record would fail
+    /// (B0's second answer). So it's asked before the page is shown, and the page waits for the answer. Not on the
+    /// pretend interface, which records from no microphone: so mac/check.sh never puts the question on screen.
+    func askForMicrophone() {
+        let answered = { [weak self] (what: String) in
+            guard let self else { return }
+            self.microphone = what
+            self.microphoneAnswered = true
+            note("the microphone: \(what)")
+            self.loadPage()
+        }
+        if fakeInput != nil { return answered("not asked (the pretend interface)") }
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: answered("allowed")
+        case .denied: answered("refused")          // the recording will be silent: allowed again in System Settings
+        case .restricted: answered("restricted")
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                DispatchQueue.main.async { answered(ok ? "allowed, asked now" : "refused, asked now") }
+            }
+        @unknown default: answered("unknown")
+        }
+    }
+
+    // MARK: the window
+
+    func makeWindow() {
+        let config = WKWebViewConfiguration()
+        // A launch for a check keeps nothing of the page's (its theme, the sidebar) where the person's app keeps it.
+        config.websiteDataStore = keepsNothing ? .nonPersistent() : .default()
+        config.mediaTypesRequiringUserActionForPlayback = []           // sound may play without a click first
+        config.preferences.tabFocusesLinks = true    // Tab goes to every button and link, as in Chrome (A1)
+        config.userContentController.add(self, name: "leadertape")
+        web = WebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = false
+        web.allowsMagnification = false
+        web.pageZoom = (Kept["PageZoom"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 1
+        web.underPageBackgroundColor = Palette.paper
+        #if DEBUG
+        web.isInspectable = true
+        #endif
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "Leadertape"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbar = NSToolbar()              // an empty toolbar, so the title bar is 38px: the page's own
+        window.toolbarStyle = .unifiedCompact
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.isExcludedFromWindowsMenu = true    // the Window menu has its own item for it
+        window.minSize = NSSize(width: 1100, height: 700)
+        window.backgroundColor = Palette.paper
+        window.delegate = self
+        followTheme(Kept["Theme"] as? String ?? "system")      // as the page last had it, so nothing flashes
+        let content = NSView()
+        web.frame = content.bounds
+        web.autoresizingMask = [.width, .height]
+        content.addSubview(web)
+        window.contentView = content
+        show(LaunchScreen())
+        if keepsNothing {
+            window.center()
+        } else {
+            let placed = window.setFrameUsingName("Main")
+            window.setFrameAutosaveName("Main")                // its size and place, remembered
+            if !placed { window.center() }
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Something over the page (or nothing: the page).
+    func show(_ view: NSView?) {
+        cover?.removeFromSuperview()
+        cover = view
+        guard let view, let content = window.contentView else { return }
+        view.frame = content.bounds
+        view.autoresizingMask = [.width, .height]
+        content.addSubview(view, positioned: .above, relativeTo: web)
+    }
+
+    /// The window's own parts (its buttons, its background, the screens here) follow the page's theme.
+    func followTheme(_ theme: String) {
+        self.theme = theme
+        window.appearance = theme == "light" ? NSAppearance(named: .aqua)
+            : theme == "dark" ? NSAppearance(named: .darkAqua) : nil
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        fullScreen = true
+        send("window", ["fullscreen": true])
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        fullScreen = false
+        send("window", ["fullscreen": false])
+    }
+
+    // MARK: the page and the engine
+
+    /// The engine's page, once the engine is ready and the microphone's question answered.
+    func loadPage() {
+        guard microphoneAnswered, let port = engine.port, !pageAsked else { return }
+        pageAsked = true
+        loaded = false
+        loadTries = 0
+        writeInfo()
+        let scripts = web.configuration.userContentController
+        scripts.removeAllUserScripts()      // the switches as they are now
+        scripts.addUserScript(WKUserScript(source: pageScript(switches: switches()), injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
+        web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+    }
+
+    /// Whether `url` is the engine's own: only those stay in the window.
+    func isEngine(_ url: URL?) -> Bool {
+        guard let url, let port = engine.port else { return false }
+        return url.scheme == "http" && url.host == "127.0.0.1" && url.port == port
+    }
+
+    func engineFailed(wasReady: Bool, why: String) {
+        note("the engine failed: \(why)")
+        pageAsked = false
+        failure = why
+        web.load(URLRequest(url: URL(string: "about:blank")!))         // the page stops asking an engine that's gone
+        let text = wasReady
+            ? "\(why) Anything that was being recorded is kept, up to where it stopped. “Try again” starts it again."
+            : "\(why) “Show the log” shows the whole of its log in the Finder, to send with a report."
+        show(FailureScreen(heading: wasReady ? "Leadertape stopped" : "Leadertape couldn't start", text: text,
+                           log: engine.logTail(), target: self, tryAgain: #selector(tryAgain),
+                           showLog: #selector(showLog)))
+        screen = wasReady ? "stopped" : "failed"
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func tryAgain() {
+        note("try again")
+        failure = nil
+        show(LaunchScreen())
+        screen = "launch"
+        engine.start()
+    }
+
+    @objc func showLog() {
+        NSWorkspace.shared.activateFileViewerSelecting([engineLog])
+    }
+
+    /// LEADERTAPE_SHELL_INFO, for mac/check.sh: readable by this user only, as it holds the token.
+    func writeInfo() {
+        guard let infoFile else { return }
+        let info: [String: Any] = [
+            "port": engine.port ?? NSNull(), "token": engine.token, "engine_pid": engine.pid ?? NSNull(),
+            "shell_pid": ProcessInfo.processInfo.processIdentifier, "window": window?.windowNumber ?? NSNull(),
+            "loaded": loaded, "screen": screen, "screens": screens, "failure": failure ?? NSNull(),
+            "microphone": microphone, "theme": theme, "title_bar": web.map { $0.titleBar.height } ?? NSNull(),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
+        FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])
+    }
+}
+
+// MARK: - what the web view asks
+
+extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    /// Only the engine's own address stays in the window. A link elsewhere (Discogs, Bandcamp) opens in the default
+    /// browser; a link that downloads (the report as Markdown) asks where to save it.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        if action.shouldPerformDownload { return decisionHandler(.download) }
+        if isEngine(url) || ["about", "blob", "data"].contains(url?.scheme ?? "") { return decisionHandler(.allow) }
+        if let url, action.targetFrame?.isMainFrame ?? true { openOutside(url) }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let attachment = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "")
+            .lowercased().hasPrefix("attachment")
+        decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
+    }
+
+    /// A link that would open a new window: the engine's own in this one, anything else in the browser.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url {
+            if isEngine(url) { web.load(action.request) } else { openOutside(url) }
+        }
+        return nil
+    }
+
+    func openOutside(_ url: URL) {
+        guard ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else {
+            return note("not opened: \(url.absoluteString)")
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard isEngine(webView.url), !loaded else { return }
+        loaded = true
+        note("page loaded")
+        writeInfo()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        note("the page didn't load: \(error.localizedDescription)")
+        // The engine has said it's ready, so it's there: try again, a few times.
+        guard pageAsked, let port = engine.port, loadTries < 5 else { return }
+        loadTries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            if pageAsked, engine.port == port { web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!)) }
+        }
+    }
+
+    /// The web view's own process ended (it can, under memory pressure): the page again, behind the launch screen.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        note("the web view's process ended")
+        guard engine.port != nil, screen == "page" || screen == "launch" else { return }
+        show(LaunchScreen())
+        screen = "launch"
+        pageAsked = false
+        loadPage()
+    }
+
+    // "Choose a cover image" in the page: the Mac's open panel (B0's fourth answer). A recording is chosen with
+    // `chooseFile` instead (Bridge.swift), so it's used where it is.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
+    }
+
+    // `alert`, `confirm` and `prompt`, answered natively: the page uses none today, but one that does mustn't hang.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let field = NSTextField(string: defaultText ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 22)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    /// Where to save a download: asked, starting in Downloads.
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.beginSheetModal(for: window) { result in
+            guard result == .OK, let url = panel.url else { return completionHandler(nil) }
+            try? FileManager.default.removeItem(at: url)      // the panel has asked whether to replace it
+            completionHandler(url)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        note("a download failed: \(error.localizedDescription)")
+    }
+}

@@ -45,6 +45,8 @@ export interface HostEvents {
   window: { fullscreen: boolean };
   /** File › Show in Finder: only while the success screen is up (see `menus`). */
   showInFinder: Record<string, never>;
+  /** Help › Keyboard Shortcuts: what `?` does (on Review, its shortcuts shown). */
+  shortcuts: Record<string, never>;
 }
 export type HostEventName = keyof HostEvents;
 
