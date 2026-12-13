@@ -509,6 +509,19 @@ def test_events_say_what_happened_since_a_page_last_looked(server, tmp_path):
     for _, name, data in new:
         shapes[name].model_validate({k: v for k, v in data.items() if k != "t"})
     schemas.RecordSnapshot.model_validate(rec.snapshot())
+    # The status line, as the Recording page and the Mac's menu bar give it, with each status and each change of state.
+    lines = [d["status_line"] for _, name, d in new if name in ("status", "messages")]
+    assert {"Waiting for the needle", "Playing", "Saving the recording"} <= set(lines), lines
+    assert rec.status()["status_line"] is None                                 # saved: nothing recording
+
+
+def test_the_status_line_is_the_engines():
+    """The words the Recording page and the Mac app's menu bar both show (docs/mac-app-plan.md, B5)."""
+    from leadertape.server.recorder import status_line
+    assert [status_line("recording", s) for s in ("waiting", "lead_in", "playing", "between", "run_out", "needle_up")] \
+        == ["Waiting for the needle", "Lead-in", "Playing", "Between tracks", "Run-out", "Needle up"]
+    assert [status_line(p, None) for p in ("starting", "recording", "stopping", "saving", "idle", "checking")] == \
+        ["Starting", "Starting", "Stopping", "Saving the recording", None, None]
 
 
 def test_the_file_turns_into_rf64_past_4_gb(tmp_path):

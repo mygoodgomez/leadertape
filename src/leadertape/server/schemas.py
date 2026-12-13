@@ -272,6 +272,7 @@ class RecordStatus(Out):
     file: str | None
     seconds: float
     state: LiveState | None
+    status_line: str | None          # what's happening, as the Recording page and the Mac's menu bar say it
     messages: list[RecordMessage]
     dropouts: int
     disk_seconds: float | None       # recording time left on the disk
@@ -308,6 +309,7 @@ class RecordMessages(Out):
     """/api/record/events, as `messages`: the advice, and what's happening."""
     messages: list[RecordMessage]
     state: LiveState | None
+    status_line: str | None
 
 
 class SystemInfo(Out):

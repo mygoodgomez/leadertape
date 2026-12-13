@@ -13,6 +13,7 @@
 //   Quitting.swift     closing the window, quitting (asking first while something runs) and keeping the Mac awake
 //   Notifications.swift  the engine's notifications, shown by macOS; clicking one
 //   Switches.swift     the app's switches, kept for the menu bar item, the Dock and updates
+//   MenuBar.swift      the menu bar item while a record is being recorded: the time, the levels and "Stop Recording"
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.
@@ -26,7 +27,7 @@
 //   asks macOS whether it may: what it would have shown goes in that file (Notifications.swift).
 // - LEADERTAPE_UNSEEN=1, for mac/check.sh: nothing of the app is seen. Its window is on the screen, so WebKit runs
 //   the page as for one that's looked at, but wholly transparent, and clicks go through it; it takes no focus, and
-//   it has no Dock icon or menu bar of its own.
+//   it has no Dock icon or menu bar of its own, and no menu bar item.
 // - Everything else, LEADERTAPE_HOME and the rest included, is passed on to the engine as it is.
 //
 // And for mac/check.sh, launch arguments that only a launch with LEADERTAPE_SHELL_INFO obeys: Quitting.swift says.

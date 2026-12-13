@@ -27,6 +27,13 @@
 # what obeys them, and give them to the page again as it loads again. To do this, a launch for a check runs what
 # check.sh asks in its page (Switches.swift). The next launch begins with the defaults.
 #
+# The menu bar item (B5), written into the shell's info file (a launch for a check puts nothing in the menu bar): none
+# while nothing records, nor while the first recording records with "Show the recording in the menu bar" switched off;
+# there at once when it's switched on, and gone and back as it's switched off and on; its time, status line and levels
+# those of the engine's recording; "Open Leadertape" taking the page to the rip; "Stop Recording" stopping it, and the
+# item gone once it's saved. And there, with the window closed, while the last launch records. Before any of it,
+# `swift test` checks what the item works out from the engine's lines.
+#
 # Then it quits while a record is being recorded, with the window closed (B3): the app is launched with launch
 # arguments that close its window once the page has drawn, and press the buttons named on the questions it asks
 # before quitting. The recording carries on with the window closed, the Mac kept awake. SIGTERM: the window comes
@@ -103,6 +110,10 @@ print("" if d is None else ",".join(map(str, d)) if isinstance(d, list) else d)'
 T=$(mktemp -d "${TMPDIR%/}/leadertape-check.XXXXXX")
 echo "The app: $APP"
 echo "Its data and logs: $T"
+
+# What the shell works out by itself from what the engine sends (the menu bar item's time and levels): `swift test`.
+swift test > "$T/swift-test.log" 2>&1 || fail "swift test: $(grep -E 'error|✘|failed' "$T/swift-test.log" | tail -20)"
+ok "swift test: $(grep -Eo 'Test run with [0-9]+ tests?' "$T/swift-test.log" | tail -1 | sed 's/Test run with //'), passed"
 
 # The icon Info.plist names (CFBundleIconFile, ".icns" or not), there. Made flat (without Xcode), with every size
 # iconutil makes one of. With Liquid Glass, also in Assets.car (CFBundleIconName), as the icon macOS 26 and later
@@ -225,6 +236,18 @@ click() {
     document.querySelector('[role=switch][aria-label=\"$2\"]'))"
   [ -z "$SAID" ] || fail "in the page: $SAID"
 }
+# press INFO TITLE: has the app (a launch for a check only) press that item of the menu bar item's menu.
+press() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; print(json.dumps({"n": int(sys.argv[1]), "press": sys.argv[2]}))' \
+    "$DONE" "$2" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+  [ -z "$(field "$info" switches.in_page.said)" ] || fail "the menu bar item: $(field "$info" switches.in_page.said)"
+}
+# about A B MOST: whether the numbers A and B are at most MOST apart.
+about() { awk "BEGIN { d = $1 - ($2); exit !(d <= $3 && -d <= $3) }"; }
 
 started=$(date +%s)
 launch "$T/shell.json" "$T/side.wav"
@@ -277,8 +300,65 @@ DEVICE=$(field "$T/answer.json" devices.0.name)
 [ -n "$DEVICE" ] || fail "no pretend interface"
 ok "the interface: $DEVICE"
 
+[ "$(field "$I" menu_bar.shown)" = False ] || fail "with nothing recording, the menu bar item is there: $(field "$I" menu_bar)"
+ok "nothing recording: no menu bar item"
+
 api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
 RIP=$(field "$T/answer.json" job)
+
+# The menu bar item (B5), with the switch off (above) while the recording starts, then on.
+until_said "$I" menu_bar.recording True 5
+sleep 1
+[ "$(field "$I" menu_bar.shown)|$(field "$I" menu_bar.meters)" = "False|0" ] ||
+  fail "recording with the switch off, the menu bar item is there: $(field "$I" menu_bar)"
+ok "recording, with “Show the recording in the menu bar” off: no menu bar item, and the recording not followed"
+click "$I" "Show the recording in the menu bar"
+until_said "$I" menu_bar.shown True 2
+ok "switched on: the menu bar item there at once, $(field "$I" menu_bar.title)"
+api GET /api/record
+ENGINE_S=$(field "$T/answer.json" seconds)
+ITEM_S=$(field "$I" menu_bar.seconds)
+TITLE=$(field "$I" menu_bar.title)
+about "$ITEM_S" "$ENGINE_S" 1 || fail "the menu bar item has $ITEM_S s, the engine $ENGINE_S s"
+S=$(printf '%.0f' "$ITEM_S")
+[ "$TITLE" = "$(printf '● %02d:%02d' $(( S / 60 )) $(( S % 60 )))" ] || fail "the menu bar item shows “${TITLE}” for $ITEM_S s"
+ok "its time is the engine's: “${TITLE}”, for $ITEM_S s ($ENGINE_S s by /api/record)"
+for _ in $(seq 20); do
+  api GET /api/record
+  LINE=$(field "$T/answer.json" status_line)
+  [ -n "$LINE" ] && [ "$(field "$I" menu_bar.status_line)" = "$LINE" ] && break
+  sleep 0.25
+done
+[ "$(field "$I" menu_bar.status_line)" = "$LINE" ] || fail "the menu bar item says “$(field "$I" menu_bar.status_line)”, the engine “${LINE}”"
+[ "$(field "$I" menu_bar.menu)" = "$LINE,Stop Recording,Open Leadertape" ] || fail "its menu: $(field "$I" menu_bar.menu)"
+ok "its menu: “${LINE}” (the engine's status line), the levels, “Stop Recording” and “Open Leadertape”"
+# The levels: the pretend side's right channel is steady at 0.3 of full scale (−10.5 dBFS); its left swells between
+# −24.4 and −10.5 dBFS every two seconds, so it moves.
+METERS=$(field "$I" menu_bar.meters)
+LEFT=$(field "$I" menu_bar.levels.0)
+moved=
+for _ in $(seq 30); do
+  sleep 0.1
+  [ "$(field "$I" menu_bar.levels.0)" != "$LEFT" ] && moved=1 && break
+done
+[ -n "$moved" ] || fail "the menu bar item's left level stayed at $LEFT dBFS for 3 s"
+about "$(field "$I" menu_bar.levels.1)" -10.5 1 || fail "the menu bar item's right level is $(field "$I" menu_bar.levels.1) dBFS, not about −10.5"
+about "$(field "$I" menu_bar.levels.0)" -17.5 7.5 || fail "the menu bar item's left level is $(field "$I" menu_bar.levels.0) dBFS"
+[ "$(field "$I" menu_bar.labels)" = L,R ] || fail "the menu bar item's meters are $(field "$I" menu_bar.labels)"
+sleep 1
+NOW=$(field "$I" menu_bar.meters)
+[ "$NOW" -ge $(( METERS + 5 )) ] || fail "the menu bar item had the meters $(( NOW - METERS )) times in a second or so"
+ok "its levels the engine's meters, moving: L $(field "$I" menu_bar.levels.0), R $(field "$I" menu_bar.levels.1) dBFS (bars $(field "$I" menu_bar.bars)), $(( NOW - METERS )) times in about a second"
+click "$I" "Show the recording in the menu bar"
+until_said "$I" menu_bar.shown False 2
+ok "switched off while recording: the menu bar item gone at once"
+click "$I" "Show the recording in the menu bar"
+until_said "$I" menu_bar.shown True 2
+ok "and on again: back at once, $(field "$I" menu_bar.title)"
+press "$I" "Open Leadertape"
+until_page "$I" 'location.hash' "#/rip/$RIP" 5
+ok "“Open Leadertape”: the window, at the rip being recorded"
+
 for _ in $(seq 300); do
   api GET /api/record
   [ -z "$(field "$T/answer.json" error)" ] || fail "the recording: $(field "$T/answer.json" error)"
@@ -290,7 +370,8 @@ awk "BEGIN { exit !($SECONDS_IN >= 10) }" || fail "10 s weren't recorded within 
 [ "$(field "$T/shell.json" awake)" = Recording ] || fail "the app isn't keeping the Mac awake: $(field "$T/shell.json" awake)"
 held 3
 ok "while recording, the Mac kept awake: $(assertion | sed -E 's/^ *//; s/\[0x[0-9a-f]+\] //')"
-api POST /api/record/stop
+press "$I" "Stop Recording"             # the menu bar item's: as the page's “Stop”, POST /api/record/stop
+until_said "$I" menu_bar.stopped.0 stopped 10
 for _ in $(seq 300); do
   api GET /api/record
   [ "$(field "$T/answer.json" phase)" = idle ] && break
@@ -303,7 +384,9 @@ RECORDING=$(field "$T/answer.json" recording)
 case $RECORDING in "$T/Recordings/"*) ;; *) fail "the recording is at $RECORDING, not in the Recordings folder set" ;; esac
 LENGTH=$("$APP/Contents/Resources/bin/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$RECORDING")
 awk "BEGIN { exit !($LENGTH >= 9.5) }" || fail "the recording is $LENGTH s long"
-ok "recorded and stopped: rip $RIP, $(basename "$RECORDING"), $LENGTH s"
+ok "recorded, and stopped by the menu bar item's “Stop Recording”: rip $RIP, $(basename "$RECORDING"), $LENGTH s"
+until_said "$I" menu_bar.shown False 5
+ok "the recording saved: the menu bar item gone"
 until_said "$T/shell.json" awake "" 5
 let_go 3
 ok "the recording saved: the assertion let go"
@@ -399,6 +482,9 @@ done
 until_said "$I" awake Recording 5
 held 3
 ok "the window closed, the app still running, recording and keeping the Mac awake: $(field "$T/answer.json" seconds) s so far"
+until_said "$I" menu_bar.shown True 5
+[ "$(field "$I" window_open)" = False ] || fail "the window opened"
+ok "and the menu bar item there, with the window closed: $(field "$I" menu_bar.title), “$(field "$I" menu_bar.status_line)”"
 kill -TERM "$SHELL_PID"
 until_said "$I" asked.0.answer "Keep recording" 15
 for f in heading:"A record is being recorded." text:"Quitting stops the recording and keeps what's recorded." \

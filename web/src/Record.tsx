@@ -21,15 +21,6 @@ import {
   colours, cx, duration, num, size, when, help, Tip,
 } from "./ui";
 
-const STATES: Record<LiveState, string> = {
-  waiting: "Waiting for the needle",
-  lead_in: "Lead-in",
-  playing: "Playing",
-  between: "Between tracks",
-  run_out: "Run-out",
-  needle_up: "Needle up",
-};
-
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
 const TARGET: [number, number] = [-12, -6];   // where the loudest parts should peak (levels.TARGET)
 const HOLD_MS = 2000;                 // how long a meter holds its peak
@@ -96,7 +87,7 @@ export function useTake() {
     });
     es.addEventListener("messages", (e) => {
       const m = JSON.parse((e as MessageEvent).data) as RecordMessages;
-      setStatus((s) => s && { ...s, messages: m.messages, state: m.state });
+      setStatus((s) => s && { ...s, messages: m.messages, state: m.state, status_line: m.status_line });
     });
     es.addEventListener("meter", (e) => {
       const m = JSON.parse((e as MessageEvent).data) as RecordMeter;
@@ -838,9 +829,8 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
             <div className={cx("tabular text-7xl leading-none font-medium tracking-tight", saving && "text-mute")}>{clock(seconds)}</div>
             <div className="mt-4 flex items-center gap-3 text-sm" aria-live="polite">
               {saving ? <StatusChip job={rip} saving /> : <RecLight state={status.state} />}
-              {recording ? <span>{status.state ? STATES[status.state] : "Starting"}</span>
-                : phase === "saving" ? <span>Saving the recording <span className="text-mute">{size(bytes)}, 24-bit</span></span>
-                : <span>Stopping</span>}
+              {/* the engine's words, as the Mac's menu bar item says them too (recorder.status_line) */}
+              <span>{status.status_line}{phase === "saving" && <> <span className="text-mute">{size(bytes)}, 24-bit</span></>}</span>
             </div>
             <p className="mt-2 text-xs text-mute">{status.device} · {khz(status.rate ?? 0)}</p>
           </div>

@@ -56,6 +56,9 @@ final class Engine {
     /// What's running, as it changes (`{"t": "activity", "busy"}`: B3), on the main queue: a few words, or nil for
     /// nothing, as also once the engine has ended.
     var onActivity: ((String?) -> Void)?
+    /// Whether a recording is being made, from its start until it's saved, as it changes (the same line's
+    /// `recording`: B5), on the main queue; false once the engine has ended.
+    var onRecording: ((Bool) -> Void)?
 
     var pid: Int32? { process?.processIdentifier }
     var running: Bool { process?.isRunning ?? false }
@@ -130,6 +133,7 @@ final class Engine {
         guard process === p else { return }
         process = nil
         onActivity?(nil)
+        onRecording?(false)
         readyBy?.cancel()
         if stopping { return }
         let wasReady = port != nil
@@ -159,9 +163,12 @@ final class Engine {
                 note("notification (\(obj["kind"] ?? "?")): \(obj["text"] ?? "")")
                 DispatchQueue.main.async { self.onNotify?(obj) }
             case "activity":
-                let busy = obj["busy"] as? String
+                let busy = obj["busy"] as? String, recording = obj["recording"] as? Bool ?? false
                 note("engine busy: \(busy ?? "no")")
-                DispatchQueue.main.async { self.onActivity?(busy) }
+                DispatchQueue.main.async {
+                    self.onActivity?(busy)
+                    self.onRecording?(recording)
+                }
             default:
                 note("engine sent \(t)")
             }
