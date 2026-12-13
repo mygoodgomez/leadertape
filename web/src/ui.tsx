@@ -187,7 +187,9 @@ const IMAGE = REVEAL.length + 1;                 // the step that's the image it
 /** The cover as a dither of itself (dither.ts) on a canvas over the image, made at the size it's shown: a cell to
  * each CSS pixel, or two for a big cover (96 px and up), so its pixels read; scaled up square, so it's crisp on a
  * Retina screen. Whole cells rarely fit the box exactly, so the canvas is a little bigger and centred on it, the
- * overflow split evenly, as the image is. Pointed at, or focused with the keyboard in the link or button around
+ * overflow split evenly and clipped, and placed on the screen's pixels as it's sized (from where the box is on the
+ * screen, not only within it: the box can sit between pixels). The image takes exactly the canvas's place, so the dither and the image
+ * are the same picture at the same size in the same place, and the one shows where the other was. Pointed at, or focused with the keyboard in the link or button around
  * it, it steps up to the image itself (REVEAL), and back down on leaving. The image stays in the page under the
  * canvas, ready for that. */
 function DitheredCover({ url, develop, onError, className }: {
@@ -238,18 +240,33 @@ function DitheredCover({ url, develop, onError, className }: {
 
   useLayoutEffect(() => {
     const el = box.current!;
-    const ro = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;     // inside its border
-      if (!width || !height) return;
+    const place = () => {
+      const style = getComputedStyle(el), r = el.getBoundingClientRect();
+      // Inside its border, where it is on the screen.
+      const left = r.left + parseFloat(style.borderLeftWidth), top = r.top + parseFloat(style.borderTopWidth);
+      const width = r.width - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+      const height = r.height - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+      if (width <= 0 || height <= 0) return;
       const cell = Math.min(width, height) >= 96 ? 2 : 1;
       const w = Math.ceil(width / cell), h = Math.ceil(height / cell);
-      // Centred, to the screen's pixel, so its cells stay crisp.
-      const centre = (room: number) => Math.round((room / 2) * devicePixelRatio) / devicePixelRatio;
-      const next = { w, h, cell, x: centre(width - w * cell), y: centre(height - h * cell) };
+      // Centred, then onto the screen's pixel (from where the box is on the screen), so its cells stay crisp.
+      const dpr = devicePixelRatio;
+      const centre = (at: number, room: number) => Math.round((at + room / 2) * dpr) / dpr - at;
+      const next = { w, h, cell, x: centre(left, width - w * cell), y: centre(top, height - h * cell) };
       setCells((c) => (c && (["w", "h", "cell", "x", "y"] as const).every((k) => c[k] === next[k]) ? c : next));
-    });
+    };
+    const ro = new ResizeObserver(place);
     ro.observe(el);
-    return () => ro.disconnect();
+    // Moved to a screen with other pixels (a Retina screen and one that isn't), or zoomed: placed again.
+    let screen: MediaQueryList | null = null;
+    const watch = () => {
+      screen?.removeEventListener("change", moved);
+      screen = window.matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+      screen.addEventListener("change", moved);
+    };
+    const moved = () => { watch(); place(); };
+    watch();
+    return () => { ro.disconnect(); screen?.removeEventListener("change", moved); };
   }, []);
 
   // Loaded, it's dithered from a bitmap of it: Safari can say an image has loaded before its pixels can be read, and
@@ -292,14 +309,14 @@ function DitheredCover({ url, develop, onError, className }: {
     }
   }, [stage, cells, url, reveal, pixels]);
 
+  // The canvas's place, which the image takes too (see above).
+  const placed = cells && { width: cells.w * cells.cell, height: cells.h * cells.cell, left: cells.x, top: cells.y };
   return (
     <span ref={box} data-dither={stage} data-reveal={reveal === IMAGE ? "image" : reveal || undefined}
       className={cx("cover relative block shrink-0 overflow-hidden bg-panel", className)}>
-      <img ref={img} src={url} alt="" onLoad={loaded} onError={onError} className="block size-full object-cover" />
-      {stage !== "plain" && cells && (
-        <canvas ref={canvas} aria-hidden className="cover-dither absolute"
-          style={{ width: cells.w * cells.cell, height: cells.h * cells.cell, left: cells.x, top: cells.y }} />
-      )}
+      <img ref={img} src={url} alt="" onLoad={loaded} onError={onError} style={placed ?? undefined}
+        className={cx("block object-cover", placed ? "absolute max-w-none" : "size-full")} />
+      {stage !== "plain" && placed && <canvas ref={canvas} aria-hidden className="cover-dither absolute" style={placed} />}
       {(stage === "placeholder" || (develop && stage === "loading")) && <Disc bare className="absolute inset-0 size-full" />}
     </span>
   );

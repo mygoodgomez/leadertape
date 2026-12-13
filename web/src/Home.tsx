@@ -189,7 +189,7 @@ export function NewRipPage() {
             ? `the volume raised to ${plain(settings.loud_target)} LUFS (with at most ${plain(settings.loud_max_gr_db)} dB limiting)`
             : settings.output.level === "as-recorded" ? "the volume as recorded" : "peaks at −1 dB"},
           in <span {...help(settings.files_folder)}>{pathText(settings.files_folder)}</span>.
-          You can change all of this in <a href="#/settings/output" className={LINK}>Settings</a>.
+          You can change all of this in <a href="#/settings/files-and-output" className={LINK}>Settings</a>.
         </p>
       )}
     </>

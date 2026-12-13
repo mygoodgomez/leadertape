@@ -10,7 +10,9 @@
 // For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, which keeps nothing of its own), SIGUSR2 has the shell run
 // JavaScript in the page: `eval` in `<info file>.do`, a JSON object, whose result (a string) goes into the info file
 // with the object's `n`, as `in_page: {n, said}`. Or, with `press` instead of `eval`, the shell presses that item of
-// the menu bar item's menu (MenuBar.swift): `said` is what's wrong, or "" once it's pressed. (The object can carry more for Finder.swift: it says.)
+// the menu bar item's menu (MenuBar.swift): `said` is what's wrong, or "" once it's pressed. With `front` (true or
+// false), the shell pretends Leadertape is, or isn't, the active app with its window on the screen, where it holds
+// notifications back (Notifications.swift). (The object can carry more for Finder.swift: it says.)
 
 import AppKit
 import WebKit
@@ -134,6 +136,7 @@ extension AppDelegate {
             inPage = ["n": n, "said": menuBar.press(title)]
             return writeInfo()
         }
+        if let front = what["front"] as? Bool { notices.pretendFront = front }
         finderForCheck(what, n: n)                 // its `open`, `drop` and `menu` (Finder.swift)
         guard let script = what["eval"] as? String else {
             inPage = ["n": n, "said": NSNull()]

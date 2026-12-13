@@ -154,9 +154,18 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
         </button>
         <span className="flex min-w-0 flex-1 items-center pr-3"><Stripes /></span>
       </div>
-      <a href="#/" className="flex items-center gap-2 text-sm font-bold tracking-tight">
-        <Mark className="size-[16px]" /> Leadertape
-      </a>
+      {/* In a browser, a link to New rip. In the Mac app, the window's title: a press on it moves the window and a
+          double-click zooms it, as on the rest of the bar (a link would be a place to click, which the app leaves to
+          the page). */}
+      {host.native ? (
+        <span data-window-title className="flex cursor-default items-center gap-2 text-sm font-bold tracking-tight">
+          <Mark className="size-[16px]" /> Leadertape
+        </span>
+      ) : (
+        <a href="#/" className="flex items-center gap-2 text-sm font-bold tracking-tight">
+          <Mark className="size-[16px]" /> Leadertape
+        </a>
+      )}
       <div className="flex min-w-0 items-stretch">
         <span className="flex min-w-6 flex-1 items-center pl-3 pr-3"><Stripes /></span>
         <Running />

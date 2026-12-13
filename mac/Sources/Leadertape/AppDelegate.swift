@@ -309,9 +309,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "shell_pid": ProcessInfo.processInfo.processIdentifier, "window": window?.windowNumber ?? NSNull(),
             "loaded": loaded, "screen": screen, "screens": screens, "failure": failure ?? NSNull(),
             "microphone": microphone, "theme": theme, "title_bar": web.map { $0.titleBar.height } ?? NSNull(),
+            "title_bar_holes": web.map { $0.titleBar.holes.map { [$0.minX, $0.minY, $0.width, $0.height] } } ?? [],
             "microphone_told": microphoneTold ?? NSNull(),
             "window_open": window?.isVisible ?? false, "awake": awake.reason ?? NSNull(), "asked": quitting.asked,
-            "notified": notices.notified, "clicked": notices.clicked ?? NSNull(),
+            "notified": notices.notified, "held": notices.held, "clicked": notices.clicked ?? NSNull(),
             "switches": switchesInfo(), "menu_bar": menuBar.info(), "finder": finderInfo(),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }

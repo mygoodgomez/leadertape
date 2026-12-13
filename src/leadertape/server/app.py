@@ -355,9 +355,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     @app.get("/api/settings/folders")
     def folders_now() -> schemas.FoldersNow:
-        """Whether each of the two folders can be used now, as Settings › Files says it: asked as the pane opens and
-        each time the page comes back to the front, so a folder allowed in System Settings meanwhile (or its disk
-        plugged in) stops saying it can't. Trying it is what has macOS ask, in a folder it guards. Nothing is made."""
+        """Whether each of the two folders can be used now, as Settings › Files & Output says it: asked as the pane
+        opens and each time the page comes back to the front, so a folder allowed in System Settings meanwhile (or its
+        disk plugged in) stops saying it can't. Trying it is what has macOS ask, in a folder it guards. Nothing is
+        made."""
         def now(folder: folders.Folder) -> dict:
             e = folder.problem()
             return {"problem": e and str(e), "refused": isinstance(e, folders.NotAllowed)}

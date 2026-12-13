@@ -3,12 +3,18 @@
 // clicking one goes: the rip it's about (`#/rip/<id>`, web/src/nav.ts), or Rips when it's about none (the test
 // notification).
 //
+// None while Leadertape is in front: the active app, with its window open, on the screen and not in the Dock, where
+// the page shows what happened. Only the test notification (Settings' "Send a test notification", kind `test`) shows all the same.
+//
 // macOS asks the person once whether Leadertape may notify. Not at launch: the first time a notification would be
 // shown, or when the page asks (Settings › Notifications, as "Show system notifications" is switched on). Refused,
 // nothing is shown, and the page says so there (A5's `notifications`).
 //
 // A launch by mac/check.sh (LEADERTAPE_SHELL_INFO) never asks and never shows one: what it would have shown is
-// written into the info file (`notified`) instead, and SIGUSR1 acts as a click on the last of them (`clicked`).
+// written into the info file (`notified`) instead, and SIGUSR1 acts as a click on the last of them (`clicked`). Those
+// held back as Leadertape was in front are written there too (`held`, with why). Such a launch is in front only when
+// the `.do` file says to pretend it is (`front`, Switches.swift): it isn't meant to be the active app, but someone at
+// the Mac can make it so, and a check's answer mustn't hang on that.
 
 import AppKit
 import UserNotifications
@@ -18,8 +24,12 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// Each notification handed to macOS (or, in a check, that would have been): kind, title, body, rip and where
     /// clicking it goes.
     private(set) var notified: [[String: Any]] = []
+    /// Each held back as Leadertape was in front, and why.
+    private(set) var held: [[String: Any]] = []
     /// The last one clicked, and where the page was after (a check's).
     private(set) var clicked: [String: Any]?
+    /// For mac/check.sh: as if Leadertape were the active app with its window on the screen.
+    var pretendFront = false
     /// Where the page should go once it's shown: a notification clicked while it wasn't.
     private var goTo: String?
     /// While macOS is asking the person: the notifications to show if they say yes, and who else waits for the answer.
@@ -36,6 +46,11 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
 
     /// From launch: a click on one of ours, even one from before this launch, comes here.
     func start() {
+        // Whether Leadertape is the active app, in its log, for why a notification was held back or not.
+        for (name, said) in [(NSApplication.didBecomeActiveNotification, "the active app"),
+                             (NSApplication.didResignActiveNotification, "not the active app")] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in note("Leadertape is \(said)") }
+        }
         guard !keepsNothing else {
             signal(SIGUSR1, SIG_IGN)
             usr1 = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
@@ -58,6 +73,11 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         let hash = rip.flatMap { id in
             id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) ? "#/rip/\(id)" : nil
         } ?? "#/rips"
+        if kind != "test", let why = inFront() {
+            held.append(["kind": kind, "body": text, "rip": rip ?? NSNull(), "why": why])
+            app.writeInfo()
+            return note("notification not shown, as \(why): \(text)")
+        }
         let content = UNMutableNotificationContent()
         content.title = "Leadertape"
         content.body = text
@@ -82,6 +102,15 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
                 }
             }
         }
+    }
+
+    /// Why there's no need for a notification, if there's none: Leadertape is the active app, and its window is open,
+    /// on the screen and not in the Dock, where what happened shows.
+    private func inFront() -> String? {
+        if keepsNothing { return pretendFront ? "Leadertape is in front (a check pretending it is)" : nil }
+        guard NSApp.isActive, let window = app.window, window.isVisible, !window.isMiniaturized,
+              window.occlusionState.contains(.visible) else { return nil }
+        return "Leadertape is in front, its window on the screen"
     }
 
     private func post(_ request: UNNotificationRequest) {

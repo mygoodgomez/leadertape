@@ -1,6 +1,7 @@
-// Settings, in seven panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
-// own switches), Recording (the interface, its live meter, and auto-stop), Cleanup and Output (the defaults for
-// new rips), Files (where recordings and files go, and what they're called), Notifications, and the Discogs token. A change is saved as it's made.
+// Settings, in six panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
+// own switches), Recording (the interface, its live meter, and auto-stop), Cleanup (the default for new rips), Files &
+// Output (where recordings and files go, the format new rips make, and what the files are called), Notifications,
+// and the Discogs token. A change is saved as it's made.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Settings } from "./api";
@@ -16,8 +17,7 @@ const PANES = [
   { id: "general", label: "General" },
   { id: "recording", label: "Recording" },
   { id: "cleanup", label: "Cleanup" },
-  { id: "output", label: "Output" },
-  { id: "files", label: "Files" },
+  { id: "files-and-output", label: "Files & Output" },
   { id: "notifications", label: "Notifications" },
   { id: "discogs", label: "Discogs" },
 ] as const;
@@ -25,9 +25,16 @@ type Pane = (typeof PANES)[number]["id"];
 
 type Save = (change: Partial<AppSettings> & { discogs_token?: string }) => Promise<void>;
 
-/** `pane`: from the address (#/settings/recording); none, or one there isn't, is General. */
+/** Panes there were, and the one each is part of now: Files and Output became Files & Output. */
+const MOVED: Record<string, Pane> = { files: "files-and-output", output: "files-and-output" };
+
+/** `pane`: from the address (#/settings/recording); none, or one there isn't, is General. One that moved (MOVED) is
+ * the pane it's part of now, at its own address. */
 export function SettingsPage({ pane: asked }: { pane: string | null }) {
-  const pane: Pane = PANES.find((p) => p.id === asked)?.id ?? "general";
+  const pane: Pane = PANES.find((p) => p.id === (MOVED[asked ?? ""] ?? asked))?.id ?? "general";
+  useEffect(() => {
+    if (asked && MOVED[asked]) location.replace(`#/settings/${MOVED[asked]}`);
+  }, [asked]);
   const [s, setS] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -70,8 +77,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
           : !s ? <div className="mt-11 flex justify-center text-mute"><Spinner /></div>
           : pane === "recording" ? <Recording s={s} save={save} />
           : pane === "cleanup" ? <Cleanup s={s} save={save} />
-          : pane === "output" ? <Output s={s} save={save} />
-          : pane === "files" ? <Files s={s} save={save} onSaved={done} />
+          : pane === "files-and-output" ? <FilesAndOutput s={s} save={save} onSaved={done} />
           : pane === "notifications" ? <Notifications s={s} onChange={(notify) => save({ notify })} />
           : <Discogs s={s} save={save} />}
       </div>
@@ -176,8 +182,8 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             </Callout>
           ) : (
             <div className="space-y-5">
-              <Row label="Interface" hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
-                <div className="flex max-w-xl items-start gap-2">
+              <Row label="Interface" wide hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
+                <div className={cx("flex items-start gap-2", WIDE)}>
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
                   <button type="button" onClick={reloadAll} aria-label="Refresh the list"
@@ -192,8 +198,8 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   </p>
                 )}
               </Row>
-              <Row label="Level" hint="Leadertape can't change the interface's gain: turn its knob.">
-                <div className="max-w-xl">
+              <Row label="Level" wide hint="Leadertape can't change the interface's gain: turn its knob.">
+                <div className={WIDE}>
                   <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)}
                     meters={live.ours ? meters : []} onResetClips={resetClips} />
                   <div className="mt-3">
@@ -227,14 +233,14 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
   );
 }
 
-// --- Cleanup and Output: the defaults for new rips ------------------------------------------------------
+// --- Cleanup: the default for new rips ----------------------------------------------------------------
 
 function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
   const level = levelOf(s.loud, s.output);
   const presetRumble = s.clean !== "none";             // every preset but Off has the rumble filter on
   const rumble = s.derumble ?? presetRumble;
   return (
-    <Section title="New rips cleanup">
+    <Section title="Default cleanup settings">
       <div className="space-y-5">
         <Row label="Cleanup" hint="Clicks, crackle and hiss. Each rip can be changed in its review.">
           <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
@@ -271,21 +277,11 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
   );
 }
 
-function Output({ s, save }: { s: AppSettings; save: Save }) {
-  return (
-    <>
-      <Section title="Output format">
-        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
-      </Section>
-      <p className="text-xs text-mute">Each rip can be changed in its review. Changing these doesn&apos;t change rips already started.</p>
-    </>
-  );
-}
+// --- Files & Output -----------------------------------------------------------------------------------
 
-// --- Files --------------------------------------------------------------------------------------------
-
-/** Where things go: the two folders, and what the files and their folders are called. */
-function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
+/** Where things go, and what new rips make: the two folders, the format, and what the files and their folders are
+ * called. */
+function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
   const [now, askNow] = useFoldersNow();
   const saved = (settings: AppSettings) => { onSaved(settings); askNow(); };
   return (
@@ -302,14 +298,17 @@ function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now
           </Row>
         </div>
       </Section>
+      <Section title="Output format">
+        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
+      </Section>
       <Section title="Names">
         <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2 gap-y-4 [&_[tabindex]]:leading-8">
           <Names value={s.output} onChange={(output) => save({ output })} where={s.files_folder} />
         </div>
       </Section>
       <p className="text-xs text-mute">
-        Changing a folder moves nothing: what&apos;s there stays, and rips go on reading their recordings. The names can be
-        changed for each rip in its review.
+        Changing a folder moves nothing: what&apos;s there stays, and rips go on reading their recordings. The format and
+        the names can be changed for each rip in its review; changing them here doesn&apos;t change rips already started.
       </p>
     </>
   );
@@ -473,7 +472,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
         </Row>
         {on && !flag && (
           <>
-            <Row label="Notify">
+            <Row label="Notify" hint={host.native ? "None while Leadertape is in front, with its window on the screen: it shows there what happened." : undefined}>
               <ul className="space-y-3">
                 {NOTICES.map(({ kind, label, example }) => (
                   <li key={kind}>
@@ -486,7 +485,9 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
                 ))}
               </ul>
             </Row>
-            <Row label="Test" hint={test.said ?? "Sends one now, whichever are switched on, to check that macOS shows them."}>
+            <Row label="Test" hint={test.said ?? (host.native
+              ? "Sends one now, whichever are switched on and even with Leadertape in front, to check that macOS shows them."
+              : "Sends one now, whichever are switched on, to check that macOS shows them.")}>
               <Button variant="secondary" busy={test.sending} disabled={test.sending} onClick={sendTest}>
                 Send a test notification
               </Button>
@@ -547,13 +548,19 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
 
 // --- parts --------------------------------------------------------------------------------------------
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** How wide the interface's fields and its meters grow with the pane (Settings › Recording), and their hints: as
+ * far as reads well, a line of 100 characters for the hints. */
+const WIDE = "max-w-4xl";
+const WIDE_HINT = "max-w-[100ch]";
+
+/** `wide`: its hint grows with the pane as its fields do (WIDE), not stopping at a narrow column. */
+function Row({ label, hint, wide = false, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2">
       <div className="pt-2 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
       <div className="min-w-0">
         {children}
-        {hint && <p className="mt-1.5 max-w-xl text-xs text-mute">{hint}</p>}
+        {hint && <p className={cx("mt-1.5 text-xs text-mute", wide ? WIDE_HINT : "max-w-xl")}>{hint}</p>}
       </div>
     </div>
   );

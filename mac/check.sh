@@ -11,8 +11,9 @@
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
 # It sees the launch screen come first, and go once the page says it has drawn (which it says through the bridge,
-# with its theme and its title bar), and the microphone not asked for (on the pretend interface, nothing would be
-# recorded from it, and the question would be on the screen), and New rip asking through the bridge whether it may
+# with its theme and its title bar, where "Leadertape" is in none of the places to click, so the window moves by it),
+# and the microphone not asked for (on the pretend interface, nothing would be recorded from it, and the question
+# would be on the screen), and New rip asking through the bridge whether it may
 # record (allowed, on the pretend interface, so it says nothing). Then, through the engine the app started and with
 # the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. While it
 # records, the app holds a power assertion that keeps the Mac from falling asleep by itself (`pmset -g assertions`, only
@@ -46,9 +47,10 @@
 # `open -a`, an Apple event to the app already running), a rip of it where it is, and its rip again the second time; a
 # file the engine can't read, refused in its words; and one dropped on New rip, where the page asks the shell where it
 # came from. Nothing is copied. Then the bar on the Dock icon (written into the info file: a launch for a check has no
-# Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after; and
-# File › Show in Finder, only once the success screen is up, noting the file it would show (a check opens no Finder
-# window). The engine reaches no catalog on the network in any launch: its proxy is a port nothing listens on.
+# Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after. While
+# they're ID'd, the app pretends to be in front (the `.do` file's `front`): the test notification shows all the same,
+# the ID's is held back, and once it isn't in front, making the files notifies. And File › Show in Finder, only once
+# the success screen is up, noting the file it would show (a check opens no Finder window). The engine reaches no catalog on the network in any launch: its proxy is a port nothing listens on.
 #
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
@@ -281,6 +283,16 @@ press() {
   until_said "$info" switches.in_page.n "$DONE" 10
   [ -z "$(field "$info" switches.in_page.said)" ] || fail "the menu bar item: $(field "$info" switches.in_page.said)"
 }
+# front INFO true|false: has the app (a launch for a check only) pretend it is, or isn't, the active app with its
+# window on the screen (Switches.swift), where it holds notifications back. A launch for a check is never really it.
+front() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; print(json.dumps({"n": int(sys.argv[1]), "front": sys.argv[2] == "true"}))' \
+    "$DONE" "$2" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+}
 # about A B MOST: whether the numbers A and B are at most MOST apart.
 about() { awk "BEGIN { d = $1 - ($2); exit !(d <= $3 && -d <= $3) }"; }
 
@@ -301,6 +313,19 @@ ok "New rip asked the shell whether it may record: allowed (the pretend interfac
 until_said "$T/shell.json" title_bar 38 10
 [ "$(field "$T/shell.json" theme)" = system ] || fail "the page's theme came as $(field "$T/shell.json" theme)"
 ok "the page told the shell its theme (system) and its title bar (38 px)"
+# "Leadertape", in the middle of the title bar, is the window's title: in none of the places to click the page told
+# the shell of (the sidebar toggle is one), so a press on it moves the window and a double-click zooms it, as on the
+# rest of the bar (WebView.swift). The drag itself is for the eyes.
+in_page "$T/shell.json" 'JSON.stringify(((r) => r && [r.x, r.y, r.width, r.height])(
+  document.querySelector("header [data-window-title]")?.getBoundingClientRect()))'
+/usr/bin/python3 - "$T/shell.json" "$SAID" <<'PY' || fail "the title in the title bar: $SAID, the places to click $(field "$T/shell.json" title_bar_holes)"
+import json, sys
+holes, title = json.load(open(sys.argv[1]))["title_bar_holes"], json.loads(sys.argv[2])
+x, y, w, h = title
+inside = lambda px, py: any(a <= px <= a + c and b <= py <= b + d for a, b, c, d in holes)
+sys.exit(0 if holes and not any(inside(px, y + h / 2) for px in (x + 1, x + w / 2, x + w - 1)) else 1)
+PY
+ok "“Leadertape” in the title bar is in none of the places to click the page told the shell of: the window moves by it"
 
 # The app's switches (B7), switched in the page, as a person would in Settings › General › The app.
 I=$T/shell.json
@@ -427,19 +452,19 @@ let_go 3
 ok "the recording saved: the assertion let go"
 
 # A Recordings folder Leadertape isn't allowed to use (B8): its permissions refuse it, as macOS refuses a folder it
-# guards once the person has said no (a check mustn't put macOS's question on the screen). Settings › Files and Record
-# say so in the engine's sentence, with where macOS allows it, and nothing is recorded.
+# guards once the person has said no (a check mustn't put macOS's question on the screen). Settings › Files & Output
+# and Record say so in the engine's sentence, with where macOS allows it, and nothing is recorded.
 chmod 500 "$T/Recordings"
 NOT_ALLOWED="Leadertape isn't allowed to use $(printf '%s' "${T#/}/Recordings" | sed 's|/| › |g'). Allow it in System Settings › Privacy & Security › Files and Folders, or choose another"
 api GET /api/settings/folders
 [ "$(field "$T/answer.json" recordings_folder.problem)|$(field "$T/answer.json" recordings_folder.refused)" = \
-  "$NOT_ALLOWED folder.|True" ] || { chmod 755 "$T/Recordings"; fail "Settings › Files: $(cat "$T/answer.json")"; }
+  "$NOT_ALLOWED folder.|True" ] || { chmod 755 "$T/Recordings"; fail "Settings › Files & Output: $(cat "$T/answer.json")"; }
 STATUS=$(curl -s -o "$T/answer.json" -w '%{http_code}' -X POST -H "X-Leadertape-Token: $TOKEN" \
               -H 'Content-Type: application/json' --data "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}" \
               "http://127.0.0.1:$PORT/api/record")
 chmod 755 "$T/Recordings"
 [ "$STATUS|$(field "$T/answer.json" detail)|$(field "$T/answer.json" refused)" = \
-  "400|$NOT_ALLOWED in Settings › Files.|True" ] || fail "Record answered $STATUS: $(cat "$T/answer.json")"
+  "400|$NOT_ALLOWED in Settings › Files & Output.|True" ] || fail "Record answered $STATUS: $(cat "$T/answer.json")"
 api GET /api/record
 [ "$(field "$T/answer.json" phase)" = idle ] || fail "the recorder is $(field "$T/answer.json" phase)"
 ok "the Recordings folder refused: “${NOT_ALLOWED%%. Allow*}. Allow it in System Settings › …”, in Settings and from Record"
@@ -623,6 +648,13 @@ until_page "$I" "$SWITCHES" "true true true" 10
 click "$I" "Show progress on the Dock icon"
 until_said "$I" finder.dock.switch False 5
 api PUT "/api/jobs/$RIP/tracklist" '{"text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  2:30\nA2  Second  2:30\n"}'
+# While the tracks are ID'd, Leadertape is in front (pretended): the window shows it's done, so there's no notification
+# then (below). The test notification shows all the same.
+front "$I" true
+api POST /api/notify/test
+until_said "$I" notified.0.kind test 10
+[ -z "$(field "$I" held)" ] || fail "the test notification was held back: $(field "$I" held)"
+ok "Leadertape in front (pretended): the test notification shown all the same"
 api POST "/api/jobs/$RIP/find"
 until_said "$I" awake "ID'ing tracks" 10
 [ -z "$(field "$I" finder.dock.bar)" ] && [ "$(field "$I" finder.dock.came)" = 0 ] ||
@@ -644,6 +676,12 @@ until_said "$I" finder.dock.bar "" 5
 api GET "/api/jobs/$RIP"
 [ "$(field "$T/answer.json" status)" = review ] || fail "the rip is $(field "$T/answer.json" status): $(field "$T/answer.json" error)"
 ok "the tracks ID'd: the bar gone (shown at $(field "$I" finder.dock.values))"
+until_said "$I" held.0.kind review 10
+[ "$(field "$I" held.0.rip)|$(field "$I" held.0.why)" = "$RIP|Leadertape is in front (a check pretending it is)" ] ||
+  fail "held back: $(field "$I" held.0)"
+[ -z "$(field "$I" notified.1.kind)" ] || fail "a notification while Leadertape was in front: $(field "$I" notified.1)"
+ok "ID'd while Leadertape was in front: no notification, “$(field "$I" held.0.body)” held back as $(field "$I" held.0.why)"
+front "$I" false
 # Making the files, on the rip's page: the bar again, gone once they're made. File › Show in Finder only once the
 # success screen is up.
 in_page "$I" "location.hash = \"#/rip/$RIP\"; \"\""
@@ -661,6 +699,9 @@ until_said "$I" awake "" 10
 until_said "$I" finder.dock.bar "" 5
 [ "$(field "$I" finder.dock.came)" -gt "$CAME" ] || fail "no bar on the Dock icon while making files"
 ok "making files: the bar came, and went once they were made"
+until_said "$I" notified.1.kind made 10
+[ "$(field "$I" notified.1.rip)|$(field "$I" held.1.kind)" = "$RIP|" ] || fail "the files made: $(field "$I" notified.1), held $(field "$I" held)"
+ok "made while Leadertape wasn't in front: notified, “$(field "$I" notified.1.body)”"
 for _ in $(seq 40); do
   for_check "$I" menu "Show in Finder"
   [ "$(field "$I" finder.menu.chosen)" = True ] && break

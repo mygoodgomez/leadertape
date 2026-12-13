@@ -110,7 +110,7 @@ const HINTS: [string, string, string?][] = [
  * Leadertape made of it. Empty: the three ways to give it (or `empty`, instead). A question (is this line the
  * artist or the album?): the question at the left, with a button for each answer, and the tracks as read so far
  * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
- * at the right, then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
+ * at the right (with no tracks listed, as for a link on its own, the releases across the whole width), then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
 export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false }: {
   text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
   cover?: string | null; disabled?: boolean;
@@ -165,7 +165,8 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
         ) : now && !now.readable ? <p className="text-accent-ink">{now.problem}</p>
         : read ? (
           <>
-            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6">
+            {/* The tracks at the right; with none listed (a link on its own), what was read takes the whole width. */}
+            <div className={cx("grid gap-6", read.listed.length > 0 && "grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
               <div className="space-y-4">
                 {read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
                 {read.notes.map((n) => <p key={n} className="text-mute">{n}</p>)}

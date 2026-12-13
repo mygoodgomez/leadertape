@@ -832,7 +832,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 {...grid}
                 className={cx(grid.className, "cursor-pointer py-2 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent",
                   inverted ? "bg-ink text-paper" : "hover:bg-ink/[0.04]")}>
-                <span className={cx("tabular", t.checks.length ? cx("font-medium", inverted ? "text-accent" : "text-accent-ink")
+                <span className={cx("tabular", t.checks.length ? cx("font-medium", inverted ? "text-accent-on-ink" : "text-accent-ink")
                   : inverted ? undefined : "text-mute")} aria-label={t.checks.length ? `${trackNumber(t)}, something to check` : undefined}>
                   {trackNumber(t)}
                 </span>
@@ -842,7 +842,8 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 </span>
                 <span className="truncate">{t.artist}</span>
                 <span className="tabular text-right">{t.length_text}</span>
-                <span className={cx("tabular text-right", col("Release"), off ? "font-medium text-accent-ink" : inverted ? "text-faint" : "text-mute")}
+                <span className={cx("tabular text-right", col("Release"), off ? cx("font-medium", inverted ? "text-accent-on-ink" : "text-accent-ink")
+                  : inverted ? "text-faint" : "text-mute")}
                   {...help(t.vs_release === null ? "The release doesn't say how long it is" : `${signed(t.vs_release)} s against the release`, true)}>
                   {t.vs_release === null ? "–" : clock(t.length - t.vs_release)}
                 </span>

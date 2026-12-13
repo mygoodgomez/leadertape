@@ -3,8 +3,8 @@
 
 - **stdout is the shell's**: one JSON object a line, and nothing else. `{"t": "ready", "port": 8766, "version":
   "0.1.0"}` once the server is listening (with `--port 0`, on the free port it was given); `{"t": "notify", "kind":
-  "review", "text": "…", "rip": "<id>"}` for each notification, which the shell shows instead of osascript (the test
-  notification's kind is `test`, with no rip). Everything for a person goes to stderr, which the shell writes to a
+  "review", "text": "…", "rip": "<id>"}` for each notification, which the shell shows instead of osascript, unless
+  Leadertape is in front (the test notification's kind is `test`, with no rip: shown even then). Everything for a person goes to stderr, which the shell writes to a
   log: anything else written to stdout, by Leadertape, a library or a child process, goes there too.
 - **The token is the shell's**, from LEADERTAPE_TOKEN, so that it can make calls of its own (Stop, a file opened
   from Finder), as the page does.

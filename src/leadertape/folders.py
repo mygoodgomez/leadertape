@@ -37,8 +37,9 @@ def shown(path: Path) -> str:
 # "Permission denied") is said the same way: either way, Leadertape isn't allowed to use it.
 
 FILES_AND_FOLDERS = "System Settings › Privacy & Security › Files and Folders"
-# Where another folder can be chosen, from where the sentence is read: in Settings › Files itself, or elsewhere.
-CHOOSE = {"here": "choose another folder", "settings": "choose another in Settings › Files"}
+# Where another folder can be chosen, from where the sentence is read: in Settings › Files & Output itself, or
+# elsewhere.
+CHOOSE = {"here": "choose another folder", "settings": "choose another in Settings › Files & Output"}
 
 
 def refused(e: BaseException) -> bool:
@@ -103,7 +104,7 @@ def _writable(folder: Path, what: str, app: bool = False, choose: str | None = N
 
 def check(text: str, what: str, app: bool = False) -> Path:
     """The folder typed as `text`, made if it isn't there yet (what it's in must be), or why it can't be used. As
-    Settings › Files says it: where another can be chosen is there."""
+    Settings › Files & Output says it: where another can be chosen is there."""
     try:
         folder = Path(text.strip()).expanduser()
     except RuntimeError as e:                     # ~someone who isn't there
@@ -147,7 +148,8 @@ class Folder:
         return None if self.given else choose      # (another can't be chosen in Settings for one given for this run)
 
     def not_allowed(self, choose: str = "settings") -> NotAllowed:
-        """Leadertape isn't allowed to use it, in a sentence read in Settings › Files (`choose` "here") or elsewhere."""
+        """Leadertape isn't allowed to use it, in a sentence read in Settings › Files & Output (`choose` "here") or
+        elsewhere."""
         return NotAllowed(self.path, self.app, self._choose(choose))
 
     def ready(self, choose: str = "settings") -> Path:
@@ -170,8 +172,8 @@ class Folder:
         return folder
 
     def problem(self) -> LeadertapeError | None:
-        """Why it can't be used now, as Settings › Files says it, or None. Nothing is made: one that isn't there yet
-        but can be made when it's needed is fine."""
+        """Why it can't be used now, as Settings › Files & Output says it, or None. Nothing is made: one that isn't
+        there yet but can be made when it's needed is fine."""
         folder = self.path
         try:
             with allowed(folder, self.app, self._choose("here")):

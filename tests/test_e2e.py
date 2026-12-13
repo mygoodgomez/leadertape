@@ -517,7 +517,11 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     box.fill("1. First\n2. Second")
     expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
     box.fill("https://www.discogs.com/release/123-TEST")
-    expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
+    link = page.get_by_text("Discogs release 123: the whole release; the recording shows which tracks are on it")
+    expect(link).to_be_visible()
+    # With no tracks listed, the line has the box's whole width (not the left of two columns), so it's on one line.
+    assert abs(link.locator("..").bounding_box()["width"] - box.bounding_box()["width"]) <= 1
+    assert link.evaluate("(el) => el.getClientRects().length") == 1
     box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
     expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
     expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
@@ -840,12 +844,15 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     expect(fmt).to_have_text("MP3")
     expect(out).to_contain_text("Makes: MP3 (320 kbps)")
     expect(out).to_contain_text(re.compile(r"First file: .+ › out › TEST Artist - TEST EP › TEST Artist - First\.mp3"))
+    back = out.get_by_role("button", name="Back to the defaults")
+    expect(back).to_have_count(0)                    # at the defaults: nothing to go back to
     shoot(page, "2e-review-output")
     # Each choice is saved, and comes back in the plan: what it makes says so once it has.
     pick(page, fmt, "AIFF")
     expect(out).to_contain_text("Makes: AIFF (24-bit, the recording's rate)")
     expect(fmt).to_have_text("AIFF")
     expect(out).to_contain_text("TEST Artist - First.aiff")
+    expect(back).to_be_visible()
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_text("24-bit")
     assert making() == "AIFF (24-bit, the recording's rate)"
     mp3 = out.get_by_role("combobox", name="MP3 quality")
@@ -860,6 +867,14 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     expect(out).to_contain_text("Makes: MP3 (320 kbps)")
     expect(mp3).to_have_text("320 kbps")
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_count(0)
+    expect(back).to_have_count(0)                    # back at the defaults by hand
+    # Away from them again, and back with the button, which goes once it's there.
+    pick(page, mp3, "V0")
+    expect(back).to_be_visible()
+    back.click()
+    expect(mp3).to_have_text("320 kbps")
+    assert making() == "MP3 (320 kbps)"
+    expect(back).to_have_count(0)
 
     # Correct a title; the MP3 is named after it.
     page.get_by_role("button", name="Track 2: Second").click()
@@ -869,13 +884,53 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     shoot(page, "2b-review-editing")
 
 
+# How much a text stands out from the background behind it (WCAG's contrast ratio, 1 to 21), from their computed
+# colours: [text, background] → ratio.
+CONTRAST = """([text, back]) => {
+    const rgb = (el, prop) => getComputedStyle(el)[prop].match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const [a, b] = [lum(rgb(text, "color")), lum(rgb(back, "backgroundColor"))];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}"""
+
+
+def test_a_release_length_that_differs_reads_on_the_selected_row_in_the_browser(server, page):
+    """A track much longer or shorter than the release says is in orange, in its Release column: on the row the
+    review is on, which is ink (black in light mode, near white in dark), in the orange the page has for text on ink:
+    dark mode's orange for text in light mode, light mode's in dark. As the track's number is when it has something
+    to check. Light mode's reads as text does (4.5:1); dark mode's is the darkest orange the page has."""
+    from playwright.sync_api import expect
+    job, headers = found(page, server)
+    first = page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"][0]
+    r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers,
+                           data={"trims": {"0": {"end": round(first["starts_at"] + 20, 3)}}})     # 15 s short of 0:35
+    assert r.ok, r.text()
+    page.set_viewport_size({"width": 1320, "height": 840})          # wide enough for the Release column
+    page.goto(f"{server}#/rip/{job}")
+    row = page.get_by_role("button", name="Track 1: First")
+    row.click()
+    expect(row).to_have_attribute("aria-expanded", "true")
+    release = row.get_by_text("0:35", exact=True)
+    expect(release).to_be_visible()
+    page.mouse.move(*AWAY)
+    for scheme, colour, least in (("light", "rgb(255, 123, 71)", 4.5), ("dark", "rgb(214, 60, 0)", 3.9)):
+        page.emulate_media(color_scheme=scheme)
+        expect(release).to_have_css("color", colour)
+        assert page.evaluate(CONTRAST, [release.element_handle(), row.element_handle()]) >= least, scheme
+    page.emulate_media(color_scheme="light")
+
+
 def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     """The EQ's switch sends no EQ when off, and its bands again when on, even after a reload; a track's start typed
     in its row is set there, said to be set by hand, and Auto (that edge) or Revert (both) puts it back where
     Leadertape had it."""
     from playwright.sync_api import expect
     bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
-    plan_url = analysed(page, server, eq=bands)
+    # Once the inspector's names have their example (asked for a moment after they're shown): the reload below
+    # would cut that off, which WebKit reports as an error in the page.
+    with page.expect_response(lambda r: r.url.endswith("/api/names/example")):
+        plan_url = analysed(page, server, eq=bands)
     plan = lambda: page.request.get(plan_url).json()
     on = page.get_by_role("switch", name="EQ", exact=True)
     expect(on).to_have_attribute("aria-checked", "true")
@@ -1258,6 +1313,73 @@ def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path,
     expect(recording.locator("[data-meter]")).to_have_count(0)
 
 
+# Where the playhead is, sampled every 50 ms by the page's clock for 3 s from when it first moves (10 s at most for
+# that; showing up where the click was isn't moving): [ms, x]. `where` is a function, as JavaScript source, giving the
+# playhead's x now (null while there's none).
+PLAYHEAD_RUN = """(where) => new Promise((done, fail) => {
+  const at = (0, eval)(where);
+  const t0 = performance.now(), out = [];
+  let moved = null, last = at();
+  const tick = () => {
+    const now = performance.now(), x = at();
+    if (moved === null && x !== null && last !== null && x !== last) moved = now;
+    else if (moved === null && now - t0 > 10000) return fail(new Error("the playhead didn't move"));
+    last = x;
+    if (moved !== null) out.push([now - moved, x]);
+    if (moved !== null && now - moved > 3000) return done(out);
+    setTimeout(tick, 50);
+  };
+  tick();
+})"""
+
+
+def plays_on(page, where: str) -> None:
+    """Once the playhead moves, it keeps moving: in no 150 ms of the next 3 s does it stand still."""
+    run = page.evaluate(PLAYHEAD_RUN, where)
+    stood = [(round(t), x) for i, (t, x) in enumerate(run)
+             for later in [next(((u, y) for u, y in run[i:] if u - t >= 150), None)]
+             if later and not later[1] > x]
+    assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
+
+
+def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
+    """A click in a waveform plays from there, and it plays on: the playhead doesn't stop a moment after it starts and
+    then carry on, in the Recording box nor in the review's zoomed view. (In WebKit, the engine of the Mac app's window,
+    sound sent from an <audio> element into the page's audio graph stopped for a quarter of a second, a third of a
+    second into each stretch.) A second click, on a stretch of its own, the same."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    choose(page, tmp_path / "inbox" / RECORDING)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    expect(page.get_by_role("button", name="Play")).to_be_enabled(timeout=15_000)
+    wave = page.get_by_test_id("recording-wave")
+    box = wave.bounding_box()
+    line = """() => { const l = document.querySelector('[data-testid=recording-wave] > [aria-hidden]');
+                      return getComputedStyle(l).display === 'none' ? null : l.getBoundingClientRect().x; }"""
+    for at in (0.3, 0.6):
+        # Clicked once there's no playhead: one still where it was drawn last would jump to the click, not move.
+        page.wait_for_function(f"() => ({line})() === null")
+        page.mouse.click(box["x"] + box["width"] * at, box["y"] + 20)
+        plays_on(page, line)
+        page.get_by_role("button", name="Pause").click()
+        expect(page.get_by_role("button", name="Play")).to_be_visible()
+
+    analysed(page, server)
+    zoomed = page.get_by_label(re.compile(r"^Zoomed view"))
+    box = zoomed.bounding_box()
+    # The zoomed view's playhead, drawn on its canvas of its own: the first column with anything in it.
+    head = """() => { const c = document.querySelectorAll('[aria-label^="Zoomed view"] canvas')[1];
+                      const px = c.getContext('2d').getImageData(0, 0, c.width, 1).data;
+                      for (let x = 0; x < c.width; x++) if (px[x * 4 + 3]) return x;
+                      return null; }"""
+    for at in (0.15, 0.55):
+        page.wait_for_function(f"() => ({head})() === null")
+        page.mouse.click(box["x"] + box["width"] * at, box["y"] + 60)
+        plays_on(page, head)
+        page.get_by_role("button", name="Pause", exact=True).click()
+        expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+
+
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     """Stopped while the second track is made: where it got to, the first track made with its loudness and
     clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
@@ -1459,12 +1581,17 @@ def test_the_browser_stopping_the_sound_in_the_browser(server, page):
     again, not loading for ever. And the Mac sleeping, or another app taking the sound, leaves it "interrupted": the
     next play wakes it."""
     from playwright.sync_api import expect
+    # Not yet allowed: the page's audio context stays suspended, and asking it to start is refused, as Safari does
+    # before a click. (The review plays through the context, not an <audio> element.)
     page.add_init_script("""() => {
-        const play = HTMLMediaElement.prototype.play, resume = AudioContext.prototype.resume;
+        const resume = AudioContext.prototype.resume;
+        const state = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "state").get;
         window.refuse = true; window.woken = 0;
-        HTMLMediaElement.prototype.play = function () {
-          return window.refuse ? Promise.reject(new DOMException("not yet", "NotAllowedError")) : play.call(this); };
-        AudioContext.prototype.resume = function () { window.woken++; return resume.call(this); };
+        Object.defineProperty(AudioContext.prototype, "state", { configurable: true,
+          get() { return window.refuse ? "suspended" : state.call(this); } });
+        AudioContext.prototype.resume = function () {
+          window.woken++;
+          return window.refuse ? Promise.reject(new DOMException("not yet", "NotAllowedError")) : resume.call(this); };
     }""".strip().removeprefix("() => {").removesuffix("}"))
     analysed(page, server)
     play = page.get_by_role("button", name="Play", exact=True)
@@ -1675,11 +1802,11 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     page.wait_for_timeout(1200)
     expect(balloon).to_have_count(0)
     # Settings too: a switch's explanation comes up as a label's does, sooner than a button's.
-    page.goto(server + "#/settings/output")
+    page.goto(server + "#/settings/files-and-output")
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
     expect(page.locator("[title]")).to_have_count(0)
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
-    expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
+    expect(page.get_by_role("heading", name="Default Cleanup Settings")).to_be_visible()
     expect(page.locator("[title]")).to_have_count(0)
     page.mouse.move(*AWAY)
     page.wait_for_timeout(600)                                  # long after the last balloon went: no hurry
@@ -2271,12 +2398,21 @@ COVER_CANVASES = """(covers) => covers.map((cover) => {
     const colours = new Set();
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) colours.add(at(x, y));
     const q = Math.floor(c.width / 4);
-    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side).
-    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect();
+    // How far the canvas's centre is from the cover's (its borders, if any, are the same each side), and where the
+    // canvas and the image under it are (CSS pixels, from the window's top left), and the screen's pixels to one.
+    const cr = c.getBoundingClientRect(), br = cover.getBoundingClientRect(), ir = cover.querySelector("img").getBoundingClientRect();
     const off = [((cr.left - br.left) + (cr.right - br.right)) / 2, ((cr.top - br.top) + (cr.bottom - br.bottom)) / 2];
     return { width: c.width, height: c.height, shown: parseFloat(c.style.width), inside: cover.clientWidth,
-             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width) };
+             exact: br.width, off, colours: [...colours], left: most(0, q), right: most(c.width - q, c.width),
+             canvas: [cr.x, cr.y, cr.width, cr.height], img: [ir.x, ir.y, ir.width, ir.height], dpr: devicePixelRatio };
 })"""
+
+
+def lined_up(c) -> None:
+    """A cover's dither and its image, as COVER_CANVASES measured them, line up: the image is exactly where the
+    canvas is, the same size, and the canvas is centred on the cover to within half a screen pixel."""
+    assert c["img"] == c["canvas"], c
+    assert max(abs(o) * c["dpr"] for o in c["off"]) <= 0.5, c
 
 
 # Each step a cover takes on its way to its image when pointed at, or back to its dither on leaving: the step
@@ -2346,7 +2482,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     # A cell to each CSS pixel at this size (a 9-unit square), the canvas as big as the cover or a part of a cell over,
     # and centred on it (to the screen's pixel), so the dither sits where the image does.
     assert small["shown"] == small["width"] and 0 <= small["width"] - small["inside"] < 1, small
-    assert max(map(abs, small["off"])) <= 0.5, small
+    lined_up(small)
     assert len(small["colours"]) <= 4, small
     red, blue = small["left"], small["right"]
     assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
@@ -2405,11 +2541,38 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     for c in shown:
         cell = 2 if c["inside"] >= 96 else 1
         assert c["shown"] == c["width"] * cell and 0 <= c["width"] * cell - c["inside"] < cell, c
-        assert max(map(abs, c["off"])) <= 0.5, c
+        lined_up(c)
     assert len({colour for c in shown for colour in c["colours"]}) <= 4, shown
     # None of them developed: they were there when the page drew them.
     stages = page.evaluate("window.coverStages")
     assert "done" in stages and not {"placeholder", "coarse", "finer"} & set(stages), stages
+
+
+@pytest.mark.parametrize("dpr", [1, 2, 1.5])
+def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path, new_context, dpr):
+    """Pointed at, a cover's image shows exactly where its dither was, at every size a cover is shown, on a screen of
+    1, 2 or 1.5 pixels to a CSS pixel, in a window whose width puts the grid's covers between pixels. (The dither is
+    whole cells, a little bigger than the cover; the image filled the cover alone, so the two were different sizes,
+    a pixel apart at an edge.)"""
+    from playwright.sync_api import expect
+    art = two_colour_cover(tmp_path / "TEST cover.png")
+    page = new_context(viewport={"width": 1203, "height": 900}, device_scale_factor=dpr).new_page()
+    html = page.request.get(server).text()
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+        f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
+    assert r.ok, r.text()
+    until(page, server, r.json()["id"], "review", timeout=60)
+    for where in (f"#/rip/{r.json()['id']}", "#/rips"):
+        page.goto(server + where)
+        covers = page.locator(".cover")
+        expect(page.get_by_role("main").locator(".cover[data-dither=done]").first).to_be_visible()
+        expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)
+        expect(page.locator(".cover:not(:has(canvas))")).to_have_count(0)
+        shown = page.evaluate(COVER_CANVASES, covers.element_handles())
+        assert any(c["exact"] % 1 for c in shown), shown          # (some of them a fraction of a pixel in size)
+        for c in shown:
+            lined_up(c)
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
@@ -2450,7 +2613,7 @@ def test_settings_and_offline(server, page):
     expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
     tabs.get_by_role("link", name="Cleanup").click()
     expect(page).to_have_url(re.compile(r"#/settings/cleanup$"))
-    expect(page.get_by_role("heading", name="New Rips Cleanup")).to_be_visible()
+    expect(page.get_by_role("heading", name="Default Cleanup Settings")).to_be_visible()
     page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
     expect(page.get_by_text("Saved", exact=True)).to_be_visible()
     # Loudness's target and limit go on a line of their own, under the choice.
@@ -2461,7 +2624,8 @@ def test_settings_and_offline(server, page):
     level.get_by_role("radio", name="Peak −1 dB").click()
     expect(page.get_by_label("Target LUFS")).to_be_hidden()
     shoot(page, "5-settings-cleanup")
-    tabs.get_by_role("link", name="Output").click()
+    tabs.get_by_role("link", name="Files & Output").click()
+    expect(page).to_have_url(re.compile(r"#/settings/files-and-output$"))
     expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
     # One format at a time: choosing one replaces the other.
     fmt = page.get_by_role("radiogroup", name="Format")
@@ -2471,10 +2635,9 @@ def test_settings_and_offline(server, page):
     fmt.get_by_role("radio", name="MP3").click()
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings")
-    expect(page.get_by_label("File name template")).to_have_count(0)                     # (on the Files pane)
+    expect(page.get_by_label("File name template")).to_be_visible()             # (on the same pane, Files & Output)
 
-    # The folders given to `leadertape serve` are shown, and not to be typed over.
-    tabs.get_by_role("link", name="Files").click()
+    # The folders given to `leadertape serve` are shown, on the same pane, and not to be typed over.
     main = page.get_by_role("main")
     expect(main.get_by_text(re.compile(r"› inbox // set by “leadertape serve”$"))).to_be_visible()
     expect(main.get_by_text(re.compile(r"› out // set by “leadertape serve”$"))).to_be_visible()
@@ -2504,7 +2667,8 @@ def test_settings_and_offline(server, page):
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
-    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute("href", "#/settings/output")
+    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute(
+        "href", "#/settings/files-and-output")
     expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
@@ -2541,6 +2705,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     # Switched off, the notifications to choose from go; back on, they're as they were.
     show = page.get_by_role("switch", name="Show system notifications")
     expect(show).to_have_attribute("aria-checked", "true")
+    expect(page.get_by_text("Leadertape is in front")).to_have_count(0)      # (the app's: a browser has none of it)
     made = page.get_by_role("switch", name="Files made")
     expect(made).to_have_attribute("aria-checked", "true")
     made.click()
@@ -2648,6 +2813,32 @@ def test_what_the_browser_kept_under_the_old_name_in_the_browser(server, page):
         "another-app": "vinylrip-theme"}
 
 
+def test_settings_recording_grows_with_the_pane_in_the_browser(server, page):
+    """Settings › Recording: the interface's fields, its meters and their words are as wide as the pane, up to a
+    width that reads well (56 rem for the fields, 100 characters for a hint), not a narrow column with room beside
+    it."""
+    from playwright.sync_api import expect
+    page.goto(server + "#/settings/recording")
+    interface = page.get_by_role("combobox", name="Interface")
+    expect(interface).to_have_text("Test input")
+    refresh = page.get_by_role("main").get_by_role("button", name="Refresh the list")
+    hint = page.get_by_text("What “Record” records from:")
+    level = page.get_by_text("Leadertape can't change the interface's gain: turn its knob.")
+    column = hint.locator("..")                        # the row's, beside its name
+    fields = lambda: refresh.locator("..").bounding_box()["width"]       # noqa: E731  (the pickers and the refresh)
+    char = page.evaluate("""() => { const s = document.createElement("span"); s.className = "text-xs";
+        s.textContent = "0".repeat(100); document.body.append(s); const w = s.getBoundingClientRect().width; s.remove();
+        return w / 100; }""")
+    rem = page.evaluate("() => parseFloat(getComputedStyle(document.documentElement).fontSize)")
+    for width in (1100, 1600, 2400):
+        resize(page, width)
+        room = column.bounding_box()["width"]
+        assert abs(fields() - min(room, 56 * rem)) <= 1, (width, fields(), room)
+        for words in (hint, level):
+            assert abs(words.bounding_box()["width"] - min(room, 100 * char)) <= 1, (width, words.bounding_box(), room)
+    assert fields() == 56 * rem and room > 56 * rem            # at 2400 px, as wide as they go, with room to spare
+
+
 def test_settings_panes_in_the_browser(server, page):
     """Settings opens on the pane its address names (General when it names none, or one there isn't); the
     sidebar's interface opens Recording. The Mac app's own switches never show in a browser. The rumble filter
@@ -2665,9 +2856,19 @@ def test_settings_panes_in_the_browser(server, page):
     expect(page.get_by_role("heading", name="The app")).to_have_count(0)
     expect(page.get_by_text("Show the recording in the menu bar")).to_have_count(0)
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 0         # no room for the window's buttons
-    tabs.get_by_role("link", name="Files").click()
+    tabs.get_by_role("link", name="Files & Output").click()
     expect(page.get_by_role("heading", name="Folders")).to_be_visible()
     expect(page.get_by_role("button", name=re.compile("^Change"))).to_have_count(0)   # the app's folder panel
+    # Files and Output were two panes, and are one: their old addresses open it, at its own address.
+    expect(tabs.get_by_role("link")).to_have_text(
+        ["General", "Recording", "Cleanup", "Files & Output", "Notifications", "Discogs"])
+    for old in ("files", "output"):
+        page.goto(server + f"#/settings/{old}")
+        expect(page).to_have_url(re.compile(r"#/settings/files-and-output$"))
+        expect(tabs.get_by_role("link", name="Files & Output")).to_have_attribute("aria-current", "page")
+        expect(page.get_by_role("heading", name="Folders")).to_be_visible()
+        expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
+        expect(page.get_by_role("heading", name="Names")).to_be_visible()
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
     expect(page).to_have_url(re.compile(r"#/settings/recording$"))
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
@@ -2722,7 +2923,7 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     from playwright.sync_api import expect
     server, home = own_folders
     saved = lambda: page.request.get(server + "api/settings").json()                # noqa: E731
-    page.goto(server + "#/settings/files")
+    page.goto(server + "#/settings/files-and-output")
     recordings, files = page.get_by_label("Recordings folder"), page.get_by_label("Processed files folder")
     expect(recordings).to_have_value("Music › Leadertape › Raw Recordings")
     expect(recordings).to_have_attribute("aria-description", str(home / "Music/Leadertape/Raw Recordings"))
@@ -3176,7 +3377,7 @@ def fake_host_rip_server(offline_rip, tmp_path):
 
 @pytest.fixture
 def fake_host_folders_server(tmp_path):
-    """`leadertape serve --fake-host` with no folders given, so Settings › Files has its fields."""
+    """`leadertape serve --fake-host` with no folders given, so Settings › Files & Output has its fields."""
     app = create_app(home=tmp_path / "home", services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
     yield from serve(app)
 
@@ -3210,19 +3411,35 @@ def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     assert host_calls(page, "themeChanged", "ready") == [{"name": "themeChanged", "args": ["system"]},
                                                          {"name": "ready", "args": []}]
 
-    # The title bar: 38px, with the sidebar toggle and the mark to click, and nothing where the window's buttons are.
+    # The title bar: 38px, with the sidebar toggle to click, and nothing where the window's buttons are. The title,
+    # "Leadertape" in the middle, is the window's: no link, and in no hole, so a press there moves the window and a
+    # double-click zooms it, as on the rest of the bar.
     place = host_calls(page, "titleBar")[-1]["args"][0]
     # (Each hole in whole pixels, as the page rounds them: within a pixel of the box Playwright measures.)
     near = lambda el, holes: any(all(abs(h - v) <= 1 for h, v in zip(hole, (el["x"], el["y"], el["width"], el["height"])))
                                  for hole in holes)
+    inside = lambda x, y, holes: any(h[0] <= x <= h[0] + h[2] and h[1] <= y <= h[1] + h[3] for h in holes)  # noqa: E731
     assert place["height"] == 38
     assert near(page.locator("#sidebar-toggle").bounding_box(), place["holes"])
     assert all(h[0] >= 78 for h in place["holes"])
+    banner = page.get_by_role("banner")
+    expect(banner.get_by_role("link", name="Leadertape")).to_have_count(0)
+    title = banner.locator("[data-window-title]")
+    expect(title).to_have_text("Leadertape")
+    for width in (1200, 1300):
+        page.set_viewport_size({"width": width, "height": 900})
+        box = title.bounding_box()
+        assert abs(box["x"] + box["width"] / 2 - width / 2) <= 1                     # in the middle of the window
+        holes = host_calls(page, "titleBar")[-1]["args"][0]["holes"]
+        for x in (box["x"] + 1, box["x"] + box["width"] / 2, box["x"] + box["width"] - 1):
+            assert not inside(x, box["y"] + box["height"] / 2, holes), (x, holes)
+    # Told again whenever what's to click moves: in full screen, the toggle goes to the window's edge.
     told = len(host_calls(page, "titleBar"))
-    page.set_viewport_size({"width": 1300, "height": 900})        # the mark moves: told again
+    host_send(page, "window", fullscreen=True)
     page.wait_for_function(f"window.leadertapeHostCalls.filter((c) => c.name === 'titleBar').length > {told}")
-    mark = page.get_by_role("banner").get_by_role("link", name="Leadertape").bounding_box()
-    assert near(mark, host_calls(page, "titleBar")[-1]["args"][0]["holes"])
+    assert near(page.locator("#sidebar-toggle").bounding_box(), host_calls(page, "titleBar")[-1]["args"][0]["holes"])
+    host_send(page, "window", fullscreen=False)
+    expect(page.locator("[data-window-buttons]")).to_have_count(1)
 
     # The theme, as it's chosen.
     page.goto(fake_host_server + "#/settings")
@@ -3269,7 +3486,7 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     expect(page.get_by_text("Leadertape 0.0.0 (pretend app)")).to_be_visible()
 
     # A folder, chosen: the panel opens at the folder that's set.
-    page.goto(server + "#/settings/files")
+    page.goto(server + "#/settings/files-and-output")
     field = page.get_by_role("textbox", name="Recordings folder")
     expect(field).to_be_visible()
     before = page.request.get(server + "api/settings").json()["recordings_folder"]
@@ -3295,6 +3512,9 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     # Notifications allowed: nothing to say.
     page.goto(server + "#/settings/notifications")
     expect(page.get_by_role("switch", name="Show system notifications")).to_be_visible()
+    # In the app, none while Leadertape is in front (the test notification all the same): it says so.
+    expect(page.get_by_text("None while Leadertape is in front, with its window on the screen")).to_be_visible()
+    expect(page.get_by_text("even with Leadertape in front")).to_be_visible()
     host_told(page, "notifications")
     off = page.get_by_text("Notifications are switched off for Leadertape in System Settings.")
     expect(off).to_have_count(0)
@@ -3407,7 +3627,7 @@ def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, 
     a browser: a field that saves as it's left is saved, not taken away with what was typed."""
     from playwright.sync_api import expect
     server = fake_host_folders_server
-    page.goto(server + "#/settings/files")
+    page.goto(server + "#/settings/files-and-output")
     field = page.get_by_role("textbox", name="Recordings folder")
     typed = tmp_path / "Typed recordings"
     field.focus()
@@ -3630,9 +3850,9 @@ def token_of(page, server) -> dict:
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
 def test_a_folder_leadertape_isnt_allowed_to_use_in_the_browser(own_folders, page):
-    """Settings › Files says it of the folder that's set as the pane opens, and of one typed; in a browser without
-    System Settings, as it isn't Leadertape that macOS asks there. Allowed again, it says nothing once the page comes
-    back to the front."""
+    """Settings › Files & Output says it of the folder that's set as the pane opens, and of one typed; in a browser
+    without System Settings, as it isn't Leadertape that macOS asks there. Allowed again, it says nothing once the page
+    comes back to the front."""
     from playwright.sync_api import expect
     server, home = own_folders
     vinyl, elsewhere = home / "Music" / "Vinyl", home / "Music" / "Elsewhere"
@@ -3643,7 +3863,7 @@ def test_a_folder_leadertape_isnt_allowed_to_use_in_the_browser(own_folders, pag
     main = page.get_by_role("main")
     refused = main.get_by_role("alert").filter(has_text="Vinyl")
     with refusing(vinyl, 0o500):
-        page.goto(server + "#/settings/files")
+        page.goto(server + "#/settings/files-and-output")
         expect(refused).to_have_text("Leadertape isn't allowed to use Music › Vinyl. Choose another folder.")
         expect(main.get_by_role("button", name="Open System Settings")).to_have_count(0)
         expect(page.get_by_label("Recordings folder")).to_have_value("Music › Vinyl")       # still the one set
@@ -3675,7 +3895,7 @@ def test_a_folder_macos_refused_in_the_app_in_the_browser(fake_host_folders_serv
     main = page.get_by_role("main")
     refused = main.get_by_role("alert").filter(has_text=shown(vinyl))
     with refusing(vinyl):
-        page.goto(server + "#/settings/files")
+        page.goto(server + "#/settings/files-and-output")
         expect(refused).to_have_text(f"Leadertape isn't allowed to use {shown(vinyl)}. {FILES_AND_FOLDERS}, or choose "
                                      "another folder.")
         shoot(page, "b8-folder-refused-in-the-app")
