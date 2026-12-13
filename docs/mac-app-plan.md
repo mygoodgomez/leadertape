@@ -385,6 +385,7 @@ Shell → page (a `leadertape:host` event; `detail.name`):
 | `undo` | in a text field, the field's own undo; anywhere else on Review, what ⌘Z does there today |
 | `window`, with `fullscreen` | closes the 78px gap in full screen (the window buttons are gone), reopens it after |
 | `showInFinder` | File › Show in Finder: what the success screen's folder line does |
+| `shortcuts` | Help › Keyboard Shortcuts: what `?` does (on Review, its shortcuts shown). Added in B2 |
 
 `window.leadertapeHost` itself carries what the page needs at once: the app's version and the switches' values.
 
@@ -608,6 +609,52 @@ check script prints its address); by eye, a list in the pull request: each menu 
 point above, launch with the engine made to fail (a wrong `PATH`).
 
 **Nik can:** use the app for a whole rip, with the mouse and with the menus.
+
+**Built (13 December).** The shell is seven short files in `mac/Sources/Leadertape/` (about 1,200 lines with their
+comments), `main.swift` saying which is which. As planned, and:
+- **The port: 8766, and the theme and sidebar stay in the page.** Moving them into the engine's settings would change
+  `leadertape serve` in a browser (with `--lan` the phone and the Mac share settings, and the theme is about the
+  screen: `theme.ts`), or need a second way of keeping them for the app alone; the theme has to be known before the
+  first paint, which the engine's settings aren't; and a rip's EQ, kept while it's switched off, is in the page's
+  storage too, so the port would still matter. Instead the port changes less: 8766, else the first free one of
+  8767 to 8775, and only with all of those taken any free port. Only one Leadertape can run, so 8766 is taken only by
+  something else, and then usually by the same thing each time: the next port is then the same each launch too.
+- **Starting.** The launch screen (the dotted paper and the mark, drawn natively in the page's colours) is there from
+  the first moment and goes at the page's `ready`. The microphone is asked for (`AVCaptureDevice.requestAccess`) at
+  launch, while the engine starts, and the page waits for the answer, so Record can't be pressed while macOS's
+  question is up (B0's second answer). Not on the pretend interface (`LEADERTAPE_FAKE_INPUT`), so `check.sh` never
+  puts the question on the screen. Refused, the shell only notes it in its log: the recording is silent, and nothing
+  says why (see below).
+- **An engine that didn't start, or stopped:** "Leadertape couldn't start" or "Leadertape stopped", the reason in a
+  sentence (stopped before it was ready; stopped; not ready within a minute; couldn't be started at all), the end of
+  what that start wrote to `engine.log`, "Try again" (the engine again, behind the launch screen) and "Show the log"
+  (`engine.log`, selected in the Finder). A wrong `PATH` can't make it fail, as the plan thought: the shell sets the
+  engine's `PATH` itself. A pretend side that isn't there does (`check.sh` launches it so).
+- **The window** remembers its size and place; its background, its buttons and the shell's own screens follow
+  `themeChanged`, and start the next launch as the page last had them. Full screen sends `window` as it begins and
+  ends, and again once the page is ready. The page's `titleBar` (in CSS pixels) is scaled by the page's zoom.
+- **The web view:** links elsewhere and new windows open in the browser; a download (and anything the web view can't
+  show) asks where to save it, starting in Downloads; `alert`, `confirm` and `prompt` are sheets; the right-click
+  menu loses Reload, Back and Forward in a release build. Messages are taken only from the engine's page.
+- **The bridge:** every message in `host.ts`. `setAppSwitch` keeps the switch in the app's preferences and the
+  values go into `window.leadertapeHost` at each load, for B7 to obey. A message the shell doesn't know is noted,
+  and answered with null if it asks, so a page newer than its shell never waits.
+- **The menus** are as the table says, but: **Show / Hide Sidebar** is "Toggle Sidebar", as the shell doesn't know
+  whether the sidebar is full or collapsed; **Open Recording…** waits for B6; **Help › Keyboard Shortcuts** needed an
+  event, `shortcuts` (added to A5's table); and View has Actual Size ⌘0, Zoom In ⌘+ (and ⌘=), Zoom Out ⌘−, the zoom
+  remembered. Edit has Redo ⇧⌘Z, AppKit's own. What goes to the page is disabled while the page isn't shown.
+- **In the page:** `navigate` leaves the field being typed in first, as ⌘, does in a browser (a field that saves as
+  it's left was otherwise taken away unsaved). A test says so; another, that `shortcuts` shows Review's.
+- **A launch by `check.sh`** (`LEADERTAPE_SHELL_INFO` set) keeps nothing of the shell's own: not the window's place,
+  the switches, the theme or the page's storage, so the person's app is left as it was.
+- **`check.sh`** also sees the launch screen come first and go at `ready`, the microphone not asked, the page's theme
+  and title bar arrive through the bridge, the window say so when the engine is ended as if it crashed, and a launch
+  whose engine can't start say so.
+- **The browser suite against the app's engine** wasn't run: the suite starts an engine of its own for each test, with
+  its own data and stand-ins, so pointed at the app's it would need to be a different suite. The suite ran in WebKit
+  as usual, and the page was opened in WebKit (Playwright) on the engine the app started, by hand: it drew, and its
+  pages and the pretend interface were there.
+- **Not done here:** what the person sees when the microphone is refused (the recording is silent); B3 to B9.
 
 
 ### B3. Closing, quitting, sleeping

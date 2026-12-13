@@ -29,7 +29,13 @@ function useReconnects() {
 
 // What the Mac app sends the page that isn't any one part's: the address to go to (a menu, a notification clicked,
 // a file opened), and Edit › Undo in a text field (Review undoes its own edits: see Review.tsx).
-onHost("navigate", ({ hash }) => { if (typeof hash === "string" && hash.startsWith("#/")) location.hash = hash; });
+onHost("navigate", ({ hash }) => {
+  if (typeof hash !== "string" || !hash.startsWith("#/")) return;
+  // A field that saves as it's left is left first, as for ⌘, in a browser (Shell.tsx): going elsewhere takes it off
+  // the page, and a field taken away is never left.
+  (document.activeElement as HTMLElement | null)?.blur();
+  location.hash = hash;
+});
 onHost("undo", () => undoInField());
 
 /** Tells the Mac app what it needs to know of the page as a whole: that it has drawn (the app takes its launch
