@@ -124,6 +124,16 @@ export interface FilesThere {
   files: string[];
 }
 
+export interface FolderNow {
+  problem: string | null;
+  refused: boolean;
+}
+
+export interface FoldersNow {
+  recordings_folder: FolderNow;
+  files_folder: FolderNow;
+}
+
 export interface InputDevice {
   name: string;
   hostapi: string;
@@ -169,6 +179,7 @@ export interface Job {
   made_seen: boolean;
   checksum: string | null;
   missing: boolean;
+  not_allowed: string | null;
   version: number;
 }
 

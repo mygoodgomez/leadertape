@@ -308,6 +308,24 @@ until_said "$T/shell.json" awake "" 5
 let_go 3
 ok "the recording saved: the assertion let go"
 
+# A Recordings folder Leadertape isn't allowed to use (B8): its permissions refuse it, as macOS refuses a folder it
+# guards once the person has said no (a check mustn't put macOS's question on the screen). Settings › Files and Record
+# say so in the engine's sentence, with where macOS allows it, and nothing is recorded.
+chmod 500 "$T/Recordings"
+NOT_ALLOWED="Leadertape isn't allowed to use $(printf '%s' "${T#/}/Recordings" | sed 's|/| › |g'). Allow it in System Settings › Privacy & Security › Files and Folders, or choose another"
+api GET /api/settings/folders
+[ "$(field "$T/answer.json" recordings_folder.problem)|$(field "$T/answer.json" recordings_folder.refused)" = \
+  "$NOT_ALLOWED folder.|True" ] || { chmod 755 "$T/Recordings"; fail "Settings › Files: $(cat "$T/answer.json")"; }
+STATUS=$(curl -s -o "$T/answer.json" -w '%{http_code}' -X POST -H "X-Leadertape-Token: $TOKEN" \
+              -H 'Content-Type: application/json' --data "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}" \
+              "http://127.0.0.1:$PORT/api/record")
+chmod 755 "$T/Recordings"
+[ "$STATUS|$(field "$T/answer.json" detail)|$(field "$T/answer.json" refused)" = \
+  "400|$NOT_ALLOWED in Settings › Files.|True" ] || fail "Record answered $STATUS: $(cat "$T/answer.json")"
+api GET /api/record
+[ "$(field "$T/answer.json" phase)" = idle ] || fail "the recorder is $(field "$T/answer.json" phase)"
+ok "the Recordings folder refused: “${NOT_ALLOWED%%. Allow*}. Allow it in System Settings › …”, in Settings and from Record"
+
 # Notifications: what the shell would have shown, written into its info file. The test notification first, about
 # no rip, so clicking it goes to Rips.
 api POST /api/notify/test

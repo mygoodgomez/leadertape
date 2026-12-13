@@ -12,7 +12,7 @@ import json
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from .folders import shown
+from .folders import NotAllowed, refused, shown
 from .plan import Plan, Report, relative
 
 CUE_FPS = 75             # a cue sheet's frames per second
@@ -61,8 +61,9 @@ def write(plan: Plan, report: Report) -> list[Path]:
             tmp.write_text(text)
             tmp.replace(path)
         except OSError as e:
-            report.warn(f"The cue sheet couldn't be written beside the recording, in {shown(path.parent)}: "
-                        f"{e.strerror or e}.")
+            report.warn(f"The cue sheet couldn't be written beside the recording: {NotAllowed(path.parent)}" if refused(e)
+                        else f"The cue sheet couldn't be written beside the recording, in {shown(path.parent)}: "
+                             f"{e.strerror or e}.")
             break
         finally:
             _gone(tmp)

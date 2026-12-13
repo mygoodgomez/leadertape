@@ -3,7 +3,7 @@
 // new rips), Files (where recordings and files go, and what they're called), Notifications, and the Discogs token. A change is saved as it's made.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
+import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Settings } from "./api";
 import { host, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { useLiveCheck } from "./listening";
@@ -286,17 +286,19 @@ function Output({ s, save }: { s: AppSettings; save: Save }) {
 
 /** Where things go: the two folders, and what the files and their folders are called. */
 function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
+  const [now, askNow] = useFoldersNow();
+  const saved = (settings: AppSettings) => { onSaved(settings); askNow(); };
   return (
     <>
       <Section title="Folders">
         <div className="space-y-5">
           <Row label="Recordings" hint="What “Record” records, and copies of the files you drop on New rip.">
             <FolderField label="Recordings folder" name="recordings_folder" path={s.recordings_folder}
-              flag={s.recordings_folder_by_flag} onSaved={onSaved} />
+              flag={s.recordings_folder_by_flag} now={now?.recordings_folder ?? null} onSaved={saved} onAsk={askNow} />
           </Row>
           <Row label="Processed files" hint="The files made, in a folder for each release.">
             <FolderField label="Processed files folder" name="files_folder" path={s.files_folder}
-              flag={s.files_folder_by_flag} onSaved={onSaved} />
+              flag={s.files_folder_by_flag} now={now?.files_folder ?? null} onSaved={saved} onAsk={askNow} />
           </Row>
         </div>
       </Section>
@@ -313,15 +315,34 @@ function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now
   );
 }
 
+/** Whether each folder can be used now (`/api/settings/folders`): asked as the pane opens, each time the window comes
+ * back to the front (from System Settings, say, where a folder macOS refused may have been allowed since), and when
+ * asked (`ask`). Trying the folder is what has macOS ask the person, in a folder it guards. */
+function useFoldersNow(): [FoldersNow | null, () => Promise<void>] {
+  const [now, setNow] = useState<FoldersNow | null>(null);
+  const live = useRef(true);
+  const ask = useCallback(() => api.foldersNow().then((n) => { if (live.current) setNow(n); }).catch(() => {}), []);
+  useEffect(() => {
+    live.current = true;
+    ask();
+    window.addEventListener("focus", ask);
+    return () => { live.current = false; window.removeEventListener("focus", ask); };
+  }, [ask]);
+  return [now, ask];
+}
+
 /** A folder, written as the page writes one ("Music › Leadertape › Raw Recordings") until you're in the field: then
  * it's the path, to type over. It's checked and saved as you leave the field; if it can't be used, what you typed
  * stays, with why under it and a button to check it again (once the folder's been made, or its disk plugged in).
- * Emptied, it goes back to the folder Leadertape started with; Esc, to the one that's set. */
-function FolderField({ label, name, path, flag, onSaved }: {
-  label: string; name: "recordings_folder" | "files_folder"; path: string; flag: boolean; onSaved: (now: AppSettings) => void;
+ * Emptied, it goes back to the folder Leadertape started with; Esc, to the one that's set. The one that's set says
+ * the same under it when it can't be used now (`now`): its disk unplugged, or Leadertape not allowed to use it. Not
+ * allowed, the app offers System Settings, where macOS allows it. */
+function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
+  label: string; name: "recordings_folder" | "files_folder"; path: string; flag: boolean; now: FolderNow | null;
+  onSaved: (now: AppSettings) => void; onAsk: () => Promise<void>;
 }) {
   const [typed, setTyped] = useState<string | null>(null);         // while it's being typed, or refused
-  const [why, setWhy] = useState<string | null>(null);
+  const [why, setWhy] = useState<{ text: string; refused: boolean } | null>(null);
   const [checking, setChecking] = useState(false);
   const left = useRef(false);                                       // Esc: leaving the field saves nothing
   const commit = () => {
@@ -338,7 +359,8 @@ function FolderField({ label, name, path, flag, onSaved }: {
       setWhy(null);
       onSaved(now);
     } catch (e) {
-      setWhy(problem(e));
+      const text = problem(e);
+      setWhy(text === null ? null : { text, refused: refusedFolder(e) });
     }
   };
   // The answer comes at once, and may be the same one: "Checking…" shows long enough to see that it was asked.
@@ -354,14 +376,34 @@ function FolderField({ label, name, path, flag, onSaved }: {
   const again = async () => {
     setChecking(true);
     await new Promise((done) => setTimeout(done, 300));
-    await check(typed ?? "");
+    await (why ? check(typed ?? "") : onAsk());
     setChecking(false);
   };
+  // What's typed and refused, else the folder that's set, if it can't be used now.
+  const line = why ?? (now?.problem ? { text: now.problem, refused: now.refused } : null);
+  const said = line && (
+    <p className="mt-1.5 flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
+      <span>
+        <span role="alert">{checking ? "Checking…" : line.text}</span>{" "}
+        <button type="button" onClick={again} disabled={checking} aria-label="Check the folder again"
+          {...help("Check the folder again")}
+          className="-my-1 inline-grid size-6 place-items-center align-middle transition-colors hover:text-ink">
+          <Icon name="reset" className="size-3.5" />
+        </button>
+      </span>
+      {line.refused && host.native && (
+        <Button variant="ghost" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
+      )}
+    </p>
+  );
   if (flag) {
     return (
-      <p className="pt-1.5 text-sm">
-        <span {...help(path)}>{pathText(path)}</span> <span className="text-mute">// set by “leadertape serve”</span>
-      </p>
+      <>
+        <p className="pt-1.5 text-sm">
+          <span {...help(path)}>{pathText(path)}</span> <span className="text-mute">// set by “leadertape serve”</span>
+        </p>
+        {said}
+      </>
     );
   }
   return (
@@ -380,16 +422,7 @@ function FolderField({ label, name, path, flag, onSaved }: {
           <Button variant="ghost" className="shrink-0" onClick={choose} aria-label={`Change the ${label.toLowerCase()}`}>Change…</Button>
         )}
       </div>
-      {why && (
-        <p className="mt-1.5 max-w-xl text-xs text-accent-ink">
-          <span role="alert">{checking ? "Checking…" : why}</span>{" "}
-          <button type="button" onClick={again} disabled={checking} aria-label="Check the folder again"
-            {...help("Check the folder again")}
-            className="-my-1 inline-grid size-6 place-items-center align-middle transition-colors hover:text-ink">
-            <Icon name="reset" className="size-3.5" />
-          </button>
-        </p>
-      )}
+      {said}
     </>
   );
 }

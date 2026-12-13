@@ -375,6 +375,7 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `themeChanged(theme)` | `light`, `dark` or `system`: the window's own parts follow | |
 | `notifications(ask?)` | Whether macOS lets Leadertape notify. With `"ask"` (B4: Show system notifications switched on), macOS asks the person first if it hasn't yet | `allowed`, `denied` or `unasked` |
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
+| `openFilesAndFoldersSettings` | System Settings, at Privacy & Security › Files and Folders, where a folder macOS refused is allowed. Added in B8 | |
 | `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
 | `askForMicrophone` | "Ask for permission again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
 
@@ -860,6 +861,43 @@ permission question comes up in Leadertape's name at the first recording or make
 that refusing it gives Settings' plain sentence about the folder, not a stack of errors.
 
 **Tests:** by eye: Music, an external drive, Documents refused.
+
+**Built (13 December).** `chooseFolder` was B2's, and does what's above for both folders ("Change…" beside each in
+Settings › Files): the panel at the folder that's set (or the nearest one there is), "New Folder" allowed, answered
+with the path, which is checked and saved as a typed one is. What's new is the folder refused:
+- **One sentence, wherever it's met.** A refusal is a `PermissionError`: EPERM from macOS, for a folder it guards that
+  the person said no to (and on Python 3.13 even asking whether a file is there raises it), or EACCES from the folder's
+  own permissions; both are said the same way, by `folders.NotAllowed`: "Leadertape isn't allowed to use Documents ›
+  Vinyl." Then, in the app (`--app`, and `--fake-host`), "Allow it in System Settings › Privacy & Security › Files and
+  Folders, or choose another folder." (in Settings › Files), "…, or choose another in Settings › Files." (elsewhere), or
+  only the first part, for a folder that isn't one of the two (a recording used where it is). In a browser, without
+  the System Settings part: there it's the terminal macOS asks about, not Leadertape. A folder given by `--folder` or
+  `--out` has no "choose another".
+- **Where it lands:** Settings › Files under the folder, for one chosen or typed, and for the one that's set (asked of
+  the engine, `GET /api/settings/folders`, as the pane opens and each time the window comes back to the front, so the
+  line goes by itself once it's allowed; nothing is made by asking); Record, and the recording's error if the recorder
+  meets it; an upload; "Make files", and a make that meets it on the way (the rip fails with the sentence, no
+  traceback in its log); a rip whose recording is in a folder refused (the rip says so, not "Can't find", and so do
+  ID'ing its tracks, playing it and its details; allowed again, it's read as before); a recording used where it is or
+  located there; the cue sheet beside a recording (a warning in the report, as before, in the sentence). Any other
+  request that meets one answers with the sentence about the folder (an exception handler), not a 500. A made rip's
+  review and success screen still show with the files' folder refused (a file that can't be looked at is as one
+  that's gone). And the engine starts with its Recordings folder refused (it didn't: looking for a take left over
+  there raised).
+- **"Open System Settings"** beside the sentence, in the app only, in Settings › Files and on the rip: the bridge's
+  `openFilesAndFoldersSettings` (System Settings at Privacy & Security › Files and Folders), as
+  `openNotificationSettings`. The page decides when, from the API's `refused` (a 400's body) or the rip's `not_allowed`.
+- **When macOS asks** isn't known without the real thing: checking a folder chosen in Settings writes a file there,
+  which is what would have macOS ask, so it may be then rather than at the first recording or make. By eye, below.
+- **Tests:** `tests/test_refused.py` (each place above, in the app and in a browser, a folder's permissions standing in
+  for macOS: `chmod 000` or `500`, put back after), five browser tests, and `check.sh`: the app's Recordings folder made
+  unwritable, Settings › Files and Record give the sentence with System Settings, nothing is recorded, and the log has
+  no traceback. One test's words changed with this: the folder that can't be written to in `test_server.py` now
+  expects the whole sentence.
+- **By eye**, not by a script (it needs macOS's question on the screen): Music (nothing asked); an external drive
+  (asked, as a removable volume, at the first check or recording); Documents › Vinyl chosen, refused (Settings, Record
+  and Make files say the sentence, "Open System Settings" opens Files and Folders), then allowed there (back in the
+  app, the line goes; a rip whose recording is there plays again).
 
 
 ### B9. The icon and About

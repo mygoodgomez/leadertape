@@ -23,7 +23,6 @@ is watching the event stream (a tab closed, a browser gone, a Mac gone to sleep)
 
 import contextlib
 import json
-import shutil
 import subprocess
 import sys
 import threading
@@ -33,7 +32,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import LeadertapeError, inputs, live, paths, tracklist, wavfile
-from ..folders import Folder, shown
+from ..folders import Folder, NotAllowed, free_bytes, refused, shown
 from ..inputs import format_length
 from ..record_worker import free_name, partial
 from .jobs import JobManager, Settings, given_text
@@ -423,7 +422,8 @@ class Recorder:
                 self.phase = "idle"
                 self._event("status", self.status())
             elif t == "error":
-                self.error = msg["text"]
+                # The folder refused (macOS, or its permissions): said as Settings says it.
+                self.error = str(NotAllowed(self.folder, self.recordings.app, "settings")) if msg.get("refused") else msg["text"]
                 self.phase = "idle"
                 self.ready.set()
                 self._event("status", self.status())
@@ -492,13 +492,17 @@ class Recorder:
         folders = {self.recordings.path, *(p.parent for p in recording)}
         if not self.recordings.given:             # (under --folder, only that one is Leadertape's for the run)
             folders.add(paths.to_process())       # one left from when takes went there
-        left = [p for folder in folders if folder.is_dir() for p in folder.glob(".*.recording") if p.is_file()]
+        left = [p for folder in folders if looked_in(folder) for p in folder.glob(".*.recording") if p.is_file()]
         newest = max((p.stat().st_mtime for p in left), default=0.0)
         time.sleep(min(QUIET_S, max(0.0, newest + QUIET_S - time.time())))
         takes = [p.with_name(p.name[1:-len(".recording")]) for p in left]
         takes += [p for p in recording if p not in takes]
         for take in takes:
-            self._settle(take, "Leadertape stopped while this was recording.")
+            try:
+                self._settle(take, "Leadertape stopped while this was recording.")
+            except OSError as e:     # in a folder Leadertape isn't allowed to use now: left for when it is
+                if not refused(e):
+                    raise
 
     def _settle(self, take: Path, why: str) -> dict | None:
         """The take that was to be the file `take` stopped without finishing: made whole up to where it stopped (from
@@ -538,8 +542,11 @@ class Recorder:
         return {"file": None, "job": rip, "seconds": 0.0, "reason": None, "problem": problem}
 
 
-def free_bytes(folder: Path) -> int:
-    p = folder
-    while not p.exists():
-        p = p.parent
-    return shutil.disk_usage(p).free
+def looked_in(folder: Path) -> bool:
+    """Whether `folder` is there to look in: not if it isn't, or Leadertape isn't allowed to look."""
+    try:
+        return folder.is_dir()
+    except OSError as e:
+        if refused(e):
+            return False
+        raise

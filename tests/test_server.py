@@ -1610,8 +1610,10 @@ def test_a_folder_is_checked_as_its_chosen(own_folders, tmp_path, monkeypatch):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
 def test_a_folder_that_cant_be_written_to_is_refused_and_said_before_starting(own_folders, tmp_path):
     """One that can't be written to isn't set; and one set that can't be any more is said by Record, an upload and
-    Make files before anything starts."""
+    Make files before anything starts. In a sentence about the folder (B8): its permissions refuse Leadertape as
+    macOS does a folder it guards and the person said no to."""
     folder = tmp_path / "TEST locked"
+    refused = f"Leadertape isn't allowed to use {folders.shown(folder)}."
     folder.mkdir()
     recording = make_recording(tmp_path / "TEST side A.aif")
     rip = rip_of(own_folders, str(recording), tracklist_text=TRACKLIST)
@@ -1621,13 +1623,14 @@ def test_a_folder_that_cant_be_written_to_is_refused_and_said_before_starting(ow
     try:
         for name in both:
             r = own_folders.put("/api/settings", json={name: str(folder)})
-            assert r.status_code == 400 and "can't write to" in r.json()["detail"], r.text
+            assert r.status_code == 400 and r.json() == {"detail": f"{refused} Choose another folder.", "refused": True}
         folder.chmod(0o755)
         assert own_folders.put("/api/settings", json=both).status_code == 200
         folder.chmod(0o555)
         for r in (own_folders.post("/api/record", json={}), upload(own_folders, "TEST a.wav"),
                   own_folders.post(f"/api/jobs/{rip}/render")):
-            assert r.status_code == 400 and "can't write to" in r.json()["detail"], r.text
+            assert r.status_code == 400, r.text
+            assert r.json() == {"detail": f"{refused} Choose another in Settings › Files.", "refused": True}
         assert own_folders.app.state.recorder.phase == "idle" and in_folder(folder) == []
         assert [j["status"] for j in own_folders.get("/api/jobs").json()] == ["review"]   # no rip for the take
     finally:

@@ -1,0 +1,303 @@
+"""A folder Leadertape isn't allowed to use (docs/mac-app-plan.md, B8): macOS refusing a folder it guards (Documents,
+Desktop, Downloads, a removable or network disk) once the person has said no, or a folder's own permissions. Wherever
+it's met (Settings' check of the two folders, a recording, the files made, the cue sheet beside a recording, a rip's
+recording), it's said in one sentence about the folder, not as an error and a traceback.
+
+macOS can't be made to refuse here without putting its question on the screen, so a folder's permissions stand in for
+it: `chmod 000` (nothing can be looked at in it) or `chmod 500` (nothing written), which give the same PermissionError
+(EACCES; macOS's is EPERM, and both are taken as a refusal). Each is put back as the test ends."""
+
+import errno
+import json
+import os
+import shutil
+import subprocess
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from leadertape import folders, pipeline
+from leadertape.server.app import create_app
+
+from conftest import offline, stop_jobs
+
+pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+
+TOKEN = "TEST-token"
+TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\nA2  Second  0:20\n"
+SETTINGS = "System Settings › Privacy & Security › Files and Folders"
+
+
+@contextmanager
+def refusing(folder: Path, mode: int = 0o000):
+    """`folder` refusing Leadertape, as one macOS guards does once the person has said no; as it was after."""
+    before = folder.stat().st_mode & 0o777
+    folder.chmod(mode)
+    try:
+        yield
+    finally:
+        folder.chmod(before)
+
+
+def said(folder: Path, *fixes: str) -> str:
+    return " ".join([f"Leadertape isn't allowed to use {folders.shown(folder)}.", *fixes])
+
+
+@pytest.fixture(params=[False, True], ids=["browser", "app"])
+def app_or_not(request) -> bool:
+    return request.param
+
+
+@pytest.fixture
+def server(tmp_path, offline_rip, monkeypatch, app_or_not):
+    """A server whose two folders are the ones set in Settings (as the app's are), each inside a folder of its own
+    (`Vinyl`, as in Documents › Vinyl); in the app (`fake_host`, as `--app`), or a browser."""
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
+    vinyl = tmp_path / "Vinyl"
+    (vinyl / "Recordings").mkdir(parents=True)
+    (vinyl / "Made").mkdir()
+    shutil.copy(offline_rip[0], vinyl / "Recordings" / "TEST side A.aif")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "settings.json").write_text(json.dumps({"recordings_folder": str(vinyl / "Recordings"),
+                                                    "files_folder": str(vinyl / "Made")}))
+    app = create_app(home=home, notify=False, token=TOKEN, services=lambda opts: offline(),
+                     fake_input={"file": str(offline_rip[0]), "speed": 64}, fake_host=app_or_not)
+    with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
+        c.vinyl, c.native = vinyl, app_or_not
+        yield c
+    stop_jobs(app.state.jobs)
+
+
+def allow(native: bool) -> list[str]:
+    """Where macOS lets Leadertape use it, in the app; nothing in a browser, where it isn't Leadertape that's asked."""
+    return [f"Allow it in {SETTINGS}, or choose"] if native else ["Choose"]
+
+
+def wait(client, rip, until, timeout=120):
+    import time
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        job = client.get(f"/api/jobs/{rip}").json()
+        if job["status"] in until:
+            return job
+        time.sleep(0.2)
+    raise AssertionError(f"still {job['status']}")
+
+
+def test_the_sentence():
+    """In the app, where macOS allows it; and where another folder can be chosen, from where it's read."""
+    vinyl = Path.home() / "Documents" / "Vinyl"
+    assert str(folders.NotAllowed(vinyl, app=True, choose="here")) == (
+        "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
+        "and Folders, or choose another folder.")
+    assert str(folders.NotAllowed(vinyl, app=False, choose="here")) == (
+        "Leadertape isn't allowed to use Documents › Vinyl. Choose another folder.")
+    assert str(folders.NotAllowed(vinyl, app=True, choose="settings")) == (
+        "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
+        "and Folders, or choose another in Settings › Files.")
+    assert str(folders.NotAllowed(vinyl, app=True)) == (
+        "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
+        "and Folders.")
+    assert str(folders.NotAllowed(Path("/Volumes/Records/Vinyl"))) == "Leadertape isn't allowed to use Records › Vinyl."
+    assert folders.refused(PermissionError(errno.EPERM, "Operation not permitted"))
+    assert folders.refused(PermissionError(errno.EACCES, "Permission denied"))
+    assert not folders.refused(OSError(errno.ENOSPC, "No space left on device"))
+
+
+def test_settings_says_so_of_a_folder_it_cant_use_and_stops_once_it_can(server):
+    """Settings › Files asks whether each folder can be used as it opens (and as the page comes back to the front):
+    one refused says so in the sentence, with `refused` for "Open System Settings"; allowed again, it doesn't."""
+    recordings = server.vinyl / "Recordings"
+    fine = {"problem": None, "refused": False}
+    assert server.get("/api/settings/folders").json() == {"recordings_folder": fine, "files_folder": fine}
+    for mode in (0o500, 0o000):
+        with refusing(recordings, mode):
+            now = server.get("/api/settings/folders").json()
+            assert now["recordings_folder"] == {"problem": said(recordings, *allow(server.native)) + " another folder.",
+                                                "refused": True}
+            assert now["files_folder"] == fine
+        assert server.get("/api/settings/folders").json()["recordings_folder"] == fine
+    # The folder they're in refused (Documents, say, for Documents › Vinyl › Recordings): the folder's said.
+    with refusing(server.vinyl):
+        now = server.get("/api/settings/folders").json()
+    assert now["recordings_folder"]["refused"] and now["files_folder"]["refused"]
+    assert now["files_folder"]["problem"].startswith(said(server.vinyl / "Made"))
+    # Asking makes nothing: a folder set that isn't there yet, but can be made, is fine.
+    shutil.rmtree(server.vinyl / "Made")
+    assert server.get("/api/settings/folders").json()["files_folder"] == fine
+    assert not (server.vinyl / "Made").exists()
+
+
+def test_a_folder_chosen_that_cant_be_used_is_said_in_settings(server, tmp_path):
+    """Chosen (typed, or from the Mac's panel), a refused folder isn't set: the sentence says so, under it."""
+    for name, place in (("recordings_folder", tmp_path / "Elsewhere"), ("files_folder", tmp_path / "Elsewhere")):
+        place.mkdir(exist_ok=True)
+        with refusing(place, 0o500):
+            r = server.put("/api/settings", json={name: str(place)})
+        assert r.status_code == 400
+        assert r.json() == {"detail": said(place, *allow(server.native)) + " another folder.", "refused": True}
+    # One to be made in a folder that's refused.
+    with refusing(tmp_path / "Elsewhere"):
+        r = server.put("/api/settings", json={"recordings_folder": str(tmp_path / "Elsewhere" / "New")})
+    assert r.status_code == 400 and r.json()["refused"]
+    assert r.json()["detail"] == said(tmp_path / "Elsewhere" / "New", *allow(server.native)) + " another folder."
+    assert server.get("/api/settings").json()["recordings_folder"] == str(server.vinyl / "Recordings")
+
+
+def test_record_says_so_before_it_starts(server):
+    recordings = server.vinyl / "Recordings"
+    with refusing(recordings, 0o500):
+        r = server.post("/api/record", json={})
+    assert r.status_code == 400
+    assert r.json() == {"detail": said(recordings, *allow(server.native)) + " another in Settings › Files.",
+                        "refused": True}
+    assert server.app.state.recorder.phase == "idle"
+    assert server.get("/api/record").status_code == 200
+
+
+def test_the_recorder_refused_says_so_too(server, monkeypatch, offline_rip):
+    """A folder refused once the recording has started to be written (or before Leadertape could look): what the
+    recorder says is the same sentence, not its error."""
+    recordings = server.vinyl / "Recordings"
+    monkeypatch.setattr(folders, "_writable", lambda *args, **kwargs: None)       # (it would have said so first)
+    with refusing(recordings, 0o500):
+        r = server.post("/api/record", json={})
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == said(recordings, *allow(server.native)) + " another in Settings › Files."
+    assert server.get("/api/record").json()["error"] == r.json()["detail"]
+
+
+def test_the_record_worker_says_it_was_refused(tmp_path, offline_rip):
+    folder = tmp_path / "Recordings"
+    folder.mkdir()
+    with refusing(folder, 0o500):
+        proc = subprocess.run([sys.executable, "-m", "leadertape.record_worker"], capture_output=True, text=True,
+                              timeout=60, input=json.dumps({"mode": "record", "folder": str(folder), "name": "TEST.wav",
+                                                            "fake": {"file": str(offline_rip[0]), "speed": 64}}) + "\n")
+    said = json.loads(proc.stdout.splitlines()[-1])
+    assert said["t"] == "error" and said["refused"] is True and proc.returncode == 1
+    assert said["text"].startswith(f"Couldn't write the recording in {folders.shown(folder)}: Permission denied.")
+
+
+def test_an_upload_says_so(server):
+    recordings = server.vinyl / "Recordings"
+    with refusing(recordings, 0o500):
+        r = server.post("/api/inbox", files=[("files", ("TEST a.wav", b"TEST", "audio/wav"))])
+    assert r.status_code == 400 and r.json()["refused"]
+    assert r.json()["detail"] == said(recordings, *allow(server.native)) + " another in Settings › Files."
+
+
+def test_a_rips_recording_in_a_folder_refused_says_so_not_that_its_gone(server):
+    """Not "Can't find": it may well be there. The rip says it isn't allowed, as does ID'ing its tracks, hearing it
+    and its details; the activity and the list still answer; and allowed again, it's read as before."""
+    recordings = server.vinyl / "Recordings"
+    rip = server.post("/api/jobs", json={"recording": "TEST side A.aif"}).json()["id"]
+    sentence = said(recordings, *([f"Allow it in {SETTINGS}."] if server.native else []))
+    with refusing(recordings):
+        job = server.get(f"/api/jobs/{rip}").json()
+        assert job["missing"] is False and job["not_allowed"] == sentence
+        assert server.get(f"/api/activity?rip={rip}").json()["open"]["not_allowed"] == sentence
+        assert server.get("/api/jobs").status_code == 200
+        for r in (server.get(f"/api/jobs/{rip}/recording"), server.get(f"/api/jobs/{rip}/audio?start=0&end=1")):
+            assert r.status_code == 404 and r.json()["detail"] == sentence
+        assert server.get(f"/api/jobs/{rip}/peaks").status_code == 404
+        assert server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST}).status_code == 200
+        r = server.post(f"/api/jobs/{rip}/find")
+        assert r.status_code == 400 and r.json() == {"detail": sentence, "refused": True}
+        assert server.get("/api/system").status_code == 200 and server.get("/api/record").status_code == 200
+    job = server.get(f"/api/jobs/{rip}").json()
+    assert job["missing"] is False and job["not_allowed"] is None
+    assert server.get(f"/api/jobs/{rip}/recording").status_code == 200
+
+
+def test_a_file_used_where_it_is_in_a_folder_refused(server, tmp_path, offline_rip):
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    shutil.copy(offline_rip[0], downloads / "TEST side B.aif")
+    with refusing(downloads):
+        r = server.post("/api/inbox/local", json={"path": str(downloads / "TEST side B.aif")})
+    if not server.native:
+        assert r.status_code == 403
+        return
+    assert r.status_code == 400
+    assert r.json() == {"detail": said(downloads, f"Allow it in {SETTINGS}."), "refused": True}
+
+
+def test_making_the_files_says_so(server):
+    """Before it starts, and if the folder's refused once it has (as macOS might, for a folder inside it): the rip
+    fails with the sentence, not an "Unexpected error" and a traceback in its log."""
+    made = server.vinyl / "Made"
+    rip = server.post("/api/jobs", json={"recording": "TEST side A.aif", "tracklist_text": TRACKLIST}).json()["id"]
+    assert wait(server, rip, ("review", "failed"))["status"] == "review"
+    sentence = said(made, *allow(server.native)) + " another in Settings › Files."
+    with refusing(made, 0o500):
+        r = server.post(f"/api/jobs/{rip}/render")
+        assert r.status_code == 400 and r.json() == {"detail": sentence, "refused": True}
+    real = pipeline.render
+
+    def refused_inside(plan):
+        raise PermissionError(errno.EPERM, "Operation not permitted", str(made / "TEST Artist"))
+    pipeline.render = refused_inside
+    try:
+        assert server.post(f"/api/jobs/{rip}/render").status_code == 200
+        job = wait(server, rip, ("done", "failed"))
+    finally:
+        pipeline.render = real
+    assert job["status"] == "failed" and job["error"] == sentence
+    log = (server.app.state.jobs.events_file(rip)).read_text()
+    assert "Traceback" not in log and sentence in log
+
+
+def test_a_made_rip_still_shows_with_its_files_folder_refused(server):
+    """Its review and success screen look for the files made: one that can't be looked at is as one that's gone."""
+    made = server.vinyl / "Made"
+    rip = server.post("/api/jobs", json={"recording": "TEST side A.aif", "tracklist_text": TRACKLIST}).json()["id"]
+    assert wait(server, rip, ("review", "failed"))["status"] == "review"
+    assert server.post(f"/api/jobs/{rip}/render").status_code == 200
+    assert wait(server, rip, ("done", "failed"))["status"] == "done"
+    with refusing(made):
+        r = server.get(f"/api/jobs/{rip}/plan")
+        assert r.status_code == 200 and r.json()["made"] is False
+        # Anything else that meets the refusal says it too, rather than failing.
+        r = server.post(f"/api/jobs/{rip}/reveal", json={})
+        assert r.status_code == 400 and r.json()["refused"] and r.json()["detail"].startswith(said(made))
+
+
+def test_the_engine_starts_with_its_recordings_folder_refused(tmp_path, offline_rip, app_or_not):
+    """As the app starts it, with a take left unfinished there: it starts, and Record says why it can't."""
+    vinyl = tmp_path / "Vinyl"
+    (vinyl / "Recordings").mkdir(parents=True)
+    (vinyl / "Recordings" / ".TEST left.wav.recording").write_bytes(b"")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "settings.json").write_text(json.dumps({"recordings_folder": str(vinyl / "Recordings")}))
+    with refusing(vinyl):
+        app = create_app(home=home, notify=False, token=TOKEN, services=lambda opts: offline(),
+                         fake_input={"file": str(offline_rip[0])}, fake_host=app_or_not)
+        try:
+            with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
+                assert c.get("/api/system").status_code == 200 and c.get("/api/record").status_code == 200
+                r = c.post("/api/record", json={})
+                assert r.status_code == 400 and r.json()["refused"]
+                assert r.json()["detail"].startswith(said(vinyl / "Recordings"))
+        finally:
+            stop_jobs(app.state.jobs)
+
+
+def test_the_cue_sheet_beside_a_recording_in_a_folder_refused(job, tmp_path):
+    """The files are made; the report says the cue sheet couldn't be, in the sentence."""
+    from leadertape.output import OutputSpec
+    from conftest import offline as no_lookups
+    locked = tmp_path / "Downloads"
+    locked.mkdir()
+    job.audio = Path(shutil.copy(job.audio, locked / job.audio.name))
+    job.output = OutputSpec(archive=True)
+    plan = pipeline.analyse(job, no_lookups())
+    with refusing(locked, 0o500):
+        pipeline.render(plan)
+    assert (f"The cue sheet couldn't be written beside the recording: Leadertape isn't allowed to use "
+            f"{folders.shown(locked)}.") in plan.result.warnings

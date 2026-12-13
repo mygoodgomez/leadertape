@@ -7,6 +7,7 @@ or to failed/ in $LEADERTAPE_SHOTS.
 The browser is Chromium, or $LEADERTAPE_E2E_BROWSER: `webkit`, the engine of Safari and of the Mac app's window.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -3559,3 +3560,145 @@ def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monke
     expect(shortcuts).to_have_count(0)
     host_send(page, "shortcuts")
     expect(shortcuts).to_be_visible()
+
+
+# --- a folder Leadertape isn't allowed to use (B8) -------------------------------------------------------------------
+# macOS refusing a folder it guards can't be had here without its question on the screen: the folder's permissions
+# refuse instead (see test_refused.py), put back as each test ends.
+
+FILES_AND_FOLDERS = "Allow it in System Settings › Privacy & Security › Files and Folders"
+
+
+@contextlib.contextmanager
+def refusing(folder: Path, mode: int = 0o000):
+    """`folder` refusing Leadertape, as one macOS guards does once the person has said no; as it was after."""
+    before = folder.stat().st_mode & 0o777
+    folder.chmod(mode)
+    try:
+        yield
+    finally:
+        folder.chmod(before)
+
+
+def token_of(page, server) -> dict:
+    html = page.request.get(server).text()
+    return {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+def test_a_folder_leadertape_isnt_allowed_to_use_in_the_browser(own_folders, page):
+    """Settings › Files says it of the folder that's set as the pane opens, and of one typed; in a browser without
+    System Settings, as it isn't Leadertape that macOS asks there. Allowed again, it says nothing once the page comes
+    back to the front."""
+    from playwright.sync_api import expect
+    server, home = own_folders
+    vinyl, elsewhere = home / "Music" / "Vinyl", home / "Music" / "Elsewhere"
+    vinyl.mkdir()
+    elsewhere.mkdir()
+    r = page.request.put(server + "api/settings", headers=token_of(page, server), data={"recordings_folder": str(vinyl)})
+    assert r.ok, r.text()
+    main = page.get_by_role("main")
+    refused = main.get_by_role("alert").filter(has_text="Vinyl")
+    with refusing(vinyl, 0o500):
+        page.goto(server + "#/settings/files")
+        expect(refused).to_have_text("Leadertape isn't allowed to use Music › Vinyl. Choose another folder.")
+        expect(main.get_by_role("button", name="Open System Settings")).to_have_count(0)
+        expect(page.get_by_label("Recordings folder")).to_have_value("Music › Vinyl")       # still the one set
+        files = page.get_by_label("Processed files folder")
+        with refusing(elsewhere, 0o500):
+            files.focus()
+            files.fill("~/Music/Elsewhere")
+            files.press("Enter")
+            expect(main.get_by_role("alert").filter(has_text="Elsewhere")).to_have_text(
+                "Leadertape isn't allowed to use Music › Elsewhere. Choose another folder.")
+        assert page.request.get(server + "api/settings").json()["files_folder"] != str(elsewhere)
+        shoot(page, "b8-folder-not-allowed-in-a-browser")
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    expect(refused).to_have_count(0)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+def test_a_folder_macos_refused_in_the_app_in_the_browser(fake_host_folders_server, page, tmp_path):
+    """In the app, where macOS allows it, and "Open System Settings" there (Files and Folders); for one chosen with
+    the Mac's panel too, which isn't set."""
+    from playwright.sync_api import expect
+    from leadertape.folders import shown
+    server = fake_host_folders_server
+    vinyl, chosen = tmp_path / "Vinyl", tmp_path / "Chosen"
+    vinyl.mkdir()
+    chosen.mkdir()
+    r = page.request.put(server + "api/settings", headers=token_of(page, server), data={"recordings_folder": str(vinyl)})
+    assert r.ok, r.text()
+    main = page.get_by_role("main")
+    refused = main.get_by_role("alert").filter(has_text=shown(vinyl))
+    with refusing(vinyl):
+        page.goto(server + "#/settings/files")
+        expect(refused).to_have_text(f"Leadertape isn't allowed to use {shown(vinyl)}. {FILES_AND_FOLDERS}, or choose "
+                                     "another folder.")
+        shoot(page, "b8-folder-refused-in-the-app")
+        main.get_by_role("button", name="Open System Settings").click()
+        assert host_calls(page, "openFilesAndFoldersSettings") == [{"name": "openFilesAndFoldersSettings", "args": []}]
+        with refusing(chosen, 0o500):
+            page.get_by_role("button", name="Change the processed files folder").click()
+            panel = page.get_by_role("dialog", name="Choose a folder")
+            panel.get_by_role("textbox", name="Path").fill(str(chosen))
+            panel.get_by_role("button", name="Choose").click()
+            expect(main.get_by_role("alert").filter(has_text=shown(chosen))).to_have_text(
+                f"Leadertape isn't allowed to use {shown(chosen)}. {FILES_AND_FOLDERS}, or choose another folder.")
+        expect(main.get_by_role("button", name="Open System Settings")).to_have_count(2)
+        assert page.request.get(server + "api/settings").json()["files_folder"] != str(chosen)
+    page.evaluate("dispatchEvent(new Event('focus'))")                   # back from System Settings, allowed
+    expect(refused).to_have_count(0)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+def test_a_rip_whose_recording_macos_refused_in_the_browser(fake_host_rip_server, offline_rip, tmp_path, page):
+    """Not "Can't find": the rip says Leadertape isn't allowed to read its recording there, with System Settings in
+    the app, and goes on by itself once it's allowed."""
+    from playwright.sync_api import expect
+    from leadertape.folders import shown
+    server = fake_host_rip_server
+    side = their_recording(offline_rip, tmp_path)
+    r = page.request.post(f"{server}api/jobs", headers=token_of(page, server), data={"recording": str(side)})
+    assert r.ok, r.text()
+    rip = r.json()["id"]
+    box = page.get_by_text(f"Leadertape isn't allowed to use {shown(side.parent)}. {FILES_AND_FOLDERS}.")
+    with refusing(side.parent):
+        page.goto(f"{server}#/rip/{rip}")
+        expect(box).to_be_visible()
+        expect(page.get_by_text("Can't find “TEST side A.aif”.")).to_have_count(0)
+        shoot(page, "b8-recording-refused-in-the-app")
+        page.get_by_role("main").get_by_role("button", name="Open System Settings").click()
+        host_told(page, "openFilesAndFoldersSettings")
+    expect(box).to_have_count(0, timeout=15_000)                            # allowed: seen as the page asks again
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+def test_making_files_where_leadertape_isnt_allowed_in_the_browser(server, tmp_path, page):
+    """Make MP3s says why it can't start, in the sentence, on the rip (in a browser, without System Settings)."""
+    from playwright.sync_api import expect
+    from leadertape.folders import shown
+    job, _ = found(page, server)
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    with refusing(out, 0o500):
+        page.get_by_role("button", name="Make MP3s").click()
+        expect(page.get_by_text(f"Leadertape isn't allowed to use {shown(out)}.", exact=True)).to_be_visible()
+    shoot(page, "b8-make-refused-in-a-browser")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+def test_recording_where_leadertape_isnt_allowed_in_the_browser(record_server, tmp_path, page):
+    """Record says why it can't start, in the sentence, and starts nothing."""
+    from playwright.sync_api import expect
+    from leadertape.folders import shown
+    inbox = tmp_path / "inbox"
+    page.goto(record_server)
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
+    with refusing(inbox, 0o500):
+        page.get_by_role("button", name="Record", exact=True).click()
+        expect(page.get_by_text(f"Leadertape isn't allowed to use {shown(inbox)}.", exact=True)).to_be_visible()
+    assert record_phase(page, record_server) == "idle"
+    shoot(page, "b8-record-refused-in-a-browser")

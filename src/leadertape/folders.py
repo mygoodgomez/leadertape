@@ -2,9 +2,13 @@
 Recordings folder) and where the files made go. Each is the one `--folder` or `--out` gives, for that run; else
 the one chosen in Settings; else the default."""
 
+import contextlib
+import errno
 import json
+import os
+import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,18 +28,82 @@ def shown(path: Path) -> str:
     return " › ".join(parts[1:] if parts[:1] == ("Volumes",) and len(parts) > 1 else parts) or "/"
 
 
-def _writable(folder: Path, what: str) -> None:
+# --- a folder Leadertape isn't allowed to use ---------------------------------------------------------------------
+#
+# macOS guards some folders (Desktop, Documents, Downloads, removable and network disks): the first time Leadertape
+# reads or writes in one, macOS asks the person, in Leadertape's name (the app's: the engine is its child). Refused,
+# everything there fails with EPERM ("Operation not permitted"), even looking whether a file is there (which Python
+# 3.13's `Path.exists` and `is_file` raise rather than answer). A folder's own permissions refusing (EACCES,
+# "Permission denied") is said the same way: either way, Leadertape isn't allowed to use it.
+
+FILES_AND_FOLDERS = "System Settings › Privacy & Security › Files and Folders"
+# Where another folder can be chosen, from where the sentence is read: in Settings › Files itself, or elsewhere.
+CHOOSE = {"here": "choose another folder", "settings": "choose another in Settings › Files"}
+
+
+def refused(e: BaseException) -> bool:
+    """Whether `e` is Leadertape being refused a file or folder: by macOS, or by the folder's permissions."""
+    return isinstance(e, OSError) and e.errno in (errno.EPERM, errno.EACCES)
+
+
+class NotAllowed(LeadertapeError):
+    """Leadertape isn't allowed to use `folder`, as a sentence: with, in the Mac app (`app`), where macOS lets it,
+    and where another can be chosen (`choose`, a key of CHOOSE), if one can be. The API's answer says `refused`
+    too, for the page to put "Open System Settings" beside it in the app."""
+
+    def __init__(self, folder: Path, app: bool = False, choose: str | None = None):
+        self.folder = folder
+        fix = ", or ".join([f"allow it in {FILES_AND_FOLDERS}"] * app + ([CHOOSE[choose]] if choose else []))
+        super().__init__(f"Leadertape isn't allowed to use {shown(folder)}." + (f" {fix[0].upper()}{fix[1:]}." if fix else ""))
+
+
+@contextlib.contextmanager
+def allowed(folder: Path, app: bool = False, choose: str | None = None) -> Iterator[None]:
+    """What's done inside, with a refusal said as `NotAllowed(folder, …)` rather than raised as an OSError."""
+    try:
+        yield
+    except OSError as e:
+        if refused(e):
+            raise NotAllowed(folder, app, choose) from e
+        raise
+
+
+def there(path: Path) -> bool:
+    """Whether there's a file or folder at `path`: one Leadertape isn't allowed to look at counts as not there (for
+    what only looks, such as the files made, shown after a make)."""
+    return os.path.exists(path)
+
+
+def free_bytes(folder: Path) -> int:
+    """The free space on the disk `folder` is on, or would be on: asked of the nearest folder there is that can be
+    asked (one Leadertape isn't allowed to use can't be)."""
+    p = folder
+    while True:
+        try:
+            if os.path.exists(p):              # (False, not an error, for one that can't be looked in)
+                return shutil.disk_usage(p).free
+        except OSError:
+            pass
+        if p == p.parent:
+            return 0
+        p = p.parent
+
+
+def _writable(folder: Path, what: str, app: bool = False, choose: str | None = None) -> None:
     """Says why, if a file can't be put in `folder`. (Tried, rather than asked about: an answer about permissions
-    can be wrong on a network disk.)"""
+    can be wrong on a network disk. In a folder macOS guards, it's what has macOS ask the person.)"""
     try:
         with tempfile.TemporaryFile(dir=folder, prefix=".leadertape-"):
             pass
     except OSError as e:
+        if refused(e):
+            raise NotAllowed(folder, app, choose) from e
         raise LeadertapeError(f"Leadertape can't write to the {what}, {shown(folder)}: {e.strerror or e}.") from e
 
 
-def check(text: str, what: str) -> Path:
-    """The folder typed as `text`, made if it isn't there yet (what it's in must be), or why it can't be used."""
+def check(text: str, what: str, app: bool = False) -> Path:
+    """The folder typed as `text`, made if it isn't there yet (what it's in must be), or why it can't be used. As
+    Settings › Files says it: where another can be chosen is there."""
     try:
         folder = Path(text.strip()).expanduser()
     except RuntimeError as e:                     # ~someone who isn't there
@@ -43,20 +111,23 @@ def check(text: str, what: str) -> Path:
     if not folder.is_absolute():
         raise LeadertapeError("Give the folder's whole path, from your home folder (~/Music/…) or the top of a disk "
                             "(/Volumes/…).")
-    if folder.exists() and not folder.is_dir():
-        raise LeadertapeError(f"{shown(folder)} is a file, not a folder.")
-    if not folder.exists():
-        if not folder.parent.is_dir():
-            raise LeadertapeError(f"There's no folder {shown(folder.parent)} to make “{folder.name}” in.")
-        _make(folder, what)
-    _writable(folder, what)
+    with allowed(folder, app, "here"):
+        if folder.exists() and not folder.is_dir():
+            raise LeadertapeError(f"{shown(folder)} is a file, not a folder.")
+        if not folder.exists():
+            if not folder.parent.is_dir():
+                raise LeadertapeError(f"There's no folder {shown(folder.parent)} to make “{folder.name}” in.")
+            _make(folder, what, app=app, choose="here")
+    _writable(folder, what, app, "here")
     return folder
 
 
-def _make(folder: Path, what: str, parents: bool = False) -> None:
+def _make(folder: Path, what: str, parents: bool = False, app: bool = False, choose: str | None = None) -> None:
     try:
         folder.mkdir(parents=parents, exist_ok=True)
     except OSError as e:
+        if refused(e):
+            raise NotAllowed(folder, app, choose) from e
         raise LeadertapeError(f"The {what}, {shown(folder)}, isn't there and can't be made: {e.strerror or e}.") from e
 
 
@@ -66,27 +137,54 @@ class Folder:
     default: Callable[[], Path]
     chosen: Callable[[], str | None] = lambda: None     # the one in Settings, if one is
     given: Path | None = None                     # by `leadertape serve --folder` or `--out`: for this run
+    app: bool = False                             # in the Mac app: a refusal says where macOS allows it (NotAllowed)
 
     @property
     def path(self) -> Path:
         return (self.given or Path(self.chosen() or self.default())).expanduser().absolute()
 
-    def ready(self) -> Path:
-        """The folder, there and ready to be written to; or why it isn't, before anything starts."""
-        folder = self.there()
-        _writable(folder, self.what)
+    def _choose(self, choose: str | None) -> str | None:
+        return None if self.given else choose      # (another can't be chosen in Settings for one given for this run)
+
+    def not_allowed(self, choose: str = "settings") -> NotAllowed:
+        """Leadertape isn't allowed to use it, in a sentence read in Settings › Files (`choose` "here") or elsewhere."""
+        return NotAllowed(self.path, self.app, self._choose(choose))
+
+    def ready(self, choose: str = "settings") -> Path:
+        """The folder, there and ready to be written to; or why it isn't, before anything starts. `choose`: where the
+        sentence is read, if Leadertape isn't allowed to use it (see CHOOSE)."""
+        folder = self.there(choose)
+        _writable(folder, self.what, self.app, self._choose(choose))
         return folder
 
-    def there(self) -> Path:
+    def there(self, choose: str = "settings") -> Path:
         """The folder, or why it isn't there (its disk unplugged, say). Deleted, it's made again; but not what a
         chosen one was in, which is how a missing disk looks."""
         folder = self.path
-        if not folder.is_dir():
-            chosen = not self.given and self.chosen()
-            if chosen and not folder.parent.is_dir():
-                raise LeadertapeError(f"The {self.what}, {shown(folder)}, isn't there. If it's on another disk, connect it.")
-            _make(folder, self.what, parents=not chosen)
+        with allowed(folder, self.app, self._choose(choose)):
+            if not folder.is_dir():
+                chosen = not self.given and self.chosen()
+                if chosen and not folder.parent.is_dir():
+                    raise LeadertapeError(f"The {self.what}, {shown(folder)}, isn't there. If it's on another disk, connect it.")
+                _make(folder, self.what, parents=not chosen, app=self.app, choose=self._choose(choose))
         return folder
+
+    def problem(self) -> LeadertapeError | None:
+        """Why it can't be used now, as Settings › Files says it, or None. Nothing is made: one that isn't there yet
+        but can be made when it's needed is fine."""
+        folder = self.path
+        try:
+            with allowed(folder, self.app, self._choose("here")):
+                if not folder.is_dir():
+                    chosen = not self.given and self.chosen()
+                    if chosen and not folder.parent.is_dir():
+                        raise LeadertapeError(f"The {self.what}, {shown(folder)}, isn't there. If it's on another disk, "
+                                              "connect it.")
+                    return None
+            _writable(folder, self.what, self.app, self._choose("here"))
+        except LeadertapeError as e:
+            return e
+        return None
 
 
 def in_settings(name: str) -> str | None:
@@ -99,9 +197,9 @@ def in_settings(name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def recordings(given: Path | None = None, chosen: Callable[[], str | None] | None = None) -> Folder:
-    return Folder(RECORDINGS, paths.recordings, chosen or (lambda: in_settings("recordings_folder")), given)
+def recordings(given: Path | None = None, chosen: Callable[[], str | None] | None = None, app: bool = False) -> Folder:
+    return Folder(RECORDINGS, paths.recordings, chosen or (lambda: in_settings("recordings_folder")), given, app)
 
 
-def files(given: Path | None = None, chosen: Callable[[], str | None] | None = None) -> Folder:
-    return Folder(FILES, paths.files, chosen or (lambda: in_settings("files_folder")), given)
+def files(given: Path | None = None, chosen: Callable[[], str | None] | None = None, app: bool = False) -> Folder:
+    return Folder(FILES, paths.files, chosen or (lambda: in_settings("files_folder")), given, app)

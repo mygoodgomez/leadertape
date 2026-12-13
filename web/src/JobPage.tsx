@@ -116,10 +116,15 @@ export function JobPage({ id }: { id: string }) {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
   // Its recording moved away (or put back) while the page is open: the activity says so too.
+  // So does one Leadertape isn't allowed to read where it is (macOS refused its folder), or is again.
   const gone = activity?.asked === id ? activity.open?.missing : undefined;
+  const refused = activity?.asked === id && activity.open ? activity.open.not_allowed : undefined;
   useEffect(() => {
     if (gone !== undefined && job && gone !== job.missing) setJob({ ...job, missing: gone });
   }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (refused !== undefined && job && refused !== job.not_allowed) setJob({ ...job, not_allowed: refused });
+  }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps
   // Each time the recording is found again, everything that reads it starts afresh (its waveform, what plays).
   const [found, setFound] = useState(0);
   // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
@@ -213,6 +218,9 @@ export function JobPage({ id }: { id: string }) {
         <div className={reviewing ? "mb-4" : "mt-6"}>
           <MissingRecording job={job} onFound={(j) => { setJob(j); setFound((n) => n + 1); reconnect(); }} />
         </div>
+      )}
+      {job.not_allowed && (
+        <div className={reviewing ? "mb-4" : "mt-6"}><NotAllowed sentence={job.not_allowed} /></div>
       )}
 
       {/* Before the tracks are ID'd, once the recording's in: the same box, so what it plays carries on as
@@ -560,6 +568,20 @@ function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => v
         <div className="mt-3 flex items-center gap-3">
           <Button onClick={locate} busy={busy}>Locate…</Button>
           {error && <span role="alert" className="text-xs text-accent-ink">{error}</span>}
+        </div>
+      )}
+    </Callout>
+  );
+}
+
+/** The rip's recording is in a folder Leadertape isn't allowed to read (macOS refused it): the engine's sentence,
+ * and in the app, System Settings, where it can be allowed. Allowed, the box goes by itself (the activity says so). */
+function NotAllowed({ sentence }: { sentence: string }) {
+  return (
+    <Callout title={sentence}>
+      {host.native && (
+        <div className="mt-1 flex items-center gap-3">
+          <Button onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
         </div>
       )}
     </Callout>

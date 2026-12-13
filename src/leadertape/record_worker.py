@@ -49,6 +49,7 @@ from pathlib import Path
 import numpy as np
 
 from . import coreaudio, live, paths, wavfile
+from .folders import refused, shown
 from .inputs import sha256
 
 RATES = (44100, 48000, 88200, 96000, 176400, 192000)
@@ -395,8 +396,9 @@ def main() -> int:
     try:
         run(job, commands)
     except OSError as e:                                # writing the file: what's written goes to the rip
-        send(t="error", text=f"Couldn't write the recording in {job['folder']}: {e.strerror or e}. What was "
-                             "recorded up to then is kept on its rip, if the disk still has it.")
+        # Refused (by macOS, or the folder's permissions), the server says so as Settings does (folders.NotAllowed).
+        send(t="error", text=f"Couldn't write the recording in {shown(Path(job['folder']))}: {e.strerror or e}. What "
+                             "was recorded up to then is kept on its rip, if the disk still has it.", refused=refused(e))
         return 1
     except Exception as e:  # noqa: BLE001  (said to the server, which shows it)
         send(t="error", text=str(e) or repr(e))
