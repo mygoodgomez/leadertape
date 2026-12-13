@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
-import { host, type AppSwitch } from "./host";
+import { host, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
@@ -108,6 +108,7 @@ function TheApp() {
           <AppSwitchRow name="menu_bar" label="Show the recording in the menu bar" />
         </Row>
         <Row label="Dock"><AppSwitchRow name="dock_progress" label="Show progress on the Dock icon" /></Row>
+        {host.version && <Row label="Version"><p className="pt-1.5 text-sm tabular">Leadertape {host.version}</p></Row>}
       </div>
     </Section>
   );
@@ -339,6 +340,15 @@ function FolderField({ label, name, path, flag, onSaved }: {
     }
   };
   // The answer comes at once, and may be the same one: "Checking…" shows long enough to see that it was asked.
+  // In the Mac app, the Mac's folder panel, opened at the folder that's set: the folder chosen is checked and saved
+  // as a typed one is.
+  const choose = async () => {
+    const chosen = await host.chooseFolder(path);
+    if (chosen) {
+      setTyped(chosen);
+      await check(chosen);
+    }
+  };
   const again = async () => {
     setChecking(true);
     await new Promise((done) => setTimeout(done, 300));
@@ -354,15 +364,20 @@ function FolderField({ label, name, path, flag, onSaved }: {
   }
   return (
     <>
-      <input value={typed ?? pathText(path)} aria-label={label} aria-invalid={!!why} spellCheck={false} autoComplete="off"
-        {...help(typed === null ? path : undefined)}
-        onFocus={() => setTyped((t) => t ?? homePath(path))}
-        onChange={(e) => setTyped(e.target.value)} onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") left.current = true;
-          if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur();
-        }}
-        className="h-8 w-full max-w-xl border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
+      <div className="flex w-full max-w-xl items-center gap-2">
+        <input value={typed ?? pathText(path)} aria-label={label} aria-invalid={!!why} spellCheck={false} autoComplete="off"
+          {...help(typed === null ? path : undefined)}
+          onFocus={() => setTyped((t) => t ?? homePath(path))}
+          onChange={(e) => setTyped(e.target.value)} onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") left.current = true;
+            if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur();
+          }}
+          className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
+        {host.native && (
+          <Button variant="ghost" className="shrink-0" onClick={choose} aria-label={`Change the ${label.toLowerCase()}`}>Change…</Button>
+        )}
+      </div>
       {why && (
         <p className="mt-1.5 max-w-xl text-xs text-accent-ink">
           <span role="alert">{checking ? "Checking…" : why}</span>{" "}
@@ -393,12 +408,15 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
   const flag = s.notify_off_by_flag;       // started with --no-notify: nothing here can be changed
   const on = s.notify.on;
   const [test, setTest] = useState<{ sending: boolean; said: string | null }>({ sending: false, said: null });
+  const allowed = useNotificationsAllowed();
 
   async function sendTest() {
     setTest({ sending: true, said: null });
     try {
       await api.testNotification();
-      setTest({ sending: false, said: "Sent. If nothing appeared, look in System Settings › Notifications: Leadertape's are listed under Script Editor." });
+      setTest({ sending: false, said: host.native
+        ? "Sent. If nothing appeared, look in System Settings › Notifications › Leadertape."
+        : "Sent. If nothing appeared, look in System Settings › Notifications: Leadertape's are listed under Script Editor." });
     } catch (e) {
       setTest({ sending: false, said: problem(e) });
     }
@@ -411,6 +429,12 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
           <SwitchLine label="Show system notifications" checked={on && !flag} disabled={flag}
             onChange={(v) => onChange({ ...s.notify, on: v })} />
           {flag && <p className="mt-1.5 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
+          {allowed === "denied" && on && !flag && (
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
+              Notifications are switched off for Leadertape in System Settings.
+              <Button variant="ghost" onClick={host.openNotificationSettings}>Open System Settings</Button>
+            </p>
+          )}
         </Row>
         {on && !flag && (
           <>
@@ -437,6 +461,21 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
       </div>
     </Section>
   );
+}
+
+/** In the Mac app, whether macOS lets Leadertape notify: asked when the pane opens, and again when the window comes
+ * back to the front (it may have been changed in System Settings meanwhile). Null in a browser. */
+function useNotificationsAllowed(): NotificationsAllowed | null {
+  const [allowed, setAllowed] = useState<NotificationsAllowed | null>(null);
+  useEffect(() => {
+    if (!host.native) return;
+    let live = true;
+    const ask = () => host.notifications().then((a) => live && setAllowed(a));
+    ask();
+    window.addEventListener("focus", ask);
+    return () => { live = false; window.removeEventListener("focus", ask); };
+  }, []);
+  return allowed;
 }
 
 // --- Discogs ------------------------------------------------------------------------------------------

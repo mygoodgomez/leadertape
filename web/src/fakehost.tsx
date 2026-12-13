@@ -5,13 +5,14 @@
 // `window.leadertapeHost` is there before the page starts, as the app sets it before the page loads.
 //
 // It plays the app's side of host.ts: it takes the page's messages, keeps the switches in memory, answers what the
-// app would answer (a folder or a file: a path typed into a box, where the app shows the Mac's panel), and sends the
-// page what the app would send: `window.leadertapeHost.send(name, detail)`, from the console or a test. Every
-// message is kept, in order, in `window.leadertapeHostCalls`.
+// app would answer (a folder or a file: a path typed into a box, where the app shows the Mac's panel; whether macOS
+// lets Leadertape notify: `window.leadertapeHost.answers.notifications`, "allowed" unless set), and sends the page
+// what the app would send: `window.leadertapeHost.send(name, detail)`, from the console or a test. Every message is
+// kept, in order, in `window.leadertapeHostCalls`.
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost } from "./host";
+import { APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost, type NotificationsAllowed } from "./host";
 import { Button, Modal } from "./ui";
 
 declare global {
@@ -33,18 +34,25 @@ let ask: (q: Question) => void = (q) => answer(q.id, null);
 
 const calls: HostMessage[] = [];
 const switches = { ...APP_SWITCHES };
+/** What the pretend app answers that a test (or the console) may want otherwise: whether macOS lets Leadertape
+ * notify. */
+const answers: { notifications: NotificationsAllowed } = { notifications: "allowed" };
 
 /** The app's side of each message, by name. Those not here are only kept in `leadertapeHostCalls`. */
 const handlers: Record<string, (args: unknown[], id?: number) => void> = {
   setAppSwitch: ([name, on]) => { if (typeof name === "string" && name in switches) switches[name as keyof typeof switches] = !!on; },
   chooseFolder: ([current], id) => ask({ title: "Choose a folder", what: "folder", current: String(current ?? ""), id }),
-  chooseFile: ([purpose], id) => ask({
-    title: purpose === "locate" ? "Locate the recording" : "Choose a recording", what: "recording", current: "", id,
+  chooseFile: ([purpose, folder], id) => ask({
+    title: purpose === "locate" ? "Locate the recording" : "Choose a recording", what: "recording",
+    current: typeof folder === "string" && folder ? `${folder.replace(/\/$/, "")}/` : "", id,
   }),
+  notifications: (_args, id) => answer(id, answers.notifications),
 };
 
-const standIn: LeadertapeHost & { send: typeof send } = {
+const standIn: LeadertapeHost & { send: typeof send; answers: typeof answers } = {
+  version: "0.0.0 (pretend app)",
   switches,
+  answers,
   post(message) {
     calls.push(message);
     handlers[message.name]?.(message.args ?? [], message.id);

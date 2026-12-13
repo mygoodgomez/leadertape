@@ -20,15 +20,17 @@ import { doing, refreshActivity, ripName, useActivity, useTakeSeconds, useTurnin
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
-import { host } from "./host";
+import { host, useHostEvent, type TitleBarPlace } from "./host";
 import { Ticker, useReducedMotion } from "./Ticker";
 import { go, type Route } from "./nav";
 import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration, help } from "./ui";
 
-/** ⌃⌘S makes the sidebar full or collapses it; ⌘, opens Settings. (In the Mac app, its menus will do the same.) */
+/** ⌃⌘S makes the sidebar full or collapses it; ⌘, opens Settings. In the Mac app its menus have those keys, and
+ * send the page `toggleSidebar` and `navigate` instead: taken here too, they'd happen twice. */
 function useKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (host.native) return;
       if (e.metaKey && e.ctrlKey && !e.altKey && e.code === "KeyS") {
         e.preventDefault();
         toggleSidebar();
@@ -43,6 +45,7 @@ function useKeys() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  useHostEvent("toggleSidebar", () => toggleSidebar());
 }
 
 // --- the title bar -------------------------------------------------------------------------------------
@@ -89,13 +92,61 @@ function MadeBar({ fraction }: { fraction: number }) {
 
 const TOGGLE = "sidebar-toggle";
 
+/** What in the title bar is there to click: everywhere else in it, the app moves the window. */
+const CLICKABLE = "a, button, input, select, textarea, [role=button], [tabindex]:not([tabindex='-1'])";
+
+/** In the Mac app: tells the app where the title bar is, and where in it the things to click are, whenever they may
+ * have moved (the window resized, something running or not, the fonts loaded), at most once a frame. */
+function useTitleBarPlace(header: HTMLElement | null) {
+  useEffect(() => {
+    if (!header || !host.native) return;
+    let frame = 0, last = "";
+    const tell = () => {
+      frame = 0;
+      const place: TitleBarPlace = {
+        height: Math.round(header.getBoundingClientRect().bottom),
+        holes: [...header.querySelectorAll(CLICKABLE)].map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width && r.height)
+          .map((r) => [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]),
+      };
+      const said = JSON.stringify(place);
+      if (said !== last) host.titleBar(place);
+      last = said;
+    };
+    const soon = () => { frame ||= requestAnimationFrame(tell); };
+    const resized = new ResizeObserver(soon);
+    resized.observe(header);
+    const changed = new MutationObserver(soon);
+    changed.observe(header, { childList: true, subtree: true, attributes: true });
+    window.addEventListener("resize", soon);
+    document.fonts?.ready.then(soon);
+    soon();
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+      changed.disconnect();
+      window.removeEventListener("resize", soon);
+    };
+  }, [header]);
+}
+
+/** Whether the app's window is full screen, when its own buttons are gone. */
+function useFullScreen(): boolean {
+  const [full, setFull] = useState(false);
+  useHostEvent("window", (d) => setFull(!!d.fullscreen));
+  return full;
+}
+
 /** The mark sits in the middle of the window, whatever's running at the right. */
 function TitleBar({ sidebar }: { sidebar: boolean }) {
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  useTitleBarPlace(header);
+  const fullScreen = useFullScreen();
   return (
-    <header className="grid h-[38px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] border-b border-ink bg-panel">
+    <header ref={setHeader} className="grid h-[38px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] border-b border-ink bg-panel">
       <div className="flex min-w-0 items-stretch">
-        {/* In the Mac app, the window's own buttons sit here. */}
-        {host.native && <div className="w-[78px] shrink-0" />}
+        {/* In the Mac app, the window's own buttons sit here, but for in full screen, where they're gone. */}
+        {host.native && !fullScreen && <div data-window-buttons className="w-[78px] shrink-0" />}
         <button type="button" id={TOGGLE} onClick={toggleSidebar} aria-pressed={sidebar} aria-controls="sidebar"
           aria-label="Sidebar" {...help(`${sidebar ? "Collapse" : "Expand"} the sidebar (⌃⌘S)`)}
           className={cx(BRACKETED, "shrink-0 px-3")}>

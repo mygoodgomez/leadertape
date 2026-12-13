@@ -4,12 +4,14 @@ import "./index.css";
 import "./focus";   // a clicked button has the focus in Safari too
 import "./theme";   // keeps <html data-theme> right: an OS switch under System, a choice made in another tab
 import { online } from "./api";
+import { host, onHost, undoInField } from "./host";
 import { NewRipPage } from "./Home";
 import { JobPage } from "./JobPage";
 import { useRoute } from "./nav";
 import { RipsPage } from "./Rips";
 import { SettingsPage } from "./Settings";
 import { Shell } from "./Shell";
+import { useTheme } from "./theme";
 import { Balloons } from "./ui";
 
 /** Counts reconnections, so the page loads afresh once the server is back. Edits are saved as they're
@@ -25,6 +27,20 @@ function useReconnects() {
   return count;
 }
 
+// What the Mac app sends the page that isn't any one part's: the address to go to (a menu, a notification clicked,
+// a file opened), and Edit › Undo in a text field (Review undoes its own edits: see Review.tsx).
+onHost("navigate", ({ hash }) => { if (typeof hash === "string" && hash.startsWith("#/")) location.hash = hash; });
+onHost("undo", () => undoInField());
+
+/** Tells the Mac app what it needs to know of the page as a whole: that it has drawn (the app takes its launch
+ * screen away), and the theme chosen, at once and as it changes (the window's own parts follow it). */
+function ToTheApp() {
+  const { choice } = useTheme();
+  useEffect(() => host.themeChanged(choice), [choice]);
+  useEffect(() => host.ready(), []);
+  return null;
+}
+
 function App() {
   const route = useRoute();
   const reconnects = useReconnects();
@@ -38,6 +54,7 @@ function App() {
         </div>
       </Shell>
       <Balloons />
+      <ToTheApp />
     </>
   );
 }

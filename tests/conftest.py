@@ -232,7 +232,8 @@ def pytest_configure(config):
 # as far as a rip. Parametrized tests are named once, for all their cases. To check the quick run is still
 # quick: `pytest -m "not slow" --durations=20` should show nothing much over a second.
 SLOW_FIXTURES = {"offline_rip", "job", "cleaned_plan", "client", "server", "record_server", "unplugged_server",
-                 "notifying_server", "fake_host_server", "stuck", "recordings", "rip"}
+                 "notifying_server", "fake_host_server", "fake_host_rip_server", "fake_host_folders_server", "stuck",
+                 "recordings", "rip"}
 SLOW_WITHOUT_THEM = {
     "test_clean.py": {"test_decrackle_repairs_crackle_and_leaves_the_rest",
                       "test_derumble_removes_rumble_and_leaves_the_kick",

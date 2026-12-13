@@ -9,7 +9,7 @@ import { MeterBars, useMeter } from "./Meter";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
-import { host } from "./host";
+import { host, useHostEvent } from "./host";
 import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, colours, cx, num, pathText, size, help, useMenu } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
@@ -271,6 +271,12 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
   job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void;
 }) {
   const reveal = host.local ? onReveal : undefined;
+  // In the Mac app, File › Show in Finder is there while this is: it does what the folder line does.
+  useEffect(() => {
+    host.menus({ showInFinder: true });
+    return () => host.menus({ showInFinder: false });
+  }, []);
+  useHostEvent("showInFinder", () => onReveal(plan.folders.at(-1)?.file ?? undefined));   // (the last folder's, as below)
   const player = useFilePlayer();
   const formats = plan.settings.output.formats;
   const n = plan.tracks.length;

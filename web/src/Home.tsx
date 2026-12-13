@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AppSettings } from "./api";
+import { host } from "./host";
 import { go } from "./nav";
 import { RecordItNow } from "./Record";
 import { ReleaseInfoField, useCheck } from "./Tracklist";
@@ -75,6 +76,21 @@ export function NewRipPage() {
     }
   }
 
+  /** "Choose a file": in the Mac app, the Mac's file panel, and the recording used where it is; in a browser, the
+   * browser's file box, and the recording copied in. */
+  async function chooseFile() {
+    if (!host.native) return fileInput.current?.click();
+    setError(null);
+    setNotice(null);
+    const path = await host.chooseFile("open");
+    if (path) await ripWhereItIs(path);
+  }
+
+  /** A recording on this Mac, by its path, made a rip of where it is (docs/mac-app-plan.md, A3: not built yet). */
+  async function ripWhereItIs(path: string) {
+    setError(`“${path.split("/").pop()}” can't be used where it is yet: drop it on this page instead.`);
+  }
+
   // A file dropped anywhere on the page. The listeners stay put; they call whatever `add` is now.
   const latestAdd = useRef(add);
   latestAdd.current = add;
@@ -132,7 +148,7 @@ export function NewRipPage() {
             <p className="mt-2.5 text-sm font-medium">Drop a recording you already have</p>
             <p className="mt-1.5 text-xs leading-relaxed text-mute">WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.</p>
             {upload === null ? (
-              <Button variant="ghost" className="mt-2.5" onClick={() => fileInput.current?.click()}>Choose a file</Button>
+              <Button variant="ghost" className="mt-2.5" onClick={chooseFile}>Choose a file</Button>
             ) : (
               <div className="mt-3 w-full max-w-xs text-left">
                 <div className="flex justify-between text-xs"><span>Adding the recording<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>

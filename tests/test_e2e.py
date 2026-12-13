@@ -2637,6 +2637,9 @@ def test_settings_panes_in_the_browser(server, page):
     expect(page.get_by_role("heading", name="The app")).to_have_count(0)
     expect(page.get_by_text("Open Leadertape at login")).to_have_count(0)
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 0         # no room for the window's buttons
+    tabs.get_by_role("link", name="Files").click()
+    expect(page.get_by_role("heading", name="Folders")).to_be_visible()
+    expect(page.get_by_role("button", name=re.compile("^Change"))).to_have_count(0)   # the app's folder panel
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
     expect(page).to_have_url(re.compile(r"#/settings/recording$"))
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
@@ -2810,7 +2813,9 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     the app's own switches in Settings, which the pretend app keeps. Every message to it is kept, in order; it
     answers a folder or a file with a path typed into a box, and sends the page what the app would."""
     from playwright.sync_api import expect
-    calls = lambda: page.evaluate("window.leadertapeHostCalls")
+    # (The page also tells the app things of its own accord: that it has drawn, the theme, where the title bar is.
+    # Those are A5's, tested below; here, only what this test makes it say.)
+    calls = lambda *names: [c for c in page.evaluate("window.leadertapeHostCalls") if c["name"] in names]
     page.goto(fake_host_server + "#/settings")
     expect(page.get_by_role("heading", name="The app")).to_be_visible()
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 78         # the window's buttons go before it
@@ -2823,8 +2828,8 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     menu_bar.click()
     expect(login).to_have_attribute("aria-checked", "true")
     expect(menu_bar).to_have_attribute("aria-checked", "false")
-    assert calls() == [{"name": "setAppSwitch", "args": ["open_at_login", True]},
-                       {"name": "setAppSwitch", "args": ["menu_bar", False]}]
+    assert calls("setAppSwitch") == [{"name": "setAppSwitch", "args": ["open_at_login", True]},
+                                     {"name": "setAppSwitch", "args": ["menu_bar", False]}]
     assert page.evaluate("window.leadertapeHost.switches") == {"open_at_login": True, "menu_bar": False,
                                                                "dock_progress": True}
     shoot(page, "a4-settings-in-the-pretend-app")
@@ -2856,7 +2861,7 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     expect(page.locator("dialog")).to_have_count(0)     # gone, not only hidden: it answers as it closes, just after
     assert page.evaluate("window.heard")[1:] == [{"name": "answer", "id": 1, "value": "~/Music/Vinyl"},
                                                  {"name": "answer", "id": 2, "value": None}]
-    assert [c["name"] for c in calls()][2:] == ["chooseFolder", "chooseFile"]
+    assert [c["name"] for c in calls("chooseFolder", "chooseFile")] == ["chooseFolder", "chooseFile"]
 
 
 def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, page):
@@ -3127,3 +3132,199 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
     expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
     expect(page.get_by_role("button", name="ID tracks anyway", exact=True)).to_be_enabled()   # not started: look first
     shoot(page, "8b-record-unplugged")
+
+
+@pytest.fixture
+def fake_host_rip_server(offline_rip, tmp_path):
+    """`leadertape serve --fake-host`, with the test recording in its Recordings folder, as `server` has it."""
+    rec, _ = offline_rip
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    shutil.copy(rec, inbox / RECORDING)
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
+    yield from serve(app)
+
+
+@pytest.fixture
+def fake_host_folders_server(tmp_path):
+    """`leadertape serve --fake-host` with no folders given, so Settings › Files has its fields."""
+    app = create_app(home=tmp_path / "home", services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
+    yield from serve(app)
+
+
+def host_calls(page, *names):
+    """What the page has told the pretend app, in order: the messages named, or every one."""
+    return [c for c in page.evaluate("window.leadertapeHostCalls") if not names or c["name"] in names]
+
+
+def host_told(page, name, args=None):
+    """Wait until the page has told the pretend app `name` (with `args`, if given)."""
+    page.wait_for_function("""([name, args]) => window.leadertapeHostCalls.some((c) => c.name === name
+        && (args === null || JSON.stringify(c.args) === JSON.stringify(args)))""", arg=[name, args], timeout=5_000)
+
+
+def host_send(page, name, **detail):
+    """Send the page one of the app's events, as the app would."""
+    page.evaluate("([name, detail]) => window.leadertapeHost.send(name, detail)", [name, detail])
+
+
+def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
+    """Of its own accord, the page tells the app the theme and that it has drawn, once, and where its title bar is
+    and the things to click in it (the app drags the window by the rest), again whenever they move. It obeys the
+    app's events: going to a page, the sidebar, full screen (no room for the window's buttons). ⌘, and ⌃⌘S are the
+    app's menus' keys there, so the page leaves them to the app."""
+    from playwright.sync_api import expect
+    page.goto(fake_host_server + "#/rips")
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    host_told(page, "ready")
+    host_told(page, "titleBar")
+    assert host_calls(page, "themeChanged", "ready") == [{"name": "themeChanged", "args": ["system"]},
+                                                         {"name": "ready", "args": []}]
+
+    # The title bar: 38px, with the sidebar toggle and the mark to click, and nothing where the window's buttons are.
+    place = host_calls(page, "titleBar")[-1]["args"][0]
+    # (Each hole in whole pixels, as the page rounds them: within a pixel of the box Playwright measures.)
+    near = lambda el, holes: any(all(abs(h - v) <= 1 for h, v in zip(hole, (el["x"], el["y"], el["width"], el["height"])))
+                                 for hole in holes)
+    assert place["height"] == 38
+    assert near(page.locator("#sidebar-toggle").bounding_box(), place["holes"])
+    assert all(h[0] >= 78 for h in place["holes"])
+    told = len(host_calls(page, "titleBar"))
+    page.set_viewport_size({"width": 1300, "height": 900})        # the mark moves: told again
+    page.wait_for_function(f"window.leadertapeHostCalls.filter((c) => c.name === 'titleBar').length > {told}")
+    mark = page.get_by_role("banner").get_by_role("link", name="Leadertape").bounding_box()
+    assert near(mark, host_calls(page, "titleBar")[-1]["args"][0]["holes"])
+
+    # The theme, as it's chosen.
+    page.goto(fake_host_server + "#/settings")
+    page.get_by_role("radiogroup", name="Theme").get_by_role("radio", name="Dark").click()
+    host_told(page, "themeChanged", ["dark"])
+
+    # ⌘, and ⌃⌘S do nothing on the page: the app's menus have them...
+    page.goto(fake_host_server + "#/rips")
+    expect(page.get_by_role("heading", name="Rips")).to_be_visible()
+    sidebar = page.get_by_role("navigation", name="Sidebar")
+    expect(sidebar).to_have_attribute("data-state", "full")
+    page.keyboard.press("Control+Meta+s")
+    page.keyboard.press("Meta+Comma")
+    page.wait_for_timeout(300)
+    expect(page).to_have_url(re.compile(r"#/rips$"))
+    expect(sidebar).to_have_attribute("data-state", "full")
+    # ...and send the page their events.
+    host_send(page, "toggleSidebar")
+    expect(sidebar).to_have_attribute("data-state", "collapsed")
+    host_send(page, "toggleSidebar")
+    expect(sidebar).to_have_attribute("data-state", "full")
+    host_send(page, "navigate", hash="#/settings/notifications")
+    expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
+    host_send(page, "navigate", hash="https://example.com/")      # only the page's own addresses
+    page.wait_for_timeout(300)
+    expect(page).to_have_url(re.compile(r"#/settings/notifications$"))
+
+    # Full screen: the window's buttons are gone, and so is their room. Back from it, it's back.
+    host_send(page, "window", fullscreen=True)
+    expect(page.locator("[data-window-buttons]")).to_have_count(0)
+    assert page.locator("#sidebar-toggle").bounding_box()["x"] == 0
+    host_send(page, "window", fullscreen=False)
+    expect(page.locator("[data-window-buttons]")).to_have_count(1)
+    assert page.locator("#sidebar-toggle").bounding_box()["x"] == 78
+
+
+def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tmp_path):
+    """In the app, Settings shows the app's version; a folder can be chosen with the Mac's panel ("Change…"),
+    checked and saved as a typed one is; and when macOS doesn't let Leadertape notify, Notifications says so, with
+    the way to System Settings."""
+    from playwright.sync_api import expect
+    server = fake_host_folders_server
+    page.goto(server + "#/settings")
+    expect(page.get_by_text("Leadertape 0.0.0 (pretend app)")).to_be_visible()
+
+    # A folder, chosen: the panel opens at the folder that's set.
+    page.goto(server + "#/settings/files")
+    field = page.get_by_role("textbox", name="Recordings folder")
+    expect(field).to_be_visible()
+    before = page.request.get(server + "api/settings").json()["recordings_folder"]
+    page.get_by_role("button", name="Change the recordings folder").click()
+    panel = page.get_by_role("dialog", name="Choose a folder")
+    path = panel.get_by_role("textbox", name="Path")
+    expect(path).to_have_value(before)
+    assert [c["args"] for c in host_calls(page, "chooseFolder")] == [[before]]
+    chosen = tmp_path / "Chosen recordings"
+    path.fill(str(chosen))
+    panel.get_by_role("button", name="Choose").click()
+    expect(panel).to_have_count(0)
+    expect(field).to_have_attribute("aria-description", str(chosen))     # saved: the whole path in its balloon
+    assert page.request.get(server + "api/settings").json()["recordings_folder"] == str(chosen)
+    assert chosen.is_dir()                                                 # made, as a typed one is
+    shoot(page, "a5-files-in-the-app")
+    # Cancelled, nothing changes.
+    page.get_by_role("button", name="Change the recordings folder").click()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(field).to_have_attribute("aria-description", str(chosen))
+
+    # Notifications allowed: nothing to say.
+    page.goto(server + "#/settings/notifications")
+    expect(page.get_by_role("switch", name="Show system notifications")).to_be_visible()
+    host_told(page, "notifications")
+    off = page.get_by_text("Notifications are switched off for Leadertape in System Settings.")
+    expect(off).to_have_count(0)
+    # Switched off in System Settings meanwhile: said when the window comes back to the front.
+    page.evaluate("window.leadertapeHost.answers.notifications = 'denied'")
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    expect(off).to_be_visible()
+    shoot(page, "a5-notifications-switched-off-in-system-settings")
+    page.get_by_role("button", name="Open System Settings").click()
+    assert host_calls(page, "openNotificationSettings") == [{"name": "openNotificationSettings", "args": []}]
+
+
+def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_server, page):
+    """In the app, New rip's "Choose a file" is the Mac's file panel, not the browser's file box. Using the
+    recording where it is comes with A3; until then, the page says it can't be used yet."""
+    from playwright.sync_api import expect
+    boxes = []
+    page.on("filechooser", lambda box: boxes.append(box))
+    page.goto(fake_host_server)
+    page.get_by_role("button", name="Choose a file").click()
+    panel = page.get_by_role("dialog", name="Choose a recording")
+    expect(panel).to_be_visible()
+    assert host_calls(page, "chooseFile")[0]["args"] == ["open"]
+    page.keyboard.press("Escape")                                          # cancelled: nothing
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(page.get_by_role("alert")).to_have_count(0)
+    page.get_by_role("button", name="Choose a file").click()
+    panel.get_by_role("textbox", name="Path").fill("/Users/someone/Music/side-a.wav")
+    panel.get_by_role("button", name="Choose").click()
+    expect(page.get_by_text("“side-a.wav” can't be used where it is yet")).to_be_visible()
+    assert not boxes
+
+
+def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monkeypatch):
+    """The success screen tells the app File › Show in Finder can be used while it's up, and does what the folder
+    line does when it's chosen; gone, it tells the app so. Edit › Undo undoes the review's last edit, as ⌘Z
+    does."""
+    from playwright.sync_api import expect
+    server = fake_host_rip_server
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: shown.append(Path(p).name))
+    plan_url = made(page, server)
+    host_told(page, "menus", [{"showInFinder": True}])
+    host_send(page, "showInFinder")
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
+    host_send(page, "navigate", hash="#/rips")
+    host_told(page, "menus", [{"showInFinder": False}])
+    assert [c["args"][0]["showInFinder"] for c in host_calls(page, "menus")][-2:] == [True, False]
+
+    # Edit › Undo, on the review: the nudge undone.
+    page.goto(plan_url.replace("api/jobs/", "#/rip/").removesuffix("/plan"))
+    expect(in_review(page)).to_be_visible()
+    first = lambda: page.request.get(plan_url).json()["tracks"][0]
+    before = first()["starts_at"]
+    page.keyboard.press("Shift+ArrowLeft")
+    expect(page.get_by_text("Saved · Undo with ⌘Z")).to_be_visible(timeout=10_000)
+    assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002)
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url) as answer:
+        host_send(page, "undo")
+    answer.value.finished()
+    assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
