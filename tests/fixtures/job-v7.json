@@ -1,0 +1,50 @@
+{
+  "id": "TEST0007",
+  "created": "2026-12-06T12:00:00",
+  "recording": "/Users/TEST/Downloads/TEST side A.wav",
+  "screenshot": null,
+  "tracklist": null,
+  "settings": {
+    "start": "0",
+    "clean": "none",
+    "loud": false,
+    "loud_target": -9.5,
+    "loud_max_gr_db": 4.0,
+    "output": {
+      "formats": [
+        "aiff"
+      ],
+      "mp3": "320",
+      "bits": 24,
+      "rate": "source",
+      "level": "peak",
+      "name": "{artist} - {title}",
+      "folder": "Vinyl Rips {date}",
+      "archive": false
+    }
+  },
+  "status": "review",
+  "step": null,
+  "stage": "analyse",
+  "error": null,
+  "title": "TEST Artist – TEST EP",
+  "art_url": null,
+  "tracks": 2,
+  "to_check": 0,
+  "out_dir": null,
+  "files_word": "MP3s",
+  "recorded_here": false,
+  "length": 1234.5,
+  "take_problem": null,
+  "updated": "2026-12-06T12:01:00",
+  "version": 7,
+  "artist": "TEST Artist",
+  "album": "TEST EP",
+  "recorded": "2026-12-12T10:15:00",
+  "fraction": null,
+  "track": null,
+  "overall": null,
+  "made_seen": true,
+  "ours": false,
+  "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+}

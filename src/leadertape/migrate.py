@@ -68,7 +68,7 @@ def _job_6(d: dict) -> dict:
     return {**d, "recording": str(paths.to_process() / name) if name else name, "ours": True}
 
 
-JOB_VERSION = 6
+JOB_VERSION = 7
 JOB: Migrations = {
     # 2: no more Claude, so no settings for it
     1: lambda d: {**d, "settings": {k: v for k, v in d.get("settings", {}).items() if k not in ("claude", "model")}},
@@ -81,6 +81,9 @@ JOB: Migrations = {
     # those (`out_dir` says their files were made) go back to done
     4: lambda d: {**d, "status": "done"} if d.get("status") == "review" and d.get("out_dir") else d,
     5: _job_6,
+    # 7: the rip keeps its recording's checksum, so a moved recording can be found ("Locate…"): an older one has
+    # none, and goes by its plan's once its tracks are ID'd
+    6: lambda d: {**d, "checksum": None},
 }
 
 

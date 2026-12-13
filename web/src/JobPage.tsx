@@ -2,7 +2,7 @@
 // screen, once; after that the rip opens to its review, which stays editable: the rip is the document and the
 // files made from it are exports, the person's own, which nothing here keeps track of.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
 import { FilesBox, MakingBox, StoppedNote, rowsOf, useWaitingFor } from "./Files";
 import { ReportModal } from "./Report";
@@ -115,6 +115,13 @@ export function JobPage({ id }: { id: string }) {
   useEffect(() => {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Its recording moved away (or put back) while the page is open: the activity says so too.
+  const gone = activity?.asked === id ? activity.open?.missing : undefined;
+  useEffect(() => {
+    if (gone !== undefined && job && gone !== job.missing) setJob({ ...job, missing: gone });
+  }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Each time the recording is found again, everything that reads it starts afresh (its waveform, what plays).
+  const [found, setFound] = useState(0);
   // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
   // A make starting or ending shows its files (or where it got to) first.
   const was = useRef<Job["status"] | undefined>(undefined);
@@ -194,7 +201,7 @@ export function JobPage({ id }: { id: string }) {
   const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
 
   return (
-    <>
+    <Fragment key={found}>
       {confirmDelete.element}
       {/* The review is the window itself: its recording, its tracks and its inspector, with no header. */}
       {!reviewing && !toReview && <Header job={job} plan={plan} rendering={rendering} several={several} release={release}
@@ -202,6 +209,11 @@ export function JobPage({ id }: { id: string }) {
       {!rendering && !reviewing && !toReview && job.status !== "recording" && <StageStrip job={job} />}
 
       {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
+      {job.missing && job.recording && (
+        <div className={reviewing ? "mb-4" : "mt-6"}>
+          <MissingRecording job={job} onFound={(j) => { setJob(j); setFound((n) => n + 1); reconnect(); }} />
+        </div>
+      )}
 
       {/* Before the tracks are ID'd, once the recording's in: the same box, so what it plays carries on as
           ID'ing starts, or is cancelled. */}
@@ -283,7 +295,7 @@ export function JobPage({ id }: { id: string }) {
           <Button onClick={() => setReport(true)}>View report</Button>
         </>}
       </ActionBar>}
-    </>
+    </Fragment>
   );
 }
 
@@ -513,6 +525,47 @@ function linkify(text: string): React.ReactNode {
 
 /** Over the review of a finished rip: a quiet line that its files were made, and the report of how. It checks
  * nothing: once made, the files are the person's, to rename, move or delete. */
+/** A rip whose recording isn't where it was: says so, and where it was. In the Mac app, “Locate…” finds it
+ * where it's gone (the same recording, by its checksum); a browser can't hand over a file's path, so there it can
+ * only be put back. */
+function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => void }) {
+  const recording = job.recording ?? "";
+  const folder = recording.slice(0, recording.lastIndexOf("/")) || "/";
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function locate() {
+    setError(null);
+    const path = await host.chooseFile("locate", folder);
+    if (!path) return;
+    setBusy(true);
+    try {
+      onFound(await api.locate(job.id, path));
+    } catch (e) {
+      setError(problem(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Callout title={`Can't find “${fileName(recording)}”.`}>
+      <p className="flex flex-wrap items-center gap-x-1.5 text-ink-2">
+        It was in <span className="font-mono text-xs text-ink" {...help(folder)}>{pathText(folder)}</span>.
+      </p>
+      <p className="mt-1.5 text-ink-2">
+        {host.native
+          ? <>If it's been moved or renamed, “Locate…” finds it. If it's on a disk that isn't plugged in, plug it in.</>
+          : <>Put it back there, or plug in the disk it's on, to hear it, ID its tracks or make its files.</>}
+      </p>
+      {host.native && (
+        <div className="mt-3 flex items-center gap-3">
+          <Button onClick={locate} busy={busy}>Locate…</Button>
+          {error && <span role="alert" className="text-xs text-accent-ink">{error}</span>}
+        </div>
+      )}
+    </Callout>
+  );
+}
+
 function MadeLine({ onReport }: { onReport: () => void }) {
   return (
     <p className="mb-4 flex min-w-0 items-center gap-x-3 text-sm text-mute">

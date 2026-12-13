@@ -37,13 +37,16 @@ export function NewRipPage() {
   const tracklistProblem = text.trim() && check && !check.readable ? check.problem : null;
 
   /** A rip of a recording in the Recordings folder, with the release info in the box (if any); then on to it. */
-  async function ripOf(name: string) {
+  const ripOf = (name: string) => startRip((info) => api.start({ recording: name, ...info }));
+
+  /** A rip made by `make`, given the release info in the box (if there's any, and it can be read); then on to it. */
+  async function startRip(make: (info: { tracklist_text?: string }) => Promise<{ id: string }>) {
     if (tracklistProblem) {
       setError(`The release info can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
       return;
     }
     try {
-      const job = await api.start({ recording: name, ...(text.trim() ? { tracklist_text: text } : {}) });
+      const job = await make(text.trim() ? { tracklist_text: text } : {});
       go(`/rip/${job.id}`);
     } catch (e) {
       setError(problem(e));
@@ -86,10 +89,9 @@ export function NewRipPage() {
     if (path) await ripWhereItIs(path);
   }
 
-  /** A recording on this Mac, by its path, made a rip of where it is (docs/mac-app-plan.md, A3: not built yet). */
-  async function ripWhereItIs(path: string) {
-    setError(`“${path.split("/").pop()}” can't be used where it is yet: drop it on this page instead.`);
-  }
+  /** A recording on this Mac, by its path, made a rip of where it is: not copied, and left where it is when the
+   * rip is deleted. */
+  const ripWhereItIs = (path: string) => startRip((info) => api.ripWhereItIs({ path, ...info }));
 
   // A file dropped anywhere on the page. The listeners stay put; they call whatever `add` is now.
   const latestAdd = useRef(add);

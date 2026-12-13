@@ -290,6 +290,31 @@ moved (the rip plays again), with a different file (refused), and for a rip whos
 **Nik can:** with A4's flag, type a file's path into the stand-in's "Choose a file…" and see a rip made of the
 file where it is; move the file in Finder; open the rip and "Locate…" it.
 
+**Built (12 December).** `create_app` takes `app_shell` (from `--app`); with it or `fake_host`, the two calls that take
+a path are answered, and without either they're refused (403).
+- **`POST /api/inbox/local {"path", "tracklist_text"?}`**: a rip of the file where it is (`ours` false, so
+  "Delete rip" leaves it). Refused, saying why: a path that isn't whole, a file that isn't WAV, AIFF, FLAC or MP3 by
+  its name, one that isn't there, one `audio.probe` can't read, and one a rip uses already ("“side-a.wav” is a rip
+  already: “Artist – Album”."). It takes the release info in the box on New rip, as an upload's rip does.
+  `ripWhereItIs` in `Home.tsx` calls it, and goes to the rip.
+- **The checksum on the rip**: `Job.checksum`, read in a thread of its own as the rip is made (a file taken, or a
+  recording at "Stop") with `pipeline.recording_checksum`, which ID'ing tracks then waits for rather than reading the
+  file again; the plan's once the tracks are ID'd. The rip's format is version 7 (`migrate.py`; an older rip has
+  none, and goes by its plan's). A rip from before that wasn't ID'd, whose recording went before it could be read,
+  has nothing to check against: "Locate…" then takes the file it's given.
+- **A recording missing** (`JobManager.missing`: the rip has a recording, isn't recording, and the file isn't
+  there): the page's rip has `missing`, looked at each time it's asked for, so the activity the page asks for every
+  few seconds shows a recording moved away, or put back, while the page is open. "ID tracks", "Make files", "Try
+  again", and a rip that reaches its turn, all stop at "Can't find “side-a.wav”."; so does playing it, and the
+  recording's details. The waveform, kept in the cache, still shows. The rip's page says it in a box over
+  everything else, with the folder it was in, and in the app "Locate…".
+- **`POST /api/jobs/{id}/locate {"path"}`**: the file's checksum read (seconds for a big one, off the server's
+  loop), compared with the rip's or its plan's, and if it's the same the rip and its plans (`plan.json`, and
+  `plan-made.json`, for the report) read it there. "That's a different recording." otherwise; refused for a rip whose
+  recording is there, and while it's being ID'd or made. A rip of Leadertape's own recording stays `ours` wherever
+  it's been moved: "Delete rip" puts it in the Trash from there.
+- Everything that reads the recording (its waveform, what plays) starts afresh once it's found.
+
 
 ### A4. A pretend app for the browser
 

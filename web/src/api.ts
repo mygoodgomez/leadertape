@@ -4,7 +4,7 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="leadertape-tok
 
 // The shapes come from the server (src/leadertape/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InputDevices, Saved, Job, JobSettings, LocalRecording, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
   SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
@@ -125,6 +125,10 @@ export const api = {
   plan: (id: string) => call<Plan>("GET", `/api/jobs/${id}/plan`),
   start: (body: NewJob) =>
     call<Job>("POST", "/api/jobs", body),
+  /** In the Mac app: a rip of a recording on this Mac, read where it is (not copied). */
+  ripWhereItIs: (body: LocalRecording) => call<Job>("POST", "/api/inbox/local", body),
+  /** In the Mac app: the rip's recording, moved, found again; refused if it's a different recording. */
+  locate: (id: string, path: string) => call<Job>("POST", `/api/jobs/${id}/locate`, { path }),
   /** Make the files. Files of the same names already there: refused (`filesThere` says which) unless `replace`. */
   render: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/render`, { replace }),
   /** The success screen has been shown: the rip opens to its review from now on. */
