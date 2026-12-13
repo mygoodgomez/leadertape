@@ -59,7 +59,9 @@ on_exit() {
   [ -n "${finished:-}" ] || [ "$status" -ne 0 ] || { echo "FAILED  check.sh stopped before its end (see above)"; exit 1; }
 }
 trap on_exit EXIT
-running=$(pgrep -fl "Leadertape.app/Contents/MacOS/Leadertape" || true)
+# Any Leadertape, found by its process's name: a command line that only names the app's path (a script waiting for
+# it to quit, say) isn't one.
+running=$(for pid in $(pgrep -x Leadertape); do ps -o pid=,command= -p "$pid"; done)
 [ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
 
 # A field of a JSON file: field FILE a.b.0.c (empty for null).
