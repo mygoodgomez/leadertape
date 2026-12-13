@@ -501,7 +501,7 @@ class Plan:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Plan":
-        d = migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "plan")
+        d = migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "rip")   # (a rip, as the person knows it)
         refs = [row.get("track") for row in d["items"]]
         d = {**d, "items": [{**row, "track": None} for row in d["items"]]}
         plan = _load(cls, d)

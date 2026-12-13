@@ -1,7 +1,9 @@
-"""Upgrades for what Leadertape saves (a rip's plan.json and job.json), so a newer Leadertape still opens
-older rips. Each saved document has a `version`. To change a format: bump its version and add a function
-that turns the previous version into the new one, e.g. `PLAN[1] = lambda d: {**d, "new_field": ...}`.
-tests/fixtures/ holds a document of each version, which the tests load."""
+"""Upgrades for what Leadertape saves (a rip's plan.json and job.json, and settings.json), so a newer Leadertape
+still opens older rips and settings, and an older one that meets a newer one's says so (`Newer`) and leaves them as
+they are, rather than guessing at them. Each saved document has a `version`. To change a format: bump its version
+and add a function that turns the previous version into the new one, e.g. `PLAN[1] = lambda d: {**d, "new_field":
+...}`. tests/fixtures/ holds a document of each version, which the tests load (tests/test_migrate.py), with a rip
+and settings of each version as an older Leadertape left them."""
 
 import dataclasses
 from collections.abc import Callable
@@ -9,6 +11,11 @@ from collections.abc import Callable
 from . import LeadertapeError, paths
 
 Migrations = dict[int, Callable[[dict], dict]]
+
+
+class Newer(LeadertapeError):
+    """Saved by a newer Leadertape: this one can't read it, and leaves it as it is."""
+
 
 # What every rip made before the output could be chosen: 320 kbps MP3s at −1 dBFS, 'Artist - Title.mp3', in
 # 'Vinyl Rips <date>/'. (Written out, not taken from output.OutputSpec, so a later change of defaults doesn't
@@ -86,6 +93,10 @@ JOB: Migrations = {
     6: lambda d: {**d, "checksum": None},
 }
 
+# settings.json (settings.py). Version 1 is what was kept before settings had a version, with none written.
+SETTINGS_VERSION = 1
+SETTINGS: Migrations = {}
+
 
 def upgrade(d: dict, current: int, steps: Migrations, what: str) -> dict:
     """`d` brought up to `current`. Documents saved before versions existed count as version 1."""
@@ -93,8 +104,7 @@ def upgrade(d: dict, current: int, steps: Migrations, what: str) -> dict:
     if not isinstance(version, int) or version < 1:
         raise LeadertapeError(f"This {what} has an unknown version ({version!r}).")
     if version > current:
-        raise LeadertapeError(f"This {what} was saved by a newer Leadertape (format {version}; this one reads up to "
-                            f"{current}). Update Leadertape to open it.")
+        raise Newer(f"This {what} was saved by a newer version of Leadertape. Update Leadertape to open it.")
     while version < current:
         if version not in steps:
             raise LeadertapeError(f"No upgrade for a {what} from format {version}.")

@@ -293,6 +293,21 @@ def test_a_check_saves_nothing_and_listens_at_the_interfaces_own_rate(server, tm
     server.recorder.wait(30)
 
 
+@pytest.mark.parametrize("kept", ['{"version": 99, "record_device": "TEST Newer input"}', '{"record_device": "TES'],
+                         ids=["newer", "unreadable"])
+def test_a_take_leaves_settings_it_cant_read_as_they_are(server, tmp_path, kept):
+    """Record remembers the input in Settings, but not in settings a newer Leadertape saved, or that can't be read:
+    those are left as they are (see test_migrate.py). The take is made all the same."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
+    path = tmp_path / "home" / "settings.json"
+    path.write_text(kept)
+    r = server.post("/api/record", json={"mode": "record", "device": "Test input", "hostapi": "Test", "rate": 48000})
+    assert r.json()["phase"] in ("starting", "recording"), r.text
+    server.post("/api/record/stop")
+    assert server.recorder.wait(30)["result"]["file"]
+    assert path.read_text() == kept and [p.name for p in path.parent.glob("settings*")] == ["settings.json"]
+
+
 def test_a_check_stopped_while_it_starts(server, tmp_path):
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
     started = threading.Thread(target=server.recorder.start, args=("check",),
@@ -394,7 +409,7 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     newest rips, and the rip on screen."""
     assert server.get("/api/activity").json() == {"take": None, "running": None, "rips": 0, "to_review": 0,
                                                   "recent": [], "open": None, "busy": None, "progress": None,
-                                                  "quit": None}
+                                                  "quit": None, "left_alone": []}
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=16)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()

@@ -157,6 +157,13 @@ def cant_find(job: "Job") -> str:
     return f"Can't find “{Path(job.recording or '').name}”."
 
 
+def newer_rips(n: int) -> str:
+    """What the page says of the rips a newer Leadertape saved (`JobManager.scan`), under its title bar."""
+    return ("A rip was saved by a newer version of Leadertape, so this one leaves it out. Update Leadertape to open it."
+            if n == 1 else f"{n} rips were saved by a newer version of Leadertape, so this one leaves them out. Update "
+            "Leadertape to open them.")
+
+
 def given_text(text: str | None) -> str | None:
     """A tracklist typed or pasted, or None if there's nothing in it."""
     return text if text and text.strip() else None
@@ -276,13 +283,20 @@ class JobManager:
             return job
 
     def list(self) -> list[Job]:
-        jobs = []
+        return self.scan()[0]
+
+    def scan(self) -> "tuple[list[Job], int]":     # (`list`, in here, is the method above)
+        """The rips, newest first, and how many were saved by a newer Leadertape: those are left out, and left as
+        they are (this one can't read them)."""
+        jobs, newer = [], 0
         for d in self.root.iterdir() if self.root.exists() else []:
             try:
                 jobs.append(Job.from_dict(json.loads((d / "job.json").read_text())))
-            except (OSError, ValueError, TypeError):     # not a rip's folder, or one just put in the Trash
-                continue
-        return sorted(jobs, key=lambda j: j.created, reverse=True)
+            except migrate.Newer:
+                newer += 1
+            except (OSError, ValueError, TypeError, LeadertapeError):
+                continue                  # not a rip's folder, or one just put in the Trash
+        return sorted(jobs, key=lambda j: j.created, reverse=True), newer
 
     def plan(self, job_id: str) -> Plan | None:
         path = self.folder(job_id) / "plan.json"
@@ -322,8 +336,11 @@ class JobManager:
 
     def _trash_recording(self, job: Job) -> None:
         """The rip's recording, and what was written beside it, to the Trash: if Leadertape wrote it, and no other rip
-        uses it."""
-        if not (job.ours and job.recording) or any(j.id != job.id and self.uses(j, job.recording) for j in self.list()):
+        uses it (nor might: see `scan`)."""
+        others, newer = self.scan()
+        # (A rip a newer Leadertape saved could use it too: this one can't tell, so it's left where it is.)
+        if not (job.ours and job.recording) or newer or any(j.id != job.id and self.uses(j, job.recording)
+                                                             for j in others):
             return
         recording = Path(job.recording)
         for f in (*archive.written(recording), recording):

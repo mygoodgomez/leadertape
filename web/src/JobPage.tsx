@@ -3,7 +3,7 @@
 // files made from it are exports, the person's own, which nothing here keeps track of.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ACTIVE, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
+import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
 import { FilesBox, MakingBox, StoppedNote, rowsOf, useWaitingFor } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
@@ -34,6 +34,12 @@ function useJob(id: string) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  // Its plan, once the tracks are ID'd (none yet: a 404). One this Leadertape can't read (a newer one saved it) is
+  // said instead of the rip, as a rip it can't read is.
+  const loadPlan = useCallback(() => api.plan(id).then(setPlan).catch((e) => {
+    if (e instanceof ApiError && e.status === 400) setError(problem(e));
+    else setPlan(null);
+  }), [id]);
 
   useEffect(() => {
     let closed = false;
@@ -62,7 +68,7 @@ function useJob(id: string) {
     });
     es.addEventListener("end", () => {
       es.close();
-      if (!closed) api.plan(id).then(setPlan).catch(() => setPlan(null));
+      if (!closed) loadPlan();
     });
     es.onerror = () => {
       // While the browser retries by itself (CONNECTING) the server is down; CLOSED means it refused the stream.
@@ -75,7 +81,7 @@ function useJob(id: string) {
       closed = true;
       es.close();
     };
-  }, [id, tick]);
+  }, [id, tick, loadPlan]);
 
   // Reconnecting replays the events from the start: until then there are none, rather than the last run's
   // (which a make just queued would read as its own tracks made).
@@ -83,11 +89,11 @@ function useJob(id: string) {
     setEvents([]);
     setTick((t) => t + 1);
   }, []);
-  return { job, events, plan, error, reconnect, setJob, setPlan };
+  return { job, events, plan, error, reconnect, setJob, setPlan, loadPlan };
 }
 
 export function JobPage({ id }: { id: string }) {
-  const { job, events, plan, error, reconnect, setJob, setPlan } = useJob(id);
+  const { job, events, plan, error, reconnect, setJob, setPlan, loadPlan } = useJob(id);
   const [busy, setBusy] = useState<string | null>(null);
   const onPlan = useCallback((p: Plan) => {
     setPlan(p);
@@ -147,7 +153,7 @@ export function JobPage({ id }: { id: string }) {
   // once the stream ends).
   const making = job?.stage === "render" && (ACTIVE.includes(job.status) || STOPPED.includes(job.status));
   useEffect(() => {
-    if (making && !plan) api.plan(id).then(setPlan).catch(() => {});
+    if (making && !plan) loadPlan();
   }, [making]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(name: string, fn: () => Promise<unknown>, after?: (result: unknown) => void) {
