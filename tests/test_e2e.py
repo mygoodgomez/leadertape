@@ -2856,7 +2856,7 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     assert calls("setAppSwitch") == [{"name": "setAppSwitch", "args": ["open_at_login", True]},
                                      {"name": "setAppSwitch", "args": ["menu_bar", False]}]
     assert page.evaluate("window.leadertapeHost.switches") == {"open_at_login": True, "menu_bar": False,
-                                                               "dock_progress": True}
+                                                               "dock_progress": True, "check_for_updates": True}
     shoot(page, "a4-settings-in-the-pretend-app")
     page.goto(fake_host_server + "#/")                    # Settings again: the switches as they were left
     page.goto(fake_host_server + "#/settings")
@@ -3354,6 +3354,93 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     expect(again).to_have_count(0)
     host_send(page, "microphone", allowed="unasked")
     expect(refused).to_have_count(0)
+
+
+def test_the_app_switches_in_the_browser(fake_host_server, page):
+    """In the app, Settings › General › The app has four switches: open at login, the menu bar, the Dock's progress and
+    checking for updates by itself (on until switched off), each told to the app as it's switched."""
+    from playwright.sync_api import expect
+    page.goto(fake_host_server + "#/settings")
+    switches = {name: page.get_by_role("switch", name=name) for name in (
+        "Open Leadertape at login", "Show the recording in the menu bar", "Show progress on the Dock icon",
+        "Check for updates automatically")}
+    for name, switch in switches.items():
+        expect(switch).to_have_attribute("aria-checked", "false" if name == "Open Leadertape at login" else "true")
+    expect(page.get_by_text("Once a day, and as Leadertape opens.", exact=False)).to_be_visible()
+    updates = switches["Check for updates automatically"]
+    updates.click()
+    expect(updates).to_have_attribute("aria-checked", "false")
+    assert host_calls(page, "setAppSwitch") == [{"name": "setAppSwitch", "args": ["check_for_updates", False]}]
+    assert page.evaluate("window.leadertapeHost.switches.check_for_updates") is False
+    page.goto(fake_host_server + "#/")                    # Settings again: as it was left
+    page.goto(fake_host_server + "#/settings")
+    expect(updates).to_have_attribute("aria-checked", "false")
+
+
+def test_open_at_login_shows_what_macos_says_in_the_browser(fake_host_server, page):
+    """“Open Leadertape at login” shows what macOS has, not what was last switched: switched, the app adds Leadertape
+    to macOS's login items or takes it off and says what macOS then has; switched off in System Settings › General ›
+    Login Items, it says so as the window comes back to the front. Waiting there for the person's approval, the page
+    says so in words, with a way there; refused by macOS, it says why, and the switch goes back."""
+    from playwright.sync_api import expect
+    page.goto(fake_host_server + "#/settings")
+    login = page.get_by_role("switch", name="Open Leadertape at login")
+    expect(login).to_have_attribute("aria-checked", "false")
+    host_told(page, "loginItem")                          # asked as Settings opens
+    approval = page.get_by_text("Leadertape opens at login once you allow it in System Settings › General › Login Items.")
+    open_login_items = page.get_by_role("button", name="Open Login Items")
+    page.evaluate("""() => { window.heard = [];
+        addEventListener("leadertape:host", (e) => e.detail.name === "loginItem" && window.heard.push(e.detail)); }""")
+
+    # Switched on: the app adds it, and says it's on.
+    login.click()
+    expect(login).to_have_attribute("aria-checked", "true")
+    assert host_calls(page, "setAppSwitch") == [{"name": "setAppSwitch", "args": ["open_at_login", True]}]
+    assert page.evaluate("window.heard") == [{"name": "loginItem", "state": "on"}]
+    expect(approval).to_have_count(0)
+
+    # Switched off in System Settings meanwhile: shown off as the window comes back to the front.
+    page.evaluate("window.leadertapeHost.loginItemChanged('off')")
+    expect(login).to_have_attribute("aria-checked", "false")
+    assert page.evaluate("window.leadertapeHost.switches.open_at_login") is False
+
+    # Waiting for the person's approval in System Settings: on, and said, with a way there.
+    page.evaluate("window.leadertapeHost.loginItemChanged('needsApproval')")
+    expect(login).to_have_attribute("aria-checked", "true")
+    expect(approval).to_be_visible()
+    shoot(page, "b7-open-at-login-needs-approval")
+    open_login_items.click()
+    assert host_calls(page, "openLoginItems") == [{"name": "openLoginItems", "args": []}]
+    # Switched off from there: taken off, and nothing more to say.
+    login.click()
+    expect(login).to_have_attribute("aria-checked", "false")
+    expect(approval).to_have_count(0)
+    # Switched on, and macOS wants the person's approval first.
+    page.evaluate("window.leadertapeHost.answers.loginItemWhenOn = 'needsApproval'")
+    login.click()
+    expect(approval).to_be_visible()
+    expect(login).to_have_attribute("aria-checked", "true")
+    login.click()
+    expect(login).to_have_attribute("aria-checked", "false")
+
+    # Refused by macOS: the switch goes back, with macOS's reason.
+    page.evaluate("window.leadertapeHost.answers.loginItemRefuses = 'Operation not permitted.'")
+    login.click()
+    expect(page.get_by_text("macOS wouldn't add Leadertape to its login items: Operation not permitted.")).to_be_visible()
+    expect(login).to_have_attribute("aria-checked", "false")
+    assert [c["args"] for c in host_calls(page, "setAppSwitch")] == [
+        ["open_at_login", True], ["open_at_login", False], ["open_at_login", True], ["open_at_login", False],
+        ["open_at_login", True]]
+
+    # Changed while Settings wasn't showing: shown as macOS has it when it opens again.
+    page.goto(fake_host_server + "#/")
+    expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
+    page.evaluate("window.leadertapeHost.answers.loginItem = 'on'")
+    asked = len(host_calls(page, "loginItem"))
+    page.goto(fake_host_server + "#/settings")
+    expect(login).to_have_attribute("aria-checked", "true")
+    assert len(host_calls(page, "loginItem")) == asked + 1
+    expect(page.get_by_text("macOS wouldn't add", exact=False)).to_have_count(0)
 
 
 def test_notifications_are_asked_for_when_switched_on_in_the_browser(fake_host_folders_server, page):

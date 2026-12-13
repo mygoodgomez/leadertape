@@ -42,10 +42,10 @@ final class WebView: WKWebView {
 }
 
 /// What the shell puts in the page before it loads: `window.leadertapeHost` (web/src/host.ts), so the page knows
-/// it's in the app, with the app's version, its switches and whether it may record as they are now, and `post` for the
-/// page's messages.
-func pageScript(switches: [String: Bool], microphone: String) -> String {
-    let host: [String: Any] = ["version": appVersion, "switches": switches, "microphone": microphone]
+/// it's in the app, with the app's version, its switches, whether it may record and whether it opens at login as they
+/// are now, and `post` for the page's messages.
+func pageScript(switches: [String: Bool], microphone: String, loginItem: String) -> String {
+    let host: [String: Any] = ["version": appVersion, "switches": switches, "microphone": microphone, "loginItem": loginItem]
     let json = String(decoding: try! JSONSerialization.data(withJSONObject: host, options: [.sortedKeys]), as: UTF8.self)
     return """
         window.leadertapeHost = Object.assign(\(json), {

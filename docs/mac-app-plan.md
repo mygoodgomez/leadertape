@@ -367,7 +367,7 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | Name | Does | Answer |
 |---|---|---|
 | `ready` | The page has drawn; the shell takes its launch screen away | |
-| `setAppSwitch(name, on)` | Open at login, menu bar, Dock progress | |
+| `setAppSwitch(name, on)` | Open at login, menu bar, Dock progress, check for updates automatically (B7). The shell keeps them, but for open at login, which it registers or unregisters with macOS | (open at login: the `loginItem` event) |
 | `titleBar(place)` | Where the page's title bar is and the things to click in it, `{height, holes: [[x, y, width, height], …]}` in CSS pixels from the window's top left, sent whenever they may have moved. The shell decides in `mouseDown`: a press in the bar outside every hole drags the window, a double-click there zooms it, as the Mac's setting says (B0's answer 5). This replaces the `dragWindow` and `zoomWindow` messages first planned, which come too late | |
 | `chooseFolder(current)` | The Mac's folder panel, opened at `current` | the path, or `null` |
 | `chooseFile(purpose, folder?)` | The Mac's file panel, for a recording: `open` ("Choose a file" on New rip) or `locate` (opened at `folder`, the recording's old one) | the path, or `null` |
@@ -377,6 +377,8 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
 | `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
 | `askForMicrophone` | "Ask for permission again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
+| `loginItem` | Whether Leadertape opens at login, as macOS has it (`SMAppService.mainApp.status`). Added in B7 | `on`, `off` or `needsApproval` |
+| `openLoginItems` | System Settings, at General › Login Items. Added in B7 | |
 
 Shell → page (a `leadertape:host` event; `detail.name`):
 
@@ -389,9 +391,10 @@ Shell → page (a `leadertape:host` event; `detail.name`):
 | `showInFinder` | File › Show in Finder: what the success screen's folder line does |
 | `shortcuts` | Help › Keyboard Shortcuts: what `?` does (on Review, its shortcuts shown). Added in B2 |
 | `microphone`, with `allowed` | what macOS allows changed (the shell checks whenever the window becomes key or the app active): New rip's line comes or goes. Added after B2 |
+| `loginItem`, with `state` and maybe `error` | whether Leadertape opens at login, as macOS has it: after `setAppSwitch("open_at_login", …)`, with macOS's reason if it refused, and whenever it's changed (checked as for `microphone`). Settings' switch follows it. Added in B7 |
 
-`window.leadertapeHost` itself carries what the page needs at once: the app's version, the switches' values and
-(after B2) `microphone`, whether macOS lets it record.
+`window.leadertapeHost` itself carries what the page needs at once: the app's version, the switches' values,
+(after B2) `microphone`, whether macOS lets it record, and (after B7) `loginItem`, whether it opens at login.
 
 **In the page:** "Choose a file…" on New rip calls `chooseFile` and then `inbox/local` when `host.native`, and
 opens the browser's file box otherwise; the success screen tells the shell with `menus` as it comes and goes;
@@ -825,6 +828,42 @@ login item (`SMAppService`), and shows what macOS says is so, not what was last 
 it off in System Settings.
 
 **Tests:** by eye, each switch, and the login item appearing in System Settings › General › Login Items.
+
+**Built (13 December),** in `mac/Sources/Leadertape/Switches.swift`, with a few lines in `AppDelegate.swift`,
+`Bridge.swift` and `WebView.swift`. As planned, and:
+- **For B5, B6 and C2:** `appSwitches[.menuBar]` (`.dockProgress`, `.checkForUpdates`) says whether a switch is on,
+  and `appSwitches.observe(.menuBar) { on in … }` hears it change; `appSwitches.chosen(.checkForUpdates)` is nil
+  until the person has switched it. They're kept in the app's preferences (`Kept["Switches"]`, as before) by the
+  page's names, with their defaults in Swift (`AppSwitch.byDefault`) as in `APP_SWITCHES`: the shell gives the page
+  every value as it loads, so in the app the page's defaults never apply. Nothing obeys them yet.
+- **"Check for updates automatically"** is in Settings › General › The app under "Updates", **on** until it's switched
+  off, as C2 plans it: an update carries the fixes, and Mac apps check unless told not to. It isn't kept until it's
+  switched, so C2 can still ask once, early on, as Mac apps do (Sparkle's question), only of someone who hasn't chosen.
+- **Open at login is macOS's**, not kept by the app: `setAppSwitch("open_at_login", on)` registers or unregisters
+  `SMAppService.mainApp` (only if that changes anything), and the page is told what macOS then has as the `loginItem`
+  event, `{state, error?}`: `on`, `off` or `needsApproval`, with macOS's own reason when it refused. It's told again
+  whenever that's changed when the window becomes key or the app active, as for the microphone, and it's in
+  `window.leadertapeHost` (`loginItem`, and `switches.open_at_login`) as the page loads; Settings asks (`loginItem`) as
+  it opens. A login item macOS can't find (`notFound`) is off. A5's tables have the new message, answer and event.
+- **In the page:** the switch moves at once, and then follows what the app says. `needsApproval` shows it on, with
+  "Leadertape opens at login once you allow it in System Settings › General › Login Items." and "Open Login Items"
+  (`openLoginItems`: `SMAppService.openSystemSettingsLoginItems()`). Refused, it goes back, with "macOS wouldn't add
+  Leadertape to its login items: <macOS's reason>" (or "take … off").
+- **The script put in the page is put again whenever a switch changes**, so a page loaded again (a reload, the web
+  view's process ended) has them as they are, not as at launch.
+- **A launch by `check.sh`** never registers, unregisters or opens System Settings: the login item is pretended
+  (starting off), and what would have been done is in the info file (`switches.login_item_would`). For the check,
+  SIGUSR2 has the shell do what `<info file>.do` says: change the pretend login item as if in System Settings, do what
+  the window coming to the front does, and run JavaScript in the page, its result into the info file. So `check.sh`
+  switches the switches in the real page, as a person would, and sees: the defaults given to the page and shown;
+  open at login on (would register) and the page told; the menu bar and updates off, kept, and heard by an observer;
+  switched off in System Settings and then waiting for approval, shown as the window comes to the front, with the
+  sentence and "Open Login Items" (would open System Settings); off again (would unregister); the page loaded again
+  with the switches as left; and the next launch beginning with the defaults.
+- **The pretend app** (`--fake-host`) pretends macOS's side: `answers.loginItemWhenOn` (`needsApproval`, say),
+  `answers.loginItemRefuses` (a reason), and `leadertapeHost.loginItemChanged(state)` for a change in System Settings.
+- **By eye only:** the login item appearing in System Settings › General › Login Items (and macOS's notice that it was
+  added), the switch following a change made there, a restart, and `needsApproval`, which `mainApp` may never give.
 
 
 ### B8. Choosing the folders

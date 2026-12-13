@@ -15,6 +15,8 @@ export interface LeadertapeHost {
   switches?: Partial<Record<AppSwitch, boolean>>;
   /** Whether macOS lets Leadertape record, as it was when the page loaded (see `MicrophoneAllowed`). */
   microphone?: MicrophoneAllowed;
+  /** Whether Leadertape opens at login, as macOS had it when the page loaded (see `LoginItem`). */
+  loginItem?: LoginItem;
   /** Takes a message to the app: in the app, on to `window.webkit.messageHandlers.leadertape`. Without it, the app
    * is told nothing. */
   post?(message: HostMessage): void;
@@ -51,13 +53,25 @@ export interface HostEvents {
   shortcuts: Record<string, never>;
   /** Whether macOS lets Leadertape record changed (the app checks each time it comes to the front). */
   microphone: { allowed: MicrophoneAllowed };
+  /** Whether Leadertape opens at login, as macOS has it: after “Open Leadertape at login” is switched, with macOS's
+   * reason when it wouldn't (`error`), and whenever it's changed in System Settings (the app checks each time it
+   * comes to the front). */
+  loginItem: { state: LoginItem; error?: string };
 }
 export type HostEventName = keyof HostEvents;
 
 /** What only the app can do, switched in Settings › General › The app: open at login, the recording in the menu
- * bar, progress on the Dock icon. */
-export type AppSwitch = "open_at_login" | "menu_bar" | "dock_progress";
-export const APP_SWITCHES: Record<AppSwitch, boolean> = { open_at_login: false, menu_bar: true, dock_progress: true };
+ * bar, progress on the Dock icon, checking for updates by itself. The app keeps them (but for open at login, which
+ * is macOS's: see `LoginItem`), and what each is until it's switched is here and in the app's Switches.swift. */
+export type AppSwitch = "open_at_login" | "menu_bar" | "dock_progress" | "check_for_updates";
+export const APP_SWITCHES: Record<AppSwitch, boolean> = {
+  open_at_login: false, menu_bar: true, dock_progress: true, check_for_updates: true,
+};
+
+/** Whether Leadertape opens at login, as macOS has it (System Settings › General › Login Items), not as it was last
+ * switched here: it can be switched off there. `needsApproval`: added, but macOS waits for the person to allow it
+ * there first. */
+export type LoginItem = "on" | "off" | "needsApproval";
 
 /** Whether macOS lets Leadertape show notifications. */
 export type NotificationsAllowed = "allowed" | "denied" | "unasked";
@@ -157,7 +171,8 @@ export const host = {
   get version(): string | null { return shell()?.version ?? null; },
   /** Whether one of the app's switches is on. (In a browser, never asked: its default.) */
   appSwitch: (name: AppSwitch): boolean => switched[name] ?? shell()?.switches?.[name] ?? APP_SWITCHES[name],
-  /** Turn one of the app's switches on or off. (In a browser, never asked: nothing.) */
+  /** Turn one of the app's switches on or off. (In a browser, never asked: nothing.) `open_at_login` has the app
+   * add Leadertape to macOS's login items, or take it off: what macOS then says comes as the `loginItem` event. */
   setAppSwitch: (name: AppSwitch, on: boolean): void => {
     if (!shell()) return;
     switched[name] = on;
@@ -190,6 +205,13 @@ export const host = {
   /** Refused, macOS doesn't ask a second time: the app forgets the answer and has macOS ask again, or, if it
    * can't, opens System Settings at Microphone. What's answered comes as the `microphone` event. */
   askForMicrophone: (): void => post("askForMicrophone"),
+  /** Whether Leadertape opens at login, as macOS had it when the page loaded; null in a browser. */
+  get loginItemAtLoad(): LoginItem | null { return shell()?.loginItem ?? null; },
+  /** Whether Leadertape opens at login, as macOS has it now; null in a browser. A change comes as the `loginItem`
+   * event. */
+  loginItem: (): Promise<LoginItem | null> => ask<LoginItem>("loginItem"),
+  /** System Settings, at General › Login Items. */
+  openLoginItems: (): void => post("openLoginItems"),
 };
 
 /** In a text field, the field's own undo, for Edit › Undo; anywhere else, false, for the page to undo there. */

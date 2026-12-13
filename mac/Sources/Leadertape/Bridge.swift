@@ -50,7 +50,14 @@ extension AppDelegate: WKScriptMessageHandler {
         case "setAppSwitch":
             guard args.count == 2, let switchName = args[0] as? String, let on = (args[1] as? NSNumber)?.boolValue,
                   switchName.allSatisfy({ $0.isLetter || $0 == "_" }) else { return }
-            setSwitch(switchName, on)
+            setSwitch(switchName, on)              // (Switches.swift)
+        case "loginItem":
+            loginItem.told = loginItem.state
+            answer(id, loginItem.told)
+            writeInfo()
+        case "openLoginItems":
+            loginItem.openSettings()
+            writeInfo()
         case "chooseFolder":
             chooseFolder(at: args.first as? String, id: id)
         case "chooseFile":
@@ -79,19 +86,6 @@ extension AppDelegate: WKScriptMessageHandler {
     func answer(_ id: Int?, _ value: Any?) {
         guard let id else { return }
         send("answer", ["id": id, "value": value ?? NSNull()])
-    }
-
-    // MARK: the app's switches
-
-    /// The switches the page has set (open at login, the menu bar, Dock progress), as the page names them. Kept
-    /// here; B7 makes them do what they say.
-    func switches() -> [String: Bool] { Kept["Switches"] as? [String: Bool] ?? [:] }
-
-    func setSwitch(_ name: String, _ on: Bool) {
-        var all = switches()
-        all[name] = on
-        Kept["Switches"] = all
-        note("switch \(name): \(on ? "on" : "off")")
     }
 
     // MARK: the Mac's panels

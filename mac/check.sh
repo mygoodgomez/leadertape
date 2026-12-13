@@ -23,6 +23,13 @@
 # app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the app's is left running, and
 # that the rip is still there.
 #
+# It switches the app's switches in the page, as a person would in Settings (B7), and sees the shell keep them, tell
+# what obeys them, and give them to the page again as it loads again. Open at login is pretended, as it is in every
+# launch for a check: switched on, the shell would have added Leadertape to macOS's login items, and off, taken it off;
+# switched off in System Settings (or waiting there for approval), the page shows that as the window comes to the
+# front, and “Open Login Items” would have opened System Settings. To do this, a launch for a check runs what check.sh
+# asks in its page (Switches.swift), and changes its pretend login item. The next launch begins with the defaults.
+#
 # Then it quits while a record is being recorded, with the window closed (B3): the app is launched with launch
 # arguments that close its window once the page has drawn, and press the buttons named on the questions it asks
 # before quitting. The recording carries on with the window closed, the Mac kept awake. SIGTERM: the window comes
@@ -190,6 +197,45 @@ let_go() {
   for _ in $(seq $(( $1 * 10 ))); do [ -z "$(assertion)" ] && return; sleep 0.1; done
   fail "the app still holds its assertion $1 s after: $(assertion)"
 }
+# shell_do INFO [eval=JS] [macos=STATE] [front=1]: has the app (a launch for a check only) do, on SIGUSR2, what
+# Switches.swift says: the pretend login item changed as in System Settings, what the window coming to the front does,
+# and JS run in its page, the string it gives back in $SAID.
+DONE=0
+shell_do() {
+  local info=$1
+  shift
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c '
+import json, sys
+d = {"n": int(sys.argv[1])}
+for a in sys.argv[2:]:
+    k, v = a.split("=", 1)
+    d[k] = v == "1" if k == "front" else v
+print(json.dumps(d))' "$DONE" "$@" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+  SAID=$(field "$info" switches.in_page.said)
+}
+# until_page INFO JS SAYS SECONDS: runs JS in the app's page until it gives back SAYS; fails if it doesn't in time.
+until_page() {
+  for _ in $(seq $(( $4 * 4 ))); do
+    shell_do "$1" eval="$2"
+    [ "$SAID" = "$3" ] && return
+    sleep 0.25
+  done
+  fail "in the page, $2 gave “$SAID”, not “$3”, after $4 s"
+}
+# What Settings › General › The app's four switches show, in the page: on (true) or off (false), in order.
+SWITCHES='["Open Leadertape at login", "Show the recording in the menu bar", "Show progress on the Dock icon",
+  "Check for updates automatically"].map((n) => document.querySelector(`[role=switch][aria-label="${n}"]`)
+  ?.getAttribute("aria-checked") ?? "-").join(" ")'
+# click INFO LABEL: clicks the switch or button with that name in the app's page.
+click() {
+  shell_do "$1" eval="((e) => e ? (e.click(), '') : 'nothing called $2')(
+    document.querySelector('[role=switch][aria-label=\"$2\"]')
+    ?? [...document.querySelectorAll('button')].find((b) => b.textContent.includes('$2')))"
+  [ -z "$SAID" ] || fail "in the page: $SAID"
+}
 
 started=$(date +%s)
 launch "$T/shell.json" "$T/side.wav"
@@ -208,6 +254,49 @@ ok "New rip asked the shell whether it may record: allowed (the pretend interfac
 until_said "$T/shell.json" title_bar 38 10
 [ "$(field "$T/shell.json" theme)" = system ] || fail "the page's theme came as $(field "$T/shell.json" theme)"
 ok "the page told the shell its theme (system) and its title bar (38 px)"
+
+# The app's switches (B7), switched in the page, as a person would in Settings › General › The app. Open at login is
+# pretended in a launch for a check: Leadertape is never added to the login items, nor taken off.
+I=$T/shell.json
+DEFAULTS='{"check_for_updates":true,"dock_progress":true,"menu_bar":true,"open_at_login":false}'
+shell_do "$I" eval='JSON.stringify([window.leadertapeHost.switches, window.leadertapeHost.loginItem])'
+[ "$SAID" = "[$DEFAULTS,\"off\"]" ] || fail "the page was given the switches $SAID"
+shell_do "$I" eval='location.hash = "#/settings"; ""'
+until_page "$I" "$SWITCHES" "false true true true" 10
+ok "the switches given to the page as it loaded, and shown in Settings: open at login off (as macOS has it), the rest on"
+click "$I" "Open Leadertape at login"
+until_said "$I" switches.login_item_told on 5
+until_page "$I" "$SWITCHES" "true true true true" 5
+[ "$(field "$I" switches.login_item_would)" = register ] || fail "open at login on: $(field "$I" switches.login_item_would)"
+ok "open at login switched on: the shell would have registered it (SMAppService), and told the page it's on"
+click "$I" "Show the recording in the menu bar"
+click "$I" "Check for updates automatically"
+until_page "$I" "$SWITCHES" "true false true false" 5
+until_said "$I" switches.heard "menu_bar off,check_for_updates off" 5
+[ "$(field "$I" switches.values.menu_bar)|$(field "$I" switches.values.check_for_updates)" = "False|False" ] ||
+  fail "the shell has the switches as $(field "$I" switches.values)"
+ok "the menu bar and updates switched off: kept by the shell, and heard by what obeys them (B5, C2)"
+shell_do "$I" macos=off front=1
+until_said "$I" switches.login_item_told off 5
+until_page "$I" "$SWITCHES" "false false true false" 5
+ok "open at login switched off in System Settings (pretended): as the window comes to the front, the page shows it off"
+shell_do "$I" macos=needsApproval front=1
+until_page "$I" "$SWITCHES"' + " " + document.body.innerText.includes("Leadertape opens at login once you allow it in System Settings › General › Login Items.")' \
+  "true false true false true" 5
+click "$I" "Open Login Items"
+until_said "$I" switches.login_items_opened 1 5
+ok "open at login waiting for approval (pretended): the page says so, and “Open Login Items” would open System Settings"
+click "$I" "Open Leadertape at login"
+until_said "$I" switches.login_item_would register,unregister 5
+until_page "$I" "$SWITCHES" "false false true false" 5
+ok "open at login switched off: the shell would have unregistered it, and told the page it's off"
+shell_do "$I" eval='location.reload(); ""'
+until_page "$I" 'JSON.stringify(window.leadertapeHost.switches) + " " + '"$SWITCHES" \
+  '{"check_for_updates":false,"dock_progress":true,"menu_bar":false,"open_at_login":false} false false true false' 15
+ok "the page loaded again: the switches as they were left, given to it by the shell and shown in Settings"
+grep -Eq "the login item (registered|unregistered|couldn't)" "$T/logs/shell.log" && fail "the shell changed the login item"
+[ "$(grep -c "would have opened System Settings" "$T/logs/shell.log")" = 1 ] || fail "the shell opened System Settings"
+ok "nothing done to macOS's login items, and System Settings not opened"
 
 # api METHOD PATH [BODY]: the answer in $T/answer.json; fails unless it's 200.
 api() {
@@ -309,6 +398,9 @@ ok "no traceback in the engine's log"
 I=$T/shell-quit.json
 launch "$I" "$T/side.wav" --close-window --answer-quit "Keep recording" --answer-quit "Stop and quit"
 until_said "$I" screen page 60
+shell_do "$I" eval='JSON.stringify(window.leadertapeHost.switches)'
+[ "$SAID" = "$DEFAULTS" ] || fail "the next launch began with the switches $SAID"
+ok "the next launch began with the switches as they are by default: a launch for a check keeps none"
 until_said "$I" window_open False 10
 PORT=$(field "$I" port)
 TOKEN=$(field "$I" token)
