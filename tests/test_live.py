@@ -123,6 +123,50 @@ def test_the_run_out_says_how_it_was_told():
         assert "run_out" not in said
 
 
+# Seen on a real record (issue #112): its surface noise wavered by more than 3 dB within every second, so the
+# groove's level was never learned and the run-out read as music.
+
+WAVERING_SIDE = (3 + 0.4 + 4, 40)     # (s) when the music starts, and how long it lasts, in `wavering_side`
+
+
+def wavering_side(last=None):
+    """The needle up, then a side whose lead-in is groove noise that wavers, and music; `last` in place of the
+    music's end, if given."""
+    music = T.music(WAVERING_SIDE[1], seed=30)
+    if last is not None:
+        music = np.concatenate([music[:len(music) - len(last)], last])
+    return [T.up(3), T.thump(), T.wavering(4), music]
+
+
+@pytest.mark.parametrize("name, last", [
+    ("the music stops", None),
+    ("the music fades out", lambda: T.fade(T.music(10, seed=11))),
+])
+def test_a_run_out_whose_noise_wavers_is_the_run_out(name, last):
+    """The lead-in and the run-out are surface noise that wavers by more than 3 dB within every second, as a real
+    record's can: the run-out is still told from the music, 20 s after it, and auto-stop stops the time chosen
+    after it."""
+    side = wavering_side(last and last())
+    take, states, said = record(T.take(*side, T.wavering(25, seed=9)))
+    assert states == ["waiting", "lead_in", "playing", "between", "run_out"]
+    assert not said
+    end = sum(WAVERING_SIDE)
+    assert end - 6 < take.music_ended <= end + 0.3
+    take, at, _ = until_stopped(*side, T.wavering(60, seed=9), stop_at_end=True, stop_after_s=30)
+    assert at is not None and 30 <= at - take.music_ended < 30.5 and len(take.spans) == 1
+
+
+def test_each_side_has_its_own_groove_noise():
+    """The second side's surface noise is louder than the first's, and wavers: its run-out is still told from its
+    music (the first side's quieter noise, kept, would make it read as music)."""
+    first = [T.up(3), T.thump(), T.groove(4, level=2.5e-4), T.music(30, seed=30), T.groove(5, level=2.5e-4), T.up(5)]
+    second = [T.thump(), T.wavering(4, seed=12), T.music(30, seed=31), T.wavering(25, seed=13)]
+    take, states, said = record(T.take(*first, *second))
+    assert states[:5] == ["waiting", "lead_in", "playing", "between", "needle_up"]
+    assert states[-2:] == ["between", "run_out"] and "needle_up" not in states[5:]
+    assert len(take.spans) == 2 and take.music_ended == pytest.approx(3 + 0.4 + 4 + 30 + 5 + 5 + 0.4 + 4 + 30, abs=0.3)
+
+
 def until_stopped(*parts, chunk: int = 1024, **kw) -> tuple[live.Take, float | None, list[str]]:
     """Feed a take in part by part, as the recorder does, until it says to stop: the take, when it said so (s, take
     time; None: it didn't) and the states it went through. A part can be a generator of parts, so a long run-out
@@ -200,6 +244,18 @@ def test_ten_seconds_stops_before_the_run_out_is_said():
                                      stop_at_end=True, stop_after_s=10)
     assert 10 <= after_the_music(take, at) < live.RUN_OUT_S
     assert "run_out" not in states and not take.messages
+
+
+@pytest.mark.parametrize("name, parts", [
+    ("a quiet passage mid-side", lambda: [*wavering_side(), T.quiet(25), T.music(20, seed=31), T.wavering(5)]),
+    ("a long quiet intro", lambda: [T.up(3), T.thump(), T.wavering(4), T.quiet(60), T.music(20, seed=31),
+                                    T.wavering(5)]),
+])
+def test_quiet_music_doesnt_stop_the_recording(name, parts):
+    """Music under the music's level in wavering surface noise, shorter than the shortest wait: auto-stop doesn't
+    stop the recording."""
+    take, at, _ = until_stopped(*parts(), stop_at_end=True, stop_after_s=30)
+    assert at is None and take.spans[-1][1] > take.seconds - 6
 
 
 def test_no_signal():

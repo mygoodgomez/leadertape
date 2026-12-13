@@ -9,7 +9,10 @@ check** afterwards (`levels`, `rig`): the two can't disagree.
 turntable's rumble, on a mono copy at about 8 kHz, so a click doesn't count. The take starts with the needle up,
 so its first second is the audio interface's own noise (`floor`: the quietest second so far). The needle is
 down while the level is well above that; the quietest steady second with it down is the groove's noise
-(`groove`: hiss is steady, music mostly isn't), and music is well above that. Some music is steady too (a held
+(`groove`: hiss is steady, music mostly isn't), and music is well above that. A record's surface noise often
+wavers by more than 3 dB within a second, with crackle and dips, so a second is steady when the middle half of
+its 100 ms levels is within `STEADY_DB`. Each side has its own noise: after a needle drop the first steady second
+is the groove's, louder or not than the last side's, which is kept until then. Some music is steady too (a held
 chord, compressed dance music), so once there's been music, a steady second is only the groove's noise if it's
 far under the loudest second so far (`GROOVE_UNDER_DB`). Neither noise is ever as loud as music (`FLOOR_MAX_DB`,
 `GROOVE_MAX_DB`): a take that starts in the music, or with digital silence (a digital source, such as another
@@ -46,7 +49,8 @@ UP_GAP_DB = 10.0            # the needle is down when the level is this far abov
 FLOOR_MAX_DB = -50.0        # the interface's own noise is never louder than this: until it's heard, louder is the needle down
 GROOVE_MAX_DB = -40.0       # nor the groove's
 MUSIC_DB = 12.0             # music is this far above the groove's quietest second
-STEADY_DB = 3.0             # a second whose 100 ms levels stay within this is steady: groove noise can be, music mostly isn't
+STEADY_DB = 3.0             # a second whose 100 ms levels' middle half is within this is steady: groove noise can be,
+                            # music mostly isn't (the top and bottom quarters, left out, are its crackle and dips)
 GROOVE_UNDER_DB = 2 * MUSIC_DB    # once there's been music, the groove's noise is at least this under its loudest second
 LEAD_IN_MAX_S = 60.0        # (s) a "lead-in" longer than this, never far under anything, was steady music taken for it
 CONFIRM_S = audio.TURNTABLE_MAX   # (s) a sound that lasts this long is music, not the turntable
@@ -137,6 +141,8 @@ class Take:
         self.groove: float | None = None
         self.loudest: float | None = None     # the loudest second with the needle down
         self.groove_doubted = False           # a groove level was steady music: from then on, it must be far under
+        self.side_groove = False              # `groove` was heard since the needle last dropped: until it is, the
+                                              # last side's is kept, and the first steady second replaces it
         self.needle_up = True
         self.dropped = False                  # the needle's been down
         self.down_since = 0.0
@@ -274,10 +280,10 @@ class Take:
                     self.loudest = med
                 # Before any music it's the lead-in's; after, a steady second near the music's level is the music.
                 far_under = self.loudest is not None and self.loudest - med >= GROOVE_UNDER_DB
-                if down and med < GROOVE_MAX_DB and np.ptp(window) <= STEADY_DB and \
-                        (self.groove is None or med < self.groove) and \
+                if down and med < GROOVE_MAX_DB and self._steady(window) and \
+                        (self.groove is None or med < self.groove or not self.side_groove) and \
                         (far_under or not (self.spans or self.groove_doubted)):
-                    self.groove = med
+                    self.groove, self.side_groove = med, True
                     if not self.open_confirmed:          # what was taken for music by the old level is judged again
                         self.music_open = None
         if self.groove is not None and not self.spans and not self.needle_up and \
@@ -293,6 +299,7 @@ class Take:
             if self.needle_up and self.run * self.dt >= DOWN_S:
                 self.needle_up, self.run = False, 0
                 self.dropped, self.side_music, self.music_ended = True, False, None
+                self.side_groove = False          # another side (or record) has its own noise
                 self.down_since = t - DOWN_S
             elif not self.needle_up and self.run * self.dt >= UP_S:
                 self.needle_up, self.run = True, 0
@@ -333,6 +340,12 @@ class Take:
             ended = self._ended()
             if ended is not None and t + self.dt - ended >= self.stop_after_s:
                 self.should_stop = True
+
+    @staticmethod
+    def _steady(window: np.ndarray) -> bool:
+        """A second of 100 ms levels is steady (see STEADY_DB)."""
+        q1, q3 = np.percentile(window, [25, 75])
+        return q3 - q1 <= STEADY_DB
 
     def _up_threshold(self) -> float:
         if self.floor is None:
