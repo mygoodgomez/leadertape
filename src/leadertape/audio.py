@@ -109,12 +109,12 @@ def probe(path: Path) -> dict:
             "codec": info.get("codec_name", "")}
 
 
-def decode_mono(path: Path, start: float = 0.0, duration: float | None = None) -> np.ndarray:
-    """Mono float32 at ANALYSIS_SR, from `start` seconds on."""
+def decode_mono(path: Path, start: float = 0.0, duration: float | None = None, sr: int = ANALYSIS_SR) -> np.ndarray:
+    """Mono float32 at `sr` (ANALYSIS_SR unless asked), from `start` seconds on."""
     args = ["-v", "error", "-ss", f"{start:.3f}"]
     if duration is not None:
         args += ["-t", f"{duration:.3f}"]
-    args += ["-i", str(path), "-ac", "1", "-ar", str(ANALYSIS_SR), "-f", "f32le", "-"]
+    args += ["-i", str(path), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
     try:
         proc = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", *args], capture_output=True)
     except FileNotFoundError as e:

@@ -718,6 +718,25 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
             "Cache-Control": "no-cache"})
 
+    def levels_of(job_id: str, plan: Plan, i: int, p: Path, track: list[Path]) -> Response:
+        """A made file's levels for its play button's meter (pipeline.meter_levels): int8 dB, low, mid and high,
+        X-Levels-Per-Second frames a second from the file's start. Kept as its peaks are, one for a track's formats."""
+        levels = pipeline.made_levels(p, track, plan.cache / f"made-levels-{job_id}-{i:03d}.npz")
+        return Response(levels.tobytes(), media_type="application/octet-stream", headers={
+            "X-Levels-Per-Second": str(pipeline.METER_PER_SECOND), "Cache-Control": "no-cache"})
+
+    @app.get("/api/jobs/{job_id}/files/{name}/levels")
+    def job_file_levels(job_id: str, name: str):
+        """A made file's levels (see levels_of), for a file /files/{name} plays."""
+        job_or_404(job_id)
+        plan = jobs.plan(job_id)
+        if plan is None:
+            raise HTTPException(404, "Nothing made yet.")
+        i, p = made_files(plan).get(name, (None, None))
+        if p is None or not p.exists():
+            raise HTTPException(404, "No such file.")
+        return levels_of(job_id, plan, i, p, [f for f in plan.items[i].files.values() if f.exists()])
+
     @app.get("/api/jobs/{job_id}/made/{index}")
     def made_now(job_id: str, index: int):
         """Track `index`'s file (the one a browser is likeliest to play), as soon as it's made, while the rest are
@@ -733,6 +752,20 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             raise HTTPException(404, "No such file.")
         return FileResponse(p, media_type=MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"),
                             headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/jobs/{job_id}/made/{index}/levels")
+    def made_now_levels(job_id: str, index: int):
+        """The levels (see levels_of) of the file /made/{index} plays, while the rest are being made."""
+        job = job_or_404(job_id)
+        made = job.status == "rendering" and (job.track or 0) > index + 1
+        plan = jobs.plan(job_id) if made else None
+        if plan is None or not 0 <= index < len(plan.items):
+            raise HTTPException(404, "That track isn't made yet.")
+        files = plan.plan_files()[index]
+        track = [files[key] for key in PLAY_ORDER if key in files and files[key].exists()]
+        if not track:
+            raise HTTPException(404, "No such file.")
+        return levels_of(job_id, plan, index, track[0], track)
 
     @app.get("/api/jobs/{job_id}/report")
     def job_report(job_id: str):

@@ -9,15 +9,25 @@ const RATE = 6.5;                     // characters a second: a calm reading pac
 const PAUSE_MS = 600;                 // before it moves, so pointing past a row on the way elsewhere doesn't set it off
 const HOLD_MS = 1000;                 // back at the start after each lap, so the start can be read before it moves on
 
+// The system's Reduce motion, as last told: `still.matches` is read here only, once and then as it changes. Read
+// anywhere else (a render, say) between the setting changing and the browser telling its listeners, Chromium takes
+// the change as already seen and tells none of them: a row drawn in between saw it, but the rest of the sidebar
+// didn't until it happened to be drawn again (a long name kept scrolling, with no help balloon).
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+let reducedNow = still.matches;
+const told = new Set<() => void>();
+still.addEventListener("change", (e) => {
+  reducedNow = e.matches;
+  told.forEach((changed) => changed());
+});
 const subscribe = (changed: () => void) => {
-  still.addEventListener("change", changed);
-  return () => still.removeEventListener("change", changed);
+  told.add(changed);
+  return () => { told.delete(changed); };
 };
 
 /** Whether motion is to be kept down (the system's Reduce motion), as it changes. */
 export function useReducedMotion() {
-  return useSyncExternalStore(subscribe, () => still.matches);
+  return useSyncExternalStore(subscribe, () => reducedNow);
 }
 
 /** `text` on one line, cut short with an ellipsis if it doesn't fit, as `truncate` does. While `running`, if it

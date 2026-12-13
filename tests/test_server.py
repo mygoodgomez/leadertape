@@ -905,6 +905,45 @@ def test_a_tracks_formats_share_one_waveform(client, monkeypatch):
     assert len(second.content) < len(flac.content) and read == ["TEST Artist - First.flac", "TEST Artist - Second.mp3"]
 
 
+def test_a_made_files_levels_are_kept_as_its_waveform_is(client, monkeypatch):
+    """A made file's levels, for its play button's meter: low, mid and high, 20 frames a second from its start, worked
+    out once for a track's formats and kept until it's made again. And the same for a track played while the rest
+    are made."""
+    output = {**client.get("/api/settings").json()["output"], "formats": ["flac", "mp3"]}
+    job_id = start(client, tracklist_text=TRACKLIST, output=output)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}/files/TEST Artist - First.mp3/levels"
+    assert client.get(url).status_code == 404                # not made yet
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    read = count_reads(monkeypatch)
+
+    levels = client.get(url)
+    assert levels.status_code == 200 and levels.headers["x-levels-per-second"] == "20"
+    seg = client.app.state.jobs.plan(job_id).items[0].segment
+    frames = np.frombuffer(levels.content, np.int8).reshape(-1, 3)
+    assert len(frames) == pytest.approx((seg.cut_end - seg.cut_start) * 20, abs=2)
+    # The synthetic track has something in every band, nothing louder than full scale, and silence before its start.
+    assert (frames[len(frames) // 2] > -80).all() and (frames <= 0).all() and (frames[0] == -127).all()
+    # Only for a file the plan lists; a track's formats share them, read once.
+    for other in ("TEST Artist - Third.mp3", "..%2Fjob.json", "plan.json"):
+        assert client.get(f"/api/jobs/{job_id}/files/{other}/levels").status_code == 404, other
+    flac = client.get(f"/api/jobs/{job_id}/files/TEST Artist - First.flac/levels")
+    assert flac.content == levels.content and client.get(url).content == levels.content
+    assert read == ["TEST Artist - First.mp3"]
+
+    # While the rest are made: the levels of the file /made/{index} plays, from the same place.
+    assert client.get(f"/api/jobs/{job_id}/made/0/levels").status_code == 404          # (done: it's in the plan now)
+    jobs = client.app.state.jobs
+    jobs.update(job_id, status="rendering", stage="render", step="encode", track=2)
+    try:
+        assert client.get(f"/api/jobs/{job_id}/made/0/levels").content == levels.content
+        assert client.get(f"/api/jobs/{job_id}/made/1/levels").status_code == 404        # being made
+    finally:
+        jobs.update(job_id, status="done", step=None)
+    assert read == ["TEST Artist - First.mp3"]
+
+
 def test_making_the_files_says_how_far_it_has_got(client, monkeypatch):
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
