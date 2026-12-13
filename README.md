@@ -112,6 +112,8 @@ Nothing moves between computers with the repo:
 
 Installed rather than run from a clone, Leadertape keeps those where a Mac keeps an app's own things: the rips, settings and Discogs token in `~/Library/Application Support/Leadertape/`, and the cache in `~/Library/Caches/Leadertape/`. macOS may empty the Caches folder; whatever was in it is made again when it's needed. `LEADERTAPE_HOME`, `LEADERTAPE_ENV` and `LEADERTAPE_CACHE` move each of them.
 
+A newer Leadertape opens the rips and settings an older one saved. An older one that meets a newer one's says so under its title bar and leaves them as they are: it doesn't list those rips, and goes by its own defaults instead of those settings, without changing them. Settings it can't read are said and kept too; changing a setting then starts new ones, with the old file kept beside them as `settings (unreadable).json`.
+
 Every cleanup step and the limiter are Leadertape's own or ffmpeg's: no plugins are needed.
 
 Then run `.venv/bin/leadertape`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/leadertape" ~/.local/bin/leadertape`.
@@ -425,7 +427,8 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 
 - `mac/`: the Mac app (see [The Mac app](#the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
-- `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
+- `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load; one from a newer version is refused (`migrate.Newer`) and left as it is.
+- `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
 - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
 - `links.py`: which site a release link is for, and what Leadertape says about it.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg). How far a long piece of work has got goes the same way to a caller that follows it: the work says how far it is, 0–1 (ffmpeg's `-progress`, or the chunks of Leadertape's own cleanup steps), and each layer around it says what share of its own work that is (`portion`, `Parts`).
@@ -491,7 +494,7 @@ To run the tests nearest what you changed:
 | `output.py`, `tagging.py`, `archive.py` | `test_output.py`, `test_covers.py` |
 | `art.py` | `test_covers.py` |
 | `reporting.py` | `test_reporting.py` |
-| `migrate.py`, `tests/fixtures/` | `test_migrate.py` |
+| `migrate.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
 | `clean.py`, `clicks.py` | `test_clean.py` |
 | `crackle.py` | `test_crackle.py` |
 | `limiter.py` | `test_limiter.py`, `test_loud.py` |

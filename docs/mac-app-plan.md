@@ -95,7 +95,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 | The page's own build | `server/webbuild.py`: does nothing when there's no `web/` folder beside the package | Nothing to switch off in the bundle |
 | Fonts | `@fontsource-variable/jetbrains-mono`, built into the page | The page asks nothing of the network for itself |
 | What the page keeps in the browser | `localStorage`: the theme, the sidebar full or collapsed, each rip's EQ while it's switched off | Kept per address, so the app's port should stay the same between launches (B2) |
-| Data saved by a newer version | `migrate.py` refuses a rip from a newer Leadertape, and says so | C2 adds the tests, and the same for settings |
+| Data saved by a newer version | `migrate.py`: a rip's `job.json` and `plan.json`, and `settings.json`, each with a version. A newer Leadertape upgrades an older one's; an older one refuses a newer one's (`migrate.Newer`) and leaves it as it is, and the page says so under its title bar (`Activity.left_alone`). Settings that can't be read are kept and said too (`settings.py`). Tested both ways, on a fixture of each version (`test_migrate.py`) | Done in C2's first part (13 December): C2 has its updates left |
 | Safari | The browser tests run in Chromium, and in WebKit when asked | The app's web view is Safari's engine: A1 |
 | Keeping the Mac awake | Nothing | B3 |
 
@@ -1105,10 +1105,29 @@ are being made, an update that's ready waits, and "Install Update" says why. The
 (`/api/activity`), as B3 does before quitting. A check that finds one mid-recording shows nothing until the
 recording has stopped.
 
-**The engine's data across versions.** A newer app opens an older version's rips and settings; an older app that
-meets newer data says so and stops, instead of guessing. `migrate.py` does both for rips. Settings have no
-version yet: ones that can't be read are passed over for the defaults, without a word. Add a test for each
-direction, for both.
+**The engine's data across versions** (done, 13 December). A newer app opens an older version's rips and settings;
+an older app that meets newer data says so and stops, instead of guessing. `migrate.py` does both, for a rip's
+`job.json` and `plan.json` and for `settings.json`, and `test_migrate.py` holds it to that each way, on a fixture of
+every version (`tests/fixtures/`):
+- **A rip a newer Leadertape saved** isn't listed. Under the title bar: "A rip was saved by a newer version of
+  Leadertape, so this one leaves it out. Update Leadertape to open it." (or "3 rips were…"). Opened by its address,
+  or a rip whose plan alone is newer: "This rip was saved by a newer version of Leadertape. Update Leadertape to open
+  it." Every action on it is refused with the same words, and nothing in its folder changes, even for one left
+  running. Before, the engine didn't start at all with one in its folder. Deleting another rip of the same
+  recording leaves the recording, as the newer rip might use it.
+- **Settings have a version**: 1, which is also what settings without one are (every file before 13 December): those
+  read exactly as they did. A newer Leadertape's settings aren't used, nor changed: the defaults are, and under the
+  title bar, "Settings were saved by a newer version of Leadertape, so this one goes by its defaults and leaves them
+  as they are. Update Leadertape to use them." A change in Settings is refused ("…so this one can't change them.
+  Update Leadertape to change them."), and Record doesn't remember the input in them. The Discogs token, kept apart
+  in `.env`, can still be changed. They're written all at once now (a write cut short leaves the old ones).
+- **Settings that can't be read** (cut short, not settings, a value that isn't one) were passed over for the
+  defaults without a word, and written over at the next change. Now: "Leadertape can't read its settings, so it
+  goes by its defaults, and keeps the file (Library › Application Support › Leadertape › settings.json) as it is.
+  Changing a setting starts new ones, with the old file kept beside them as “settings (unreadable).json”." A change
+  in Settings does just that.
+- **The command line** reads only the two folders from Settings: from newer settings, or ones it can't read, it uses
+  the default folders and says so on a "Note:" line.
 
 **Tests:** by `mac/check.sh`: build version N and N+1, serve N+1's feed from a folder on the Mac, launch N
 with the feed's address overridden, let it update, see N+1 running with N's rips intact. A feed entry with a
@@ -1236,8 +1255,8 @@ them.
 
 ### People's rips
 
-- **Old rips open in new versions**, always. C2 has a test for each direction; it's a promise from the first
-  version on.
+- **Old rips open in new versions**, always, and so do old settings. `test_migrate.py` has a test for each
+  direction, on a fixture of every version of each; it's a promise from the first version on.
 - **What's made is theirs whatever happens to the app:** ordinary tagged files in their Music folder, with
   nothing only Leadertape can read, and nothing Leadertape keeps watch over once they're made. Keep that true.
 - **A way back from a bad release:** earlier downloads stay up, and no version changes the data in a way an
