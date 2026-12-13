@@ -11,8 +11,9 @@
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
 # It sees the launch screen come first, and go once the page says it has drawn (which it says through the bridge,
-# with its theme and its title bar), and the microphone not asked for (on the pretend interface, nothing would be
-# recorded from it, and the question would be on the screen), and New rip asking through the bridge whether it may
+# with its theme and its title bar, where "Leadertape" is in none of the places to click, so the window moves by it),
+# and the microphone not asked for (on the pretend interface, nothing would be recorded from it, and the question
+# would be on the screen), and New rip asking through the bridge whether it may
 # record (allowed, on the pretend interface, so it says nothing). Then, through the engine the app started and with
 # the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. While it
 # records, the app holds a power assertion that keeps the Mac from falling asleep by itself (`pmset -g assertions`, only
@@ -301,6 +302,19 @@ ok "New rip asked the shell whether it may record: allowed (the pretend interfac
 until_said "$T/shell.json" title_bar 38 10
 [ "$(field "$T/shell.json" theme)" = system ] || fail "the page's theme came as $(field "$T/shell.json" theme)"
 ok "the page told the shell its theme (system) and its title bar (38 px)"
+# "Leadertape", in the middle of the title bar, is the window's title: in none of the places to click the page told
+# the shell of (the sidebar toggle is one), so a press on it moves the window and a double-click zooms it, as on the
+# rest of the bar (WebView.swift). The drag itself is for the eyes.
+in_page "$T/shell.json" 'JSON.stringify(((r) => r && [r.x, r.y, r.width, r.height])(
+  document.querySelector("header [data-window-title]")?.getBoundingClientRect()))'
+/usr/bin/python3 - "$T/shell.json" "$SAID" <<'PY' || fail "the title in the title bar: $SAID, the places to click $(field "$T/shell.json" title_bar_holes)"
+import json, sys
+holes, title = json.load(open(sys.argv[1]))["title_bar_holes"], json.loads(sys.argv[2])
+x, y, w, h = title
+inside = lambda px, py: any(a <= px <= a + c and b <= py <= b + d for a, b, c, d in holes)
+sys.exit(0 if holes and not any(inside(px, y + h / 2) for px in (x + 1, x + w / 2, x + w - 1)) else 1)
+PY
+ok "“Leadertape” in the title bar is in none of the places to click the page told the shell of: the window moves by it"
 
 # The app's switches (B7), switched in the page, as a person would in Settings › General › The app.
 I=$T/shell.json

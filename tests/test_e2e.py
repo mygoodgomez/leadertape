@@ -3404,19 +3404,35 @@ def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     assert host_calls(page, "themeChanged", "ready") == [{"name": "themeChanged", "args": ["system"]},
                                                          {"name": "ready", "args": []}]
 
-    # The title bar: 38px, with the sidebar toggle and the mark to click, and nothing where the window's buttons are.
+    # The title bar: 38px, with the sidebar toggle to click, and nothing where the window's buttons are. The title,
+    # "Leadertape" in the middle, is the window's: no link, and in no hole, so a press there moves the window and a
+    # double-click zooms it, as on the rest of the bar.
     place = host_calls(page, "titleBar")[-1]["args"][0]
     # (Each hole in whole pixels, as the page rounds them: within a pixel of the box Playwright measures.)
     near = lambda el, holes: any(all(abs(h - v) <= 1 for h, v in zip(hole, (el["x"], el["y"], el["width"], el["height"])))
                                  for hole in holes)
+    inside = lambda x, y, holes: any(h[0] <= x <= h[0] + h[2] and h[1] <= y <= h[1] + h[3] for h in holes)  # noqa: E731
     assert place["height"] == 38
     assert near(page.locator("#sidebar-toggle").bounding_box(), place["holes"])
     assert all(h[0] >= 78 for h in place["holes"])
+    banner = page.get_by_role("banner")
+    expect(banner.get_by_role("link", name="Leadertape")).to_have_count(0)
+    title = banner.locator("[data-window-title]")
+    expect(title).to_have_text("Leadertape")
+    for width in (1200, 1300):
+        page.set_viewport_size({"width": width, "height": 900})
+        box = title.bounding_box()
+        assert abs(box["x"] + box["width"] / 2 - width / 2) <= 1                     # in the middle of the window
+        holes = host_calls(page, "titleBar")[-1]["args"][0]["holes"]
+        for x in (box["x"] + 1, box["x"] + box["width"] / 2, box["x"] + box["width"] - 1):
+            assert not inside(x, box["y"] + box["height"] / 2, holes), (x, holes)
+    # Told again whenever what's to click moves: in full screen, the toggle goes to the window's edge.
     told = len(host_calls(page, "titleBar"))
-    page.set_viewport_size({"width": 1300, "height": 900})        # the mark moves: told again
+    host_send(page, "window", fullscreen=True)
     page.wait_for_function(f"window.leadertapeHostCalls.filter((c) => c.name === 'titleBar').length > {told}")
-    mark = page.get_by_role("banner").get_by_role("link", name="Leadertape").bounding_box()
-    assert near(mark, host_calls(page, "titleBar")[-1]["args"][0]["holes"])
+    assert near(page.locator("#sidebar-toggle").bounding_box(), host_calls(page, "titleBar")[-1]["args"][0]["holes"])
+    host_send(page, "window", fullscreen=False)
+    expect(page.locator("[data-window-buttons]")).to_have_count(1)
 
     # The theme, as it's chosen.
     page.goto(fake_host_server + "#/settings")

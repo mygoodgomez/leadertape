@@ -32,9 +32,8 @@ extension AppDelegate: WKScriptMessageHandler {
             let holes = (place["holes"] as? [[NSNumber]] ?? []).filter { $0.count == 4 }.map {
                 NSRect(x: $0[0].doubleValue, y: $0[1].doubleValue, width: $0[2].doubleValue, height: $0[3].doubleValue)
             }
-            let first = web.titleBar.height == 0
             web.titleBar = (height, holes)
-            if first { writeInfo() }
+            writeInfo()                        // (the page says so only when they've moved, at most once a frame)
         case "themeChanged":
             guard let theme = args.first as? String, ["light", "dark", "system"].contains(theme) else { return }
             followTheme(theme)
