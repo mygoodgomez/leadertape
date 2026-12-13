@@ -24,6 +24,8 @@ export interface Activity {
   to_review: number;
   recent: RipSummary[];
   open: Job | null;
+  busy: string | null;
+  quit: QuitQuestion | null;
 }
 
 export interface Answer {
@@ -407,6 +409,14 @@ export interface ProgressEvent {
   overall?: number | null;
   lufs?: number | null;
   clicks?: number | null;
+}
+
+/** What the Mac app asks before it quits while something's running, ready to show (server/shell.py). */
+export interface QuitQuestion {
+  heading: string;
+  text: string;
+  keep: string;
+  quit: string;
 }
 
 /** Advice while recording (see leadertape.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */

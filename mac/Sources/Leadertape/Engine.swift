@@ -1,6 +1,6 @@
 // The engine: `python3 -m leadertape serve --app`, as a child of the app (docs/mac-app-plan.md, A2). It says it's
-// ready, and sends notifications, as JSON lines on its stdout; it stops when its stdin closes, which happens by
-// itself if the app crashes, so nothing is left running. Its stderr is its log, engine.log.
+// ready, sends notifications and says what's running, as JSON lines on its stdout; it stops when its stdin closes,
+// which happens by itself if the app crashes, so nothing is left running. Its stderr is its log, engine.log.
 
 import Foundation
 
@@ -53,6 +53,9 @@ final class Engine {
     var onFailed: ((_ wasReady: Bool, _ why: String) -> Void)?
     /// A notification it sent, `{"t": "notify", "kind", "text", "rip"}`, on the main queue: B4 shows them.
     var onNotify: (([String: Any]) -> Void)?
+    /// What's running, as it changes (`{"t": "activity", "busy"}`: B3), on the main queue: a few words, or nil for
+    /// nothing, as also once the engine has ended.
+    var onActivity: ((String?) -> Void)?
 
     var pid: Int32? { process?.processIdentifier }
     var running: Bool { process?.isRunning ?? false }
@@ -126,6 +129,7 @@ final class Engine {
         note("engine exited: \(p.terminationStatus)")
         guard process === p else { return }
         process = nil
+        onActivity?(nil)
         readyBy?.cancel()
         if stopping { return }
         let wasReady = port != nil
@@ -154,6 +158,10 @@ final class Engine {
             case "notify":
                 note("notification (\(obj["kind"] ?? "?")): \(obj["text"] ?? "")")
                 DispatchQueue.main.async { self.onNotify?(obj) }
+            case "activity":
+                let busy = obj["busy"] as? String
+                note("engine busy: \(busy ?? "no")")
+                DispatchQueue.main.async { self.onActivity?(busy) }
             default:
                 note("engine sent \(t)")
             }
@@ -173,11 +181,12 @@ final class Engine {
     }
 
     /// Stops the engine as it asks to be: its stdin closed. It gives itself a few seconds to finish (a recording is
-    /// kept); after 8 it's ended, and after 10 killed.
+    /// kept); after 8 it's ended, and after 10 killed. Then anything it started and left running is ended too.
     func stop() {
         stopping = true
         readyBy?.cancel()
         guard let p = process, p.isRunning else { return }
+        let group = p.processIdentifier       // (Process makes the engine the leader of a process group of its own)
         try? stdin?.fileHandleForWriting.close()
         let deadline = Date().addingTimeInterval(8)
         while p.isRunning && Date() < deadline { usleep(50_000) }
@@ -187,5 +196,22 @@ final class Engine {
             usleep(2_000_000)
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         }
+        endLeftOvers(group)
+    }
+
+    /// What the engine started is in its process group: the record worker, ffmpeg. They stop with it, but an ffmpeg
+    /// making a file when the engine stopped would go on to the end of its track. Given 2 s to end by themselves,
+    /// they're then ended, and after 1 more killed. (A group's number isn't given to another process while any of
+    /// it is left, so this reaches nothing else.)
+    private func endLeftOvers(_ group: pid_t) {
+        let alive = { kill(-group, 0) == 0 }
+        let deadline = Date().addingTimeInterval(2)
+        while alive() && Date() < deadline { usleep(50_000) }
+        guard alive() else { return }
+        note("the engine left something running: ended")
+        kill(-group, SIGTERM)
+        let killBy = Date().addingTimeInterval(1)
+        while alive() && Date() < killBy { usleep(50_000) }
+        if alive() { kill(-group, SIGKILL) }
     }
 }

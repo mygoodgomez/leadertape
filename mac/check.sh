@@ -14,9 +14,18 @@
 # with its theme and its title bar), and the microphone not asked for (on the pretend interface, nothing would be
 # recorded from it, and the question would be on the screen), and New rip asking through the bridge whether it may
 # record (allowed, on the pretend interface, so it says nothing). Then, through the engine the app started and with
-# the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. It ends
-# the engine, as if it had crashed, and sees the window say so. It quits the app (SIGTERM, as logging out does), and
-# checks that nothing of the app's is left running and the rip is still there.
+# the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. While it
+# records, the app holds a power assertion that keeps the Mac from falling asleep by itself (`pmset -g assertions`,
+# only read), and lets it go once the recording's saved. It ends the engine, as if it had crashed, and sees the window
+# say so. It quits the app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the
+# app's is left running, and that the rip is still there.
+#
+# Then it quits while a record is being recorded, with the window closed (B3): the app is launched with launch
+# arguments that close its window once the page has drawn, and press the buttons named on the questions it asks
+# before quitting. The recording carries on with the window closed, the Mac kept awake. SIGTERM: the window comes
+# back with the engine's question, answered “Keep recording”, and the app carries on recording; SIGTERM again,
+# answered “Stop and quit”: nothing of the app's is left running, the rip is kept with what was recorded, and the
+# assertion is gone.
 #
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
@@ -50,10 +59,15 @@ fail() { printf 'FAILED  %s\n' "$*"; quit; [ -n "${T:-}" ] && { echo "--- engine
 ours() {
   lsof -d txt -Fpn 2>/dev/null | awk -v app="$APP/" '/^p/ { pid = substr($0, 2) } /^n/ { if (index(substr($0, 2), app) == 1) print pid }' | sort -u
 }
-# On the way out, however it ends: the app this launched, quit.
-quit() { [ -z "${SHELL_PID:-}" ] || kill -TERM "$SHELL_PID" 2>/dev/null || true; }
-# On the way out, however it ends, the app is quit. And an end with nothing wrong that isn't the end (`finished`) is
-# a failure: macOS's bash (3.2), stopped by `set -u` on a variable that isn't set, exits with 0 when there's a trap.
+# On the way out, however it ends: the app this launched, quit; and if it's still there 10 s later (asking whether
+# to quit, say), killed, which stops its engine too.
+quit() {
+  [ -n "${SHELL_PID:-}" ] && kill -TERM "$SHELL_PID" 2>/dev/null || return 0
+  for _ in $(seq 100); do kill -0 "$SHELL_PID" 2>/dev/null || return 0; sleep 0.1; done
+  kill -KILL "$SHELL_PID" 2>/dev/null || true
+}
+# And an end with nothing wrong that isn't the end (`finished`) is a failure: macOS's bash (3.2), stopped by `set -u`
+# on a variable that isn't set, exits with 0 when there's a trap.
 on_exit() {
   local status=$?
   quit
@@ -65,13 +79,16 @@ trap on_exit EXIT
 running=$(for pid in $(pgrep -x Leadertape); do ps -o pid=,command= -p "$pid"; done)
 [ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
 
-# A field of a JSON file: field FILE a.b.0.c (empty for null).
+# A field of a JSON file: field FILE a.b.0.c (empty for null, or when there's no such field).
 field() {
   /usr/bin/python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-for k in sys.argv[2].split("."):
-    d = d[int(k)] if isinstance(d, list) else d[k]
+try:
+    for k in sys.argv[2].split("."):
+        d = d[int(k)] if isinstance(d, list) else d[k]
+except (IndexError, KeyError):
+    d = None
 print("" if d is None else ",".join(map(str, d)) if isinstance(d, list) else d)' "$1" "$2"
 }
 
@@ -119,15 +136,18 @@ printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T
 "$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi \
   -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=40" -c:a pcm_s24le "$T/side.wav"
 
-# launch INFO SIDE: the app, with everything in $T, its pretend interface playing SIDE; INFO is where it says what it
-# shows. Its pid in $SHELL_PID once it has said.
+# launch INFO SIDE [ARG…]: the app, with everything in $T, its pretend interface playing SIDE, and ARGs as launch
+# arguments; INFO is where it says what it shows. Its pid in $SHELL_PID once it has said.
 launch() {
+  local info=$1 side=$2
+  shift 2
   open -n $([ -n "$shot" ] || echo -g) --env LEADERTAPE_UNSEEN="$([ -n "$shot" ] || echo 1)" \
           --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
-          --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$1" --env LEADERTAPE_FAKE_INPUT="$2" "$APP"
-  for _ in $(seq 100); do [ -s "$1" ] && break; sleep 0.1; done
-  [ -s "$1" ] || fail "the app didn't start within 10 s"
-  SHELL_PID=$(field "$1" shell_pid)
+          --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$info" --env LEADERTAPE_FAKE_INPUT="$side" \
+          "$APP" ${1+--args "$@"}
+  for _ in $(seq 100); do [ -s "$info" ] && break; sleep 0.1; done
+  [ -s "$info" ] || fail "the app didn't start within 10 s"
+  SHELL_PID=$(field "$info" shell_pid)
 }
 # until INFO FIELD VALUE SECONDS: waits until the app says FIELD is VALUE; fails if it doesn't in time.
 until_said() {
@@ -137,9 +157,8 @@ until_said() {
   done
   fail "the app's $2 is $(field "$1" "$2"), not $3, after $4 s"
 }
-# all_quit: quits the app (SIGTERM), and checks that nothing of the app's is left running 20 s later.
-all_quit() {
-  kill -TERM "$SHELL_PID"
+# all_gone: checks that nothing of the app's is left running 20 s after it was asked to quit.
+all_gone() {
   for _ in $(seq 200); do
     [ -z "$(ours)" ] && break
     sleep 0.1
@@ -147,6 +166,25 @@ all_quit() {
   left=$(ours)
   [ -z "$left" ] || fail "still running 20 s after quitting: $(ps -o pid=,command= -p "$(echo $left | tr ' ' ',')")"
   SHELL_PID=
+}
+# all_quit: quits the app (SIGTERM), and checks that nothing of the app's is left running 20 s later.
+all_quit() {
+  kill -TERM "$SHELL_PID"
+  all_gone
+}
+# assertion: the power assertion the app (pid $SHELL_PID) holds to keep the Mac from falling asleep by itself, as
+# `pmset -g assertions` lists it, or nothing.
+assertion() {
+  pmset -g assertions | grep -E "pid $SHELL_PID\(Leadertape\).*PreventUserIdleSystemSleep" || true
+}
+# held SECONDS / let_go SECONDS: waits until the app holds the assertion, or doesn't any more; fails if it doesn't.
+held() {
+  for _ in $(seq $(( $1 * 10 ))); do [ -n "$(assertion)" ] && return; sleep 0.1; done
+  fail "pmset -g assertions shows no PreventUserIdleSystemSleep of the app's after $1 s"
+}
+let_go() {
+  for _ in $(seq $(( $1 * 10 ))); do [ -z "$(assertion)" ] && return; sleep 0.1; done
+  fail "the app still holds its assertion $1 s after: $(assertion)"
 }
 
 started=$(date +%s)
@@ -190,6 +228,9 @@ for _ in $(seq 300); do
 done
 SECONDS_IN=$(field "$T/answer.json" seconds)
 awk "BEGIN { exit !($SECONDS_IN >= 10) }" || fail "10 s weren't recorded within 30 s ($SECONDS_IN s)"
+[ "$(field "$T/shell.json" awake)" = Recording ] || fail "the app isn't keeping the Mac awake: $(field "$T/shell.json" awake)"
+held 3
+ok "while recording, the Mac kept awake: $(assertion | sed -E 's/^ *//; s/\[0x[0-9a-f]+\] //')"
 api POST /api/record/stop
 for _ in $(seq 300); do
   api GET /api/record
@@ -204,6 +245,9 @@ case $RECORDING in "$T/Recordings/"*) ;; *) fail "the recording is at $RECORDING
 LENGTH=$("$APP/Contents/Resources/bin/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$RECORDING")
 awk "BEGIN { exit !($LENGTH >= 9.5) }" || fail "the recording is $LENGTH s long"
 ok "recorded and stopped: rip $RIP, $(basename "$RECORDING"), $LENGTH s"
+until_said "$T/shell.json" awake "" 5
+let_go 3
+ok "the recording saved: the assertion let go"
 
 WINDOW=$(field "$T/shell.json" window)
 if [ -z "$shot" ]; then
@@ -222,9 +266,58 @@ until_said "$T/shell.json" screen stopped 10
 ok "the engine ended: the window says “Leadertape's engine stopped.”, with “Try again” and “Show the log”"
 
 all_quit
-ok "quit: nothing of the app's left running"
+[ -z "$(field "$T/shell.json" asked)" ] || fail "with nothing running, quitting asked: $(field "$T/shell.json" asked.0.heading)"
+ok "quit, without a question as nothing was running: nothing of the app's left running"
 grep -q '"status": *"recorded"' "$T/home/jobs/$RIP/job.json" || fail "the rip wasn't kept as recorded"
 ok "the rip kept"
+grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
+ok "no traceback in the engine's log"
+
+# Quitting while a record is being recorded, with the window closed: asked first, in the engine's words.
+I=$T/shell-quit.json
+launch "$I" "$T/side.wav" --close-window --answer-quit "Keep recording" --answer-quit "Stop and quit"
+until_said "$I" screen page 60
+until_said "$I" window_open False 10
+PORT=$(field "$I" port)
+TOKEN=$(field "$I" token)
+api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
+RIP=$(field "$T/answer.json" job)
+for _ in $(seq 300); do
+  api GET /api/record
+  [ -z "$(field "$T/answer.json" error)" ] || fail "the recording: $(field "$T/answer.json" error)"
+  awk "BEGIN { exit !($(field "$T/answer.json" seconds) >= 4) }" && break
+  sleep 0.1
+done
+until_said "$I" awake Recording 5
+held 3
+ok "the window closed, the app still running, recording and keeping the Mac awake: $(field "$T/answer.json" seconds) s so far"
+kill -TERM "$SHELL_PID"
+until_said "$I" asked.0.answer "Keep recording" 15
+for f in heading:"A record is being recorded." text:"Quitting stops the recording and keeps what's recorded." \
+         keep:"Keep recording" quit:"Stop and quit"; do
+  [ "$(field "$I" "asked.0.${f%%:*}")" = "${f#*:}" ] || fail "the question's ${f%%:*} is “$(field "$I" "asked.0.${f%%:*}")”"
+done
+ok "quit while recording: asked “A record is being recorded.” “Quitting stops the recording and keeps what's recorded.”, with “Keep recording” and “Stop and quit”"
+[ "$(field "$I" window_open)" = True ] || fail "the window didn't come back for the question"
+BEFORE=$(field "$T/answer.json" seconds)
+sleep 2
+kill -0 "$SHELL_PID" 2>/dev/null || fail "the app quit after “Keep recording”"
+api GET /api/record
+[ "$(field "$T/answer.json" phase)" = recording ] || fail "after “Keep recording”, the recording is $(field "$T/answer.json" phase)"
+awk "BEGIN { exit !($(field "$T/answer.json" seconds) > $BEFORE + 1) }" || fail "the recording didn't carry on"
+[ -n "$(assertion)" ] || fail "after “Keep recording”, the Mac isn't kept awake"
+ok "“Keep recording”, answered on the window brought back: still running and recording, $(field "$T/answer.json" seconds) s so far"
+QUIT_PID=$SHELL_PID
+kill -TERM "$SHELL_PID"
+until_said "$I" asked.1.answer "Stop and quit" 15
+all_gone
+ok "“Stop and quit”: nothing of the app's left running"
+pmset -g assertions | grep -q "pid $QUIT_PID(" && fail "the app's assertion outlived it"
+grep -q '"status": *"recorded"' "$T/home/jobs/$RIP/job.json" || fail "the rip is $(field "$T/home/jobs/$RIP/job.json" status), not recorded"
+RECORDING=$(field "$T/home/jobs/$RIP/job.json" recording)
+LENGTH=$("$APP/Contents/Resources/bin/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$RECORDING")
+awk "BEGIN { exit !($LENGTH >= 6) }" || fail "the recording kept is $LENGTH s long"
+ok "the rip kept, recorded: $(basename "$RECORDING"), $LENGTH s"
 grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
 ok "no traceback in the engine's log"
 

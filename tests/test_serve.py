@@ -236,13 +236,53 @@ def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
             time.sleep(0.1)
         proc.stdin.close()
         assert proc.wait(5) == 0                                           # within a few seconds
-        assert lines.get(timeout=5) is None
+        # Nothing else on stdout but what's running as it changed (the recording, then perhaps its end).
+        assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording"}
+        assert [line for line in iter(lambda: lines.get(timeout=5), None)
+                if json.loads(line) != {"t": "activity", "busy": None}] == []
     with engine(tmp_path, "--fake-input", "none") as (proc, lines):       # started again, as the app would be
         port = said(lines)["port"]
         status, job = ask(port, "GET", f"/api/jobs/{rip}")
         assert status == 200, job
         assert job["status"] == "recorded" and job["recording"].startswith(str(tmp_path / "in")), job
         assert audio.probe(job["recording"])["duration"] >= 2
+
+
+def test_the_app_is_told_whats_running_as_it_changes(tmp_path):
+    """The shell keeps the Mac awake while a recording, an ID or a make runs (docs/mac-app-plan.md, B3): it's told
+    each time that changes, a line on stdout, in /api/activity's words. Nothing while nothing has started."""
+    take = pretend_take(tmp_path)
+    with engine(tmp_path, "--fake-input", str(take)) as (proc, lines):
+        port = said(lines)["port"]
+        with contextlib.suppress(queue.Empty):
+            assert lines.get(timeout=1.5) is None, "a line before anything started"
+        status, started = ask(port, "POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
+                                                             "hostapi": "Test", "rate": 48000})
+        assert status == 200, started
+        assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording"}
+        assert ask(port, "GET", "/api/activity")[1]["busy"] == "Recording"
+        assert ask(port, "POST", "/api/record/stop")[0] == 200
+        assert said(lines, timeout=30) == {"t": "activity", "busy": None}      # once it's saved
+        assert ask(port, "GET", "/api/record")[1]["phase"] == "idle"
+
+
+def test_what_the_app_asks_before_quitting():
+    """In the engine's words, ready to show: the plan's for a recording; for an ID or a make, that it's interrupted
+    and can be started again from the rip. Nothing asked while a recording that's been stopped is being saved."""
+    from leadertape.server.shell import busy, quit_question
+    again = "Quitting interrupts it. It can be started again from the rip, with “Carry on”."
+    assert quit_question("recording", None, None) == quit_question("starting", "render", "TEST Artist – Album") == {
+        "heading": "A record is being recorded.", "text": "Quitting stops the recording and keeps what's recorded.",
+        "keep": "Keep recording", "quit": "Stop and quit"}
+    assert quit_question(None, "analyse", "TEST Artist – Album") == {
+        "heading": "ID'ing tracks: TEST Artist – Album", "text": again, "keep": "Keep ID'ing tracks",
+        "quit": "Stop and quit"}
+    assert quit_question(None, "render", "TEST Artist – Album") == {
+        "heading": "Making files: TEST Artist – Album", "text": again, "keep": "Keep making files",
+        "quit": "Stop and quit"}
+    assert [quit_question(phase, None, None) for phase in ("stopping", "saving", None)] == [None, None, None]
+    assert [busy("saving", None), busy(None, "analyse"), busy(None, "render"), busy(None, None)] == \
+        ["Recording", "ID'ing tracks", "Making files", None]
 
 
 def test_it_stops_at_once_after_a_recording_has_stopped(tmp_path):

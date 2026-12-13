@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leadertape import audio, inputs, levels, paths, record_worker, wavfile
+from leadertape.server import notices
 from leadertape.server.app import create_app
 from leadertape.server.jobs import Settings
 
@@ -391,11 +392,15 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     """For the title bar and the sidebar: the take recording (and its rip), the rip running, the counts, the
     newest rips, and the rip on screen."""
     assert server.get("/api/activity").json() == {"take": None, "running": None, "rips": 0, "to_review": 0,
-                                                  "recent": [], "open": None}
+                                                  "recent": [], "open": None, "busy": None, "quit": None}
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=16)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()
     assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
+    # What the Mac app keeps the Mac awake for, and asks before quitting, in the plan's words (B3).
+    assert now["busy"] == "Recording" and now["quit"] == {
+        "heading": "A record is being recorded.", "text": "Quitting stops the recording and keeps what's recorded.",
+        "keep": "Keep recording", "quit": "Stop and quit"}
     assert now["open"]["id"] == rip and now["open"]["status"] == "recording"
     assert now["rips"] == 1 and now["to_review"] == 0 and [r["id"] for r in now["recent"]] == [rip]
     assert now["recent"][0]["status"] == "recording"
@@ -406,6 +411,11 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
             and time.time() < deadline:
         time.sleep(0.05)
     assert now["take"] is None and now["running"]["id"] == rip and now["running"]["status"] == "analysing"
+    name = notices.rip_name(now["running"]["title"], now["running"]["recorded"] or now["running"]["created"])
+    assert now["busy"] == "ID'ing tracks" and now["quit"] == {
+        "heading": f"ID'ing tracks: {name}",
+        "text": "Quitting interrupts it. It can be started again from the rip, with “Carry on”.",
+        "keep": "Keep ID'ing tracks", "quit": "Stop and quit"}
     rip_after_find_tracks(server, rip)
     server.delete(f"/api/jobs/{rip}")
     gone = server.get(f"/api/activity?rip={rip}").json()

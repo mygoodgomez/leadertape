@@ -10,6 +10,7 @@
 //   Bridge.swift       the page's messages (web/src/host.ts) and the events sent back
 //   Menus.swift        the menus
 //   About.swift        About Leadertape
+//   Quitting.swift     closing the window, quitting (asking first while something runs) and keeping the Mac awake
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.
@@ -24,6 +25,8 @@
 //   the page as for one that's looked at, but wholly transparent, and clicks go through it; it takes no focus, and
 //   it has no Dock icon or menu bar of its own.
 // - Everything else, LEADERTAPE_HOME and the rest included, is passed on to the engine as it is.
+//
+// And for mac/check.sh, launch arguments that only a launch with LEADERTAPE_SHELL_INFO obeys: Quitting.swift says.
 
 import AppKit
 
