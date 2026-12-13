@@ -3352,6 +3352,27 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     expect(refused).to_have_count(0)
 
 
+def test_notifications_are_asked_for_when_switched_on_in_the_browser(fake_host_folders_server, page):
+    """In the app, macOS asks the person whether Leadertape may notify only when Show system notifications is
+    switched on (or a notification is first sent: the app's own), never as Settings opens; and once they've said no,
+    Notifications says so at once."""
+    from playwright.sync_api import expect
+    page.goto(fake_host_folders_server + "#/settings/notifications")
+    show = page.get_by_role("switch", name="Show system notifications")
+    expect(show).to_have_attribute("aria-checked", "true")
+    host_told(page, "notifications", [])
+    page.evaluate("Object.assign(window.leadertapeHost.answers, {notifications: 'unasked', whenAsked: 'denied'})")
+    page.evaluate("dispatchEvent(new Event('focus'))")           # asked again, as the window comes to the front
+    page.wait_for_function("window.leadertapeHostCalls.filter((c) => c.name === 'notifications').length >= 2")
+    show.click()                                                 # off: nothing to ask
+    expect(page.get_by_text("Off: Leadertape shows no system notifications")).to_be_visible()
+    assert all(c["args"] == [] for c in host_calls(page, "notifications"))
+    show.click()                                                 # on: macOS asks, and the person says no
+    host_told(page, "notifications", ["ask"])
+    expect(page.get_by_text("Notifications are switched off for Leadertape in System Settings.")).to_be_visible()
+    assert len(host_calls(page, "notifications")) == 3 and host_calls(page, "notifications")[-1]["args"] == ["ask"]
+
+
 def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, page, tmp_path):
     """A menu that goes to another page (Settings…, New Rip, Rips) leaves the field being typed in first, as ⌘, does in
     a browser: a field that saves as it's left is saved, not taken away with what was typed."""

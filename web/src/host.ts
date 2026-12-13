@@ -177,8 +177,10 @@ export const host = {
   menus: (state: { showInFinder: boolean }): void => post("menus", state),
   /** The theme chosen: the window's own parts follow it. */
   themeChanged: (theme: "light" | "dark" | "system"): void => post("themeChanged", theme),
-  /** Whether macOS lets Leadertape notify; null in a browser. */
-  notifications: (): Promise<NotificationsAllowed | null> => ask<NotificationsAllowed>("notifications"),
+  /** Whether macOS lets Leadertape notify; null in a browser. With `askFirst` (Show system notifications, switched on),
+   * macOS asks the person first if it hasn't yet, and the answer is theirs. */
+  notifications: (askFirst = false): Promise<NotificationsAllowed | null> =>
+    askFirst ? ask<NotificationsAllowed>("notifications", "ask") : ask<NotificationsAllowed>("notifications"),
   /** System Settings, at Leadertape's notifications. */
   openNotificationSettings: (): void => post("openNotificationSettings"),
   /** Whether macOS lets Leadertape record, as the app said when the page loaded; null in a browser. */

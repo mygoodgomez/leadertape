@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var theme = "system"
     var menuState: [String: Bool] = [:]
     var panelOpen = false
+    lazy var notices = Notices(app: self)     // Notifications.swift
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         note("--- launched, \(Bundle.main.bundlePath), \(appVersion)")
@@ -47,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         engine.onReady = { [weak self] _ in self?.loadPage() }
         engine.onFailed = { [weak self] wasReady, why in self?.engineFailed(wasReady: wasReady, why: why) }
         followTheEngine()                                   // (Quitting.swift)
+        engine.onNotify = { [weak self] line in self?.notices.show(line) }
+        notices.start()
         askForMicrophone()
         engine.start()
         writeInfo()
@@ -307,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "microphone": microphone, "theme": theme, "title_bar": web.map { $0.titleBar.height } ?? NSNull(),
             "microphone_told": microphoneTold ?? NSNull(),
             "window_open": window?.isVisible ?? false, "awake": awake.reason ?? NSNull(), "asked": quitting.asked,
+            "notified": notices.notified, "clicked": notices.clicked ?? NSNull(),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])
