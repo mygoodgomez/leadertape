@@ -1,25 +1,17 @@
 // The app's switches (docs/mac-app-plan.md, B7), as Settings › General › The app shows them (`AppSwitch` in
-// web/src/host.ts). The page switches them with `setAppSwitch`, and finds them in `window.leadertapeHost.switches`
-// as it loads.
+// web/src/host.ts): "Menu bar", "Dock progress" and "Check for updates automatically". The page switches them with
+// `setAppSwitch`, and finds them in `window.leadertapeHost.switches` as it loads. They're kept in the app's
+// preferences (`Kept["Switches"]`), here, for the menu bar item (B5), the Dock's progress (B6) and updates (C2) to
+// obey: `appSwitches[.menuBar]` says whether one is on, and `appSwitches.observe(.menuBar) { on in … }` hears it change.
 //
-// - "Menu bar", "Dock progress" and "Check for updates automatically" are kept in the app's preferences
-//   (`Kept["Switches"]`), here, for the menu bar item (B5), the Dock's progress (B6) and updates (C2) to obey:
-//   `appSwitches[.menuBar]` says whether one is on, and `appSwitches.observe(.menuBar) { on in … }` hears it change.
-// - "Open Leadertape at login" isn't kept: it's macOS's, as someone can switch it off in System Settings › General ›
-//   Login Items. Switched, Leadertape is added to the login items or taken off (`SMAppService.mainApp`), and the page
-//   is told what macOS then has, and again whenever that's changed when the window comes back to the front (as for
-//   the microphone): the `loginItem` event.
+// There's no "Open Leadertape at login": Nik took it out on 13 December 2026, as there's no need for it and it could
+// only complicate things. Not to be added back. What an older build kept of it is dropped at launch.
 //
-// For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, which keeps nothing of its own):
-// - Leadertape is never added to the login items or taken off, nor System Settings opened: the login item is
-//   pretended, starting off, and what would have been done is written into the shell's info file.
-// - SIGUSR2 has the shell do what `<info file>.do` says, a JSON object, in this order: `macos`, the pretend login
-//   item as if changed in System Settings ("on", "off" or "needsApproval"); `front`, what the window coming to the
-//   front does; `eval`, JavaScript run in the page, whose result (a string) goes into the info file with the
-//   object's `n`, as `in_page: {n, said}`.
+// For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, which keeps nothing of its own), SIGUSR2 has the shell run
+// JavaScript in the page: `eval` in `<info file>.do`, a JSON object, whose result (a string) goes into the info file
+// with the object's `n`, as `in_page: {n, said}`.
 
 import AppKit
-import ServiceManagement
 import WebKit
 
 /// The switches the app keeps, by the names the page gives them.
@@ -57,6 +49,7 @@ final class Switches {
     /// Every switch, by the page's names, as the page is to show them.
     var all: [String: Bool] {
         var all = kept
+        all["open_at_login"] = nil              // an older build's (see the top of this file)
         for name in AppSwitch.allCases { all[name.rawValue] = self[name] }
         return all
     }
@@ -64,6 +57,13 @@ final class Switches {
     /// `fn`, with its value, each time the switch changes.
     func observe(_ name: AppSwitch, _ fn: @escaping (Bool) -> Void) {
         heard[name, default: []].append(fn)
+    }
+
+    /// What an older build kept that's gone: open at login.
+    func dropOld() {
+        guard kept["open_at_login"] != nil else { return }
+        kept["open_at_login"] = nil
+        note("dropped the switch open_at_login, which an older build kept")
     }
 
     func set(_ name: String, _ on: Bool) {
@@ -77,57 +77,6 @@ final class Switches {
 
 let appSwitches = Switches()
 
-/// "Open Leadertape at login": the app as one of macOS's login items, as macOS has it.
-final class LoginItem {
-    /// For a launch that keeps nothing: the login item pretended, and what would have been done to the real one.
-    var pretend = "off"
-    var would: [String] = []
-    var openedLoginItems = 0
-    /// What the page was last told.
-    var told: String?
-
-    /// As the page names it (`LoginItem` in web/src/host.ts): on, off, or added but waiting for the person to allow it
-    /// in System Settings. Not found (this copy of the app isn't one macOS can open at login): off.
-    var state: String {
-        if keepsNothing { return pretend }
-        switch SMAppService.mainApp.status {
-        case .enabled: return "on"
-        case .requiresApproval: return "needsApproval"
-        default: return "off"                 // not registered, not found
-        }
-    }
-
-    /// Added to the login items, or taken off; nil, or macOS's reason it wouldn't.
-    func set(_ on: Bool) -> String? {
-        guard on != (state != "off") else { return nil }
-        if keepsNothing {
-            would.append(on ? "register" : "unregister")
-            pretend = on ? "on" : "off"
-            note("the login item: would have \(on ? "registered" : "unregistered") (a check)")
-            return nil
-        }
-        do {
-            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            note("the login item \(on ? "registered" : "unregistered"): \(state)")
-            return nil
-        } catch {
-            note("the login item couldn't be \(on ? "registered" : "unregistered"): \(error)")
-            return error.localizedDescription
-        }
-    }
-
-    /// System Settings, at General › Login Items.
-    func openSettings() {
-        if keepsNothing {
-            openedLoginItems += 1
-            return note("Login Items: would have opened System Settings (a check)")
-        }
-        SMAppService.openSystemSettingsLoginItems()
-    }
-}
-
-let loginItem = LoginItem()
-
 /// What mac/check.sh has had run in the page, and what it gave back.
 private var inPage: [String: Any] = [:]
 private var checkSignal: DispatchSourceSignal?
@@ -135,14 +84,9 @@ private var checkSignal: DispatchSourceSignal?
 private var checkHeard: [String] = []
 
 extension AppDelegate {
-    /// Called once at launch, once the window is there.
+    /// Called once at launch.
     func followSwitches() {
-        // Switched off (or allowed) in System Settings meanwhile: the page is told as the window comes to the front.
-        for (name, object) in [(NSApplication.didBecomeActiveNotification, nil), (NSWindow.didBecomeKeyNotification, window)] {
-            NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tellLoginItem() }
-            }
-        }
+        appSwitches.dropOld()
         guard keepsNothing, let infoFile else { return }
         for name in AppSwitch.allCases {
             appSwitches.observe(name) { [weak self] on in
@@ -156,35 +100,9 @@ extension AppDelegate {
         checkSignal?.resume()
     }
 
-    /// The switches as the page names them, open at login as macOS has it.
-    func switchValues() -> [String: Bool] {
-        var all = appSwitches.all
-        all["open_at_login"] = loginItem.state != "off"
-        return all
-    }
-
     /// The page's `setAppSwitch`.
     func setSwitch(_ name: String, _ on: Bool) {
-        if name == "open_at_login" {
-            let refused = loginItem.set(on)
-            tellLoginItem(always: true, refused: refused)
-        } else {
-            appSwitches.set(name, on)
-            putPageScript()
-            writeInfo()
-        }
-    }
-
-    /// The page told whether Leadertape opens at login, if that's changed since it was last told (or `always`, after
-    /// it was switched: the page shows what was switched until it's told), with macOS's reason if it `refused`.
-    func tellLoginItem(always: Bool = false, refused: String? = nil) {
-        let now = loginItem.state
-        guard screen == "page", always || now != loginItem.told else { return }
-        loginItem.told = now
-        note("the login item, told the page: \(now)")
-        var detail: [String: Any] = ["state": now]
-        if let refused { detail["error"] = refused }
-        send("loginItem", detail)
+        appSwitches.set(name, on)
         putPageScript()
         writeInfo()
     }
@@ -195,17 +113,13 @@ extension AppDelegate {
         let scripts = web.configuration.userContentController
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(
-            source: pageScript(switches: switchValues(), microphone: microphoneNow(), loginItem: loginItem.state),
+            source: pageScript(switches: appSwitches.all, microphone: microphoneNow()),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     /// What goes into the shell's info file for mac/check.sh.
     func switchesInfo() -> [String: Any] {
-        [
-            "values": switchValues(), "heard": checkHeard, "login_item": loginItem.state,
-            "login_item_told": loginItem.told ?? NSNull(), "login_item_would": loginItem.would,
-            "login_items_opened": loginItem.openedLoginItems, "in_page": inPage,
-        ]
+        ["values": appSwitches.all, "heard": checkHeard, "in_page": inPage]
     }
 
     /// mac/check.sh's SIGUSR2: see the top of this file.
@@ -215,11 +129,6 @@ extension AppDelegate {
             return note("SIGUSR2, and nothing to do in \(file)")
         }
         let n = (what["n"] as? NSNumber)?.intValue ?? 0
-        if let state = what["macos"] as? String, ["on", "off", "needsApproval"].contains(state) {
-            note("the login item, as if changed in System Settings: \(state) (a check)")
-            loginItem.pretend = state
-        }
-        if what["front"] as? Bool == true { tellLoginItem() }
         guard let script = what["eval"] as? String else {
             inPage = ["n": n, "said": NSNull()]
             return writeInfo()

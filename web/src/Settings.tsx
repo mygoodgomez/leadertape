@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
-import { host, useHostEvent, type AppSwitch, type LoginItem, type NotificationsAllowed } from "./host";
+import { host, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
@@ -103,7 +103,6 @@ function TheApp() {
   return (
     <Section title="The app">
       <div className="space-y-5">
-        <Row label="At login"><OpenAtLogin /></Row>
         <Row label="Menu bar" hint="The time and the levels, with “Stop”, while a record plays.">
           <AppSwitchRow name="menu_bar" label="Show the recording in the menu bar" />
         </Row>
@@ -125,57 +124,6 @@ function AppSwitchRow({ name, label }: { name: AppSwitch; label: string }) {
       host.setAppSwitch(name, v);
     }} />
   );
-}
-
-/** “Open Leadertape at login”, as macOS has it, not as it was last switched here: it can be switched off in System
- * Settings › General › Login Items. Switched, the app adds Leadertape to macOS's login items or takes it off, and says
- * what macOS then has; and says it again whenever the window comes back to the front. */
-function OpenAtLogin() {
-  const [state, refused, setOn] = useLoginItem();
-  return (
-    <>
-      <SwitchLine label="Open Leadertape at login" checked={state !== "off"} onChange={setOn} />
-      {state === "needsApproval" && (
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
-          Leadertape opens at login once you allow it in System Settings › General › Login Items.
-          <Button variant="ghost" onClick={host.openLoginItems}>Open Login Items</Button>
-        </p>
-      )}
-      {refused && <p className="mt-1.5 max-w-xl text-xs text-accent-ink">{refused}</p>}
-    </>
-  );
-}
-
-/** What macOS last said about Leadertape opening at login, while this page is open: Settings shows it again at once. */
-let loginItemKnown: LoginItem | null = null;
-
-/** Whether Leadertape opens at login, as macOS has it: as the app said when the page loaded, asked again as Settings
- * opens, and then as the app tells it. With it, macOS's reason in a sentence when it wouldn't do what was switched,
- * and how to switch it. */
-function useLoginItem(): [LoginItem, string | null, (on: boolean) => void] {
-  const [said, setSaid] = useState<{ state: LoginItem; refused: string | null }>(() => ({
-    state: loginItemKnown ?? host.loginItemAtLoad ?? (host.appSwitch("open_at_login") ? "on" : "off"), refused: null,
-  }));
-  const tried = useRef(true);          // what was switched last: on, or off
-  const heard = (state: LoginItem, error?: string) => {
-    loginItemKnown = state;
-    setSaid({ state, refused: error ? `${tried.current
-      ? "macOS wouldn't add Leadertape to its login items"
-      : "macOS wouldn't take Leadertape off its login items"}: ${error}` : null });
-  };
-  useEffect(() => {
-    if (!host.native) return;
-    let live = true;
-    host.loginItem().then((state) => live && state && heard(state));
-    return () => { live = false; };
-  }, []);
-  useHostEvent("loginItem", (d) => heard(d.state, d.error));
-  const setOn = (on: boolean) => {
-    tried.current = on;
-    setSaid({ state: on ? "on" : "off", refused: null });     // until the app says what macOS has
-    host.setAppSwitch("open_at_login", on);
-  };
-  return [said.state, said.refused, setOn];
 }
 
 // --- Recording ----------------------------------------------------------------------------------------

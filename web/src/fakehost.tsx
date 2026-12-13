@@ -16,17 +16,11 @@
 // "restricted"), as if it had been switched off in System Settings and the window had come back to the front.
 // "Ask for permission again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless
 // set).
-//
-// Open at login: macOS's answer is pretended too. Switched on, Leadertape opens at login as `answers.loginItemWhenOn`
-// says ("on" unless set; "needsApproval" waits for the person to allow it in System Settings), or, with
-// `answers.loginItemRefuses` set, macOS refuses with that reason. `window.leadertapeHost.loginItemChanged(state)`
-// pretends it was changed in System Settings › General › Login Items and the window came back to the front.
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost, type LoginItem, type MicrophoneAllowed,
-  type NotificationsAllowed,
+  APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost, type MicrophoneAllowed, type NotificationsAllowed,
 } from "./host";
 import { Button, Modal } from "./ui";
 
@@ -50,16 +44,12 @@ let ask: (q: Question) => void = (q) => answer(q.id, null);
 const calls: HostMessage[] = [];
 const switches = { ...APP_SWITCHES };
 /** What the pretend app answers that a test (or the console) may want otherwise: whether macOS lets Leadertape
- * notify, and record; what the person answers when macOS asks them about notifying, or asks again about recording;
- * and whether Leadertape opens at login, what it is once it's switched on, and why macOS refuses that, if it does. */
+ * notify, and record; and what the person answers when macOS asks them about notifying, or asks again about
+ * recording. */
 const answers: {
   notifications: NotificationsAllowed; whenAsked: "allowed" | "denied";
   microphone: MicrophoneAllowed; microphoneAgain: MicrophoneAllowed;
-  loginItem: LoginItem; loginItemWhenOn: LoginItem; loginItemRefuses: string | null;
-} = {
-  notifications: "allowed", whenAsked: "allowed", microphone: "allowed", microphoneAgain: "allowed",
-  loginItem: "off", loginItemWhenOn: "on", loginItemRefuses: null,
-};
+} = { notifications: "allowed", whenAsked: "allowed", microphone: "allowed", microphoneAgain: "allowed" };
 
 /** Whether macOS lets Leadertape record changed: the app tells the page. */
 function microphoneIs(allowed: MicrophoneAllowed): void {
@@ -67,24 +57,9 @@ function microphoneIs(allowed: MicrophoneAllowed): void {
   send("microphone", { allowed });
 }
 
-/** Whether Leadertape opens at login, as macOS has it now: the app tells the page (with macOS's reason, if it
- * refused). */
-function loginItemIs(state: LoginItem, error?: string): void {
-  answers.loginItem = state;
-  switches.open_at_login = state !== "off";
-  send("loginItem", error ? { state, error } : { state });
-}
-
 /** The app's side of each message, by name. Those not here are only kept in `leadertapeHostCalls`. */
 const handlers: Record<string, (args: unknown[], id?: number) => void> = {
-  setAppSwitch: ([name, on]) => {
-    if (name === "open_at_login") {
-      // The app adds Leadertape to macOS's login items, or takes it off, and says what macOS then has.
-      if (on && answers.loginItemRefuses) loginItemIs(answers.loginItem, answers.loginItemRefuses);
-      else loginItemIs(on ? answers.loginItemWhenOn : "off");
-    } else if (typeof name === "string" && name in switches) switches[name as keyof typeof switches] = !!on;
-  },
-  loginItem: (_args, id) => answer(id, answers.loginItem),
+  setAppSwitch: ([name, on]) => { if (typeof name === "string" && name in switches) switches[name as keyof typeof switches] = !!on; },
   chooseFolder: ([current], id) => ask({ title: "Choose a folder", what: "folder", current: String(current ?? ""), id }),
   chooseFile: ([purpose, folder], id) => ask({
     title: purpose === "locate" ? "Locate the recording" : "Choose a recording", what: "recording",
@@ -99,16 +74,12 @@ const handlers: Record<string, (args: unknown[], id?: number) => void> = {
   askForMicrophone: () => { if (answers.microphone === "denied") microphoneIs(answers.microphoneAgain); },
 };
 
-const standIn: LeadertapeHost & {
-  send: typeof send; answers: typeof answers; refuseMicrophone: typeof microphoneIs; loginItemChanged: typeof loginItemIs;
-} = {
+const standIn: LeadertapeHost & { send: typeof send; answers: typeof answers; refuseMicrophone: typeof microphoneIs } = {
   version: "0.0.0 (pretend app)",
   switches,
   microphone: answers.microphone,
-  loginItem: answers.loginItem,
   answers,
   refuseMicrophone: (allowed: MicrophoneAllowed = "denied") => microphoneIs(allowed),
-  loginItemChanged: (state: LoginItem) => loginItemIs(state),
   post(message) {
     calls.push(message);
     handlers[message.name]?.(message.args ?? [], message.id);

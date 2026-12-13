@@ -51,13 +51,6 @@ extension AppDelegate: WKScriptMessageHandler {
             guard args.count == 2, let switchName = args[0] as? String, let on = (args[1] as? NSNumber)?.boolValue,
                   switchName.allSatisfy({ $0.isLetter || $0 == "_" }) else { return }
             setSwitch(switchName, on)              // (Switches.swift)
-        case "loginItem":
-            loginItem.told = loginItem.state
-            answer(id, loginItem.told)
-            writeInfo()
-        case "openLoginItems":
-            loginItem.openSettings()
-            writeInfo()
         case "chooseFolder":
             chooseFolder(at: args.first as? String, id: id)
         case "chooseFile":
