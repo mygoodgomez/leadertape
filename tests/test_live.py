@@ -98,7 +98,7 @@ def test_a_quiet_intro_that_goes_away_with_louder_music():
 
 
 def test_the_run_out_and_the_needle_up_a_long_time():
-    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(10)))
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(14)))
     assert states[-1] == "run_out" and len(take.spans) == 1      # a locked groove: before 20 s of groove noise
     take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.up(125)), stop_at_end=True)
     assert "needle_up" in said and take.should_stop
@@ -113,18 +113,18 @@ def test_the_run_out_says_how_it_was_told():
     _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(25)))
     assert states[-1] == "run_out"
     assert "run_out" not in said
-    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(10)))
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.locked(14)))
     assert states[-1] == "run_out" and take.seconds - take.music_ended < live.RUN_OUT_S
     assert said["run_out"] == ("The needle's going round the locked groove at the end of the side. Flip it and the "
                                "recording carries on, or press “Stop”.")
-    for end in (T.groove(25), T.locked(10)):
+    for end in (T.groove(25), T.locked(14)):
         _, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), end), stop_at_end=True)
         assert states[-1] == "run_out"
         assert "run_out" not in said
 
 
 # Seen on a real record (issue #112): its surface noise wavered by more than 3 dB within every second, so the
-# groove's level was never learned and the run-out read as music.
+# groove's level was never learned and the run-out read as music; and quiet passages were taken for a locked groove.
 
 WAVERING_SIDE = (3 + 0.4 + 4, 40)     # (s) when the music starts, and how long it lasts, in `wavering_side`
 
@@ -154,6 +154,39 @@ def test_a_run_out_whose_noise_wavers_is_the_run_out(name, last):
     assert end - 6 < take.music_ended <= end + 0.3
     take, at, _ = until_stopped(*side, T.wavering(60, seed=9), stop_at_end=True, stop_after_s=30)
     assert at is not None and 30 <= at - take.music_ended < 30.5 and len(take.spans) == 1
+
+
+@pytest.mark.parametrize("rpm", ["33⅓", "45"])
+def test_a_locked_groove_in_wavering_noise_is_said(rpm):
+    """A locked groove's click once a turn, in surface noise that wavers and crackles: it's said before RUN_OUT_S,
+    with auto-stop off."""
+    run_out = T.hits(T.wavering(18, seed=9, crackle=2), live.REVOLUTIONS[rpm], first=0.3)
+    take, states, said = record(T.take(*wavering_side(), run_out))
+    assert states[-1] == "run_out" and "run_out" in said
+    assert take.messages["run_out"].at - take.music_ended < live.RUN_OUT_S
+    assert take.music_ended == pytest.approx(sum(WAVERING_SIDE), abs=0.3)
+
+
+def test_a_locked_groove_that_starts_late_is_still_said():
+    """The run-out groove spirals in for a while before the needle's caught in the locked groove: it's said when
+    it's heard, though that's after RUN_OUT_S."""
+    take, states, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.groove(15), T.locked(16)))
+    assert states[-1] == "run_out" and "run_out" in said
+    assert take.messages["run_out"].at - take.music_ended > live.RUN_OUT_S
+
+
+@pytest.mark.parametrize("name, passage", [
+    ("two loud sounds a turn apart", lambda: T.hits(T.quiet(10), 1.8, first=3, times=2, level=0.5)),
+    ("a sound once a bar, as long as a turn", lambda: T.hits(T.quiet(9), 1.8, first=0.3)),
+    ("a beat, three to a turn at 45", lambda: T.hits(T.quiet(15), 0.45, first=0.3)),
+])
+def test_a_quiet_passage_isnt_a_locked_groove(name, passage):
+    """A passage under the music's level, between louder music on the same side, with sharp sounds in it that
+    repeat a turn apart: it's Between tracks, not the run-out, and nothing is said."""
+    take, states, said = record(T.take(T.up(3), T.thump(), T.groove(4), T.music(30, seed=30), passage(),
+                                       T.music(20, seed=31)))
+    assert states == ["waiting", "lead_in", "playing", "between", "playing"]
+    assert not said and len(take.spans) == 2
 
 
 def test_each_side_has_its_own_groove_noise():

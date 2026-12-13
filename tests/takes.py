@@ -123,6 +123,17 @@ def wavering(secs, seed=8, level=GROOVE, spread_db=2.5, crackle=0.0):
     return x
 
 
+def hits(x, every, first=0.5, times=None, level=0.1):
+    """`x` with a sharp hit (a locked groove's click, a clap, a hi-hat) every `every` seconds from `first`, or only
+    `times` of them."""
+    x = x.copy()
+    k = 0
+    while (at := int((first + k * every) * SR)) + 10 <= len(x) and (times is None or k < times):
+        x[at:at + 10] += level * np.hanning(10)[:, None]
+        k += 1
+    return x
+
+
 def quiet(secs, seed=9, peak=0.001, level=GROOVE, spread_db=2.5):
     """A quiet passage: soft music under the groove's wavering noise, not loud enough to count as music."""
     n = int(secs * SR)
