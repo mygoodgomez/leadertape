@@ -390,8 +390,8 @@ How it works:
 ## The Mac app
 
 Leadertape is becoming an app you double-click, with the same page in a window of its own
-(`docs/mac-app-plan.md`). It isn't finished. To build it, on a Mac with Apple silicon, the Command Line Tools and
-Node.js:
+(`docs/mac-app-plan.md`). It isn't finished. To build it, on a Mac with Apple silicon, the Command Line Tools (or
+Xcode 26 or later, for its icon's Liquid Glass) and Node.js:
 
 ```
 mac/build.sh               # makes dist/Leadertape.app
@@ -415,7 +415,7 @@ with the end of `engine.log`, "Try again" and "Show the log".
 
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
-- `mac/`: the Mac app (see [The Mac app](#the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.svg`, and `make.sh`, which makes `Leadertape.icns` from it on each build (redraw the SVG, run `mac/icon/make.sh`, and look at the PNGs it made in `mac/build/icon`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
+- `mac/`: the Mac app (see [The Mac app](#the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for saved rips. `plan.json` and `job.json` carry a format version. Changing either format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load.
 - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.

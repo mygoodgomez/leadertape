@@ -5,8 +5,8 @@
 #   mac/check.sh --no-build      # checks dist/Leadertape.app as it is
 #   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
 #
-# First, what the bundle holds for the Dock and About: the icon Info.plist names, with every size, and the licences
-# About's "Acknowledgements" opens.
+# First, what the bundle holds for the Dock and About: the icon Info.plist names, with its sizes (and with Liquid
+# Glass, in Assets.car), and the licences About's "Acknowledgements" opens.
 #
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
@@ -76,19 +76,37 @@ T=$(mktemp -d "${TMPDIR%/}/leadertape-check.XXXXXX")
 echo "The app: $APP"
 echo "Its data and logs: $T"
 
-# The icon Info.plist names (CFBundleIconFile, ".icns" or not), there, with every size iconutil makes one of.
+# The icon Info.plist names (CFBundleIconFile, ".icns" or not), there. Made flat (without Xcode), with every size
+# iconutil makes one of. With Liquid Glass, also in Assets.car (CFBundleIconName), as the icon macOS 26 and later
+# draw in each appearance, with the pictures actool drew of it for the macOS before; the .icns is then Xcode's
+# drawing of it, which goes up to 256 px.
 ICON=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist" 2>/dev/null) ||
   fail "Info.plist names no icon (CFBundleIconFile)"
 ICON=$APP/Contents/Resources/${ICON%.icns}.icns
 [ -s "$ICON" ] || fail "Info.plist names the icon $(basename "$ICON"), and it isn't in Contents/Resources"
 iconutil -c iconset -o "$T/icon.iconset" "$ICON" || fail "iconutil can't read $(basename "$ICON")"
-for size in 16 32 128 256 512; do
+CAR=$APP/Contents/Resources/Assets.car
+sizes="16 32 128 256 512" glass=
+if [ -f "$CAR" ]; then
+  NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$APP/Contents/Info.plist" 2>/dev/null) ||
+    fail "there's an Assets.car, and Info.plist names no icon in it (CFBundleIconName)"
+  assetutil --info "$CAR" > "$T/assets.json" 2>/dev/null || fail "assetutil can't read Assets.car"
+  /usr/bin/python3 - "$T/assets.json" "$NAME" <<'PY' || fail "Assets.car has no icon $NAME with Liquid Glass and pictures"
+import json, sys
+assets, name = json.load(open(sys.argv[1]))[1:], sys.argv[2]
+# The layered icon (its groups are named NAME/Group) and the pictures drawn of it for the macOS before.
+kinds = {a.get("AssetType") for a in assets if a.get("Name") == name}
+sys.exit(0 if {"IconImageStack", "Icon Image"} <= kinds else 1)
+PY
+  sizes="16 128" glass=", and in Assets.car ($NAME) with Liquid Glass"
+fi
+for size in $sizes; do
   for name in "icon_${size}x$size.png:$size" "icon_${size}x$size@2x.png:$((size * 2))"; do
     got=$(sips -g pixelWidth "$T/icon.iconset/${name%:*}" 2>/dev/null | awk '/pixelWidth/ { print $2 }')
     [ "$got" = "${name#*:}" ] || fail "the icon has no ${name%:*} of ${name#*:} px"
   done
 done
-ok "the icon: $(basename "$ICON"), named by Info.plist, 16 to 1024 px"
+ok "the icon: $(basename "$ICON"), named by Info.plist, $(set -- $sizes; echo "$1") to $(( ${sizes##* } * 2 )) px$glass"
 [ -s "$APP/Contents/Resources/licences/README.txt" ] || fail "no licences, with their README.txt, for About's Acknowledgements"
 ok "the licences, for About's Acknowledgements: $(ls "$APP/Contents/Resources/licences" | wc -l | tr -d ' ') in Contents/Resources/licences"
 

@@ -759,8 +759,8 @@ that refusing it gives Settings' plain sentence about the folder, not a stack of
 
 Needs B2.
 
-**What:** an app icon made from the page's mark by a script (`mac/icon/`: one SVG in, the `.icns` out), in the
-shape macOS icons take. Nik may redraw the SVG; the script stays. "About Leadertape": the version, one line of
+**What:** an app icon made from the page's mark by a script (`mac/icon/`: one SVG in, the `.icns` out; since
+redone as an Icon Composer document, below), in the shape macOS icons take. Nik may redraw the SVG; the script stays. "About Leadertape": the version, one line of
 what it is, and "Acknowledgements", which opens the bundled licences.
 
 **Nik can:** see Leadertape in the Dock, in ⌘-Tab and in Finder under its own face.
@@ -783,6 +783,29 @@ what it is, and "Acknowledgements", which opens the bundled licences.
   in Finder (`About.swift`).
 - **`check.sh`** also sees the icon Info.plist names in the bundle, with all ten sizes, and the licences there.
 - **By eye only:** the Dock, ⌘-Tab, Finder, the About panel and its link.
+
+**Redone the same day: bigger, and with Liquid Glass.** In the Dock the mark looked small beside other round marks.
+Measured on macOS 27.2, as the Dock draws them (`NSWorkspace`, 1024 px): every icon's plate is the same 824 square,
+and the round marks on it (Chrome, Safari, Spotify, Photos, OBS, Mixed In Key) are 0.75 to 0.85 of its width, most
+of them 0.80. Leadertape's was 0.54. So:
+- **The mark is 0.77 of the plate** (units of 56 on the .icon's 1024, the mark itself 784 wide), with the others.
+  Its squares no longer fall on whole pixels: with Liquid Glass, macOS draws the icon from its layers at any size,
+  so nothing can be lined up with them.
+- **The icon is an Icon Composer document**, `mac/icon/Leadertape.icon` (Apple's format since macOS 26, and what
+  the HIG asks for): the paper as its background (`#f2f2f0`, `#161616` in Dark), and three layers, front to back:
+  the label (the orange, a group of its own with a shadow of its own colour), the record and its bars (ink), and the
+  dots (no glass). Dark has the page's dark colours; clear and tinted have the record white and the label light grey
+  (made from black ink, they came out as faint outlines). Open it in Icon Composer (Xcode › Open Developer Tool) to
+  change the glass; the SVGs and `icon.json` can be edited by hand too. The SVGs are 1024 square: the .icon's
+  canvas is the plate itself, which the system masks to its shape (the shape mustn't be drawn in).
+- **How it's made:** with Xcode 26 or later, `make.sh` compiles it with `actool` into `Assets.car` (what macOS 26
+  and later draw it from, in each appearance; `CFBundleIconName` names it) and `Leadertape.icns`, Xcode's drawing of
+  it for macOS 14 and 15 (16 to 256 px, as Xcode makes it), and draws previews of each appearance with Icon
+  Composer's `ictool` into `mac/build/icon/previews`. With only the Command Line Tools, or `LEADERTAPE_FLAT_ICON=1`,
+  `render.swift` draws the same document flat, as before (the background and the layers' SVGs on the 824 plate,
+  cut to its corners, its shadow), and `iconutil` makes the `.icns`: the build still needs nothing more.
+- **`check.sh`**, when there's an `Assets.car`, sees the icon `CFBundleIconName` names in it, with its glass and its
+  pictures, and the `.icns` from 16 to 256 px; without, the `.icns` from 16 to 1024 px, as before.
 
 
 ### C1. Signing and handing it over
