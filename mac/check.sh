@@ -23,6 +23,10 @@
 # app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the app's is left running, and
 # that the rip is still there.
 #
+# It switches the app's switches in the page, as a person would in Settings (B7), and sees the shell keep them, tell
+# what obeys them, and give them to the page again as it loads again. To do this, a launch for a check runs what
+# check.sh asks in its page (Switches.swift). The next launch begins with the defaults.
+#
 # Then it quits while a record is being recorded, with the window closed (B3): the app is launched with launch
 # arguments that close its window once the page has drawn, and press the buttons named on the questions it asks
 # before quitting. The recording carries on with the window closed, the Mac kept awake. SIGTERM: the window comes
@@ -190,6 +194,37 @@ let_go() {
   for _ in $(seq $(( $1 * 10 ))); do [ -z "$(assertion)" ] && return; sleep 0.1; done
   fail "the app still holds its assertion $1 s after: $(assertion)"
 }
+# in_page INFO JS: has the app (a launch for a check only) run JS in its page, on SIGUSR2 (Switches.swift), and puts
+# the string it gives back in $SAID.
+DONE=0
+in_page() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; print(json.dumps({"n": int(sys.argv[1]), "eval": sys.argv[2]}))' \
+    "$DONE" "$2" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+  SAID=$(field "$info" switches.in_page.said)
+}
+# until_page INFO JS SAYS SECONDS: runs JS in the app's page until it gives back SAYS; fails if it doesn't in time.
+until_page() {
+  for _ in $(seq $(( $4 * 4 ))); do
+    in_page "$1" "$2"
+    [ "$SAID" = "$3" ] && return
+    sleep 0.25
+  done
+  fail "in the page, $2 gave “$SAID”, not “$3”, after $4 s"
+}
+# What Settings › General › The app's three switches show, in the page: on (true) or off (false), in order.
+SWITCHES='["Show the recording in the menu bar", "Show progress on the Dock icon", "Check for updates automatically"]
+  .map((n) => document.querySelector(`[role=switch][aria-label="${n}"]`)
+  ?.getAttribute("aria-checked") ?? "-").join(" ")'
+# click INFO LABEL: clicks the switch with that name in the app's page.
+click() {
+  in_page "$1" "((e) => e ? (e.click(), '') : 'no switch called $2')(
+    document.querySelector('[role=switch][aria-label=\"$2\"]'))"
+  [ -z "$SAID" ] || fail "in the page: $SAID"
+}
 
 started=$(date +%s)
 launch "$T/shell.json" "$T/side.wav"
@@ -208,6 +243,26 @@ ok "New rip asked the shell whether it may record: allowed (the pretend interfac
 until_said "$T/shell.json" title_bar 38 10
 [ "$(field "$T/shell.json" theme)" = system ] || fail "the page's theme came as $(field "$T/shell.json" theme)"
 ok "the page told the shell its theme (system) and its title bar (38 px)"
+
+# The app's switches (B7), switched in the page, as a person would in Settings › General › The app.
+I=$T/shell.json
+DEFAULTS='{"check_for_updates":true,"dock_progress":true,"menu_bar":true}'
+in_page "$I" 'JSON.stringify(window.leadertapeHost.switches)'
+[ "$SAID" = "$DEFAULTS" ] || fail "the page was given the switches $SAID"
+in_page "$I" 'location.hash = "#/settings"; ""'
+until_page "$I" "$SWITCHES" "true true true" 10
+ok "the switches given to the page as it loaded, and shown in Settings: all three on"
+click "$I" "Show the recording in the menu bar"
+click "$I" "Check for updates automatically"
+until_page "$I" "$SWITCHES" "false true false" 5
+until_said "$I" switches.heard "menu_bar off,check_for_updates off" 5
+[ "$(field "$I" switches.values.menu_bar)|$(field "$I" switches.values.check_for_updates)" = "False|False" ] ||
+  fail "the shell has the switches as $(field "$I" switches.values)"
+ok "the menu bar and updates switched off: kept by the shell, and heard by what obeys them (B5, C2)"
+in_page "$I" 'location.reload(); ""'
+until_page "$I" 'JSON.stringify(window.leadertapeHost.switches) + " " + '"$SWITCHES" \
+  '{"check_for_updates":false,"dock_progress":true,"menu_bar":false} false true false' 15
+ok "the page loaded again: the switches as they were left, given to it by the shell and shown in Settings"
 
 # api METHOD PATH [BODY]: the answer in $T/answer.json; fails unless it's 200.
 api() {
@@ -309,6 +364,9 @@ ok "no traceback in the engine's log"
 I=$T/shell-quit.json
 launch "$I" "$T/side.wav" --close-window --answer-quit "Keep recording" --answer-quit "Stop and quit"
 until_said "$I" screen page 60
+in_page "$I" 'JSON.stringify(window.leadertapeHost.switches)'
+[ "$SAID" = "$DEFAULTS" ] || fail "the next launch began with the switches $SAID"
+ok "the next launch began with the switches as they are by default: a launch for a check keeps none"
 until_said "$I" window_open False 10
 PORT=$(field "$I" port)
 TOKEN=$(field "$I" token)

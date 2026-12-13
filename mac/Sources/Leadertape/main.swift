@@ -12,6 +12,7 @@
 //   About.swift        About Leadertape
 //   Quitting.swift     closing the window, quitting (asking first while something runs) and keeping the Mac awake
 //   Notifications.swift  the engine's notifications, shown by macOS; clicking one
+//   Switches.swift     the app's switches, kept for the menu bar item, the Dock and updates
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.

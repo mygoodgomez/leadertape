@@ -103,11 +103,13 @@ function TheApp() {
   return (
     <Section title="The app">
       <div className="space-y-5">
-        <Row label="At login"><AppSwitchRow name="open_at_login" label="Open Leadertape at login" /></Row>
         <Row label="Menu bar" hint="The time and the levels, with “Stop”, while a record plays.">
           <AppSwitchRow name="menu_bar" label="Show the recording in the menu bar" />
         </Row>
         <Row label="Dock"><AppSwitchRow name="dock_progress" label="Show progress on the Dock icon" /></Row>
+        <Row label="Updates" hint="Once a day, and as Leadertape opens. A new version is installed only when you say so.">
+          <AppSwitchRow name="check_for_updates" label="Check for updates automatically" />
+        </Row>
         {host.version && <Row label="Version"><p className="pt-1.5 text-sm tabular">Leadertape {host.version}</p></Row>}
       </div>
     </Section>

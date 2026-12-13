@@ -2660,7 +2660,7 @@ def test_settings_panes_in_the_browser(server, page):
     expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
     expect(page.get_by_role("heading", name="The app")).to_have_count(0)
-    expect(page.get_by_text("Open Leadertape at login")).to_have_count(0)
+    expect(page.get_by_text("Show the recording in the menu bar")).to_have_count(0)
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 0         # no room for the window's buttons
     tabs.get_by_role("link", name="Files").click()
     expect(page.get_by_role("heading", name="Folders")).to_be_visible()
@@ -2816,12 +2816,11 @@ def test_settings_in_the_mac_app(server, new_context):
     page = context.new_page()
     page.goto(server + "#/settings")
     expect(page.get_by_role("heading", name="The app")).to_be_visible()
-    login = page.get_by_role("switch", name="Open Leadertape at login")
-    expect(login).to_have_attribute("aria-checked", "false")
-    for name in ("Show the recording in the menu bar", "Show progress on the Dock icon"):
+    for name in ("Show the recording in the menu bar", "Show progress on the Dock icon", "Check for updates automatically"):
         expect(page.get_by_role("switch", name=name)).to_have_attribute("aria-checked", "true")
-    login.click()
-    expect(login).to_have_attribute("aria-checked", "true")
+    dock = page.get_by_role("switch", name="Show progress on the Dock icon")
+    dock.click()
+    expect(dock).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings-general-in-the-app")
 
 
@@ -2845,22 +2844,22 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     expect(page.get_by_role("heading", name="The app")).to_be_visible()
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 78         # the window's buttons go before it
 
-    login = page.get_by_role("switch", name="Open Leadertape at login")
+    dock = page.get_by_role("switch", name="Show progress on the Dock icon")
     menu_bar = page.get_by_role("switch", name="Show the recording in the menu bar")
-    expect(login).to_have_attribute("aria-checked", "false")
+    expect(dock).to_have_attribute("aria-checked", "true")
     expect(menu_bar).to_have_attribute("aria-checked", "true")
-    login.click()
+    dock.click()
     menu_bar.click()
-    expect(login).to_have_attribute("aria-checked", "true")
+    expect(dock).to_have_attribute("aria-checked", "false")
     expect(menu_bar).to_have_attribute("aria-checked", "false")
-    assert calls("setAppSwitch") == [{"name": "setAppSwitch", "args": ["open_at_login", True]},
+    assert calls("setAppSwitch") == [{"name": "setAppSwitch", "args": ["dock_progress", False]},
                                      {"name": "setAppSwitch", "args": ["menu_bar", False]}]
-    assert page.evaluate("window.leadertapeHost.switches") == {"open_at_login": True, "menu_bar": False,
-                                                               "dock_progress": True}
+    assert page.evaluate("window.leadertapeHost.switches") == {"menu_bar": False, "dock_progress": False,
+                                                               "check_for_updates": True}
     shoot(page, "a4-settings-in-the-pretend-app")
     page.goto(fake_host_server + "#/")                    # Settings again: the switches as they were left
     page.goto(fake_host_server + "#/settings")
-    expect(login).to_have_attribute("aria-checked", "true")
+    expect(dock).to_have_attribute("aria-checked", "false")
     expect(menu_bar).to_have_attribute("aria-checked", "false")
 
     # What the app would send the page.
@@ -3354,6 +3353,29 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     expect(again).to_have_count(0)
     host_send(page, "microphone", allowed="unasked")
     expect(refused).to_have_count(0)
+
+
+def test_the_app_switches_in_the_browser(fake_host_server, page):
+    """In the app, Settings › General › The app has three switches: the menu bar, the Dock's progress and checking for
+    updates by itself (on until switched off), each told to the app as it's switched. No “Open Leadertape at login”:
+    taken out at Nik's decision."""
+    from playwright.sync_api import expect
+    page.goto(fake_host_server + "#/settings")
+    expect(page.get_by_role("switch")).to_have_count(3)
+    switches = {name: page.get_by_role("switch", name=name) for name in (
+        "Show the recording in the menu bar", "Show progress on the Dock icon", "Check for updates automatically")}
+    for switch in switches.values():
+        expect(switch).to_have_attribute("aria-checked", "true")
+    expect(page.get_by_text("at login", exact=False)).to_have_count(0)
+    expect(page.get_by_text("Once a day, and as Leadertape opens.", exact=False)).to_be_visible()
+    updates = switches["Check for updates automatically"]
+    updates.click()
+    expect(updates).to_have_attribute("aria-checked", "false")
+    assert host_calls(page, "setAppSwitch") == [{"name": "setAppSwitch", "args": ["check_for_updates", False]}]
+    assert page.evaluate("window.leadertapeHost.switches.check_for_updates") is False
+    page.goto(fake_host_server + "#/")                    # Settings again: as it was left
+    page.goto(fake_host_server + "#/settings")
+    expect(updates).to_have_attribute("aria-checked", "false")
 
 
 def test_notifications_are_asked_for_when_switched_on_in_the_browser(fake_host_folders_server, page):
