@@ -37,9 +37,10 @@ ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the 
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
 # Nothing the pages play reaches the speakers. Chromium is started muted; WebKit can't be, so in every page the
-# sound on its way to an audio context's output goes through a gain of 0 first. All the page plays goes through
-# its context (player.ts), and the analysers its meters and spectrum read sit before the output, so they still
-# see every sound.
+# sound on its way to an audio context's output goes through a gain of 0 first: the recording plays through the
+# page's context (player.ts), and the analysers its meters and spectrum read sit before the output, so they still
+# see every sound. A made file plays on an <audio> element straight out, not through a context (Files.tsx): every
+# element is muted as it's played, underneath, while the page reads and sets its `muted` as its own.
 QUIET = """(() => {
   const connect = AudioNode.prototype.connect;
   const silent = new WeakMap();
@@ -54,6 +55,16 @@ QUIET = """(() => {
     }
     connect.call(this, gain, ...rest);
     return to;
+  };
+  const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+  const wanted = new WeakMap();
+  Object.defineProperty(HTMLMediaElement.prototype, "muted", { configurable: true, enumerable: true,
+    get() { return wanted.has(this) ? wanted.get(this) : this.defaultMuted; },
+    set(on) { wanted.set(this, !!on); muted.set.call(this, true); } });
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    muted.set.call(this, true);
+    return play.apply(this, args);
   };
 })()"""
 
@@ -1378,6 +1389,29 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
         plays_on(page, head)
         page.get_by_role("button", name="Pause", exact=True).click()
         expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+
+
+def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
+    """Done: a file played from its play button plays on: where it's got to doesn't stop a moment after it starts and
+    then carry on. Nor in the next file played. (In WebKit, an <audio> element sent into the page's audio graph stood
+    still for a quarter of a second, a third of a second after it started: see the test before. A made file plays
+    straight out.)"""
+    from playwright.sync_api import expect
+    made(page, server)
+    files = files_box(page)
+
+    def line(title: str) -> str:
+        """The open file's playhead, the accent line in its waveform: how far along the waveform it is, in px (null
+        while there's none). From the waveform's own edge, so the row settling as it opens isn't taken for moving."""
+        return f"""() => {{ const w = document.querySelector('[aria-label="Position in “{title}”"]');
+                            const l = w && w.querySelector('[data-playhead]');
+                            return !l || l.hidden ? null : l.getBoundingClientRect().x - w.getBoundingClientRect().x; }}"""
+
+    for title in ("First", "Second"):
+        files.get_by_role("button", name=f"Play “{title}”").click()
+        plays_on(page, line(title))
+        files.get_by_role("button", name=f"Pause “{title}”").click()
+        expect(files.get_by_role("button", name=f"Play “{title}”")).to_be_visible()
 
 
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):

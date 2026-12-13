@@ -122,6 +122,10 @@ async function readPeaks(url: string, missing: string): Promise<Peaks> {
   };
 }
 
+/** A made file's levels for its play button's meter, as its /levels sends them: low, mid and high, each in dB
+ * (−127 for that or quieter), `perSecond` times a second from the file's start. */
+export type Levels = { data: Int8Array; perSecond: number };
+
 export const api = {
   system: () => call<System>("GET", "/api/system"),
   /** What's happening anywhere, and the open rip (`rip`), for the menu bar. */
@@ -183,6 +187,12 @@ export const api = {
   clicks: (id: string, start: number, end: number) =>
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
+  /** The levels of the file at `url` (a fileUrl or a madeUrl), for its play button's meter. */
+  fileLevels: async (url: string): Promise<Levels> => {
+    const res = await fetch(`${url}/levels`);
+    if (!res.ok) throw new ApiError("No levels for this file.");
+    return { data: new Int8Array(await res.arrayBuffer()), perSecond: Number(res.headers.get("x-levels-per-second") ?? 20) };
+  },
   /** Track `index`'s file, once it's made, while the rest are being made. */
   madeUrl: (id: string, index: number) => `/api/jobs/${id}/made/${index}`,
   /** The report from the last time the files were made, as a Markdown file to download. */

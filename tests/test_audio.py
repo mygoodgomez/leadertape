@@ -347,3 +347,23 @@ def test_sound_before_keeps_the_last_hit_and_drops_a_lone_pop():
     db[430:434] = -38.0                                # its last hat
     db[700:705] = -30.0                                # a pop in the gap
     assert audio.sound_before(db, 0, 1000, -60.0) == 433
+
+
+def test_a_meters_levels_are_its_bands_as_an_analyser_has_them():
+    """Each band's energy, as the page's meter sums an AnalyserNode's bins: a tone in one band is in that band
+    alone; half as loud is 6 dB down; nothing at all is the floor; a frame at every 1/20 s from the start."""
+    from leadertape import pipeline
+    sr = pipeline.METER_SR
+    t = np.arange(3 * sr) / sr
+    tone = lambda hz, a=0.5: (a * np.sin(2 * np.pi * hz * t)).astype(np.float32)      # noqa: E731
+    for hz, band in ((100, 0), (1000, 1), (5000, 2)):
+        levels = pipeline.meter_levels(tone(hz), sr)
+        assert levels.shape == (61, 3) and levels.dtype == np.int8
+        others = [b for b in range(3) if b != band]
+        assert (levels[10:, band] > -25).all() and (levels[10:, others] < levels[10:, [band]] - 50).all(), (hz, levels[30])
+        quieter = pipeline.meter_levels(tone(hz, 0.25), sr)
+        assert (np.abs(levels[10:, band].astype(int) - quieter[10:, band] - 6) <= 1).all()
+    assert (pipeline.meter_levels(np.zeros(sr, np.float32), sr) == -127).all()
+    # Frame 0 is the silence before the start; the tone's in by the frame after a whole window of it.
+    levels = pipeline.meter_levels(tone(1000), sr)
+    assert (levels[0] == -127).all() and levels[2, 1] > -25

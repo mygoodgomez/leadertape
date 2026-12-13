@@ -2,10 +2,10 @@
 // made or waiting), which stays as it was when a make stops (failed, stopped, or Leadertape quit), and Done's
 // "Files" box, with what the report has to say.
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useActivity } from "./activity";
-import { api, type Job, type Peaks, type Plan, type ProgressEvent } from "./api";
-import { MeterBars, useMeter } from "./Meter";
+import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
+import { MeterBars, useMeter, type Bands } from "./Meter";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
@@ -74,11 +74,19 @@ function madeLine(length: string, e?: ProgressEvent) {
 
 /** Plays a made file, one at a time (`key` says which), and one sound on the page at a time: a file stops the
  * page's player (the recording, in the review), and that stops the file. `open`: the file last played, which
- * plays on from where it was paused (another starts from its beginning). */
+ * plays on from where it was paused (another starts from its beginning).
+ *
+ * The file plays on an <audio> element of its own, straight out, not through the page's audio graph: in WebKit
+ * (Safari, and the Mac app's window) an element sent into the graph stands still for a quarter of a second a third
+ * of a second after it starts, and a made file can be a whole track, too long to fetch and decode whole first as
+ * the recording's stretches are (player.ts). So its play button's meter has no analyser to read: it shows the
+ * file's levels, worked out by the server (`bands`), where the file has got to. */
 function useFilePlayer() {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const bands = useFileBands(audio, url);
   const shared = usePlayer();
   useEffect(() => {
     if (shared.playing) {
@@ -96,7 +104,7 @@ function useFilePlayer() {
     player.pause();
     if (open !== key || !a.src) a.src = url;
     setOpen(key);
-    player.meter(a);      // (its play button shows its levels)
+    setUrl(url);
     a.play().catch(() => setPlaying(null));
     setPlaying(key);
   };
@@ -111,18 +119,39 @@ function useFilePlayer() {
     audio.current?.removeAttribute("src");
     setPlaying(null);
     setOpen(null);
+    setUrl(null);
   };
   const element = <audio ref={audio} data-file onEnded={() => setPlaying(null)} />;
-  return { playing, open, toggle, seek, close, audio, element };
+  return { playing, open, toggle, seek, close, audio, bands, element };
 }
 
-/** `audio`: the element the file plays on. While it sounds, the button is a meter of it (Meter.tsx); under the
- * pointer it's the pause it always was, so it's plain what a click does. `beside`: next to a chip, and as tall
- * as one. */
-function PlayButton({ playing, title, onClick, audio, beside = false }: {
-  playing: boolean; title: string; onClick: () => void; audio?: RefObject<HTMLAudioElement | null>; beside?: boolean;
+/** The levels of the file at `url` where `audio` has got to in it, for its play button's meter: none while
+ * they're on their way, and silence while it's muted. */
+function useFileBands(audio: RefObject<HTMLAudioElement | null>, url: string | null): Bands | null {
+  const [levels, setLevels] = useState<{ url: string; levels: Levels } | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    api.fileLevels(url).then((l) => live && setLevels({ url, levels: l })).catch(() => {});
+    return () => { live = false; };
+  }, [url]);
+  const got = levels?.url === url ? levels.levels : null;
+  return useMemo(() => got && (() => {
+    const a = audio.current;
+    const at = a ? Math.floor(a.currentTime * got.perSecond) * 3 : -1;
+    if (!a || a.muted || a.volume === 0 || at < 0 || at + 3 > got.data.length) return [-Infinity, -Infinity, -Infinity];
+    return [got.data[at], got.data[at + 1], got.data[at + 2]];
+  }), [audio, got]);
+}
+
+/** `audio`: the element the file plays on, and `bands` its levels. While it sounds, the button is a meter of it
+ * (Meter.tsx); under the pointer it's the pause it always was, so it's plain what a click does. `beside`: next to
+ * a chip, and as tall as one. */
+function PlayButton({ playing, title, onClick, audio, bands, beside = false }: {
+  playing: boolean; title: string; onClick: () => void; audio?: RefObject<HTMLAudioElement | null>;
+  bands?: Bands | null; beside?: boolean;
 }) {
-  const bars = useFileMeter(playing ? audio : undefined);
+  const bars = useFileMeter(playing ? audio : undefined, bands ?? null);
   return (
     <button type="button" aria-label={`${playing ? "Pause" : "Play"} “${title}”`} onClick={onClick}
       className={cx("group grid shrink-0 place-items-center border border-ink transition-colors", beside ? "size-6" : "size-7",
@@ -133,7 +162,7 @@ function PlayButton({ playing, title, onClick, audio, beside = false }: {
 }
 
 /** The meter's bars for a made file playing on `audio`, while it sounds (see useMeter). */
-function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined) {
+function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined, bands: Bands | null) {
   const a = audio?.current ?? null;
   const [sounding, setSounding] = useState(false);
 
@@ -147,7 +176,7 @@ function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined) {
     return () => events.forEach((e) => a.removeEventListener(e, check));
   }, [a]);
 
-  return useMeter(player.meterOf(a), sounding);
+  return useMeter(a && bands, sounding);
 }
 
 const LINE = "flex min-h-10 items-center gap-3 py-1.5";
@@ -199,7 +228,7 @@ export function MakingBox({ job, plan, events, title }: {
               </span>
               {r.state === "made" && (job.status === "rendering" || job.status === "queued") && (
                 <PlayButton beside playing={player.playing === String(i)} title={t.title}
-                  onClick={() => player.toggle(String(i), api.madeUrl(job.id, i))} audio={player.audio} />
+                  onClick={() => player.toggle(String(i), api.madeUrl(job.id, i))} audio={player.audio} bands={player.bands} />
               )}
               <RowChip state={r.state} step={job.step} />
             </li>
@@ -313,7 +342,7 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
             return (
               <FileRow key={i} title={t.title} file={t.file} onReveal={reveal} className={cx(opened && "pb-3")}
                 lineClassName={cx(opened && "font-bold")} line={<>
-                  {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} />
+                  {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} bands={player.bands} />
                     : <span aria-hidden className="size-7 shrink-0" />}
                   <span className="tabular w-8 shrink-0 font-normal text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
                   <span className="min-w-0 flex-1 truncate" {...help(names)}>{names}</span>
