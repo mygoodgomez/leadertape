@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, audio, clean, cli, crackle
+from leadertape import LeadertapeError, audio, clean, cli, crackle
 
 
 def parse(argv: list[str]):
@@ -40,7 +40,7 @@ def test_loud_negative_target():
 @pytest.mark.parametrize("argv", [["--clean", "extreme"], ["--dehiss", "20"], ["--loud", "-2"],
                                   ["--keep-removed"], ["--clean-tracks", "2"], ["--declick", "max"]])
 def test_bad_cleanup_options(argv):
-    with pytest.raises(VinylripError):
+    with pytest.raises(LeadertapeError):
         parse(argv)
 
 
@@ -184,7 +184,7 @@ def test_loudness_meter(tmp_path):
 
 
 def test_targeted_declick_fixes_clicks_and_leaves_drums(tmp_path):
-    from vinylrip import clicks
+    from leadertape import clicks
     sr = 48000
     rng = np.random.default_rng(1)
     n = sr * 4
@@ -221,7 +221,7 @@ def test_targeted_pass_keeps_length_and_alignment(tmp_path):
 
 
 def test_kick_attack_is_not_a_click():
-    from vinylrip import clicks
+    from leadertape import clicks
     sr = 48000
     n = sr * 2
     rng = np.random.default_rng(3)
@@ -254,7 +254,7 @@ def click(x: np.ndarray, sr: int, s: float) -> None:
 def test_a_gritty_synth_is_not_clicks():
     """Spikes that come in bursts, as a synth's do, are the music; a click on its own (even 1.5 s from the
     synth) is still a click. Without the burst rule the synth is nearly a hundred clicks."""
-    from vinylrip import clicks
+    from leadertape import clicks
     sr = 48000
     x = gritty_synth(sr, 8, (3.0, 5.0), np.random.default_rng(4))
     for s in (0.7, 1.5, 6.5, 7.4):
@@ -271,7 +271,7 @@ def test_a_gritty_synth_is_not_clicks():
 
 def test_clicks_close_together_are_still_clicks():
     """A double click, or a few on a dusty stretch, isn't a burst; a run of them, and those near it, is."""
-    from vinylrip.clicks import Click, not_in_bursts
+    from leadertape.clicks import Click, not_in_bursts
     sr = 1000
     at = lambda *ms: [Click(m, m + 2, 30.0) for m in ms]
     assert not_in_bursts(at(1000, 1040, 3000, 3020, 3060, 3500), sr) == at(1000, 1040, 3000, 3020, 3060, 3500)
@@ -280,7 +280,7 @@ def test_clicks_close_together_are_still_clicks():
 
 
 def test_cleaned_audio_is_made_again_when_the_click_detector_changes(monkeypatch):
-    from vinylrip import clicks
+    from leadertape import clicks
     stages = clean.plan(clean.CleanSpec(declick="normal"), [])
     before = clean.chain_key(stages, None)
     monkeypatch.setattr(clicks, "VERSION", clicks.VERSION + 1)
@@ -348,7 +348,7 @@ def test_alimiter_holds_the_ceiling_and_length(tmp_path):
     assert audio.loudness(out)[1] <= -0.9
 
 
-def test_loudness_uses_vinylrips_limiter(tmp_path):
+def test_loudness_uses_leadertapes_limiter(tmp_path):
     """The limiter a rip uses: the right length, in step with the original, under the ceiling by ffmpeg's
     meter, and a steady tone turned down, not reshaped."""
     src = tmp_path / "TEST tone.aif"
@@ -383,4 +383,4 @@ def test_loudness_uses_vinylrips_limiter(tmp_path):
 
 def test_the_report_names_the_limiter():
     _, _, chain = clean.plan_chain(None, clean.LoudSpec(), 0.0, [], np.zeros(10), [])
-    assert "vinylrip's true-peak limiter" in chain[-1]
+    assert "Leadertape's true-peak limiter" in chain[-1]

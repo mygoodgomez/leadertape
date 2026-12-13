@@ -1,16 +1,16 @@
 """The page's TypeScript types (web/src/api.gen.ts) match the server's schemas."""
 
-from vinylrip.server import openapi
+from leadertape.server import openapi
 
 
 def test_page_types_are_current():
     assert openapi.TARGET.read_text() == openapi.text(), (
-        "web/src/api.gen.ts is out of date: run `python -m vinylrip.server.openapi`")
+        "web/src/api.gen.ts is out of date: run `python -m leadertape.server.openapi`")
 
 
 def test_every_json_route_has_a_response_schema():
     """A route without one would leave the page guessing its shape."""
-    from vinylrip.server.app import create_app
+    from leadertape.server.app import create_app
     import tempfile
     from pathlib import Path
     binary = {"/api/jobs/{job_id}/art/{n}", "/api/jobs/{job_id}/events", "/api/record/events",
@@ -33,7 +33,7 @@ def test_types_from_schemas():
 def test_stream_events_match_their_schema():
     """Progress events reach the page over the stream, which FastAPI doesn't check, so check here."""
     import dataclasses
-    from vinylrip import events
-    from vinylrip.server import schemas
+    from leadertape import events
+    from leadertape.server import schemas
     assert {f.name for f in dataclasses.fields(events.Event)} == set(schemas.ProgressEvent.model_fields)
     schemas.ProgressEvent.model_validate(dataclasses.asdict(events.Event("step", "Reading", step="checksum")))

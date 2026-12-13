@@ -4,14 +4,14 @@ Written 11 December 2026, last checked against the code on 12 December, at c1711
 layout it builds on is finished: that plan and its mock screens are in the git history
 (`docs/mac-layout-plan.md` and `docs/mac-layout/` at c17111a).
 
-vinylrip becomes an app you double-click: its own window, its own Dock icon, a menu bar item while a record
+Leadertape becomes an app you double-click: its own window, its own Dock icon, a menu bar item while a record
 plays, notifications under its own name, and nothing to install first. Inside, it is what it is today: the same
 page, served by the same Python engine. The app is a thin native shell around the two.
 
 Three things shape the plan:
 
 - **As much as possible is still tried in a browser first.** Everything the engine and the page need for the
-  app (stage A) is built and tested with `vinylrip serve`, in a browser, before any native code depends on it.
+  app (stage A) is built and tested with `leadertape serve`, in a browser, before any native code depends on it.
 - **It's built on Nik's Mac**, one branch at a time (section 3). Stages B and C couldn't be done anywhere else.
 - **The risky questions are asked first, cheaply.** A short spike (B0) puts a signed app with the bundled
   Python in front of a real turntable before the rest of stage B is built on the answer.
@@ -25,9 +25,9 @@ Contents: [the shape](#1-the-shape), [what's there already](#2-whats-there-alrea
 ## 1. The shape
 
 ```
-vinylrip.app/Contents
-├── MacOS/vinylrip           the shell (Swift): window, menus, menu bar item, Dock, notifications
-├── Resources/python/        a whole Python 3.13, with vinylrip and its dependencies installed in it
+Leadertape.app/Contents
+├── MacOS/Leadertape         the shell (Swift): window, menus, menu bar item, Dock, notifications
+├── Resources/python/        a whole Python 3.13, with Leadertape and its dependencies installed in it
 ├── Resources/bin/           ffmpeg and ffprobe
 ├── Resources/licences/      the licences of everything bundled
 └── Info.plist
@@ -36,10 +36,10 @@ vinylrip.app/Contents
 Three kinds of process, as today plus one:
 
 ```
-vinylrip (the shell)
-   └── python -m vinylrip serve --app          the engine, started and stopped by the shell
-          ├── python -m vinylrip.record_worker    while recording (as today)
-          └── ffmpeg, ffprobe                     as needed (as today)
+Leadertape (the shell)
+   └── python -m leadertape serve --app           the engine, started and stopped by the shell
+          ├── python -m leadertape.record_worker    while recording (as today)
+          └── ffmpeg, ffprobe                       as needed (as today)
 ```
 
 How they talk:
@@ -48,8 +48,8 @@ How they talk:
 |---|---|---|
 | shell → engine | HTTP to `127.0.0.1:<port>`, with the engine's token | what's running (`/api/activity`), the meters (`/api/record/events`), Stop, a file opened from Finder |
 | engine → shell | JSON lines on the engine's stdout | "ready" with the port, and each notification to show |
-| page → shell | `window.webkit.messageHandlers.vinylrip.postMessage(…)` | the app's switches, dragging the window, choosing a folder |
-| shell → page | a `vinylrip:host` event on `window` | menu commands (Settings, New rip, the sidebar, Undo), a notification clicked, full screen on or off |
+| page → shell | `window.webkit.messageHandlers.leadertape.postMessage(…)` | the app's switches, dragging the window, choosing a folder |
+| shell → page | a `leadertape:host` event on `window` | menu commands (Settings, New rip, the sidebar, Undo), a notification clicked, full screen on or off |
 
 The shell never reads the page to learn what the engine is doing, and the menu bar item never depends on the
 window: a web view that's hidden is slowed down by macOS, and the menu bar item has to work with the window
@@ -65,11 +65,11 @@ TypeScript and would drop the Safari work, but it adds a whole Chromium and its 
 bar item's live meters.)
 
 **Why a real Python, not a frozen one.** The recorder starts its worker with `sys.executable -m
-vinylrip.record_worker` (`server/recorder.py`, `server/app.py`). A PyInstaller-style bundle has no such
+leadertape.record_worker` (`server/recorder.py`, `server/app.py`). A PyInstaller-style bundle has no such
 interpreter. A relocatable Python from python-build-standalone does, so the engine runs in the app exactly as
 it runs from a checkout.
 
-**Why HTTP on a port, not a custom URL scheme.** A `vinylrip://` scheme handler would give the page a fixed
+**Why HTTP on a port, not a custom URL scheme.** A `leadertape://` scheme handler would give the page a fixed
 address, but audio elements and long-lived event streams through a scheme handler are a known source of trouble
 in WKWebView. The server is there already, and already refuses other websites (section 2).
 
@@ -78,15 +78,15 @@ in WKWebView. The server is there already, and already refuses other websites (s
 
 | What | Where | What it means for the app |
 |---|---|---|
-| The seam | `web/src/host.ts`: `host.native` (true when `window.vinylripHost` exists before the page loads), `local`, `home`, `appSwitch`, `setAppSwitch` | A5 grows it; nothing else in the page asks where it is running |
+| The seam | `web/src/host.ts`: `host.native` (true when `window.leadertapeHost` exists before the page loads), `local`, `home`, `appSwitch`, `setAppSwitch` | A5 grows it; nothing else in the page asks where it is running |
 | Room for the window buttons | `TitleBar` in `Shell.tsx`: 78px at the left when `host.native` | B2 puts the buttons there |
 | The app's switches | `TheApp` in `Settings.tsx` (open at login, menu bar, Dock), shown when `host.native` | B7 makes them work |
 | ⌘, and ⌃⌘S | `useKeys` in `Shell.tsx` | B2's menus take them over inside the app |
 | Starting the engine | `serve()` in `cli.py`: uvicorn on `127.0.0.1`, a sentence printed when up, Ctrl-C stops it | A2 adds the app's way of starting it |
 | Keeping others out | `guard` in `server/app.py`: only answers to the hosts `localhost` and `127.0.0.1`, and anything that changes something needs the token written into the page. So another website can't use the engine | Enough for the app; A2 lets the shell choose the token, so it can make its own calls |
-| Where vinylrip keeps its own things | `paths.py`: a copy that isn't a checkout keeps them in `~/Library/Application Support/vinylrip/` and `~/Library/Caches/vinylrip/`, and the bundled engine isn't a checkout | Nothing for the app to set |
-| The two folders: recordings, and the files made | `folders.py`, and Settings › Files, where each is typed as a path and checked. Installed, they're `~/Music/vinylrip/Raw Recordings` and `~/Music/vinylrip/Processed Rips` until changed | A3 and B8 add "Change…" |
-| A rip's recording | `Job.recording`, a whole path, and `Job.ours`: whether vinylrip wrote it. "Delete rip" trashes it only if so | A3 makes rips of files where they are |
+| Where Leadertape keeps its own things | `paths.py`: a copy that isn't a checkout keeps them in `~/Library/Application Support/Leadertape/` and `~/Library/Caches/Leadertape/`, and the bundled engine isn't a checkout | Nothing for the app to set |
+| The two folders: recordings, and the files made | `folders.py`, and Settings › Files, where each is typed as a path and checked. Installed, they're `~/Music/Leadertape/Raw Recordings` and `~/Music/Leadertape/Processed Rips` until changed | A3 and B8 add "Change…" |
+| A rip's recording | `Job.recording`, a whole path, and `Job.ours`: whether Leadertape wrote it. "Delete rip" trashes it only if so | A3 makes rips of files where they are |
 | The files made | Exports: shown once after a make (`Job.made_seen`), then not followed | File › Show in Finder only while they're shown (B2) |
 | Showing a file in Finder | `POST /api/jobs/{id}/reveal` (`open -R`) | The menu's item uses it |
 | Notifications | `pipeline.notify` runs `osascript`; `server/notices.py` decides which go out | A2 hands them to the shell; they stop arriving under Script Editor's name |
@@ -95,7 +95,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 | The page's own build | `server/webbuild.py`: does nothing when there's no `web/` folder beside the package | Nothing to switch off in the bundle |
 | Fonts | `@fontsource-variable/jetbrains-mono`, built into the page | The page asks nothing of the network for itself |
 | What the page keeps in the browser | `localStorage`: the theme, the sidebar full or collapsed, each rip's EQ while it's switched off | Kept per address, so the app's port should stay the same between launches (B2) |
-| Data saved by a newer version | `migrate.py` refuses a rip from a newer vinylrip, and says so | C2 adds the tests, and the same for settings |
+| Data saved by a newer version | `migrate.py` refuses a rip from a newer Leadertape, and says so | C2 adds the tests, and the same for settings |
 | Safari | The browser tests run in Chromium, and in WebKit when asked | The app's web view is Safari's engine: A1 |
 | Keeping the Mac awake | Nothing | B3 |
 
@@ -108,21 +108,21 @@ in WKWebView. The server is there already, and already refuses other websites (s
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find
   things by their words and roles, so a package may have to change some: only to follow a change this plan asks
   for, and the pull request says which and why.
-- **Run the whole suite before and after** (`VINYLRIP_REQUIRE_E2E=1 .venv/bin/pytest`) and write down the counts.
+- **Run the whole suite before and after** (`LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest`) and write down the counts.
   After changing a test that waits on something, run this stress check too, three times:
 
   ```
   .venv/bin/pytest -q -n 12 tests/test_e2e.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py
   ```
 
-- **After changing `server/schemas.py`**, run `.venv/bin/python -m vinylrip.server.openapi` and commit
+- **After changing `server/schemas.py`**, run `.venv/bin/python -m leadertape.server.openapi` and commit
   `web/src/api.gen.ts`.
 - **Use the page's own parts** (`web/src/ui.tsx`) and colours. No rounded corners, no new font.
-- **`vinylrip serve` in a browser keeps working exactly as it does.** Every engine change in this plan sits
-  behind `--app`, `--fake-host` or a setting whose default is today's behaviour. The command line (`vinylrip
+- **`leadertape serve` in a browser keeps working exactly as it does.** Every engine change in this plan sits
+  behind `--app`, `--fake-host` or a setting whose default is today's behaviour. The command line (`Leadertape
   FILE …`) isn't touched.
 - **Nik's own data is never used for a check.** Everything a script or an agent launches gets
-  `VINYLRIP_HOME`, `VINYLRIP_CACHE`, `VINYLRIP_ENV` and its folders pointed at a temporary place.
+  `LEADERTAPE_HOME`, `LEADERTAPE_CACHE`, `LEADERTAPE_ENV` and its folders pointed at a temporary place.
 
 **The words people read**
 
@@ -130,7 +130,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
   *ID tracks*, *ID'ing tracks*. The *interface* and its *inputs*. *Volume* for how loud the files are; "level" only
   for the input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s.
 - A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
-- A folder is written from the home folder down, with " › " between the parts ("Music › vinylrip › Raw
+- A folder is written from the home folder down, with " › " between the parts ("Music › Leadertape › Raw
   Recordings"), never as `/Users/…`; the whole path is in its help balloon. `pathText` in `ui.tsx` does it.
 - The path is the control that shows a file in Finder. "Show in Finder" is only ever a menu item.
 
@@ -140,7 +140,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
   the shell needs to know something, the engine tells it in a form ready to show (a title, a fraction, a
   sentence). The words stay in one place, and the Swift stays small enough to check by hand.
 - **Swift without a project file.** The shell is a Swift package (`mac/Package.swift`), built with `swift
-  build`, and made into `vinylrip.app` by a script. No `.xcodeproj`: they don't merge and agents can't review
+  build`, and made into `Leadertape.app` by a script. No `.xcodeproj`: they don't merge and agents can't review
   them. (B0 confirms this builds with the tools on Nik's Mac.)
 - **What a Mac package shows for itself.** The app built and launched by `mac/check.sh` (B1), which starts it
   on a pretend interface with its data in a temporary folder, drives the engine through a recording, quits it,
@@ -190,7 +190,7 @@ Finding the differences in a browser is far cheaper than finding them inside the
 
 **What:**
 - The browser tests can run in WebKit: `tests/test_e2e.py`'s `browser` fixture takes the engine from an
-  environment variable (`VINYLRIP_E2E_BROWSER=webkit`; Chromium stays the default). On the Mac:
+  environment variable (`LEADERTAPE_E2E_BROWSER=webkit`; Chromium stays the default). On the Mac:
   `.venv/bin/playwright install webkit` once.
 - Run the whole browser suite in WebKit. Each failure is either a real difference (fix the page) or a test
   that leaned on Chromium (fix the test, and say so).
@@ -203,7 +203,7 @@ the app will switch it off in B2, Safari won't); the meters' event stream reconn
 dropping a file and a cover; the waveform's drawing speed on a Retina screen; select boxes, number fields,
 scrollbars and focus rings, which Safari draws its own way.
 
-**Nik can:** use vinylrip in Safari at `http://127.0.0.1:8765/` and find nothing that differs from Chrome.
+**Nik can:** use Leadertape in Safari at `http://127.0.0.1:8765/` and find nothing that differs from Chrome.
 
 **Tests:** the suite, twice (Chromium, WebKit), counts written down for both.
 
@@ -225,12 +225,12 @@ playing after the Mac has slept.
 
 ### A2. The engine, started by an app
 
-**What:** `vinylrip serve --app` (hidden, like `--fake-input`), which changes five things:
+**What:** `leadertape serve --app` (hidden, like `--fake-input`), which changes five things:
 
 1. **Ready, as a line.** Instead of the sentence, one JSON line on stdout once it's listening:
    `{"t": "ready", "port": 8766, "version": "0.1.0"}`. `--port 0` is allowed and picks a free port.
-2. **The shell chooses the token.** It comes from the environment (`VINYLRIP_TOKEN`; the shell makes a new one
-   each launch) and is passed to `create_app`, which already takes one. The shell sends it as `X-Vinylrip-Token`
+2. **The shell chooses the token.** It comes from the environment (`LEADERTAPE_TOKEN`; the shell makes a new one
+   each launch) and is passed to `create_app`, which already takes one. The shell sends it as `X-Leadertape-Token`
    with its own calls (Stop, a file opened from Finder), as the page does. Nothing else about who may use the
    engine changes: see `guard` in section 2. (This plan first asked for a second key, on the belief that any
    website could post to the engine. It can't.)
@@ -248,7 +248,7 @@ playing after the Mac has slept.
 accepted, and refused with another; closing stdin stops it within a few seconds, with a recording on the pretend
 interface kept as a rip; a notification arrives as a line and `osascript` isn't run.
 
-**Nik can:** nothing new to see; `vinylrip serve` is unchanged.
+**Nik can:** nothing new to see; `leadertape serve` is unchanged.
 
 
 ### A3. Files by path, and Locate…
@@ -282,10 +282,10 @@ file where it is; move the file in Finder; open the rip and "Locate…" it.
 
 The same idea as the pretend interface (`--fake-input`).
 
-**What:** `vinylrip serve --fake-host` (hidden) serves the page with `window.vinylripHost` set to a stand-in:
-switches kept in memory, every call recorded in `window.vinylripHostCalls`, `chooseFolder` and `chooseFile`
+**What:** `leadertape serve --fake-host` (hidden) serves the page with `window.leadertapeHost` set to a stand-in:
+switches kept in memory, every call recorded in `window.leadertapeHostCalls`, `chooseFolder` and `chooseFile`
 answered by a small text box (a path typed in), and events the shell would send available as
-`window.vinylripHost.send(name, detail)` from the console.
+`window.leadertapeHost.send(name, detail)` from the console.
 
 **Why:** everything behind `host.native` (the 78px gap, "The app" in Settings, the folders' "Change…",
 "Locate…") can be seen and tested in a browser, without the app.
@@ -293,7 +293,7 @@ answered by a small text box (a path typed in), and events the shell would send 
 **Tests:** the existing test that a plain browser never shows native-only parts stays; new ones show each
 part appearing under `--fake-host` and each call being made.
 
-**Nik can:** `vinylrip serve --fake-host`, and see Settings as the app will show it.
+**Nik can:** `leadertape serve --fake-host`, and see Settings as the app will show it.
 
 
 ### A5. The bridge
@@ -316,10 +316,10 @@ Page → shell (each a message `{name, args, id}`; those that answer do so by `i
 | `chooseFile(purpose)` | The Mac's file panel, for a recording: `open` ("Choose a file…" on New rip) or `locate` (at the recording's old folder) | the path, or nothing |
 | `menus(state)` | What the menus can do now: `{showInFinder: true}` only while the success screen is up | |
 | `themeChanged(theme)` | `light`, `dark` or `system`: the window's own parts follow | |
-| `notifications` | Whether macOS lets vinylrip notify | `allowed`, `denied` or `unasked` |
-| `openNotificationSettings` | System Settings, at vinylrip's notifications | |
+| `notifications` | Whether macOS lets Leadertape notify | `allowed`, `denied` or `unasked` |
+| `openNotificationSettings` | System Settings, at Leadertape's notifications | |
 
-Shell → page (a `vinylrip:host` event; `detail.name`):
+Shell → page (a `leadertape:host` event; `detail.name`):
 
 | Name | The page does |
 |---|---|
@@ -329,12 +329,12 @@ Shell → page (a `vinylrip:host` event; `detail.name`):
 | `window`, with `fullscreen` | closes the 78px gap in full screen (the window buttons are gone), reopens it after |
 | `showInFinder` | File › Show in Finder: what the success screen's folder line does |
 
-`window.vinylripHost` itself carries what the page needs at once: the app's version and the switches' values.
+`window.leadertapeHost` itself carries what the page needs at once: the app's version and the switches' values.
 
 **In the page:** "Choose a file…" on New rip calls `chooseFile` and then `inbox/local` when `host.native`, and
 opens the browser's file box otherwise; the success screen tells the shell with `menus` as it comes and goes;
 the title bar tells the shell about drags (only when `host.native`); the theme switch tells it; the key listener in `Shell.tsx` leaves ⌘, and ⌃⌘S to the shell when `host.native` (the menus have them,
-and they'd fire twice); Settings › Notifications says "Notifications are switched off for vinylrip in System
+and they'd fire twice); Settings › Notifications says "Notifications are switched off for Leadertape in System
 Settings" with a button when the answer is `denied`.
 
 A recording dropped on the window isn't the page's to handle in the app: the shell takes it (B6), because a
@@ -350,13 +350,13 @@ Worth a day at most. Its code may be kept as the start of B1 and B2 or thrown aw
 are written at the foot of this plan either way.
 
 **What:** the smallest thing that can be put in front of a turntable: a Swift window with a web view; a
-Python from python-build-standalone with vinylrip installed in it, inside the bundle; Homebrew's ffmpeg copied
+Python from python-build-standalone with Leadertape installed in it, inside the bundle; Homebrew's ffmpeg copied
 in; the engine started by the app; all of it signed (ad hoc is enough) with the hardened runtime on.
 
 **It answers:**
 
 1. Does `swift build` make an AppKit and WebKit app with the Command Line Tools alone, or is Xcode needed?
-2. Recording: does macOS ask for the microphone in vinylrip's name (with `NSMicrophoneUsageDescription` in
+2. Recording: does macOS ask for the microphone in Leadertape's name (with `NSMicrophoneUsageDescription` in
    `Info.plist`), and does the record worker, two processes down, then get audio? What exactly must be signed
    with the audio-input entitlement: the shell, the bundled `python3`, or both?
 3. sounddevice hands audio to Python through a cffi callback. Does that run under the hardened runtime as it
@@ -390,9 +390,9 @@ it for the engine), and that's Nik's call too.
 
 Needs B0's answers.
 
-**What:** `mac/build.sh` makes `dist/vinylrip.app` from a clean checkout, the same way every time:
+**What:** `mac/build.sh` makes `dist/Leadertape.app` from a clean checkout, the same way every time:
 
-1. Build the page (`npm ci`, `npm run build`) and vinylrip's wheel.
+1. Build the page (`npm ci`, `npm run build`) and Leadertape's wheel.
 2. Fetch a pinned python-build-standalone release (3.13, Apple silicon only: decided 12 December), checked
    against a checksum written in the script; install the wheel into it with its dependencies at pinned
    versions (`mac/requirements.lock`); take out what isn't needed (pip, tests, IDLE, Tk); then compile every
@@ -405,19 +405,19 @@ Needs B0's answers.
    test suite with the bundle's `bin` first on `PATH`.
 4. Compile the shell (`swift build -c release`) and lay out the bundle of section 1, with `Info.plist` made
    from a template: the version from `pyproject.toml`, the bundle identifier, `NSMicrophoneUsageDescription`
-   ("vinylrip records from your audio interface."), `LSMultipleInstancesProhibited`, macOS 13 as the oldest.
+   ("Leadertape records from your audio interface."), `LSMultipleInstancesProhibited`, macOS 13 as the oldest.
 5. Gather the licences of everything bundled into `Resources/licences/` (Python, numpy, scipy and what its
    wheel carries, mutagen, FastAPI and its dependencies, sounddevice and PortAudio, ffmpeg, LAME, soxr, the
    font).
 6. Sign everything, inside out (every `.so` and `.dylib`, `python3`, ffmpeg, ffprobe, then the app), with the
-   identity named in `VINYLRIP_SIGN_IDENTITY`, ad hoc if it's unset, with the entitlements B0 found.
+   identity named in `LEADERTAPE_SIGN_IDENTITY`, ad hoc if it's unset, with the entitlements B0 found.
 
 And `mac/check.sh`, the check every later package runs (section 3): builds, launches on a pretend interface
-(the shell passes `VINYLRIP_FAKE_INPUT` through as `--fake-input`) with temporary data, reads the port and token
+(the shell passes `LEADERTAPE_FAKE_INPUT` through as `--fake-input`) with temporary data, reads the port and token
 the shell wrote for it, records ten seconds, stops, sees the rip, quits the app, and sees no `python` or
 `ffmpeg` of its own left.
 
-**Nik can:** `mac/build.sh && open dist/vinylrip.app`.
+**Nik can:** `mac/build.sh && open dist/Leadertape.app`.
 
 
 ### B2. The shell
@@ -429,7 +429,7 @@ there's no blank second while Python starts. The shell makes a token, starts the
 `Resources/bin` first on `PATH` and `PYTHONDONTWRITEBYTECODE=1`, and waits for "ready". It asks for port 8766
 (the page's theme and sidebar are remembered per address) and takes any free one if that's taken. That loses
 the theme and sidebar whenever 8766 is busy: keeping those two in the engine's settings instead would make the
-port not matter. Say which in the pull request. Then it loads the page. The engine's stderr goes to `~/Library/Logs/vinylrip/engine.log`,
+port not matter. Say which in the pull request. Then it loads the page. The engine's stderr goes to `~/Library/Logs/Leadertape/engine.log`,
 started afresh at 5 MB.
 
 **When the engine doesn't start, or stops:** the window says so in plain words, with the log's last lines,
@@ -457,11 +457,11 @@ rip itself.
 
 | Menu | Items |
 |---|---|
-| vinylrip | About vinylrip · Settings… ⌘, · Hide, Hide Others, Show All · Quit ⌘Q |
+| Leadertape | About Leadertape · Settings… ⌘, · Hide, Hide Others, Show All · Quit ⌘Q |
 | File | New Rip ⌘N · Open Recording… ⌘O (B6) · Show in Finder ⇧⌘R (only while the success screen is up: A5's `menus`) · Close Window ⌘W |
 | Edit | Undo ⌘Z (the `undo` event) · Cut, Copy, Paste, Select All (without these, ⌘C and ⌘V don't work in a web view) |
 | View | Show / Hide Sidebar ⌃⌘S · Rips · To Review · Actual Size, Zoom In, Zoom Out · Enter Full Screen |
-| Window | Minimize · Zoom · vinylrip (brings the window back) |
+| Window | Minimize · Zoom · Leadertape (brings the window back) |
 | Help | Keyboard Shortcuts (the page's own `?` help) |
 
 The page's other keys (Space, J, K, I, O and the rest on Review) stay the page's.
@@ -499,7 +499,7 @@ alert's words; `pmset -g assertions` shows the assertion while recording and not
 
 Needs B2.
 
-**What:** each `notify` line from the engine becomes a notification from vinylrip itself, with its icon.
+**What:** each `notify` line from the engine becomes a notification from leadertape itself, with its icon.
 Clicking one brings the window forward at that rip. macOS is asked for permission the first time one would be
 sent, or when "Show system notifications" is switched on, not at first launch. Settings › Notifications shows
 the `denied` line of A5 when macOS says no.
@@ -515,7 +515,7 @@ Needs B2. There is no mock of this; Nik looks at it on the Mac before it's calle
 **What:** while a record is being recorded, and the "menu bar" switch is on, a status item: a dot and the time,
 `● 07:42`, in the menu bar's own font with fixed-width digits so it doesn't jiggle. Clicking it opens a menu:
 the L and R levels as two bars moving at the meters' rate; the status line as the Recording page gives it
-("Playing", "Needle up", …); "Stop Recording"; "Open vinylrip". It appears when recording starts and goes when
+("Playing", "Needle up", …); "Stop Recording"; "Open Leadertape". It appears when recording starts and goes when
 it ends. It takes the time, levels and status from `/api/record/events` and stops with `/api/record/stop`: the
 same stream and the same call the page uses, so the two can't disagree.
 
@@ -550,9 +550,9 @@ bar during a make, a drop on the icon, a drop on the window, a cover image still
 
 Needs B2.
 
-**What:** `setAppSwitch` and the values in `window.vinylripHost` become real. "Menu bar" and "Dock progress"
+**What:** `setAppSwitch` and the values in `window.leadertapeHost` become real. "Menu bar" and "Dock progress"
 are kept in the app's own preferences and obeyed by B5 and B6. A fourth switch, "Check for updates automatically", is added to the page's list
-(`AppSwitch` in `host.ts`) for C2 to obey. "Open vinylrip at login" registers the app as a
+(`AppSwitch` in `host.ts`) for C2 to obey. "Open Leadertape at login" registers the app as a
 login item (`SMAppService`), and shows what macOS says is so, not what was last clicked: a person can switch
 it off in System Settings.
 
@@ -565,7 +565,7 @@ Needs B2, A3.
 
 **What:** `chooseFolder` opens the Mac's folder panel at the current folder, with "New Folder" allowed, and
 answers with the path. It serves both of the Files pane's folders (recordings, and the files made). If the chosen folder is one macOS guards (Desktop, Documents, a removable drive), the
-permission question comes up in vinylrip's name at the first recording or make there; check that it does and
+permission question comes up in Leadertape's name at the first recording or make there; check that it does and
 that refusing it gives Settings' plain sentence about the folder, not a stack of errors.
 
 **Tests:** by eye: Music, an external drive, Documents refused.
@@ -576,10 +576,10 @@ that refusing it gives Settings' plain sentence about the folder, not a stack of
 Needs B2.
 
 **What:** an app icon made from the page's mark by a script (`mac/icon/`: one SVG in, the `.icns` out), in the
-shape macOS icons take. Nik may redraw the SVG; the script stays. "About vinylrip": the version, one line of
+shape macOS icons take. Nik may redraw the SVG; the script stays. "About Leadertape": the version, one line of
 what it is, and "Acknowledgements", which opens the bundled licences.
 
-**Nik can:** see vinylrip in the Dock, in ⌘-Tab and in Finder under its own face.
+**Nik can:** see Leadertape in the Dock, in ⌘-Tab and in Finder under its own face.
 
 
 ### C1. Signing and handing it over
@@ -619,9 +619,9 @@ microphone question, one whole rip.
 
 Needs C1, and B0's tenth answer.
 
-**What a person sees:** vinylrip checks once a day and at launch. When there's a newer version: a window with
+**What a person sees:** Leadertape checks once a day and at launch. When there's a newer version: a window with
 what's new and "Install Update"; it downloads, checks the download, replaces the app and reopens it. "Check for
-Updates…" in the vinylrip menu, and in Settings › General › The app a switch, "Check for updates
+Updates…" in the Leadertape menu, and in Settings › General › The app a switch, "Check for updates
 automatically" (on). It asks once, early on, whether to check automatically, as Mac apps do.
 
 **How:** Sparkle 2, the library most Mac apps outside the App Store use for this.
@@ -633,9 +633,8 @@ automatically" (on). It asks once, early on, whether to check automatically, as 
   both.
 - **Where they're published** (decided 12 December): the disk images as the public repo's GitHub
   releases, the feed on its GitHub Pages. Only the feed's address is written into every copy (each entry in
-  the feed carries its own download address), and it must stay the same for good: on a domain Nik owns,
-  pointed at Pages, if there is one (section 7); the `github.io` address otherwise, which is tied to the
-  account's and the repo's names for good.
+  the feed carries its own download address), and it must stay the same for good:
+  `https://leadertape.app/appcast.xml`, the domain pointed at Pages (section 7).
 - What's new comes from a `CHANGELOG.md` kept in the repo, the newest entry shown in the update window.
 
 **Never update in the middle of something.** While a record is being recorded, tracks are being ID'd or files
@@ -683,12 +682,13 @@ them.
 
 | | | Where |
 |---|---|---|
+| The name | Decided: Leadertape, one word with a capital (`leadertape` where a computer needs it). Engineers spliced white leader tape between the songs on a master, so each gap could be seen; this finds the gaps and cuts there. As it doesn't say "vinyl", the line that goes with it always does: "Leadertape: rip vinyl into tagged tracks." It was vinylrip until 12 December, and what it wrote then is still known as its own (`archive.OLD_NAME`) | B2, B9, C1, C2 |
 | The wrapper | Decided: a small Swift shell with a web view (Tauri and Electron were weighed) | section 1 |
 | Where the work is done | Decided: on Nik's Mac; a Mac build in GitHub Actions once the repo is public | section 3 |
 | A recording the person already has | Decided: used where it is, never copied, never trashed | A3, B6 |
 | A recording that has moved | Decided: "Locate…", checked by its checksum; no bookmarks | A3, B6 |
 | The files made | Decided: not followed after the success screen; File › Show in Finder only there; no dragging out | B2 |
-| Existing rips | Decided: not brought over. The app starts empty; rips made from the checkout stay there and still open with `vinylrip serve` | |
+| Existing rips | Decided: not brought over. The app starts empty; rips made from the checkout stay there and still open with `leadertape serve` | |
 | Closing the window | Decided: doesn't quit | B3 |
 | Macs | Decided: Apple silicon only | B1 |
 | Who it's for | Decided: other people too, so Developer ID and notarised | C1 |
@@ -707,10 +707,15 @@ them.
 
 ## 7. Still open
 
-- **The domain**, for the feed's address and the bundle identifier (`com.<domain>.vinylrip`). Both are hard or
-  impossible to change once the first copy ships. Without one, the feed lives at the `github.io` address, the
-  identifier is something like `io.github.mygoodgomez.vinylrip`, and the GitHub account and repo have to keep their
-  names. Asked again on 12 December: no answer yet. Needed by C1; until then builds use the `io.github` one.
+- **Registering the domain, leadertape.app** (free on 12 December), with auto-renew on. It's written into every
+  copy, as the feed's address (`https://leadertape.app/appcast.xml`) and, reversed, the bundle identifier
+  (`app.leadertape`); both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS
+  only. Register it before B0, whose build is the first to carry the identifier.
+- **The rest of the name's checks:** the USPTO's search shows nothing for it (Nik, 12 December). Not looked at yet: the
+  UK's and the EU's trademark registers, and the handles (`leadertape`, `leadertapeapp`). leadertape.com belongs to a
+  maker of foam tape. Before selling it, a trademark lawyer's search.
+- **The repo's new name:** a public `leadertape` repo, made as issue #86 says. Until then this one is still
+  `mygoodgomez/vinylrip`, and so is the README's clone line.
 - **The Apple Developer Program:** not joined yet. To join once B0 shows the app can record, so that C1 doesn't wait
   on it. Until then builds are signed ad hoc, and macOS may ask for the microphone again after each one.
 - **The licence:** issue #104.
@@ -722,9 +727,9 @@ them.
 
 - **The engine and the page don't change.** The app is a shell around what's already tested, so the tests and
   the browser stay useful for good.
-- **The browser stays a second way in.** `vinylrip serve` keeps working: if the app breaks, records can still
+- **The browser stays a second way in.** `leadertape serve` keeps working: if the app breaks, records can still
   be ripped and problems looked into.
-- **Native where it shows.** The menu bar meters, Dock progress, notifications under vinylrip's name and the
+- **Native where it shows.** The menu bar meters, Dock progress, notifications under Leadertape's name and the
   title bar's buttons are direct AppKit calls.
 - **The riskiest question is asked first** (B0), before anything is built on its answer.
 
@@ -747,9 +752,9 @@ them.
 
 | | Why it can't change | Proposed |
 |---|---|---|
-| The address updates come from | Written into every copy | A domain Nik owns, pointed at GitHub Pages (section 7) |
+| The address updates come from | Written into every copy | `leadertape.app`, pointed at GitHub Pages (section 7) |
 | The update signing key | Lost, no installed copy can be updated again | In the keychain, with a copy kept somewhere other than this Mac |
-| The bundle identifier | Permissions, settings and the login item hang off it | Under that same domain, reversed |
+| The bundle identifier | Permissions, settings and the login item hang off it | `app.leadertape`: that domain, reversed |
 | The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart) |
 
 ### What comes round every year
@@ -770,7 +775,7 @@ them.
 - **Old rips open in new versions**, always. C2 has a test for each direction; it's a promise from the first
   version on.
 - **What's made is theirs whatever happens to the app:** ordinary tagged files in their Music folder, with
-  nothing only vinylrip can read, and nothing vinylrip keeps watch over once they're made. Keep that true.
+  nothing only Leadertape can read, and nothing Leadertape keeps watch over once they're made. Keep that true.
 - **A way back from a bad release:** earlier downloads stay up, and no version changes the data in a way an
   older one can't recognise and refuse.
 

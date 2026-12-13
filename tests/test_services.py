@@ -3,8 +3,8 @@ the catalog that knows their site. No patching of the pipeline: each test hands 
 
 import pytest
 
-from vinylrip import VinylripError, discogs, events, genres, metadata, pipeline, services, tracklist
-from vinylrip.plan import Item, Report
+from leadertape import LeadertapeError, discogs, events, genres, metadata, pipeline, services, tracklist
+from leadertape.plan import Item, Report
 
 from conftest import offline
 
@@ -83,7 +83,7 @@ def test_a_link_with_its_tracks_named():
     disc = Catalog("discogs", page=release("discogs", titles=["First", "Second", "Third"]))
     (g,), _ = groups("https://www.discogs.com/release/1\nTracks: A1, A3", offline(catalogs=[disc]))
     assert [it.title for it in g.items] == ["First", "Third"] and not g.whole
-    with pytest.raises(VinylripError, match="Tracks: B9 isn't on"):
+    with pytest.raises(LeadertapeError, match="Tracks: B9 isn't on"):
         groups("https://www.discogs.com/release/1\nTracks: B9", offline(catalogs=[disc]))
     # Typed tracks with a link are matched to the release's by title, else by position.
     (g,), _ = groups("Album: Mine\nhttps://www.discogs.com/release/1\nA1 Frist\nA3 Something Else",
@@ -92,7 +92,7 @@ def test_a_link_with_its_tracks_named():
 
 
 def test_a_link_that_cant_be_read():
-    with pytest.raises(VinylripError, match="no tracklist vinylrip can read"):
+    with pytest.raises(LeadertapeError, match="no tracklist Leadertape can read"):
         groups("https://www.discogs.com/release/1", offline(catalogs=[Catalog("discogs")]))
 
 
@@ -180,7 +180,7 @@ def test_a_catalog_that_cant_be_reached():
     """Offline, or a catalog down: the rip goes on, tagged from the tracklist, and says why."""
     class Down(Catalog):
         def find(self, artist, album, titles, catno):
-            raise VinylripError("Couldn't reach TEST")
+            raise LeadertapeError("Couldn't reach TEST")
 
     later = Catalog("discogs", has=release("discogs"))
     (g,), _ = groups(TYPED, offline(catalogs=[Down("apple"), later]))

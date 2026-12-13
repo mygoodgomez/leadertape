@@ -1,8 +1,8 @@
 // The server's JSON API. Every request that changes something carries the token from the page.
 
-const token = document.querySelector<HTMLMetaElement>('meta[name="vinylrip-token"]')?.content ?? "";
+const token = document.querySelector<HTMLMetaElement>('meta[name="leadertape-token"]')?.content ?? "";
 
-// The shapes come from the server (src/vinylrip/server/schemas.py), generated into api.gen.ts.
+// The shapes come from the server (src/leadertape/server/schemas.py), generated into api.gen.ts.
 import type {
   Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InputDevices, Saved, Job, JobSettings, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
@@ -72,7 +72,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     res = await send(method, path, body);
   } catch {
     setOnline(false);
-    throw new OfflineError("vinylrip isn't running. Start it again with `vinylrip serve`.");
+    throw new OfflineError("Leadertape isn't running. Start it again with `leadertape serve`.");
   }
   setOnline(true);
   return handle<T>(res);
@@ -83,7 +83,7 @@ function send(method: string, path: string, body?: unknown) {
   const json = body !== undefined && !(body instanceof FormData);
   return fetch(path, {
     method,
-    headers: { "x-vinylrip-token": token, ...(json ? { "content-type": "application/json" } : {}) },
+    headers: { "x-leadertape-token": token, ...(json ? { "content-type": "application/json" } : {}) },
     body: json ? JSON.stringify(body) : (body as FormData | undefined),
   });
 }
@@ -140,7 +140,7 @@ export const api = {
   /** The take goes to the Trash; the rip waits for another. */
   startAgain: (id: string) => call<Job>("POST", `/api/jobs/${id}/again`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
-  /** Show a made file in the Finder, selected: the one named, or the first. Only from the Mac vinylrip runs on. */
+  /** Show a made file in the Finder, selected: the one named, or the first. Only from the Mac Leadertape runs on. */
   reveal: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, name ? { name } : {}),
   /** The same for a file Make files would replace, named as `FilesThere` lists it; or, with no name, their folder. */
   revealThere: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, { there: true, ...(name && { name }) }),
@@ -177,7 +177,7 @@ export const api = {
   reportUrl: (id: string) => `/api/jobs/${id}/report`,
   /** The same report, as data for the page. */
   report: (id: string) => call<Report>("GET", `/api/jobs/${id}/report/data`),
-  /** What vinylrip makes of a tracklist (text or a release link), or what it needs added. */
+  /** What Leadertape makes of a tracklist (text or a release link), or what it needs added. */
   checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
   /** Recording from the audio interface: the inputs there are now, and the take. */
   inputs: () => call<InputDevices>("GET", "/api/record/inputs"),
@@ -186,7 +186,7 @@ export const api = {
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
   /** Stop checking the level (New rip's live meter), and never a take being recorded. Sent even as the page
    * closes (`keepalive`), so the interface isn't left listening. */
-  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-vinylrip-token": token } })
+  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-leadertape-token": token } })
     .then((res) => handle<RecordStatus>(res)),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
@@ -200,7 +200,7 @@ export const api = {
       files.forEach((f) => form.append("files", f, f.name));
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/inbox");
-      xhr.setRequestHeader("x-vinylrip-token", token);
+      xhr.setRequestHeader("x-leadertape-token", token);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));

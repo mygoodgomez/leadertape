@@ -103,7 +103,7 @@ function TheApp() {
   return (
     <Section title="The app">
       <div className="space-y-5">
-        <Row label="At login"><AppSwitchRow name="open_at_login" label="Open vinylrip at login" /></Row>
+        <Row label="At login"><AppSwitchRow name="open_at_login" label="Open Leadertape at login" /></Row>
         <Row label="Menu bar" hint="The time and the levels, with “Stop”, while a record plays.">
           <AppSwitchRow name="menu_bar" label="Show the recording in the menu bar" />
         </Row>
@@ -189,7 +189,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   </p>
                 )}
               </Row>
-              <Row label="Level" hint="vinylrip can't change the interface's gain: turn its knob.">
+              <Row label="Level" hint="Leadertape can't change the interface's gain: turn its knob.">
                 <div className="max-w-xl">
                   <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)}
                     meters={live.ours ? meters : []} onResetClips={resetClips} />
@@ -310,10 +310,10 @@ function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now
   );
 }
 
-/** A folder, written as the page writes one ("Music › vinylrip › Raw Recordings") until you're in the field: then
+/** A folder, written as the page writes one ("Music › Leadertape › Raw Recordings") until you're in the field: then
  * it's the path, to type over. It's checked and saved as you leave the field; if it can't be used, what you typed
  * stays, with why under it and a button to check it again (once the folder's been made, or its disk plugged in).
- * Emptied, it goes back to the folder vinylrip started with; Esc, to the one that's set. */
+ * Emptied, it goes back to the folder Leadertape started with; Esc, to the one that's set. */
 function FolderField({ label, name, path, flag, onSaved }: {
   label: string; name: "recordings_folder" | "files_folder"; path: string; flag: boolean; onSaved: (now: AppSettings) => void;
 }) {
@@ -348,7 +348,7 @@ function FolderField({ label, name, path, flag, onSaved }: {
   if (flag) {
     return (
       <p className="pt-1.5 text-sm">
-        <span {...help(path)}>{pathText(path)}</span> <span className="text-mute">// set by “vinylrip serve”</span>
+        <span {...help(path)}>{pathText(path)}</span> <span className="text-mute">// set by “leadertape serve”</span>
       </p>
     );
   }
@@ -388,7 +388,7 @@ const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; examp
 ];
 
 /** Which macOS notifications the server sends: none, or (with Show system notifications on) those switched on.
- * They come from the Mac running vinylrip, whichever browser this is. */
+ * They come from the Mac running Leadertape, whichever browser this is. */
 function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: NotifySettings) => void }) {
   const flag = s.notify_off_by_flag;       // started with --no-notify: nothing here can be changed
   const on = s.notify.on;
@@ -398,7 +398,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
     setTest({ sending: true, said: null });
     try {
       await api.testNotification();
-      setTest({ sending: false, said: "Sent. If nothing appeared, look in System Settings › Notifications: vinylrip's are listed under Script Editor." });
+      setTest({ sending: false, said: "Sent. If nothing appeared, look in System Settings › Notifications: Leadertape's are listed under Script Editor." });
     } catch (e) {
       setTest({ sending: false, said: problem(e) });
     }
@@ -407,10 +407,10 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
   return (
     <Section title="Notifications">
       <div className="space-y-5">
-        <Row label="Show" hint={flag ? undefined : on ? undefined : "Off: vinylrip shows no system notifications. Switch them on to choose which."}>
+        <Row label="Show" hint={flag ? undefined : on ? undefined : "Off: Leadertape shows no system notifications. Switch them on to choose which."}>
           <SwitchLine label="Show system notifications" checked={on && !flag} disabled={flag}
             onChange={(v) => onChange({ ...s.notify, on: v })} />
-          {flag && <p className="mt-1.5 text-xs text-ink-2">Off: vinylrip was started with <code className="font-mono">--no-notify</code>.</p>}
+          {flag && <p className="mt-1.5 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
         </Row>
         {on && !flag && (
           <>
@@ -445,7 +445,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
   const [token, setToken] = useState("");
   return (
     <Section title="Discogs">
-      <Row label="Token" hint="Lets vinylrip search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
+      <Row label="Token" hint="Lets Leadertape search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
         {s.discogs_from_env ? (
           <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
         ) : s.discogs_token_set ? (

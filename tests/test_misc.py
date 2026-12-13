@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, discogs, inputs, matching, metadata, tagging
+from leadertape import LeadertapeError, discogs, inputs, matching, metadata, tagging
 
 
 @pytest.mark.parametrize("text,seconds", [
@@ -12,7 +12,7 @@ def test_parse_time(text, seconds):
 
 
 def test_parse_time_rejects_junk():
-    with pytest.raises(VinylripError):
+    with pytest.raises(LeadertapeError):
         inputs.parse_time("abc")
 
 
@@ -71,7 +71,7 @@ def test_split_bandcamp_title(raw, artist, expect):
 def test_webbuild_reinstalls_when_the_lockfile_changes(tmp_path):
     import os
 
-    from vinylrip.server import webbuild
+    from leadertape.server import webbuild
 
     assert webbuild.needs_install(tmp_path)                      # no node_modules yet
     (tmp_path / "node_modules").mkdir()
@@ -99,25 +99,25 @@ def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
         monkeypatch.setenv("DISCOGS_TOKEN", token)
     else:
         monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
-    with pytest.raises(VinylripError, match=says):
+    with pytest.raises(LeadertapeError, match=says):
         discogs.get_release(249504)
 
 
-def test_where_vinylrip_keeps_its_own_things(monkeypatch, tmp_path):
-    """Installed, vinylrip's own things are where a Mac keeps an app's: rips, settings, the LAN key and the
+def test_where_leadertape_keeps_its_own_things(monkeypatch, tmp_path):
+    """Installed, Leadertape's own things are where a Mac keeps an app's: rips, settings, the LAN key and the
     Discogs token in Application Support, the cache and the listening slices in Caches. In a checkout they're in
-    the repo, as before. The recordings and the files made aren't vinylrip's own, and stay in ~/Music. Each
-    variable still moves its place, wherever vinylrip runs from."""
+    the repo, as before. The recordings and the files made aren't Leadertape's own, and stay in ~/Music. Each
+    variable still moves its place, wherever Leadertape runs from."""
     from conftest import REAL_WORK
-    from vinylrip import paths
+    from leadertape import paths
     monkeypatch.setattr(paths, "_work", REAL_WORK)
     for name in ("HOME", "CACHE", "ENV"):
-        monkeypatch.delenv(f"VINYLRIP_{name}")
+        monkeypatch.delenv(f"LEADERTAPE_{name}")
     monkeypatch.setenv("HOME", str(tmp_path))
 
     monkeypatch.setattr(paths, "in_checkout", lambda: False)
-    support, caches, music = (tmp_path / "Library/Application Support/vinylrip", tmp_path / "Library/Caches/vinylrip",
-                              tmp_path / "Music/vinylrip")
+    support, caches, music = (tmp_path / "Library/Application Support/Leadertape", tmp_path / "Library/Caches/Leadertape",
+                              tmp_path / "Music/Leadertape")
     assert (paths.home(), paths.jobs(), paths.settings_file(), paths.lan_key_file(), paths.env_file()) == (
         support, support / "jobs", support / "settings.json", support / "lan_key", support / ".env")
     assert (paths.cache(), paths.previews()) == (caches, caches / "previews")
@@ -134,7 +134,7 @@ def test_where_vinylrip_keeps_its_own_things(monkeypatch, tmp_path):
     for in_checkout in (True, False):
         monkeypatch.setattr(paths, "in_checkout", lambda: in_checkout)
         for name in ("HOME", "CACHE", "ENV"):
-            monkeypatch.setenv(f"VINYLRIP_{name}", f"~/elsewhere/{name.lower()}")
+            monkeypatch.setenv(f"LEADERTAPE_{name}", f"~/elsewhere/{name.lower()}")
         assert (paths.home(), paths.cache(), paths.previews(), paths.env_file()) == (
             tmp_path / "elsewhere/home", tmp_path / "elsewhere/cache", tmp_path / "elsewhere/cache/previews",
             tmp_path / "elsewhere/env")

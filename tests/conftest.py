@@ -9,8 +9,8 @@ import pytest
 
 import urllib.request
 
-from vinylrip import events, paths, pipeline
-from vinylrip.services import Services
+from leadertape import events, paths, pipeline
+from leadertape.services import Services
 
 SR = 48000
 
@@ -48,13 +48,13 @@ REAL_WORK = paths._work      # what it really is, for the test of the places the
 
 @pytest.fixture(autouse=True)
 def private_places(tmp_path_factory, monkeypatch):
-    """Every place vinylrip keeps things (paths.py) is a fresh temporary folder in every test, so no test
+    """Every place Leadertape keeps things (paths.py) is a fresh temporary folder in every test, so no test
     can read or change your rips, cache, Discogs token, recordings or made files."""
     root = tmp_path_factory.mktemp("places")
     monkeypatch.setattr(paths, "_work", lambda: root / "work")
     for name in ("HOME", "CACHE"):
-        monkeypatch.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
-    monkeypatch.setenv("VINYLRIP_ENV", str(root / ".env"))
+        monkeypatch.setenv(f"LEADERTAPE_{name}", str(root / name.lower()))
+    monkeypatch.setenv("LEADERTAPE_ENV", str(root / ".env"))
     monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
 
 
@@ -69,12 +69,12 @@ def no_outside_calls(monkeypatch):
 import threading  # noqa: E402
 import traceback  # noqa: E402
 
-from vinylrip import cli, inputs  # noqa: E402
+from leadertape import cli, inputs  # noqa: E402
 
 # What each one really is, for the few tests that call it with its own insides (subprocess.run) replaced.
 REAL_MACOS = {"trash": inputs.trash, "notify": pipeline.notify, "reveal": inputs.reveal}
-_MACOS = {"vinylrip.inputs.trash": "put {} in the Trash", "vinylrip.pipeline.notify": "show the notification {}",
-          "vinylrip.cli.notify": "show the notification {}", "vinylrip.inputs.reveal": "open {} in the Finder"}
+_MACOS = {"leadertape.inputs.trash": "put {} in the Trash", "leadertape.pipeline.notify": "show the notification {}",
+          "leadertape.cli.notify": "show the notification {}", "leadertape.inputs.reveal": "open {} in the Finder"}
 
 
 @pytest.fixture(autouse=True)
@@ -139,8 +139,8 @@ def recording_scanned_once(recording_made_once, tmp_path_factory):
     tl.write_text("First | TEST Artist | TEST EP | 0:35\nSecond | TEST Artist | TEST EP | 0:20\n")
     with pytest.MonkeyPatch.context() as mp:
         for name in ("HOME", "CACHE"):
-            mp.setenv(f"VINYLRIP_{name}", str(root / name.lower()))
-        mp.setenv("VINYLRIP_ENV", str(root / ".env"))
+            mp.setenv(f"LEADERTAPE_{name}", str(root / name.lower()))
+        mp.setenv("LEADERTAPE_ENV", str(root / ".env"))
         mp.delenv("DISCOGS_TOKEN", raising=False)
         with events.listening(lambda e: None):
             pipeline.analyse(pipeline.Options(audio=recording_made_once, tracklist_file=tl, notify=False,
@@ -193,18 +193,18 @@ def stop_jobs(jobs) -> None:
     assert not jobs.thread.is_alive(), "a rip didn't stop when cancelled"
 
 
-# The page, built fresh once a run. The browser tests serve server/static/, and `vinylrip serve` (in
+# The page, built fresh once a run. The browser tests serve server/static/, and `leadertape serve` (in
 # test_serve.py) builds it if it's out of date, so it's built here, in the main process before any worker
 # starts: then no test runs against yesterday's page, and none rebuilds it while another reads it. A build
 # that can't be done is passed to the workers (they inherit the environment) as the browser tests' skip
-# reason. With VINYLRIP_REQUIRE_E2E=1 it ends the run instead, as does a missing Playwright.
-PAGE_PROBLEM = "VINYLRIP_PAGE_PROBLEM"
+# reason. With LEADERTAPE_REQUIRE_E2E=1 it ends the run instead, as does a missing Playwright.
+PAGE_PROBLEM = "LEADERTAPE_PAGE_PROBLEM"
 
 
 def pytest_configure(config):
     import importlib.util
     import os
-    from vinylrip.server import webbuild
+    from leadertape.server import webbuild
 
     if hasattr(config, "workerinput"):          # an xdist worker: the main process has done this already
         return
@@ -217,18 +217,18 @@ def pytest_configure(config):
         os.environ[PAGE_PROBLEM] = problem
     else:
         os.environ.pop(PAGE_PROBLEM, None)
-    if os.environ.get("VINYLRIP_REQUIRE_E2E") == "1":
+    if os.environ.get("LEADERTAPE_REQUIRE_E2E") == "1":
         if not importlib.util.find_spec("playwright"):
             problem = (problem + "\n" if problem else "") + "Playwright isn't installed: pip install -e '.[dev]'."
         if problem:
-            pytest.exit(f"VINYLRIP_REQUIRE_E2E=1, and the browser tests can't run:\n{problem}", returncode=1)
+            pytest.exit(f"LEADERTAPE_REQUIRE_E2E=1, and the browser tests can't run:\n{problem}", returncode=1)
 
 
 # The quick run, for while you work: `pytest -m "not slow"`. A test is slow when it uses a fixture that rips,
 # serves or records, since those are what take the time, and marking by fixture keeps itself up to date as
 # tests are added. The two lists are the exceptions `--durations=0` found (10 December 2026): tests over about
 # a second that use none of those fixtures, because they make audio of their own (minutes of a synthetic take,
-# a recording to clean) or start a vinylrip process; and tests under half a second that use one but never get
+# a recording to clean) or start a Leadertape process; and tests under half a second that use one but never get
 # as far as a rip. Parametrized tests are named once, for all their cases. To check the quick run is still
 # quick: `pytest -m "not slow" --durations=20` should show nothing much over a second.
 SLOW_FIXTURES = {"offline_rip", "job", "cleaned_plan", "client", "server", "record_server", "unplugged_server",

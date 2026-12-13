@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from vinylrip import audio, recorded
-from vinylrip.recorded import Candidate
+from leadertape import audio, recorded
+from leadertape.recorded import Candidate
 
 SR = audio.ANALYSIS_SR
 

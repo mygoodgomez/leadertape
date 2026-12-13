@@ -12,9 +12,9 @@ import mutagen
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, archive, audio, cli, migrate, output, pipeline, tagging
-from vinylrip.output import OutputSpec
-from vinylrip.plan import Plan
+from leadertape import LeadertapeError, archive, audio, cli, migrate, output, pipeline, tagging
+from leadertape.output import OutputSpec
+from leadertape.plan import Plan
 
 from conftest import make_recording, offline
 
@@ -142,7 +142,7 @@ def test_with_nothing_set_a_rip_makes_the_mp3s_it_always_has(job):
     assert plan.options.output == OutputSpec() and plan.out_dir == job.out_root / "TEST Artist - TEST EP"
     out = pipeline.render(plan)
     assert sorted(p.name for p in out.iterdir()) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
-                                                     "TEST Artist - TEST EP - vinylrip report.md"]
+                                                     "TEST Artist - TEST EP - Leadertape report.md"]
     m = mutagen.File(out / "TEST Artist - First.mp3")
     assert m.info.bitrate == 320000 and m.info.bitrate_mode != mutagen.mp3.BitrateMode.VBR and m.tags.version[:2] == (2, 3)
     peak = audio.peak_db(plan.recording, plan.offset + plan.items[0].segment.cut_start,
@@ -188,7 +188,7 @@ def test_as_recorded_keeps_the_samples(job):
 
 def test_as_recorded_turns_down_only_what_goes_over(job):
     """A loud recording, and an EQ that boosts its tones over 0 dBFS: each track is turned down just enough."""
-    from vinylrip.clean import EqSpec
+    from leadertape.clean import EqSpec
     make_recording(job.audio, ((1, 0.0005, 0), (35, 0.7, 220), (3, 0.0005, 0), (20, 0.7, 330), (2, 0.0005, 0)))
     job.output = OutputSpec(formats=["wav"], level="as-recorded")
     job.eq = EqSpec(low_shelf_hz=1000, low_shelf_db=6.0)
@@ -219,9 +219,9 @@ def test_templates():
     assert output.folders(output.DEFAULT_FOLDER, dict(v, album="")) == ["Artist"]
     assert output.folders(output.DEFAULT_FOLDER, dict(v, album="", album_artist="")) == ["Vinyl Rips 2026-12-07"]
     assert output.folders("{catno}/{position}", v) == ["Vinyl Rips 2026-12-07"]
-    with pytest.raises(VinylripError, match=r"\{artsit\}"):
+    with pytest.raises(LeadertapeError, match=r"\{artsit\}"):
         OutputSpec(name="{artsit} - {title}").check()
-    with pytest.raises(VinylripError, match="subfolders"):
+    with pytest.raises(LeadertapeError, match="subfolders"):
         OutputSpec(name="{artist}/{title}").check()
     assert output.label_and_catno("TEST Label – TEST001, Other – X2") == ("TEST Label", "TEST001")
     assert output.label_and_catno("TEST Label – none") == ("TEST Label", "")
@@ -278,7 +278,7 @@ def test_the_cue_sheet_goes_beside_the_recording(job):
     before = plan.recording.read_bytes()
     out = pipeline.render(plan)
     assert sorted(p.name for p in out.iterdir()) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
-                                                     "TEST Artist - TEST EP - vinylrip report.md"]
+                                                     "TEST Artist - TEST EP - Leadertape report.md"]
     cue_file, splits_file = archive.names(plan.recording)
     assert (cue_file.name, splits_file.name) == ("TEST recording.cue", "TEST recording - splits.json")
     assert cue_file.parent == plan.recording.parent and plan.recording.read_bytes() == before
@@ -300,14 +300,30 @@ def test_the_cue_sheet_goes_beside_the_recording(job):
     assert archive.written(plan.recording) == [cue_file, splits_file]
 
 
-def test_a_cue_sheet_vinylrip_didnt_write_is_left_alone(job):
+def test_a_cue_sheet_from_before_the_new_name_is_still_its_own(job):
+    """Leadertape was called vinylrip until December 2026: the cue sheet and splits it wrote beside a recording then
+    are replaced when the files are made again, and go when the rip does, as its own."""
+    job.output = OutputSpec(archive=True)
+    plan = pipeline.analyse(job, offline())
+    pipeline.render(plan)
+    cue, splits = archive.names(plan.recording)
+    cue.write_text(cue.read_text().replace('REM COMMENT "Leadertape ', 'REM COMMENT "vinylrip '))
+    doc = json.loads(splits.read_text())
+    splits.write_text(json.dumps({"vinylrip": doc.pop("leadertape"), **doc}))
+    assert archive.written(plan.recording) == [cue, splits]
+    pipeline.render(plan)
+    assert "vinylrip" not in cue.read_text() + splits.read_text()
+    assert 'REM COMMENT "Leadertape ' in cue.read_text() and "leadertape" in json.loads(splits.read_text())
+
+
+def test_a_cue_sheet_leadertape_didnt_write_is_left_alone(job):
     """One beside the recording already (from another app, or for another recording of the same name) isn't
-    written over, and isn't counted as vinylrip's: the report says so, and the files are made."""
+    written over, and isn't counted as Leadertape's: the report says so, and the files are made."""
     job.output = OutputSpec(archive=True)
     plan = pipeline.analyse(job, offline())
     cue, splits = archive.names(plan.recording)
     cue.write_text('FILE "TEST recording.aif" WAVE\n  TRACK 01 AUDIO\n')
-    splits.write_text(json.dumps({"vinylrip": "0.1", "recording": "TEST recording.wav"}))
+    splits.write_text(json.dumps({"leadertape": "0.1", "recording": "TEST recording.wav"}))
     theirs = cue.read_bytes(), splits.read_bytes()
     pipeline.render(plan)
     assert (cue.read_bytes(), splits.read_bytes()) == theirs and archive.written(plan.recording) == []
@@ -358,11 +374,11 @@ def test_cli_options():
     assert spec == OutputSpec(formats=["aiff", "mp3"], bits=16, rate="48000", level="as-recorded", name="{catno} {title}",
                               folder="{album}", archive=True, mp3="v0")
     assert parse("--cdj") == OutputSpec(formats=["aiff"], bits=24, rate="max48")
-    with pytest.raises(VinylripError, match="--cdj"):
+    with pytest.raises(LeadertapeError, match="--cdj"):
         parse("--cdj", "--format", "wav")
-    with pytest.raises(VinylripError, match="Unknown format 'ogg'"):
+    with pytest.raises(LeadertapeError, match="Unknown format 'ogg'"):
         parse("--format", "ogg")
-    with pytest.raises(VinylripError, match="--loud sets the level"):
+    with pytest.raises(LeadertapeError, match="--loud sets the level"):
         cli.output_options(cli.build_parser().parse_args(["--level", "as-recorded"]), object())
     assert [output.lossless_rate("max48", r) for r in (44100, 48000, 88200, 96000, 176400, 192000)] == \
         [44100, 48000, 44100, 48000, 44100, 48000]

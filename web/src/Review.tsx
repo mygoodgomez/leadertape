@@ -108,7 +108,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const version = cleanupKey(plan);
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
-  // Where one track ends and the next starts, after track i; those vinylrip is unsure of are to check.
+  // Where one track ends and the next starts, after track i; those Leadertape is unsure of are to check.
   const toCheck = useMemo(() => splits.filter((s) => s.flagged).map((s) => s.index), [splits]);
 
   useEffect(() => {
@@ -195,7 +195,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
     const tr = i !== undefined ? plan.tracks[i] : plan.tracks.find((t) => at >= t.min_start && at <= t.max_end);
     if (tr) setTrim(tr.index, edge, at);
   };
-  /** Track i's start and end back where vinylrip put them: one change to undo. */
+  /** Track i's start and end back where Leadertape put them: one change to undo. */
   const revertTrims = (i: number) => {
     const tr = plan.tracks[i];
     edit({ trims: { [i]: { start: null, end: null } } },
@@ -530,7 +530,7 @@ function around(t: number, span: number, duration: number): View {
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
   speed: ["Speed", "The record looks like it was played at the wrong speed, so the track changes are likely wrong too. Record it again at the right speed."],
-  split: ["Track change", "vinylrip isn't sure where one track ends and the next starts. Listen across it and move the end or start if it's wrong."],
+  split: ["Track change", "Leadertape isn't sure where one track ends and the next starts. Listen across it and move the end or start if it's wrong."],
   cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its start or end if needed."],
   not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its start or end if needed."],
   clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. Listen to the recording, and if it crackles or distorts, record the side again aiming between −12 and −6 dBFS."],
@@ -883,7 +883,7 @@ export function Field({ label, value, onCommit, className }: {
 
 /** A track's start or end, typed as m:ss.mmm (or seconds), set when the field is left. Focused, it's the one
  * selected on the waveform, which "Set … to playhead" and the arrow keys move. Under it, whether it was set by
- * hand or auto-detected; set by hand, "Auto" puts it back where vinylrip had it. */
+ * hand or auto-detected; set by hand, "Auto" puts it back where Leadertape had it. */
 function TimeField({ label, at, set, onFocus, onCommit, onAuto }: {
   label: string; at: number; set: boolean; onFocus: () => void; onCommit: (t: number) => void; onAuto: () => void;
 }) {
@@ -903,7 +903,7 @@ function TimeField({ label, at, set, onFocus, onCommit, onAuto }: {
         <label htmlFor={id}><Label>{label}</Label></label>
         {set && (
           <button type="button" className={cx(BRACKETED, "text-xs")} onClick={onAuto}
-            aria-label={`${label}: back to auto-detected`} {...help(`Back to where vinylrip put the ${label.toLowerCase()}`)}>
+            aria-label={`${label}: back to auto-detected`} {...help(`Back to where Leadertape put the ${label.toLowerCase()}`)}>
             <Brackets>Auto</Brackets>
           </button>
         )}
@@ -978,7 +978,7 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
           <Brackets>Set {edge} to playhead</Brackets>
         </button>
         {(track.start_set || track.end_set) && (
-          <button type="button" className={BRACKETED} onClick={() => onRevert(i)} {...help("Back to where vinylrip put the start and end (both auto-detected)")}>
+          <button type="button" className={BRACKETED} onClick={() => onRevert(i)} {...help("Back to where Leadertape put the start and end (both auto-detected)")}>
             <Brackets>Revert</Brackets>
           </button>
         )}

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from vinylrip import rig
-from vinylrip.audio import Segment
+from leadertape import rig
+from leadertape.audio import Segment
 
 from test_levels import SR, checks, music, noise, rip, scan, write
 

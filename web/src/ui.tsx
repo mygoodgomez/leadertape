@@ -100,7 +100,7 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
   );
 }
 
-/** vinylrip's mark: half a record, in pixels, turning into level bars; the one orange for its label.
+/** Leadertape's mark: half a record, in pixels, turning into level bars; the one orange for its label.
  *  On a 16-unit grid, so its size is a multiple of 16px (not `size-4`, which is 15px here): between pixels, Safari fills
  *  every one a square touches. index.html's favicon is the same drawing. */
 export function Mark({ className }: { className?: string }) {
@@ -1065,7 +1065,7 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
   );
 }
 
-/** What deleting a rip puts in the Trash: its recording too, if vinylrip wrote it; never the person's own file. */
+/** What deleting a rip puts in the Trash: its recording too, if Leadertape wrote it; never the person's own file. */
 export function whatGoes(job: Job): string {
   if (!job.recording) return "The rip goes to the Trash.";
   return job.ours ? "The rip and its recording go to the Trash."
@@ -1138,7 +1138,7 @@ export const CANVAS_FONT = `10px "JetBrains Mono Variable", ui-monospace, Menlo,
 // --- formatting -----------------------------------------------------------------------------------
 
 /** A folder or file as a person reads it (section 3 of docs/mac-app-plan.md): from the home folder down, with
- * " › " between the parts, "Music › vinylrip › Processed Rips", never "/Users/…". `~/Music` reads the same. On
+ * " › " between the parts, "Music › Leadertape › Processed Rips", never "/Users/…". `~/Music` reads the same. On
  * another disk, from the disk's name ("Records › Rips", not "/Volumes/Records/Rips"); anywhere else, from the top.
  * Show the whole path in a help balloon with it. `home`: the Mac's home folder, which the server writes into the
  * page; without it (the dev server), a /Users/name or /home/name at the start is taken to be it. */
@@ -1154,7 +1154,7 @@ export function pathText(path: string, home: string | null = host.home): string 
   return parts.length ? parts.join(" › ") : rest === "" && trimmed !== "/" ? "Home" : "/";
 }
 
-/** A path as a person types it: from the home folder, "~/Music/vinylrip", or whole. */
+/** A path as a person types it: from the home folder, "~/Music/Leadertape", or whole. */
 export function homePath(path: string, home: string | null = host.home): string {
   const top = home?.replace(/\/+$/, "");
   return top && (path === top || path.startsWith(top + "/")) ? "~" + path.slice(top.length) : path;

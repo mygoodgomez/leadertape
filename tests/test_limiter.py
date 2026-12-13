@@ -5,7 +5,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from vinylrip import audio, limiter
+from leadertape import audio, limiter
 
 SR = 48000
 

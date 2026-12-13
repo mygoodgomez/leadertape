@@ -9,7 +9,7 @@ import mutagen
 import pytest
 from mutagen.mp4 import MP4Cover
 
-from vinylrip import VinylripError, art, audio, metadata, output, pipeline, tagging
+from leadertape import LeadertapeError, art, audio, metadata, output, pipeline, tagging
 
 from conftest import WEBP_LOSSLESS, WEBP_LOSSY, offline
 
@@ -83,7 +83,7 @@ def test_a_made_cover_too_big_as_a_png_is_a_jpeg(tmp_path, monkeypatch):
 def test_what_isnt_an_image_isnt_made_a_cover(tmp_path):
     notes = tmp_path / "TEST notes.gif"
     notes.write_text("Artist: TEST Artist")
-    with pytest.raises(VinylripError):
+    with pytest.raises(LeadertapeError):
         art.as_cover(notes, tmp_path / "TEST cover")
     assert [p.name for p in tmp_path.iterdir()] == ["TEST notes.gif"]
 
@@ -137,7 +137,7 @@ def test_a_catalogs_cover_is_squared_and_never_scaled_up(tmp_path):
     assert out.read_bytes() == square.read_bytes()
     page = tmp_path / "page.html"
     page.write_text("<html>Not found</html>")
-    with pytest.raises(VinylripError, match="isn't an image"):
+    with pytest.raises(LeadertapeError, match="isn't an image"):
         art.download_art("https://art.test/4", tmp_path / "d.jpg", fetch=from_file(page))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg", "b.jpg", "big.jpg", "c.jpg", "page.html",
                                                          "small.png", "square.jpg"]
@@ -162,9 +162,9 @@ def test_the_cover_a_release_is_tagged_with(tmp_path):
     assert art.cover(release(art_url="https://art.test/x"), cache, fetch) == linked and len(fetched) == 1
     assert art.cover(release(art_url=str(chosen)), cache, fetch) == chosen
     gone = tmp_path / "cover-ffffffffffffffff.png"
-    with pytest.raises(VinylripError, match="isn't in the rip's folder"):
+    with pytest.raises(LeadertapeError, match="isn't in the rip's folder"):
         art.cover(release(art_file=gone), cache, fetch)
-    with pytest.raises(VinylripError, match="isn't there any more"):
+    with pytest.raises(LeadertapeError, match="isn't there any more"):
         art.cover(release(art_url=str(gone)), cache, fetch)
 
 
@@ -200,7 +200,7 @@ def test_an_art_line_can_name_any_image(job, tmp_path):
 
 
 @pytest.mark.parametrize("given, problem", [("TEST sleeve.png", "needs its whole path"),
-                                            ("/nowhere/TEST sleeve.png", "isn't an image vinylrip can read")])
+                                            ("/nowhere/TEST sleeve.png", "isn't an image Leadertape can read")])
 def test_an_art_line_with_a_file_that_cant_be_used(job, given, problem):
     plan = pipeline.analyse(with_art(job, given), offline())
     warned = [w for w in plan.report.warnings if problem in w]

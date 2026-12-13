@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, audio
-from vinylrip.audio import FPS, PAD
+from leadertape import LeadertapeError, audio
+from leadertape.audio import FPS, PAD
 
 
 def synth_db(parts: list[tuple[float, float]]) -> np.ndarray:
@@ -68,7 +68,7 @@ def test_override_moves_a_split():
 
 def test_too_short_recording_is_an_error():
     db = synth_db([(1, -80), (100, -10), (5, -80)])
-    with pytest.raises(VinylripError):
+    with pytest.raises(LeadertapeError):
         audio.find_segments(db, [100, 200, 300])
 
 
@@ -91,12 +91,12 @@ def test_cut_off_warning_measures_the_file_as_the_track_list_does():
 
 
 def test_format_length():
-    from vinylrip.inputs import format_length
+    from leadertape.inputs import format_length
     assert [format_length(t) for t in (0, 59.4, 59.5, 354.5, 3725)] == ["0:00", "0:59", "1:00", "5:55", "1:02:05"]
 
 
 def test_last_track_stops_before_runout_noise():
-    from vinylrip import audio
+    from leadertape import audio
     fps = audio.FPS
     db = np.concatenate([np.full(60 * fps, -23.0), np.full(8 * fps, -57.0)])
     db[60 * fps + 3 * fps] = -30.0                      # a click in the run-out
@@ -105,7 +105,7 @@ def test_last_track_stops_before_runout_noise():
 
 
 def test_last_track_keeps_fade_out():
-    from vinylrip import audio
+    from leadertape import audio
     fps = audio.FPS
     fade = np.linspace(-23, -70, 10 * fps)
     db = np.concatenate([np.full(60 * fps, -23.0), fade, np.full(5 * fps, -75.0)])
@@ -114,7 +114,7 @@ def test_last_track_keeps_fade_out():
 
 
 def test_first_track_skips_lead_in_groove():
-    from vinylrip import audio
+    from leadertape import audio
     fps = audio.FPS
     rng = np.random.default_rng(0)
     db = np.concatenate([np.full(7 * fps, -101.0),                     # interface noise before the needle drop
@@ -127,7 +127,7 @@ def test_first_track_skips_lead_in_groove():
 
 
 def test_quiet_intro_is_kept():
-    from vinylrip import audio
+    from leadertape import audio
     fps = audio.FPS
     db = np.concatenate([np.full(2 * fps, -64.0), np.full(10 * fps, -45.0), np.full(60 * fps, -22.0)])
     segs = audio.find_segments(db, [None])
@@ -136,8 +136,8 @@ def test_quiet_intro_is_kept():
 
 def test_encode_fades_lead_and_tail(tmp_path):
     import subprocess
-    from vinylrip import audio
-    from vinylrip.output import FORMATS
+    from leadertape import audio
+    from leadertape.output import FORMATS
     sr = 48000
     noise = np.random.default_rng(0).normal(0, 0.05, sr).astype(np.float32)       # 1 s of steady noise
     src = tmp_path / "TEST noise.aif"

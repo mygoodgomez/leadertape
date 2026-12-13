@@ -1,9 +1,9 @@
-"""The tracklist as text: vinylrip's format, links, pages pasted, and text typed by hand."""
+"""The tracklist as text: Leadertape's format, links, pages pasted, and text typed by hand."""
 
 import pytest
 
-from vinylrip import tracklist
-from vinylrip.tracklist import Unreadable
+from leadertape import tracklist
+from leadertape.tracklist import Unreadable
 
 
 def rows(text, block=None):
@@ -25,7 +25,7 @@ def test_the_format():
     B2\tU Got It
     """
     t = tracklist.parse(text)
-    assert t.blocks[0].catno == "HAWS009" and t.source == "vinylrip" and not t.blocks[0].whole
+    assert t.blocks[0].catno == "HAWS009" and t.source == "leadertape" and not t.blocks[0].whole
     assert rows(text) == [
         ("A1", "Modem", "DJ Chupacabra", "Modem", "5:41"),
         ("A2", "Second Track", "DJ Chupacabra", "Modem", "6:02"),
@@ -90,7 +90,7 @@ def test_a_link_with_the_tracks_recorded():
     assert [b.link[-1] for b in two.blocks] == ["1", "2"]
 
 
-def test_a_link_vinylrip_cant_read():
+def test_a_link_leadertape_cant_read():
     with pytest.raises(Unreadable, match="paste it instead"):
         tracklist.parse("https://www.juno.co.uk/products/x/")
     t = tracklist.parse("Artist: X\nAlbum: Y\nhttps://www.juno.co.uk/products/x/\nA1 First")

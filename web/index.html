@@ -3,23 +3,32 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="vinylrip-token" content="__VINYLRIP_TOKEN__" />
-    <meta name="vinylrip-local" content="__VINYLRIP_LOCAL__" />
-    <meta name="vinylrip-home" content="__VINYLRIP_HOME__" />
+    <meta name="leadertape-token" content="__LEADERTAPE_TOKEN__" />
+    <meta name="leadertape-local" content="__LEADERTAPE_LOCAL__" />
+    <meta name="leadertape-home" content="__LEADERTAPE_HOME__" />
     <meta name="color-scheme" content="light dark" />
     <script>
       // Light or dark before the first paint, so the page never shows the other one first. The choice is
       // src/theme.ts's, which keeps it right after this (same key; System is no key).
       (function () {
         var choice = null;
-        try { choice = localStorage.getItem("vinylrip-theme"); } catch (e) {}
+        // What this browser kept (the theme, the sidebar, a rip's EQ) under the app's name until December 2026.
+        try {
+          Object.keys(localStorage).forEach(function (old) {
+            if (!/^vinylrip[-.]/.test(old)) return;
+            var key = old.replace("vinylrip", "leadertape");
+            if (localStorage.getItem(key) === null) localStorage.setItem(key, localStorage.getItem(old));
+            localStorage.removeItem(old);
+          });
+        } catch (e) {}
+        try { choice = localStorage.getItem("leadertape-theme"); } catch (e) {}
         var scheme = choice === "light" || choice === "dark" ? choice
           : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         document.documentElement.dataset.theme = scheme;
         document.querySelector('meta[name="color-scheme"]').setAttribute("content", scheme);
       })();
     </script>
-    <title>vinylrip</title>
+    <title>Leadertape: rip vinyl into tagged tracks</title>
     <!-- The mark of src/main.tsx. A tab's colour is the browser's, not the Theme setting's, so its ink follows the OS. -->
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cstyle%3Epath%7Bfill:%23111%7D@media (prefers-color-scheme:dark)%7Bpath%7Bfill:%23ececea%7D%7D%3C/style%3E%3Cpath d='M6 1h2v1H6zM4 2h2v1H4zM3 3h1v1H3zM2 4h1v2H2zM1 6h1v4H1zM2 10h1v2H2zM3 12h1v1H3zM4 13h2v1H4zM6 14h2v1H6zM9 1h1v14H9zM11 2h1v12h-1zM13 4h1v8h-1z'/%3E%3Crect x='6' y='6' width='2' height='4' fill='%23ff4f00'/%3E%3C/svg%3E" />
   </head>

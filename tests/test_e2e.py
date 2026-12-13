@@ -1,10 +1,10 @@
 """The web page in a real (headless) browser, on a synthetic recording, offline (no catalogs).
 
-Screenshots of each screen, light and dark, at two window sizes, go to $VINYLRIP_SHOTS if set.
-What a failed test saw (a screenshot of each page, the console, a trace) goes to $VINYLRIP_FAILURES if set,
-or to failed/ in $VINYLRIP_SHOTS.
+Screenshots of each screen, light and dark, at two window sizes, go to $LEADERTAPE_SHOTS if set.
+What a failed test saw (a screenshot of each page, the console, a trace) goes to $LEADERTAPE_FAILURES if set,
+or to failed/ in $LEADERTAPE_SHOTS.
 
-The browser is Chromium, or $VINYLRIP_E2E_BROWSER: `webkit`, the engine of Safari and of the Mac app's window.
+The browser is Chromium, or $LEADERTAPE_E2E_BROWSER: `webkit`, the engine of Safari and of the Mac app's window.
 """
 
 import os
@@ -18,17 +18,17 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-from vinylrip.server.app import STATIC, create_app
+from leadertape.server.app import STATIC, create_app
 
 from conftest import make_recording, offline, stop_jobs
 
 playwright = pytest.importorskip("playwright.sync_api", reason="Playwright isn't installed: pip install -e '.[dev]'")
 # conftest.py builds the page before the run, and says here why it couldn't (no Node, a failed build). The tests
 # skip then, rather than run against an older page left in static/.
-page_problem = os.environ.get("VINYLRIP_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
+page_problem = os.environ.get("LEADERTAPE_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
 pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 
-ENGINE = os.environ.get("VINYLRIP_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
+ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
 
@@ -47,11 +47,11 @@ B1\t\tSecond\t0:20
 
 
 def failures_folder() -> Path | None:
-    """Where what a failed test saw is kept: $VINYLRIP_FAILURES, or failed/ in $VINYLRIP_SHOTS (none if neither)."""
-    if os.environ.get("VINYLRIP_FAILURES"):
-        return Path(os.environ["VINYLRIP_FAILURES"])
-    if os.environ.get("VINYLRIP_SHOTS"):
-        return Path(os.environ["VINYLRIP_SHOTS"]) / "failed"
+    """Where what a failed test saw is kept: $LEADERTAPE_FAILURES, or failed/ in $LEADERTAPE_SHOTS (none if neither)."""
+    if os.environ.get("LEADERTAPE_FAILURES"):
+        return Path(os.environ["LEADERTAPE_FAILURES"])
+    if os.environ.get("LEADERTAPE_SHOTS"):
+        return Path(os.environ["LEADERTAPE_SHOTS"]) / "failed"
     return None
 
 
@@ -225,7 +225,7 @@ def serve(app):
 def record_server(tmp_path, monkeypatch):
     """A server whose recorder records a synthetic side (with hum, and a clipped track) a few times faster than
     real time, instead of an audio interface. (The Trash is macOS's: a take thrown away is deleted.)"""
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.unlink())
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
     import subprocess
     import takes as T
     x = T.take(T.up(6, hum=3e-3), T.thump(), T.groove(4, hum=3e-3), T.clipped_music(25, over=1.3), T.groove(4),
@@ -275,7 +275,7 @@ def resize(page, width: int, height: int = 900) -> None:
 
 
 def shoot(page, name):
-    folder = os.environ.get("VINYLRIP_SHOTS")
+    folder = os.environ.get("LEADERTAPE_SHOTS")
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
@@ -335,7 +335,7 @@ def found(page, server, **edit) -> tuple[str, dict]:
     """A rip of the recording, with PAGE as its tracklist, started and taken as far as review by the API, its plan
     then changed by `edit` (the body of PATCH /plan) if given. Returns the rip's id and the headers a change needs."""
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
     assert r.ok, r.text()
     job = r.json()["id"]
@@ -499,7 +499,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
-    # By its label, the guide to what vinylrip reads, in a modal over the page.
+    # By its label, the guide to what Leadertape reads, in a modal over the page.
     box.fill("")
     page.get_by_role("button", name="How to type it").click()
     guide = page.get_by_role("dialog", name="Release Info input")
@@ -584,7 +584,7 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
     again."""
     from playwright.sync_api import expect
     html = page.request.get(record_server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(record_server + "api/record", headers=headers,
                           data={"device": "Test input", "hostapi": "Test"})
     assert r.ok, r.text()
@@ -846,7 +846,7 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
 def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     """The EQ's switch sends no EQ when off, and its bands again when on, even after a reload; a track's start typed
     in its row is set there, said to be set by hand, and Auto (that edge) or Revert (both) puts it back where
-    vinylrip had it."""
+    Leadertape had it."""
     from playwright.sync_api import expect
     bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
     plan_url = analysed(page, server, eq=bands)
@@ -934,7 +934,7 @@ def test_making_the_files_in_the_browser(server, page):
     ask = page.get_by_role("dialog", name="Replace files")
     expect(ask).to_contain_text("3 files with these names are already in")
     expect(ask.get_by_role("listitem")).to_have_count(3)
-    expect(ask.get_by_role("listitem").last).to_have_text("TEST Artist - TEST EP - vinylrip report.md")
+    expect(ask.get_by_role("listitem").last).to_have_text("TEST Artist - TEST EP - Leadertape report.md")
     shoot(page, "3-replace")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
@@ -958,7 +958,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     is only ever a menu item, and a page open on another device offers none of it."""
     from playwright.sync_api import expect
     shown = []
-    monkeypatch.setattr("vinylrip.inputs.reveal", lambda p: shown.append(Path(p).name))
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: shown.append(Path(p).name))
     made(page, server)
     files = files_box(page)
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
@@ -1040,13 +1040,13 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     # Open on another device (`--lan`), where there's no Finder to show it in: the path as text, no menus. (Made
     # again first, as Done is shown once: with the page away, or it could see the make end, and have shown it.)
     rip, job = page.url, page.url.rsplit("/", 1)[1]
-    token = page.locator('meta[name="vinylrip-token"]').get_attribute("content")
+    token = page.locator('meta[name="leadertape-token"]').get_attribute("content")
     page.goto("about:blank")
-    r = page.request.post(f"{server}api/jobs/{job}/render", headers={"x-vinylrip-token": token}, data={"replace": True})
+    r = page.request.post(f"{server}api/jobs/{job}/render", headers={"x-leadertape-token": token}, data={"replace": True})
     assert r.ok, r.text()
     until(page, server, job, "done", timeout=120)
     page.route(server, lambda route: route.fulfill(response=(r := route.fetch()), body=r.text().replace(
-        'name="vinylrip-local" content="1"', 'name="vinylrip-local" content="0"')))
+        'name="leadertape-local" content="1"', 'name="leadertape-local" content="0"')))
     page.goto(rip)
     expect(files.get_by_role("listitem")).to_have_count(2)
     expect(files.get_by_text(re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
@@ -1234,10 +1234,10 @@ def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path,
 
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     """Stopped while the second track is made: where it got to, the first track made with its loudness and
-    clicks; then made again. And the same rip as if vinylrip had been quit there, or the make had failed."""
+    clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
     import threading
     from playwright.sync_api import expect
-    from vinylrip import events, pipeline
+    from leadertape import events, pipeline
     # The second track waits to be made until the make is stopped (or a while has gone by), so it's stopped there.
     go_on = threading.Event()
     encode = pipeline.encode_track
@@ -1282,13 +1282,13 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     page.get_by_role("button", name="Back to where it got to").click()
     expect(got).to_be_visible()
 
-    # As if vinylrip had been quit there (as it marks such a rip when it starts again): “Carry on”.
+    # As if Leadertape had been quit there (as it marks such a rip when it starts again): “Carry on”.
     now = page.request.get(f"{server}api/jobs/{job}").json()
     assert now["status"] == "cancelled" and now["track"] == 2
     jobs = live_jobs(server)
-    jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+    jobs.update(job, status="interrupted", error="Leadertape stopped while this was running.")
     page.reload()
-    expect(page.get_by_text("vinylrip was quit while the files were being made.")).to_be_visible()
+    expect(page.get_by_text("Leadertape was quit while the files were being made.")).to_be_visible()
     expect(page.get_by_text("1 of 2 were finished. “Carry on” picks up where things left off.")).to_be_visible()
     shoot(page, "3i-interrupted")
     # And as if it had failed there.
@@ -1322,7 +1322,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
 
 def test_a_make_waiting_its_turn_in_the_browser(server, page):
     """Made again, but waiting its turn (here, as while a record plays): none of its tracks is made yet, whatever
-    the last make made; stopped then, none were; and as if vinylrip had been quit then, none were finished."""
+    the last make made; stopped then, none were; and as if Leadertape had been quit then, none were finished."""
     from playwright.sync_api import expect
     plan_url = made(page, server)
     job = plan_url.split("/")[-2]
@@ -1356,7 +1356,7 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
         got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
         expect(got.get_by_text("0 of 2 made")).to_be_visible()
         expect(got.get_by_text("Made", exact=True)).to_have_count(0)
-        jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+        jobs.update(job, status="interrupted", error="Leadertape stopped while this was running.")
         page.reload()
         expect(page.get_by_text("0 of 2 were finished.", exact=False)).to_be_visible()
     finally:
@@ -1364,11 +1364,11 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
 
 
 def test_stopped_while_iding_in_the_browser(server, page):
-    """ID'ing that was stopped, or that vinylrip was quit in the middle of, says so in its own words, over the
+    """ID'ing that was stopped, or that Leadertape was quit in the middle of, says so in its own words, over the
     release info to try again with."""
     from playwright.sync_api import expect
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
     assert r.ok, r.text()
     job = r.json()["id"]
@@ -1377,9 +1377,9 @@ def test_stopped_while_iding_in_the_browser(server, page):
     page.goto(f"{server}#/rip/{job}")
     expect(page.get_by_text("You stopped the ID'ing. The recording and its release info are kept.")).to_be_visible()
     expect(page.get_by_role("button", name="Try again")).to_be_visible()
-    jobs.update(job, status="interrupted", error="vinylrip stopped while this was running.")
+    jobs.update(job, status="interrupted", error="Leadertape stopped while this was running.")
     page.reload()
-    quit_ = "vinylrip was quit while the tracks were being ID'd. “Carry on” starts that again."
+    quit_ = "Leadertape was quit while the tracks were being ID'd. “Carry on” starts that again."
     expect(page.get_by_text(quit_)).to_be_visible()
     expect(page.get_by_role("button", name="Carry on")).to_be_visible()
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
@@ -1510,7 +1510,7 @@ def test_the_report_in_the_browser(server, page):
     view.click()
     with page.expect_download() as download:
         report.get_by_role("link", name="Download Markdown").click()
-    assert download.value.suggested_filename == "TEST Artist - TEST EP - vinylrip report.md"
+    assert download.value.suggested_filename == "TEST Artist - TEST EP - Leadertape report.md"
     assert "| TEST Artist - Second (Edit).mp3 |" in Path(download.value.path()).read_text()
     # On a phone it fills the screen, and the tables scroll inside it.
     resize(page, 390, 800)
@@ -1690,7 +1690,7 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
     line = advice.evaluate("(el) => { const r = el.getClientRects()[0]; return { x: r.left, y: r.top, width: r.width, height: r.height }; }")
     x = line["x"] + line["width"] * 0.7
     page.mouse.move(x, line["y"] + line["height"] / 2)
-    expect(balloon).to_have_text("vinylrip can't change the interface's gain: turn its knob by about that much.")
+    expect(balloon).to_have_text("Leadertape can't change the interface's gain: turn its knob by about that much.")
     assert abs(tail_at(page) - x) <= 2
     assert balloon.bounding_box()["y"] >= line["y"] + line["height"]           # under that line
     box = advice.bounding_box()
@@ -1764,7 +1764,7 @@ def test_the_sidebar_toggle_in_the_browser(server, page):
     expect(toggle).to_have_attribute("aria-pressed", "true")
     assert toggle.bounding_box()["x"] == 0                    # in a browser, no room kept for a window's buttons
     # The mark is in the middle of the window.
-    mark = page.get_by_role("banner").get_by_role("link", name="vinylrip").bounding_box()
+    mark = page.get_by_role("banner").get_by_role("link", name="Leadertape").bounding_box()
     assert abs(mark["x"] + mark["width"] / 2 - 660) <= 1
     toggle.click()
     collapsed()
@@ -1825,7 +1825,7 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     """A rip with no release info waits on you; so does one ready to review; one being made or done doesn't."""
     from playwright.sync_api import expect
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     page.goto(server + "#/rips")
     sidebar = page.get_by_role("navigation", name="Sidebar")
     to_review = sidebar.get_by_role("link", name=re.compile(r"^To review"))
@@ -1894,7 +1894,7 @@ def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
         expect(p.get_by_role("heading", name="Rips")).to_be_visible()
         p.evaluate(WATCH_DECODES)
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
     assert r.ok, r.text()
     job = r.json()["id"]
@@ -1946,7 +1946,7 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     moves, and the row is named and read out as before. With reduced motion, nothing scrolls."""
     from playwright.sync_api import expect
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     page.set_viewport_size({"width": 1320, "height": 840})
     page.goto(server + "#/rips")
     for data in ({"recording": RECORDING}, {"recording": RECORDING, "tracklist_text": PAGE}):
@@ -2045,7 +2045,7 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     from playwright.sync_api import expect
     trash = tmp_path / "Trash"
     trash.mkdir()
-    monkeypatch.setattr("vinylrip.inputs.trash", lambda p: p.rename(trash / p.name))
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.rename(trash / p.name))
     page.set_viewport_size({"width": 1320, "height": 840})
     page.goto(server + "#/rips")
     main = page.get_by_role("main")
@@ -2196,11 +2196,11 @@ def test_cover_in_the_browser(server, tmp_path, page):
     notes = tmp_path / "TEST notes.jpg"
     notes.write_text("Artist: TEST Artist")
     page.get_by_label("Choose a cover image").set_input_files(notes)
-    expect(release.get_by_text("TEST notes.jpg isn't an image vinylrip can read")).to_be_visible(timeout=10_000)
+    expect(release.get_by_text("TEST notes.jpg isn't an image Leadertape can read")).to_be_visible(timeout=10_000)
 
     # Two releases: each one's cover, on its heading, opens its own.
-    token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
-    r = page.request.post(server + "api/jobs", headers={"x-vinylrip-token": token}, data={
+    token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={
         "recording": "TEST 1-Audio 0001 [2026-12-03 121950].aif",
         "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\n\n"
                           "Artist: TEST Other\nAlbum: TEST LP\n\nB1  Second  0:20\n"})
@@ -2272,7 +2272,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     context.add_init_script(COVER_STAGES)
     page = context.new_page()
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
         f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
     assert r.ok, r.text()
@@ -2417,11 +2417,11 @@ def test_settings_and_offline(server, page):
     shoot(page, "5-settings")
     expect(page.get_by_label("File name template")).to_have_count(0)                     # (on the Files pane)
 
-    # The folders given to `vinylrip serve` are shown, and not to be typed over.
+    # The folders given to `leadertape serve` are shown, and not to be typed over.
     tabs.get_by_role("link", name="Files").click()
     main = page.get_by_role("main")
-    expect(main.get_by_text(re.compile(r"› inbox // set by “vinylrip serve”$"))).to_be_visible()
-    expect(main.get_by_text(re.compile(r"› out // set by “vinylrip serve”$"))).to_be_visible()
+    expect(main.get_by_text(re.compile(r"› inbox // set by “leadertape serve”$"))).to_be_visible()
+    expect(main.get_by_text(re.compile(r"› out // set by “leadertape serve”$"))).to_be_visible()
     expect(page.get_by_label("Recordings folder")).to_have_count(0)
 
     # Auto-stop, on the Recording pane: off to start with, its time greyed out until it's on.
@@ -2457,7 +2457,7 @@ def test_settings_and_offline(server, page):
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
     expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_visible(timeout=10_000)
     shoot(page, "6-offline")
-    expect(page.get_by_text("vinylrip isn't running")).to_have_count(1)   # the banner, not the page too
+    expect(page.get_by_text("Leadertape isn't running")).to_have_count(1)   # the banner, not the page too
     page.unroute("**/api/**")
     expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_hidden(timeout=10_000)
     expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()   # loaded once back
@@ -2467,7 +2467,7 @@ def test_settings_and_offline(server, page):
 def notifying_server(offline_rip, tmp_path, monkeypatch):
     """A server that sends notifications, into `.sent` instead of macOS."""
     sent: list[str] = []
-    monkeypatch.setattr("vinylrip.pipeline.notify", sent.append)
+    monkeypatch.setattr("leadertape.pipeline.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
     app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
                      fake_input={"file": None})        # (no interface: see `server`)
@@ -2493,7 +2493,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
     expect(page.get_by_role("switch", name="Ready to review")).to_have_attribute("aria-checked", "true")
     show.click()
-    expect(page.get_by_text("Off: vinylrip shows no system notifications")).to_be_visible()
+    expect(page.get_by_text("Off: Leadertape shows no system notifications")).to_be_visible()
     expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
     expect(page.get_by_role("button", name="Send a test notification")).to_have_count(0)
     show.click()
@@ -2501,14 +2501,14 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     # The test is sent whichever are switched on.
     page.get_by_role("button", name="Send a test notification").click()
     expect(page.get_by_text("Sent. If nothing appeared")).to_be_visible()
-    assert sent == ["vinylrip notifications are working"]
+    assert sent == ["Leadertape notifications are working"]
     shoot(page, "7-notifications")
 
     # Started with --no-notify: the switches can't be changed, and it says why.
     page.goto(server)
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
-    expect(page.get_by_text("Off: vinylrip was started with")).to_be_visible()
+    expect(page.get_by_text("Off: Leadertape was started with")).to_be_visible()
     expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
     expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
 
@@ -2571,7 +2571,25 @@ def test_theme_in_the_browser(server, new_context):
     page.get_by_role("radiogroup", name="Theme").get_by_role("radio", name="System").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     expect(tab.locator("html")).to_have_attribute("data-theme", "light")
-    assert page.evaluate("localStorage.getItem('vinylrip-theme')") is None   # System is no choice kept
+    assert page.evaluate("localStorage.getItem('leadertape-theme')") is None   # System is no choice kept
+
+
+def test_what_the_browser_kept_under_the_old_name_in_the_browser(server, page):
+    """The app was called vinylrip until December 2026. What a browser kept then (the theme, the sidebar, a rip's EQ)
+    is carried over the first time the page opens, before it's drawn; and the page has its new name."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    expect(page).to_have_title("Leadertape: rip vinyl into tagged tracks")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.evaluate("""() => { localStorage.clear();
+        for (const [k, v] of [["vinylrip-theme", "dark"], ["vinylrip.sidebar", "collapsed"], ["vinylrip.eq.TEST", "{}"],
+                              ["another-app", "vinylrip-theme"]]) localStorage.setItem(k, v); }""")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(page.get_by_role("button", name="Sidebar", exact=True)).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") == {
+        "leadertape-theme": "dark", "leadertape.sidebar": "collapsed", "leadertape.eq.TEST": "{}",
+        "another-app": "vinylrip-theme"}
 
 
 def test_settings_panes_in_the_browser(server, page):
@@ -2589,7 +2607,7 @@ def test_settings_panes_in_the_browser(server, page):
     expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
     expect(page.get_by_role("heading", name="The app")).to_have_count(0)
-    expect(page.get_by_text("Open vinylrip at login")).to_have_count(0)
+    expect(page.get_by_text("Open Leadertape at login")).to_have_count(0)
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
     expect(page).to_have_url(re.compile(r"#/settings/recording$"))
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
@@ -2630,9 +2648,9 @@ def own_folders(page, tmp_path, monkeypatch):
     home = tmp_path / "person"
     (home / "Music").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr("vinylrip.paths._work", lambda: home / "Music" / "vinylrip")
-    monkeypatch.setattr("vinylrip.paths.recordings", lambda: home / "Music/vinylrip/Raw Recordings")
-    monkeypatch.setattr("vinylrip.paths.files", lambda: home / "Music/vinylrip/Processed Rips")
+    monkeypatch.setattr("leadertape.paths._work", lambda: home / "Music" / "Leadertape")
+    monkeypatch.setattr("leadertape.paths.recordings", lambda: home / "Music/Leadertape/Raw Recordings")
+    monkeypatch.setattr("leadertape.paths.files", lambda: home / "Music/Leadertape/Processed Rips")
     app = create_app(home=tmp_path / "home", notify=False, services=lambda opts: offline(), fake_input={"file": None})
     for url in serve(app):
         yield url, home
@@ -2646,24 +2664,24 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     saved = lambda: page.request.get(server + "api/settings").json()                # noqa: E731
     page.goto(server + "#/settings/files")
     recordings, files = page.get_by_label("Recordings folder"), page.get_by_label("Processed files folder")
-    expect(recordings).to_have_value("Music › vinylrip › Raw Recordings")
-    expect(recordings).to_have_attribute("aria-description", str(home / "Music/vinylrip/Raw Recordings"))
-    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+    expect(recordings).to_have_value("Music › Leadertape › Raw Recordings")
+    expect(recordings).to_have_attribute("aria-description", str(home / "Music/Leadertape/Raw Recordings"))
+    expect(files).to_have_value("Music › Leadertape › Processed Rips")
     main = page.get_by_role("main")
-    example = "For example: Music › vinylrip › Processed Rips › Artist - Album EP › Artist - Title (Original Mix).mp3"
+    example = "For example: Music › Leadertape › Processed Rips › Artist - Album EP › Artist - Title (Original Mix).mp3"
     expect(main.get_by_text(example)).to_be_visible()
     shoot(page, "f3-1-files-pane")
 
     # In the field it's a path, to type over. Left as it was, nothing's saved, nor with Esc.
     files.focus()
-    expect(files).to_have_value("~/Music/vinylrip/Processed Rips")
+    expect(files).to_have_value("~/Music/Leadertape/Processed Rips")
     files.blur()
-    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+    expect(files).to_have_value("Music › Leadertape › Processed Rips")
     files.focus()
     files.fill("~/Elsewhere")
     files.press("Escape")
-    expect(files).to_have_value("Music › vinylrip › Processed Rips")
-    assert saved()["files_folder"] == str(home / "Music/vinylrip/Processed Rips") and not (home / "Elsewhere").exists()
+    expect(files).to_have_value("Music › Leadertape › Processed Rips")
+    assert saved()["files_folder"] == str(home / "Music/Leadertape/Processed Rips") and not (home / "Elsewhere").exists()
 
     # One that can't be used: why, with what was typed still there to put right.
     files.focus()
@@ -2700,12 +2718,12 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     files.focus()
     files.fill("")
     files.press("Enter")
-    expect(files).to_have_value("Music › vinylrip › Processed Rips")
+    expect(files).to_have_value("Music › Leadertape › Processed Rips")
 
     # New rip says where its recording and its files go.
     page.goto(server)
-    expect(page.get_by_text("The file is copied into Music › vinylrip › Raw Recordings and opens as a rip.")).to_be_visible()
-    expect(page.get_by_text("peaks at −1 dB, in Music › vinylrip › Processed Rips.")).to_be_visible()
+    expect(page.get_by_text("The file is copied into Music › Leadertape › Raw Recordings and opens as a rip.")).to_be_visible()
+    expect(page.get_by_text("peaks at −1 dB, in Music › Leadertape › Processed Rips.")).to_be_visible()
     shoot(page, "f3-3-new-rip")
 
 
@@ -2713,7 +2731,7 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page):
     """A recording with two releases on it: Done lists both folders, and plays two files of one name."""
     from playwright.sync_api import expect
     html = page.request.get(server).text()
-    headers = {"x-vinylrip-token": re.search(r'name="vinylrip-token" content="([^"]+)"', html)[1]}
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
         "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Same   0:35\n\nArtist: TEST Artist\nAlbum: TEST LP\n\nB1  Same  0:20\n"})
     job = r.json()["id"]
@@ -2737,11 +2755,11 @@ def test_settings_in_the_mac_app(server, new_context):
     """Inside the Mac app (which says so before the page loads), General has the app's own switches."""
     from playwright.sync_api import expect
     context = new_context(viewport={"width": 1200, "height": 900}, color_scheme="light")
-    context.add_init_script("window.vinylripHost = {}")
+    context.add_init_script("window.leadertapeHost = {}")
     page = context.new_page()
     page.goto(server + "#/settings")
     expect(page.get_by_role("heading", name="The app")).to_be_visible()
-    login = page.get_by_role("switch", name="Open vinylrip at login")
+    login = page.get_by_role("switch", name="Open Leadertape at login")
     expect(login).to_have_attribute("aria-checked", "false")
     for name in ("Show the recording in the menu bar", "Show progress on the Dock icon"):
         expect(page.get_by_role("switch", name=name)).to_have_attribute("aria-checked", "true")
@@ -2755,8 +2773,8 @@ def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, pa
     being asked while the pane is open, and stops when another pane is chosen."""
     from playwright.sync_api import expect
     token = page.request.get(record_server).text()
-    token = re.search(r'name="vinylrip-token" content="([^"]+)"', token)[1]
-    r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', token)[1]
+    r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                          data={"record_device": "Test input", "record_hostapi": "Test"})
     assert r.ok, r.text()
     page.goto(record_server + "#/settings/recording")
@@ -2780,10 +2798,10 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
     """With no interface kept, Settings and New rip show the Mac's default, and listen only when asked; choosing
     that one, though it's already shown, keeps it, and from then on they listen by themselves."""
     from playwright.sync_api import expect
-    token = re.search(r'name="vinylrip-token" content="([^"]+)"', page.request.get(record_server).text())[1]
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(record_server).text())[1]
     kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
     for where in ("#/settings/recording", "#/"):
-        r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+        r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                              data={"record_device": None, "record_hostapi": None})
         assert r.ok, r.text()
         page.goto(record_server + where)
@@ -2984,8 +3002,8 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     from playwright.sync_api import expect
     page.goto(record_server)
     expect(page.get_by_text("Not listening.")).to_be_visible()
-    token = page.evaluate("document.querySelector('meta[name=vinylrip-token]').content")
-    r = page.request.put(record_server + "api/settings", headers={"x-vinylrip-token": token},
+    token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
+    r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                          data={"record_device": "Test input", "record_hostapi": "Test"})
     assert r.ok, r.text()
     page.reload()
@@ -3002,7 +3020,7 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     other.goto(record_server)
     expect(other.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
     for p in (page, other):
-        expect(p.get_by_text("vinylrip is already checking the level")).to_have_count(0)
+        expect(p.get_by_text("Leadertape is already checking the level")).to_have_count(0)
     other.close()
 
 

@@ -4,7 +4,7 @@
 // scrolls.
 //
 //   ┌──────────────────────────────────────────────────────────────┐
-//   │ title bar: sidebar toggle · vinylrip · what's running        │  38px
+//   │ title bar: sidebar toggle · Leadertape · what's running        │  38px
 //   ├───────────┬───────────────────────────────────┬──────────────┤
 //   │ sidebar   │ the page: scrolls by itself       │ inspector    │
 //   │ 250px     │                                   │ 300px        │
@@ -104,7 +104,7 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
         <span className="flex min-w-0 flex-1 items-center pr-3"><Stripes /></span>
       </div>
       <a href="#/" className="flex items-center gap-2 text-sm font-bold tracking-tight">
-        <Mark className="size-[16px]" /> vinylrip
+        <Mark className="size-[16px]" /> Leadertape
       </a>
       <div className="flex min-w-0 items-stretch">
         <span className="flex min-w-6 flex-1 items-center pl-3 pr-3"><Stripes /></span>
@@ -114,7 +114,7 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
   );
 }
 
-/** Says so under the title bar when vinylrip is missing something it needs to rip; nothing when all is well. */
+/** Says so under the title bar when Leadertape is missing something it needs to rip; nothing when all is well. */
 function Health() {
   const [system, setSystem] = useState<System | null>(null);
   useEffect(() => {
@@ -140,7 +140,7 @@ function OfflineBanner() {
   if (up) return null;
   return (
     <div role="status" className="shrink-0 border-b border-ink bg-accent px-5 py-2 text-center text-sm text-white">
-      vinylrip isn't running. Start it again with <code className="font-mono">vinylrip serve</code>; this page reconnects by itself.
+      Leadertape isn't running. Start it again with <code className="font-mono">leadertape serve</code>; this page reconnects by itself.
     </div>
   );
 }

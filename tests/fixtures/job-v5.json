@@ -1,7 +1,7 @@
 {
  "id": "TEST0004",
  "created": "2026-12-06T12:00:00",
- "recording": "vinylrip [2026-12-08 101500].wav",
+ "recording": "Leadertape [2026-12-08 101500].wav",
  "screenshot": null,
  "tracklist": null,
  "settings": {
@@ -31,7 +31,7 @@
  "art_url": null,
  "tracks": 2,
  "to_check": 0,
- "out_dir": "/Users/test/vinylrip/output/Vinyl Rips 2026-12-06",
+ "out_dir": "/Users/test/leadertape/output/Vinyl Rips 2026-12-06",
  "files_word": "AIFFs",
  "recorded_here": true,
  "length": 1234.5,

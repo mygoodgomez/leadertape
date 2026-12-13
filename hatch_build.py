@@ -1,7 +1,7 @@
-"""Builds the web page (web/ → src/vinylrip/server/static/) when vinylrip is installed, so
+"""Builds the web page (web/ → src/leadertape/server/static/) when Leadertape is installed, so
 `pip install .` is the only setup step. Needs Node.js (`brew install node`); without it the install
-still works and `vinylrip serve` says how to build the page. The logic lives in
-src/vinylrip/server/webbuild.py, shared with `vinylrip serve`."""
+still works and `leadertape serve` says how to build the page. The logic lives in
+src/leadertape/server/webbuild.py, shared with `leadertape serve`."""
 
 import importlib.util
 import sys
@@ -15,10 +15,10 @@ class WebBuild(BuildHookInterface):
 
     def initialize(self, version, build_data):
         root = Path(self.root)
-        spec = importlib.util.spec_from_file_location("webbuild", root / "src" / "vinylrip" / "server" / "webbuild.py")
+        spec = importlib.util.spec_from_file_location("webbuild", root / "src" / "leadertape" / "server" / "webbuild.py")
         webbuild = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(webbuild)
-        problem = webbuild.build(root / "web", root / "src" / "vinylrip" / "server" / "static",
+        problem = webbuild.build(root / "web", root / "src" / "leadertape" / "server" / "static",
                                  log=lambda m: print(m, file=sys.stderr))
         if problem:
-            print(f"vinylrip: {problem}", file=sys.stderr)
+            print(f"leadertape: {problem}", file=sys.stderr)

@@ -184,9 +184,9 @@
   "uncertain": [],
   "discogs_hint_given": true,
   "chain": [
-   "declick (vinylrip: threshold_db 20.0)",
-   "decrackle (vinylrip: k 7.0)",
-   "derumble (vinylrip: cutoff_hz 20, order 8)",
+   "declick (Leadertape: threshold_db 20.0)",
+   "decrackle (Leadertape: k 7.0)",
+   "derumble (Leadertape: cutoff_hz 20, order 8)",
    "dehiss (ffmpeg: nr 8.0, gs 8)",
    "noise profile learned from 0:01–0:03"
   ],

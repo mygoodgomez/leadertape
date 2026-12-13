@@ -1,0 +1,733 @@
+"""Every shape the API sends or accepts. The page's TypeScript types are generated from these
+(web/openapi.json → web/src/api.gen.ts; see `python -m leadertape.server.openapi`), so a field changed
+here fails the page's typecheck rather than showing up as `undefined`.
+
+Responses are built as these models, not as dicts, so a misspelled or missing field fails the tests too.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .. import LeadertapeError, clean, output
+
+Status = Literal["new", "recording", "recorded", "queued", "analysing", "review", "rendering", "done", "failed",
+                 "cancelled", "interrupted"]
+Stage = Literal["analyse", "render"]
+Preset = Literal["none", "light", "standard", "heavy"]
+Level = Literal["gentle", "normal", "strong"]
+Variant = Literal["original", "cleaned", "removed"]
+EventKind = Literal["stage", "step", "log", "warning", "error", "made"]
+Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
+Mp3Quality = Literal["320", "256", "192", "v0"]
+SampleRate = Literal["source", "44100", "48000", "max48"]
+OutputLevel = Literal["peak", "as-recorded"]
+RecordPhase = Literal["idle", "starting", "checking", "recording", "stopping", "saving"]
+LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see leadertape.live
+AdviceLevel = Literal["restart", "fix", "info"]
+
+
+class Out(BaseModel):
+    """A response: every field must be given, and nothing else."""
+    model_config = ConfigDict(extra="forbid")
+
+
+# --- requests -------------------------------------------------------------------------------------
+
+class CleanupEdit(BaseModel):
+    derumble: bool = False
+    declick: Level | None = None
+    decrackle: Level | None = None
+    dehiss: float | None = None                 # dB, 3–12
+    mono_bass: float | None = None              # Hz, 40–300
+    tracks: list[int] | None = None             # positions to clean (1 = first); None = all
+
+    def spec(self) -> clean.CleanSpec | None:
+        if self.dehiss is not None and not 3 <= self.dehiss <= 12:
+            raise LeadertapeError("Hiss reduction takes 3 to 12 dB.")
+        clean.check_mono_bass(self.mono_bass)
+        spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
+                               dehiss=self.dehiss, mono_bass=self.mono_bass,
+                               tracks=set(self.tracks) if self.tracks else None)
+        return spec if spec.any else None
+
+
+class LoudEdit(BaseModel):
+    target_lufs: float = -9.5
+    max_gr_db: float = 4.0
+
+    def spec(self) -> clean.LoudSpec:
+        if not -20 <= self.target_lufs <= -5:
+            raise LeadertapeError("The loudness target must be between -20 and -5 LUFS.")
+        if not 0 <= self.max_gr_db <= 12:
+            raise LeadertapeError("Limiting can be at most 12 dB.")
+        return clean.LoudSpec(target_lufs=self.target_lufs, max_gr_db=self.max_gr_db)
+
+
+class EqEdit(BaseModel):
+    """The EQ's bands; any left out are flat."""
+    low_shelf_hz: float = 100.0
+    low_shelf_db: float = 0.0
+    bell_hz: float = 3000.0
+    bell_db: float = 0.0
+    bell_q: float = 1.0
+    high_shelf_hz: float = 6000.0
+    high_shelf_db: float = 0.0
+
+    def spec(self) -> clean.EqSpec:
+        def check(value: float, bounds: tuple[float, float], what: str) -> None:
+            if not bounds[0] <= value <= bounds[1]:
+                raise LeadertapeError(what.format(lo=bounds[0], hi=bounds[1], cut=-bounds[0]))
+        check(self.low_shelf_hz, clean.LOW_SHELF_HZ, "The low shelf can be between {lo:g} and {hi:g} Hz.")
+        check(self.bell_hz, clean.BELL_HZ, f"The bell can be between {clean.hz_text(clean.BELL_HZ[0])} and "
+                                          f"{clean.hz_text(clean.BELL_HZ[1])}.")
+        check(self.bell_q, clean.BELL_Q, "The bell's Q can be between {lo:g} and {hi:g}.")
+        check(self.high_shelf_hz, clean.HIGH_SHELF_HZ, f"The high shelf can be between {clean.hz_text(clean.HIGH_SHELF_HZ[0])} "
+                                                      f"and {clean.hz_text(clean.HIGH_SHELF_HZ[1])}.")
+        for name, db in (("low shelf", self.low_shelf_db), ("bell", self.bell_db), ("high shelf", self.high_shelf_db)):
+            check(db, clean.EQ_DB, f"The {name} can cut {{cut:g}} dB or boost {{hi:g}} dB at most.")
+        return clean.EqSpec(**self.model_dump())
+
+
+class OutputEdit(BaseModel):
+    """What a rip makes (see leadertape.output): left out, it's 320 kbps MP3s at −1 dBFS, as always."""
+    formats: list[Format] = ["mp3"]
+    mp3: Mp3Quality = "320"
+    bits: Literal[16, 24] = 24                  # the lossless files'
+    rate: SampleRate = "source"                 # the lossless files'
+    level: OutputLevel = "peak"                 # a loudness target (`loud`), when set, overrides it
+    name: str = Field(output.DEFAULT_NAME, max_length=300)
+    folder: str = Field(output.DEFAULT_FOLDER, max_length=300)
+    archive: bool = False
+
+    def spec(self) -> output.OutputSpec:
+        return output.OutputSpec(**self.model_dump()).check()
+
+
+class TrimEdit(BaseModel):
+    """Where a track's file starts or ends, in the recording (s); null goes back to the automatic point.
+    Only the edges given change."""
+    start: float | None = None
+    end: float | None = None
+
+
+class PlanEdit(BaseModel):
+    splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
+    tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
+    trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
+    dismiss: list[str] = []                     # things to check, ticked off
+    cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
+    loud: LoudEdit | None = None                # given (even as null): the new loudness settings
+    eq: EqEdit | None = None                    # given (even as null): the new EQ
+    output: OutputEdit | None = None            # given: the new formats, level and names
+    covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
+
+
+class NotifyEdit(BaseModel):
+    """Which macOS notifications the server sends (see server/notices.py): all, unless switched off."""
+    on: bool = True                              # Show system notifications: off, none are (the rest are kept)
+    review: bool = True                          # ID'ing tracks finished
+    made: bool = True                            # Make files finished
+    failed: bool = True                          # ID'ing tracks or making files stopped with an error
+    take_stopped: bool = True                    # a recording stopped by itself: the interface went away, disk full...
+    take_end: bool = True                        # a recording stopped by itself at the end of the record
+
+
+class Defaults(BaseModel):
+    """The web app's own defaults for new rips (the CLI keeps its flags), and the input to record from."""
+    clean: Preset = "none"
+    derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None               # Hz, 40–300; None: off
+    loud: bool = False
+    loud_target: float = -9.5
+    loud_max_gr_db: float = 4.0                  # at most this much limiting
+    output: OutputEdit = OutputEdit()
+    record_device: str | None = None             # the input's name (None: the Mac's default input)...
+    record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
+    record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
+    record_rate: int | None = None               # Hz; None: the rate the interface is set to
+    record_stop_at_end: bool = False             # auto-stop: a recording stops by itself when the record ends...
+    record_stop_after_s: float = Field(60, ge=30, le=300)   # ...once the music's been over this long (s)
+    notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
+    recordings_folder: str | None = Field(None, max_length=2000)   # where recordings go; None: the default folder
+    files_folder: str | None = Field(None, max_length=2000)        # where the made files go; None: the default one
+
+
+class SettingsEdit(Defaults):
+    discogs_token: str | None = None             # given: save it ("" removes it)
+
+
+class NewJob(BaseModel):
+    recording: str                               # its name in the Recordings folder, or its whole path
+    tracklist_text: str | None = Field(None, max_length=100_000)   # none: the rip waits for it
+    start: str = "0"
+    clean: Preset = "none"
+    derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
+    mono_bass: float | None = None               # Hz, 40–300; None: off
+    loud: bool = False
+    loud_target: float = -9.5
+    loud_max_gr_db: float = 4.0                  # at most this much limiting
+    output: OutputEdit = OutputEdit()
+
+
+class RecordStart(BaseModel):
+    mode: Literal["check", "record"] = "record"
+    device: str | None = None
+    hostapi: str | None = None
+    first: int = Field(1, ge=1, le=64)
+    rate: int | None = Field(None, ge=8000, le=384000)
+    stop_at_end: bool | None = None              # stop by itself when the record ends; None: as Settings says...
+    stop_after_s: float | None = Field(None, ge=30, le=300)   # ...once the music's been over this long (s)
+    job: str | None = None                       # the rip to record into (one waiting for its take); None: a new one
+    tracklist_text: str | None = Field(None, max_length=100_000)   # a new rip's: given, Find tracks starts at Stop
+
+
+# --- responses ------------------------------------------------------------------------------------
+
+class OutputSettings(Out):
+    formats: list[Format]
+    mp3: Mp3Quality
+    bits: Literal[16, 24]
+    rate: SampleRate
+    level: OutputLevel
+    name: str
+    folder: str
+    archive: bool
+
+
+class NameExampleResult(Out):
+    """Where a made-up track's first file would go (its whole path), or what's wrong with the settings."""
+    path: str
+    problem: str
+
+
+class Make(BaseModel):
+    replace: bool = False            # replace files of the same names already there (the page asks first)
+
+
+class Reveal(BaseModel):
+    name: str | None = None          # a made file's name, as the plan lists it; none, the first file
+    there: bool = False              # instead, a file Make files would replace, as `FilesThere` lists it
+
+
+class FilesThere(Out):
+    """Make files refused: files of these names are already where the files go."""
+    detail: str
+    path: str                        # the folder
+    files: list[str]                 # their names, from that folder
+
+
+class TracklistEdit(BaseModel):
+    text: str | None = Field(None, max_length=100_000)   # empty: none (Find tracks waits for one)
+
+
+class RipTracklist(Out):
+    text: str | None                 # the tracklist or link the rip was given, as text
+
+
+class InputDevice(Out):
+    name: str
+    hostapi: str
+    channels: int
+    default_rate: int                # the rate it's set to now
+    rates: list[int]                 # the rates it can record at
+    default: bool                    # the Mac's default input
+
+
+class InputDevices(Out):
+    devices: list[InputDevice]
+    problem: str | None              # why there are none, when it isn't that none is plugged in
+
+
+class RecordMessage(Out):
+    """Advice while recording (see leadertape.live): restart (start the side again), fix (before the next record)
+    or info (nothing wrong)."""
+    id: str
+    level: AdviceLevel
+    text: str
+    at: float                        # (s, take time) when it first came
+
+
+class RecordResult(Out):
+    file: str | None                 # the recording's name, in the Recordings folder
+    job: str | None                  # its rip
+    seconds: float
+    reason: Literal["end", "disk", "input_lost"] | None   # why it stopped by itself (input_lost: unplugged); null: Stop
+    problem: str | None              # what went wrong, when something did: Find tracks doesn't start
+
+
+class RecordStatus(Out):
+    phase: RecordPhase
+    mode: Literal["check", "record"] | None
+    device: str | None
+    rate: int | None
+    channels: int | None
+    file: str | None
+    seconds: float
+    state: LiveState | None
+    messages: list[RecordMessage]
+    dropouts: int
+    disk_seconds: float | None       # recording time left on the disk
+    free_bytes: int                  # free on the Recordings folder's disk
+    peak_hold: float | None          # Check level: the loudest click-proof peak (dBFS)
+    gain_advice: str | None
+    stop_at_end: bool
+    stop_after_s: float              # (s) with stop_at_end, how long after the music it stops
+    job: str | None                  # the rip the take is for
+    error: str | None
+    result: RecordResult | None      # how the last take ended
+
+
+class RecordWave(Out):
+    points: list[float]              # the louder channel's peak (dBFS) per point...
+    per: int                         # ...each this many 50 ms frames
+    frames: int
+
+
+class RecordSnapshot(RecordStatus):
+    """The take as it is, first on the event stream (/api/record/events, as `snapshot`)."""
+    wave: RecordWave
+    seq: int
+
+
+class RecordMeter(Out):
+    """The meters since the last (/api/record/events, as `meter`): each channel's peak (dBFS) per 50 ms, and
+    whether each reached the top in them."""
+    peaks: list[list[float]]
+    clip: list[bool]
+
+
+class RecordMessages(Out):
+    """/api/record/events, as `messages`: the advice, and what's happening."""
+    messages: list[RecordMessage]
+    state: LiveState | None
+
+
+class SystemInfo(Out):
+    ffmpeg: bool
+    discogs_token: bool
+    free_gb: float
+    recordings_folder: str
+    files_folder: str
+    running: str | None
+
+
+class NotifySettings(Out):
+    on: bool
+    review: bool
+    made: bool
+    failed: bool
+    take_stopped: bool
+    take_end: bool
+
+
+class AppSettings(Out):
+    clean: Preset
+    derumble: bool | None
+    mono_bass: float | None
+    loud: bool
+    loud_target: float
+    loud_max_gr_db: float
+    output: OutputSettings
+    making: str                                  # what new rips make, in words: "AIFF (24-bit, …) and MP3 (320 kbps)"
+    record_device: str | None
+    record_hostapi: str | None
+    record_first: int
+    record_rate: int | None
+    record_stop_at_end: bool
+    record_stop_after_s: float
+    notify: NotifySettings
+    notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
+    discogs_token_set: bool
+    discogs_from_env: bool
+    recordings_folder: str                       # where recordings go
+    files_folder: str                            # where the rips' folders of made files go
+    recordings_folder_by_flag: bool              # set by `leadertape serve --folder`, so it can't be changed here
+    files_folder_by_flag: bool                   # ...and by `--out`
+
+
+class TracklistText(BaseModel):
+    text: str = Field(max_length=100_000)
+
+
+class ListedTrack(Out):
+    """A track as the release info lists it (a link's own tracks aren't known until it's looked up)."""
+    position: str                    # "A1", or ""
+    title: str
+    artist: str                      # the track's own artist, or "" when the release's applies
+    time: str                        # "5:41", or ""
+
+
+class ReleaseRead(Out):
+    """A release as the release info gives it, before anything is looked up."""
+    artist: str                      # "" when not given (a compilation, or a link on its own)
+    album: str
+    label: str
+    catno: str
+    year: str
+    read: str                        # what Leadertape will do with it: "read as 4 tracks", "Discogs release 123: …"
+
+
+class Answer(Out):
+    label: str                       # as its button says it: "The artist"
+    text: str                        # the release info, rewritten with this answer
+
+
+class TracklistQuestion(Out):
+    """What the release info leaves open, when choosing an answer settles it."""
+    ask: str                         # "Is “Mojo Rhythm” the artist or the album?"
+    why: str
+    answers: list[Answer]
+
+
+class TracklistCheck(Out):
+    """What Leadertape makes of a tracklist, or what it needs."""
+    readable: bool
+    tracks: int                      # tracks listed (not counting those a link will give)
+    releases: list[str]              # one line per release: "Artist – Album: 4 tracks", in order
+    read: list[ReleaseRead]          # the same releases, in parts
+    notes: list[str]                 # what it assumed or left out
+    problem: str                     # what's missing, if it can't be read
+    question: TracklistQuestion | None    # when it can't be read, but an answer would settle it
+    listed: list[ListedTrack]        # the tracks listed, in order, every release's; with a question, as the
+                                     # first answer that reads would have them
+
+
+class CoverKept(Out):
+    name: str                        # for PlanEdit.covers
+
+
+class Saved(Out):
+    saved: list[str]                 # the names the files have in the Recordings folder, in the order sent
+    already: list[str] = []          # those that were there already, with the same contents, so weren't copied
+
+
+class Deleted(Out):
+    deleted: str
+
+
+class Opened(Out):
+    opened: str
+
+
+class NotifySent(Out):
+    sent: str                                    # the notification's text
+
+
+class JobSettings(Out):
+    """What the page asked for when starting a rip."""
+    start: str
+    clean: Preset
+    derumble: bool | None
+    mono_bass: float | None
+    loud: bool
+    loud_target: float
+    loud_max_gr_db: float
+    output: OutputSettings
+
+
+class Job(Out):
+    id: str
+    created: str
+    recording: str | None            # its whole path; null: no take yet
+    screenshot: str | None
+    tracklist: str | None
+    settings: JobSettings
+    status: Status
+    step: str | None
+    fraction: float | None           # how far through its step, 0–1, when known: for a make, the track's step
+    track: int | None                # the track being cleaned or made (1 = first); the ones before it are made
+    overall: float | None            # how far the whole make is, 0–1
+    stage: Stage
+    error: str | None
+    title: str | None
+    artist: str | None               # the first release's artist, once known...
+    album: str | None                # ...and its title ("+ 1 more" with several releases), if it has one
+    art_url: str | None
+    tracks: int
+    to_check: int
+    out_dir: str | None
+    files_word: str                  # what it makes: "MP3s", "AIFFs", or "files" for several formats
+    recorded_here: bool              # its recording is a take made in Leadertape
+    ours: bool                       # Leadertape wrote its recording (a take, or a dropped file's copy), so deleting
+                                     # the rip puts it in the Trash; false: the person's own, left where it is
+    length: float | None             # (s) the recording's
+    take_problem: str | None         # why the take stopped before Stop, or what was lost of it
+    recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);
+                                     # null: a take made here (named by `created`), or a rip from before
+    updated: str
+    made_seen: bool                  # the success screen has been shown since the last make (a finished rip
+                                     # opens to it until it has, and to its review after)
+    version: int
+
+
+class RecordingInfo(Out):
+    """A rip's recording, once it's in."""
+    duration: float                  # (s)
+    sample_rate: int
+    bits: int | None                 # none for a lossy file
+    channels: int
+
+
+class TakeNow(Out):
+    job: str | None                  # its rip
+    phase: RecordPhase
+    seconds: float
+
+
+class RipSummary(Out):
+    """A rip as the sidebar lists it: enough for its cover, name and status chip."""
+    id: str
+    created: str
+    title: str | None
+    art_url: str | None
+    status: Status
+    tracklist: str | None
+    take_problem: str | None
+    recorded: str | None
+
+
+class Activity(Out):
+    """What's happening anywhere, for the title bar and the sidebar: one request for both."""
+    take: TakeNow | None             # a recording being made (or stopping, or being saved)
+    running: Job | None              # the rip ID'ing tracks or making files
+    rips: int                        # every rip
+    to_review: int                   # rips waiting on you: recorded (release info, a look) or ready to review
+    recent: list[RipSummary]         # the newest rips, as Rips lists them (newest first)
+    open: Job | None                 # the rip asked after (the one on screen); null if there's none by that id
+
+
+class ProgressEvent(Out):
+    """One line of the progress stream (/api/jobs/{id}/events, as `progress` events)."""
+    kind: EventKind
+    text: str
+    step: str | None
+    fraction: float | None
+    at: float
+    track: int | None = None         # the track a step is about (1 = first), when it's one track's
+    overall: float | None = None     # (only for how far a make is, which isn't in the stream: null)
+    lufs: float | None = None        # kind "made" (a track's file is made, `track`): the file's loudness...
+    clicks: int | None = None        # ...and the clicks repaired in it, when click or crackle repair is on
+
+
+class Split(Out):
+    index: int                  # 0 = the split after the first track
+    time: float                 # in the recording (s)
+    flagged: bool
+    doubt: str | None
+    reasons: list[str]
+    candidates: list[float]
+    moved: bool
+
+
+class CleanStats(Out):
+    removed_db: float
+    repairs_per_min: float
+    on_hits_pct: float
+    hf_change_db: float
+    lf_change_db: float
+
+
+class PlanTrack(Out):
+    index: int
+    release: str
+    position: str
+    number: int | None
+    title: str
+    artist: str
+    starts_at: float
+    ends_at: float
+    starts_at_text: str
+    length: float                    # the file's, from starts_at to ends_at
+    length_text: str
+    vs_release: float | None         # length less the release's
+    found_by_preview: bool
+    has_preview: bool
+    file: str | None                 # one of its files, the one a browser is likeliest to play (MP3, FLAC, WAV…)
+    format: Format | None            # that file's
+    size: int                        # (bytes) its files as made, every format's together: 0 before they are
+    lufs: float | None
+    true_peak: float | None
+    gain: float | None
+    cleaned: bool
+    clean_stats: CleanStats | None
+    cap_hit: bool
+    music_start: float
+    music_end: float
+    split_after: Split | None
+    cut_off: str | None = None       # its line in the warnings when it may be cut off or run into the next track
+    start_set: bool                  # starts_at was set by hand (else it's the music less a little silence)
+    end_set: bool                    # likewise ends_at
+    min_start: float                 # how far its start and end can go: the splits either side of it
+    max_end: float
+    checks: list[str]                # its lines in the plan's checks (not the splits either side of it)
+    edited: list[str]
+
+
+CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels",
+                    "preview", "tracklist", "screenshot", "release", "art", "cleanup", "loudness", "limit_cap", "other"]
+
+
+class PlanCheck(Out):
+    """A thing to check: an uncertain split or a warning."""
+    text: str
+    kind: CheckKind
+    track: int | None                # the track it's about; for a split, the track before it
+    at: float | None                 # where in the recording it is (s), for something at a moment in a track
+
+
+class MissingTrack(Out):
+    """A track on a release that isn't on the recording."""
+    position: str                    # as the release numbers it ("A2"), or ""
+    number: int                      # its number on the release, or 0
+    title: str
+    length: float | None             # on the release (seconds), if it says
+
+
+class PlanRelease(Out):
+    id: str
+    artist: str
+    album: str
+    year: str
+    genre: str
+    label: str | None
+    art_url: str | None              # a small copy of its cover, for the page
+    art_full_url: str | None         # the cover as it's tagged
+    cover: str | None                # the cover chosen for it in the page (its name), else null: its own
+    source: str
+    source_url: str | None
+    total: int
+    catno: str | None                # its catalogue number, if known
+    missing: list[MissingTrack]      # its tracks that aren't on the recording, in its order
+
+
+class CleanSettings(Out):
+    derumble: bool
+    declick: Level | None
+    decrackle: Level | None
+    dehiss: float | None
+    mono_bass: float | None
+    tracks: list[int] | None
+
+
+class LoudSettings(Out):
+    target_lufs: float
+    ceiling_dbtp: float
+    max_gr_db: float
+
+
+class EqSettings(Out):
+    low_shelf_hz: float
+    low_shelf_db: float
+    bell_hz: float
+    bell_db: float
+    bell_q: float
+    high_shelf_hz: float
+    high_shelf_db: float
+
+
+class PlanSettings(Out):
+    clean: CleanSettings | None
+    loud: LoudSettings | None
+    eq: EqSettings | None
+    output: OutputSettings
+
+
+class PlanFolder(Out):
+    path: str
+    file: str | None                 # the first of its files still there, as PlanTrack.file names them
+
+
+class Plan(Out):
+    """What the page shows about a rip's plan (and, after rendering, the results)."""
+    recording: str
+    duration: float
+    sample_rate: int
+    start: float
+    releases: list[PlanRelease]
+    tracks: list[PlanTrack]
+    checks: list[PlanCheck]          # the uncertain splits, then warnings
+    made: bool                       # the files the last make wrote are where it wrote them (for the success
+                                     # screen, which plays them; nothing else looks at them)
+    files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
+    making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
+    first_file: str | None           # where the first track's file goes if it's made now: its whole path
+    report: str                      # the report's name, in the output folder
+    notes: list[str]
+    unrecorded: list[str]
+    chain: list[str]
+    cleanup: list[str]
+    folder: str                      # where the files go, or went when they were made
+    folders: list[PlanFolder]        # the folders in it, when the releases have one each; else just `folder`
+    settings: PlanSettings
+
+
+class ReportRelease(Out):
+    artist: str
+    album: str
+    year: str
+    genre: str
+    total: int | None
+    art_url: str | None              # its cover, as it was when the files were made
+
+
+class ReportTrack(Out):
+    artist: str
+    title: str
+    files: list[str]                 # a format each, in the order the formats were chosen
+    formats: list[str]               # their names: "MP3", "AIFF"
+    folder: str | None               # its folder's name, when it isn't the rip's
+    release: int                     # its release, in Report.releases
+    number: int | None
+    position: str
+    starts_at: str
+    length: str
+    vs_release: float | None         # its length against the release's (s)
+    cleanup: CleanStats | None
+    lufs_before: float | None
+    lufs_after: float | None
+    gain: float
+    limiting_db: float | None
+    limiter: str | None
+    cap_hit: bool
+    true_peak: float | None
+
+
+class ReportCleanup(Out):
+    steps: list[str]
+    cleaned: bool                    # the tracks have the cleanup's figures
+    loud: bool                       # the tracks have LUFS, gain and limiting
+    peak_format: str                 # whose true peak the tracks give
+    measured: bool                   # the figures are there (the files were made)
+
+
+class Report(Out):
+    """The report from the last time the files were made, as the Markdown file says it (see leadertape.reporting)."""
+    name: str                        # the Markdown file's name
+    recording: str
+    dry_run: bool
+    out_dir: str
+    making: str
+    usual: bool                      # MP3s at 320 kbps
+    subfolders: bool
+    as_recorded: bool
+    releases: list[ReportRelease]
+    tracks: list[ReportTrack]
+    cleanup: ReportCleanup | None
+    eq: str | None
+    to_check: list[str]
+    splits_to_check: list[str]
+    notes: list[str]
+    unrecorded: list[str]
+    all_clear: str | None
+    closing: list[str]
+
+
+class Clicks(Out):
+    times: list[float]
+
+
+class Spot(Out):
+    label: str
+    start: float
+    end: float

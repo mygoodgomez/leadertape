@@ -1,5 +1,5 @@
 // Making a rip's files, and the files once they're made: the "Making files" box (a row per track, made, being
-// made or waiting), which stays as it was when a make stops (failed, stopped, or vinylrip quit), and Done's
+// made or waiting), which stays as it was when a make stops (failed, stopped, or Leadertape quit), and Done's
 // "Files" box, with what the report has to say.
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
@@ -233,7 +233,7 @@ function TrackBar({ job }: { job: Job }) {
 }
 
 /** What happened to a make (or an ID'ing) that didn't finish, above where it got to: a callout when it failed, a
- * dashed note when it was stopped or vinylrip was quit. */
+ * dashed note when it was stopped or Leadertape was quit. */
 export function StoppedNote({ job, made, total }: { job: Job; made: number; total: number }) {
   const render = job.stage === "render";
   if (job.status === "failed") {
@@ -247,8 +247,8 @@ export function StoppedNote({ job, made, total }: { job: Job; made: number; tota
   }
   const [lead, rest] = job.status === "interrupted"
     ? render
-      ? ["vinylrip was quit while the files were being made.", `${made} of ${total} were finished. “Carry on” picks up where things left off.`]
-      : ["vinylrip was quit while the tracks were being ID'd.", "“Carry on” starts that again."]
+      ? ["Leadertape was quit while the files were being made.", `${made} of ${total} were finished. “Carry on” picks up where things left off.`]
+      : ["Leadertape was quit while the tracks were being ID'd.", "“Carry on” starts that again."]
     : render
       ? ["You stopped the file creation.", `The recording, its release info, and your review are kept${made ? " along with the already generated files" : ""}.`]
       : ["You stopped the ID'ing.", "The recording and its release info are kept."];
@@ -266,7 +266,7 @@ const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".
  * was kept beside them; then what the report has to say, if anything. Playing a file opens its row on the
  * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one.
  * `onReveal`: show a file in the Finder (the one named, or the first): pressing the folder line, or "Show in
- * Finder" in a row's menu (its "More" button, or a right-click on it). Only on the Mac vinylrip runs on. */
+ * Finder" in a row's menu (its "More" button, or a right-click on it). Only on the Mac Leadertape runs on. */
 export function FilesBox({ job, plan, onReport, onReveal }: {
   job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void;
 }) {

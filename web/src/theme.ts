@@ -13,7 +13,7 @@ export type ThemeChoice = "system" | "light" | "dark";
 export type Scheme = "light" | "dark";
 
 /** The storage key; index.html's inline script reads it too. */
-export const THEME_KEY = "vinylrip-theme";
+export const THEME_KEY = "leadertape-theme";
 
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 

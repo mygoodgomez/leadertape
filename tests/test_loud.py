@@ -1,5 +1,5 @@
 """--loud through a whole rip: each track turned up towards the target, through the true-peak limiter when its
-peaks are in the way, the limiting made up for, the cap, alimiter when vinylrip's limiter fails, and an MP3
+peaks are in the way, the limiting made up for, the cap, alimiter when Leadertape's limiter fails, and an MP3
 that peaks too high made again quieter. (The limiter on its own is in test_limiter.py; plan_gain in test_clean.py.)"""
 
 import shutil
@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vinylrip import VinylripError, audio, clean, limiter, pipeline
-from vinylrip.output import OutputSpec
+from leadertape import LeadertapeError, audio, clean, limiter, pipeline
+from leadertape.output import OutputSpec
 
 from conftest import SR, offline
 
@@ -71,7 +71,7 @@ def rip(tmp_path, recordings):
 
 
 def report_text(plan: pipeline.Plan) -> str:
-    return next(plan.out_dir.glob("* - vinylrip report.md")).read_text()
+    return next(plan.out_dir.glob("* - Leadertape report.md")).read_text()
 
 
 def loudness_rows(plan: pipeline.Plan) -> list[str]:
@@ -84,7 +84,7 @@ def loudness_rows(plan: pipeline.Plan) -> list[str]:
 def test_loud_limits_each_track_up_to_the_target_under_the_ceiling(rip):
     plan = rip("kicks", clean.LoudSpec())
     for it in plan.items:
-        assert it.limiter == "vinylrip"
+        assert it.limiter == "leadertape"
         assert 0 < it.limiting_db < 4 and not it.cap_hit
         # Limiting lowers the loudness, so the gain was raised past the plain difference to make up for it.
         assert it.gain > -9.5 - it.lufs_before + 0.3
@@ -96,7 +96,7 @@ def test_loud_limits_each_track_up_to_the_target_under_the_ceiling(rip):
     assert not [w for w in plan.result.warnings if "limit" in w]
     rows = loudness_rows(plan)
     assert len(rows) == 2
-    assert all("dB (vinylrip's true-peak limiter)" in r and "cap reached" not in r for r in rows)
+    assert all("dB (Leadertape's true-peak limiter)" in r and "cap reached" not in r for r in rows)
 
 
 def test_loud_stops_at_the_limiting_cap(rip):
@@ -121,15 +121,15 @@ def test_loud_with_room_under_the_ceiling_needs_no_limiter(rip):
     assert len(rows) == 2 and all(" | none | " in r for r in rows)
 
 
-def test_alimiter_takes_over_when_vinylrips_limiter_fails(rip, monkeypatch):
+def test_alimiter_takes_over_when_leadertapes_limiter_fails(rip, monkeypatch):
     def fail(*a, **k):
-        raise VinylripError("TEST failure")
+        raise LeadertapeError("TEST failure")
     monkeypatch.setattr(limiter, "limit", fail)
     plan = rip("kicks", clean.LoudSpec())
     for it in plan.items:
         assert it.limiter == "alimiter"
-        warned = [w for w in plan.result.warnings if w.startswith(f"“{it.title}”: vinylrip's true-peak limiter failed")]
-        assert warned == [f"“{it.title}”: vinylrip's true-peak limiter failed (TEST failure); used ffmpeg's alimiter."]
+        warned = [w for w in plan.result.warnings if w.startswith(f"“{it.title}”: Leadertape's true-peak limiter failed")]
+        assert warned == [f"“{it.title}”: Leadertape's true-peak limiter failed (TEST failure); used ffmpeg's alimiter."]
         lufs, tp = audio.loudness(it.files["wav"])
         assert lufs == pytest.approx(-9.5, abs=0.3)
         assert tp <= -0.9                           # alimiter checks sample peaks (at 192 kHz): near enough
@@ -138,9 +138,9 @@ def test_alimiter_takes_over_when_vinylrips_limiter_fails(rip, monkeypatch):
 
 def test_a_rip_fails_when_alimiter_fails_too(rip, monkeypatch):
     def fail(*a, **k):
-        raise VinylripError("TEST failure")
+        raise LeadertapeError("TEST failure")
     monkeypatch.setattr(clean, "render_loud", fail)
-    with pytest.raises(VinylripError, match="TEST failure"):
+    with pytest.raises(LeadertapeError, match="TEST failure"):
         rip("kicks", clean.LoudSpec())
 
 
@@ -187,7 +187,7 @@ def test_through_the_limiter_an_mp3_that_peaks_too_high_is_limited_again_lower(r
     ceilings = [round(c, 3) for c in ceilings]
     assert ceilings.count(-1.8) == 2 and set(ceilings) == {-1.0, -1.8}     # once for each track's MP3
     for it in plan.items:
-        assert it.limiter == "vinylrip"
+        assert it.limiter == "leadertape"
         assert -1.9 <= it.out_peak <= -1.7                      # read for real, the second time
         assert audio.loudness(it.files["wav"])[1] == -1.0
     assert not [w for w in plan.result.warnings if "still peaks" in w]

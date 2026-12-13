@@ -11,6 +11,6 @@ data/
 .env
 
 # The built web page (npm --prefix web run build)
-src/vinylrip/server/static/
+src/leadertape/server/static/
 web/node_modules/
 web/tsconfig.tsbuildinfo
