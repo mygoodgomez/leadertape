@@ -739,12 +739,12 @@ function MicrophoneRefused() {
   const allowed = useMicrophoneAllowed();
   if (allowed !== "denied" && allowed !== "restricted") return null;
   return (
-    <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
+    <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-sm text-accent-ink">
       Leadertape isn't allowed to record from your interface.
       {allowed === "denied" ? (
         <Button variant="ghost" onClick={host.askForMicrophone}
           {...help("macOS asks again whether Leadertape may record. Where it can't, System Settings opens at Microphone.")}>
-          Ask again
+          Ask for permission again
         </Button>
       ) : <span>This Mac's administrator decides that.</span>}
     </p>

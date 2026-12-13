@@ -115,8 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         writeInfo()
     }
 
-    /// The page's "Ask again": refused once, macOS doesn't ask a second time, so the refusal is forgotten first
-    /// (`tccutil reset Microphone`, for this app alone, which needs no administrator) and the question asked again.
+    /// The page's "Ask for permission again": refused once, macOS doesn't ask a second time, so the refusal is
+    /// forgotten first (`tccutil reset Microphone`, for this app alone, which needs no administrator) and the question
+    /// asked again.
     /// Where that can't be done, System Settings opens at Microphone instead.
     func askForMicrophoneAgain() {
         guard fakeInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .denied else {

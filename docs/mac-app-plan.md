@@ -376,7 +376,7 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `notifications` | Whether macOS lets Leadertape notify | `allowed`, `denied` or `unasked` |
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
 | `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
-| `askForMicrophone` | "Ask again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
+| `askForMicrophone` | "Ask for permission again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
 
 Shell → page (a `leadertape:host` event; `detail.name`):
 
@@ -661,24 +661,25 @@ comments), `main.swift` saying which is which. As planned, and:
 - **Not done here:** what the person sees when the microphone is refused (the recording is silent); B3 to B9.
 
 **The microphone refused (13 December, after B2).** New rip says "Leadertape isn't allowed to record from your
-interface." on a line of its own where Record is, in the style of Settings' notifications line, with "Ask again"; the
-words are the page's (`MicrophoneRefused` in `Record.tsx`). The shell only says what macOS allows: in
-`window.leadertapeHost.microphone` as the page loads, in answer to `microphone` (New rip asks as it opens), and as the
-`microphone` event whenever it changes, checked each time the window becomes key or the app active, so the line goes
-by itself once it's allowed in System Settings. `restricted` (not the person's to allow) has the line without the
-button; `unasked` has nothing. On the pretend interface the shell says `allowed` and asks nothing.
-- **"Ask again" can have macOS ask again.** A process that isn't root can forget its own answer: on 13 December, on
-  macOS 27.2.1, as Nik's user, `/usr/bin/tccutil reset Microphone app.leadertape.tcc-probe-4441be17` (a throwaway
-  bundle, registered with LaunchServices and never launched) said "Successfully reset Microphone approval status for
-  …" and exited 0. A bundle id LaunchServices doesn't know (or one in a temporary folder) is refused: "No such bundle
-  identifier … (OSStatus error -10814.)", exit 64. So the button runs that for the app's own bundle id, and when the
-  answer is then "not asked", `AVCaptureDevice.requestAccess` puts the question on the screen again. If the reset
-  fails, or macOS still says refused, it opens System Settings › Privacy & Security › Microphone instead. What's
-  answered comes back as the `microphone` event. Not tried with a real refusal (that needs the question on the
-  screen): by eye, below.
-- **By eye:** refuse Leadertape in System Settings › Privacy & Security › Microphone, come back to the app (the line
-  is there on New rip); "Ask again" (macOS asks); Allow (the line goes); refuse it there again and allow it in System
-  Settings instead (the line goes as the window comes to the front). The pretend app (`--fake-host`) has
+interface." on a line of its own where Record is, in the style of Settings' notifications line but at the size of the
+text beside it, with "Ask for permission again"; the words are the page's (`MicrophoneRefused` in `Record.tsx`). The
+shell only says what macOS allows: in `window.leadertapeHost.microphone` as the page loads, in answer to `microphone`
+(New rip asks as it opens), and as the `microphone` event whenever it changes, checked each time the window becomes key
+or the app active, so the line goes by itself once it's allowed in System Settings. `restricted` (not the person's to
+allow) has the line without the button; `unasked` has nothing. On the pretend interface the shell says `allowed` and
+asks nothing.
+- **"Ask for permission again" can have macOS ask again.** A process that isn't root can forget its own answer: on 13
+  December, on macOS 27.2.1, as Nik's user, `/usr/bin/tccutil reset Microphone app.leadertape.tcc-probe-4441be17` (a
+  throwaway bundle, registered with LaunchServices and never launched) said "Successfully reset Microphone approval
+  status for …" and exited 0. A bundle id LaunchServices doesn't know (or one in a temporary folder) is refused: "No
+  such bundle identifier … (OSStatus error -10814.)", exit 64. So the button runs that for the app's own bundle id, and
+  when the answer is then "not asked", `AVCaptureDevice.requestAccess` puts the question on the screen again. If the
+  reset fails, or macOS still says refused, it opens System Settings › Privacy & Security › Microphone instead. What's
+  answered comes back as the `microphone` event. Not tried with a real refusal (that needs the question on the screen):
+  by eye, below.
+- **By eye:** refuse Leadertape in System Settings › Privacy & Security › Microphone, come back to the app (the line is
+  there on New rip); "Ask for permission again" (macOS asks); Allow (the line goes); refuse it there again and allow it
+  in System Settings instead (the line goes as the window comes to the front). The pretend app (`--fake-host`) has
   `leadertapeHost.refuseMicrophone()` for the browser.
 
 

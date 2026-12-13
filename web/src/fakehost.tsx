@@ -13,7 +13,8 @@
 //
 // The microphone refused, from the console or a test: `window.leadertapeHost.refuseMicrophone()` (or with
 // "restricted"), as if it had been switched off in System Settings and the window had come back to the front.
-// "Ask again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless set).
+// "Ask for permission again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless
+// set).
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";

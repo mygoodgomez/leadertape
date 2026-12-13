@@ -3303,15 +3303,15 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
 
 def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     """In the app, when macOS doesn't let Leadertape record (its Microphone permission covers the interface too, and
-    refused, a recording is silent), New rip says so where Record is, with “Ask again”, as macOS won't ask by itself.
-    The line goes by itself once it's allowed. The app says what macOS allows as the page loads, when New rip asks as
-    it opens, and whenever it changes (the app checks as it comes to the front)."""
+    refused, a recording is silent), New rip says so where Record is, with “Ask for permission again”, as macOS won't
+    ask by itself. The line goes by itself once it's allowed. The app says what macOS allows as the page loads, when New
+    rip asks as it opens, and whenever it changes (the app checks as it comes to the front)."""
     from playwright.sync_api import expect
     page.goto(fake_host_server + "#/")
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
     host_told(page, "microphone")
     refused = page.get_by_text("Leadertape isn't allowed to record from your interface.")
-    again = page.get_by_role("button", name="Ask again")
+    again = page.get_by_role("button", name="Ask for permission again")
     expect(refused).to_have_count(0)                                  # allowed: nothing to say
     page.evaluate("""() => { window.heard = [];
         addEventListener("leadertape:host", (e) => e.detail.name === "microphone" && window.heard.push(e.detail.allowed)); }""")
@@ -3321,7 +3321,7 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     expect(refused).to_be_visible()
     expect(again).to_be_visible()
     shoot(page, "b2-microphone-refused")
-    # “Ask again”, and refused again: still said.
+    # “Ask for permission again”, and refused again: still said.
     page.evaluate("window.leadertapeHost.answers.microphoneAgain = 'denied'")
     again.click()
     host_told(page, "askForMicrophone")
