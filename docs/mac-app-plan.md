@@ -410,7 +410,10 @@ Needs B0's answers.
    ("Leadertape records from your audio interface."), `LSMultipleInstancesProhibited`, macOS 13 as the oldest.
 5. Gather the licences of everything bundled into `Resources/licences/` (Python, numpy, scipy and what its
    wheel carries, mutagen, FastAPI and its dependencies, sounddevice and PortAudio, ffmpeg, LAME, soxr, the
-   font).
+   font). The app is GPL-3.0-or-later (`LICENSE`, issue #104), so whoever has a copy can ask for the exact
+   source of what's in it: tag each release, and attach to it the source of the pinned ffmpeg, LAME, soxr and
+   mutagen. ffmpeg is never built with `--enable-nonfree`: the app couldn't be given out at all. scipy's wheel
+   carries the GCC runtime (GPL with its runtime exception) and an LGPL library: check the macOS wheel's list.
 6. Sign everything, inside out (every `.so` and `.dylib`, `python3`, ffmpeg, ffprobe, then the app), with the
    identity named in `LEADERTAPE_SIGN_IDENTITY`, ad hoc if it's unset, with the entitlements B0 found.
 
@@ -606,8 +609,7 @@ ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the
 - **The repo is public** (decided 12 December: it will be by the time anyone else uses the app). The app
   bundles mutagen, so the app is GPL and its source must be there for whoever has a copy; a public repo does
   that with nothing more. Issue #86 (the personal email address in the commit history) is settled first.
-- A LICENSE in the repo (issue #104, which says why GPL-3.0-or-later is proposed), and the bundled licences of
-  B1 complete.
+- The bundled licences of B1 complete, and the source that goes with each release (B1, step 5).
 - `experiments/` removed (issue #103).
 - The README's setup rewritten around the app, with the command line as the second way in: where the app
   keeps things (A3), what it asks permission for and why, what closing the window and the lid do (B3).
@@ -704,7 +706,7 @@ them.
 | Dock | Progress only, no badge | B6 |
 | Oldest macOS | 13 (Ventura): the login item and the web inspector need it | B1 |
 | Sandbox, Mac App Store | Neither: the app starts Python and ffmpeg and writes where it's told | C1 |
-| The licence | GPL-3.0-or-later | issue #104 |
+| The licence | Decided: GPL-3.0-or-later (`LICENSE`); contributions may be relicensed by Nik (`CONTRIBUTING.md`), for a Mac App Store exception one day | issue #104 |
 
 
 ## 7. Still open
@@ -720,7 +722,6 @@ them.
   `mygoodgomez/vinylrip`, and so is the README's clone line.
 - **The Apple Developer Program:** not joined yet. To join once B0 shows the app can record, so that C1 doesn't wait
   on it. Until then builds are signed ad hoc, and macOS may ask for the microphone again after each one.
-- **The licence:** issue #104.
 
 
 ## 8. Pros, cons and what lasts
@@ -757,7 +758,7 @@ them.
 | The address updates come from | Written into every copy | `leadertape.app`, pointed at GitHub Pages (section 7) |
 | The update signing key | Lost, no installed copy can be updated again | In the keychain, with a copy kept somewhere other than this Mac |
 | The bundle identifier | Permissions, settings and the login item hang off it | `app.leadertape`: that domain, reversed |
-| The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart) |
+| The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart): `LICENSE` |
 
 ### What comes round every year
 
