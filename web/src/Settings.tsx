@@ -472,7 +472,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
         </Row>
         {on && !flag && (
           <>
-            <Row label="Notify">
+            <Row label="Notify" hint={host.native ? "None while Leadertape is in front, with its window on the screen: it shows there what happened." : undefined}>
               <ul className="space-y-3">
                 {NOTICES.map(({ kind, label, example }) => (
                   <li key={kind}>
@@ -485,7 +485,9 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
                 ))}
               </ul>
             </Row>
-            <Row label="Test" hint={test.said ?? "Sends one now, whichever are switched on, to check that macOS shows them."}>
+            <Row label="Test" hint={test.said ?? (host.native
+              ? "Sends one now, whichever are switched on and even with Leadertape in front, to check that macOS shows them."
+              : "Sends one now, whichever are switched on, to check that macOS shows them.")}>
               <Button variant="secondary" busy={test.sending} disabled={test.sending} onClick={sendTest}>
                 Send a test notification
               </Button>

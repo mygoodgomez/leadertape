@@ -2699,6 +2699,7 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     # Switched off, the notifications to choose from go; back on, they're as they were.
     show = page.get_by_role("switch", name="Show system notifications")
     expect(show).to_have_attribute("aria-checked", "true")
+    expect(page.get_by_text("Leadertape is in front")).to_have_count(0)      # (the app's: a browser has none of it)
     made = page.get_by_role("switch", name="Files made")
     expect(made).to_have_attribute("aria-checked", "true")
     made.click()
@@ -3505,6 +3506,9 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     # Notifications allowed: nothing to say.
     page.goto(server + "#/settings/notifications")
     expect(page.get_by_role("switch", name="Show system notifications")).to_be_visible()
+    # In the app, none while Leadertape is in front (the test notification all the same): it says so.
+    expect(page.get_by_text("None while Leadertape is in front, with its window on the screen")).to_be_visible()
+    expect(page.get_by_text("even with Leadertape in front")).to_be_visible()
     host_told(page, "notifications")
     off = page.get_by_text("Notifications are switched off for Leadertape in System Settings.")
     expect(off).to_have_count(0)

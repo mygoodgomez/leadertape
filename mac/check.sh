@@ -47,9 +47,10 @@
 # `open -a`, an Apple event to the app already running), a rip of it where it is, and its rip again the second time; a
 # file the engine can't read, refused in its words; and one dropped on New rip, where the page asks the shell where it
 # came from. Nothing is copied. Then the bar on the Dock icon (written into the info file: a launch for a check has no
-# Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after; and
-# File › Show in Finder, only once the success screen is up, noting the file it would show (a check opens no Finder
-# window). The engine reaches no catalog on the network in any launch: its proxy is a port nothing listens on.
+# Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after. While
+# they're ID'd, the app pretends to be in front (the `.do` file's `front`): the test notification shows all the same,
+# the ID's is held back, and once it isn't in front, making the files notifies. And File › Show in Finder, only once
+# the success screen is up, noting the file it would show (a check opens no Finder window). The engine reaches no catalog on the network in any launch: its proxy is a port nothing listens on.
 #
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
@@ -281,6 +282,16 @@ press() {
   kill -USR2 "$SHELL_PID"
   until_said "$info" switches.in_page.n "$DONE" 10
   [ -z "$(field "$info" switches.in_page.said)" ] || fail "the menu bar item: $(field "$info" switches.in_page.said)"
+}
+# front INFO true|false: has the app (a launch for a check only) pretend it is, or isn't, the active app with its
+# window on the screen (Switches.swift), where it holds notifications back. A launch for a check is never really it.
+front() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; print(json.dumps({"n": int(sys.argv[1]), "front": sys.argv[2] == "true"}))' \
+    "$DONE" "$2" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
 }
 # about A B MOST: whether the numbers A and B are at most MOST apart.
 about() { awk "BEGIN { d = $1 - ($2); exit !(d <= $3 && -d <= $3) }"; }
@@ -637,6 +648,13 @@ until_page "$I" "$SWITCHES" "true true true" 10
 click "$I" "Show progress on the Dock icon"
 until_said "$I" finder.dock.switch False 5
 api PUT "/api/jobs/$RIP/tracklist" '{"text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  2:30\nA2  Second  2:30\n"}'
+# While the tracks are ID'd, Leadertape is in front (pretended): the window shows it's done, so there's no notification
+# then (below). The test notification shows all the same.
+front "$I" true
+api POST /api/notify/test
+until_said "$I" notified.0.kind test 10
+[ -z "$(field "$I" held)" ] || fail "the test notification was held back: $(field "$I" held)"
+ok "Leadertape in front (pretended): the test notification shown all the same"
 api POST "/api/jobs/$RIP/find"
 until_said "$I" awake "ID'ing tracks" 10
 [ -z "$(field "$I" finder.dock.bar)" ] && [ "$(field "$I" finder.dock.came)" = 0 ] ||
@@ -658,6 +676,12 @@ until_said "$I" finder.dock.bar "" 5
 api GET "/api/jobs/$RIP"
 [ "$(field "$T/answer.json" status)" = review ] || fail "the rip is $(field "$T/answer.json" status): $(field "$T/answer.json" error)"
 ok "the tracks ID'd: the bar gone (shown at $(field "$I" finder.dock.values))"
+until_said "$I" held.0.kind review 10
+[ "$(field "$I" held.0.rip)|$(field "$I" held.0.why)" = "$RIP|Leadertape is in front (a check pretending it is)" ] ||
+  fail "held back: $(field "$I" held.0)"
+[ -z "$(field "$I" notified.1.kind)" ] || fail "a notification while Leadertape was in front: $(field "$I" notified.1)"
+ok "ID'd while Leadertape was in front: no notification, “$(field "$I" held.0.body)” held back as $(field "$I" held.0.why)"
+front "$I" false
 # Making the files, on the rip's page: the bar again, gone once they're made. File › Show in Finder only once the
 # success screen is up.
 in_page "$I" "location.hash = \"#/rip/$RIP\"; \"\""
@@ -675,6 +699,9 @@ until_said "$I" awake "" 10
 until_said "$I" finder.dock.bar "" 5
 [ "$(field "$I" finder.dock.came)" -gt "$CAME" ] || fail "no bar on the Dock icon while making files"
 ok "making files: the bar came, and went once they were made"
+until_said "$I" notified.1.kind made 10
+[ "$(field "$I" notified.1.rip)|$(field "$I" held.1.kind)" = "$RIP|" ] || fail "the files made: $(field "$I" notified.1), held $(field "$I" held)"
+ok "made while Leadertape wasn't in front: notified, “$(field "$I" notified.1.body)”"
 for _ in $(seq 40); do
   for_check "$I" menu "Show in Finder"
   [ "$(field "$I" finder.menu.chosen)" = True ] && break
