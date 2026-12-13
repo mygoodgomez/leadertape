@@ -1720,3 +1720,21 @@ def test_the_command_lines_folders_are_the_ones_in_settings(own_folders, tmp_pat
     assert folders.files(tmp_path / "Told").path == tmp_path / "Told"
     paths.settings_file().write_text("not JSON")
     assert folders.files().path == paths.files()
+
+
+def test_the_pretend_app_is_served_only_under_fake_host(tmp_path):
+    """`leadertape serve --fake-host` gives the page a pretend Mac app (web/src/fakehost.tsx), as a script before the
+    page's own, so it's there when the page starts. Without the flag, nothing of it is served."""
+    for fake_host in (False, True):
+        app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                         services=lambda opts: offline(), fake_host=fake_host)
+        with TestClient(app) as c:
+            page, script = c.get("/").text, c.get("/fakehost.js")
+        stop_jobs(app.state.jobs)
+        own = page.index('<script type="module" crossorigin src="/assets/')
+        if fake_host:
+            assert script.status_code == 200 and "javascript" in script.headers["content-type"]
+            assert -1 < page.find('<script type="module" src="/fakehost.js">') < own
+        else:
+            assert script.status_code == 404
+            assert "fakehost" not in page
