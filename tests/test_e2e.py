@@ -2770,6 +2770,32 @@ def test_what_the_browser_kept_under_the_old_name_in_the_browser(server, page):
         "another-app": "vinylrip-theme"}
 
 
+def test_settings_recording_grows_with_the_pane_in_the_browser(server, page):
+    """Settings › Recording: the interface's fields, its meters and their words are as wide as the pane, up to a
+    width that reads well (56 rem for the fields, 100 characters for a hint), not a narrow column with room beside
+    it."""
+    from playwright.sync_api import expect
+    page.goto(server + "#/settings/recording")
+    interface = page.get_by_role("combobox", name="Interface")
+    expect(interface).to_have_text("Test input")
+    refresh = page.get_by_role("main").get_by_role("button", name="Refresh the list")
+    hint = page.get_by_text("What “Record” records from:")
+    level = page.get_by_text("Leadertape can't change the interface's gain: turn its knob.")
+    column = hint.locator("..")                        # the row's, beside its name
+    fields = lambda: refresh.locator("..").bounding_box()["width"]       # noqa: E731  (the pickers and the refresh)
+    char = page.evaluate("""() => { const s = document.createElement("span"); s.className = "text-xs";
+        s.textContent = "0".repeat(100); document.body.append(s); const w = s.getBoundingClientRect().width; s.remove();
+        return w / 100; }""")
+    rem = page.evaluate("() => parseFloat(getComputedStyle(document.documentElement).fontSize)")
+    for width in (1100, 1600, 2400):
+        resize(page, width)
+        room = column.bounding_box()["width"]
+        assert abs(fields() - min(room, 56 * rem)) <= 1, (width, fields(), room)
+        for words in (hint, level):
+            assert abs(words.bounding_box()["width"] - min(room, 100 * char)) <= 1, (width, words.bounding_box(), room)
+    assert fields() == 56 * rem and room > 56 * rem            # at 2400 px, as wide as they go, with room to spare
+
+
 def test_settings_panes_in_the_browser(server, page):
     """Settings opens on the pane its address names (General when it names none, or one there isn't); the
     sidebar's interface opens Recording. The Mac app's own switches never show in a browser. The rumble filter

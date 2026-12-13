@@ -182,8 +182,8 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             </Callout>
           ) : (
             <div className="space-y-5">
-              <Row label="Interface" hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
-                <div className="flex max-w-xl items-start gap-2">
+              <Row label="Interface" wide hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
+                <div className={cx("flex items-start gap-2", WIDE)}>
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
                   <button type="button" onClick={reloadAll} aria-label="Refresh the list"
@@ -198,8 +198,8 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   </p>
                 )}
               </Row>
-              <Row label="Level" hint="Leadertape can't change the interface's gain: turn its knob.">
-                <div className="max-w-xl">
+              <Row label="Level" wide hint="Leadertape can't change the interface's gain: turn its knob.">
+                <div className={WIDE}>
                   <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)}
                     meters={live.ours ? meters : []} onResetClips={resetClips} />
                   <div className="mt-3">
@@ -546,13 +546,19 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
 
 // --- parts --------------------------------------------------------------------------------------------
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** How wide the interface's fields and its meters grow with the pane (Settings › Recording), and their hints: as
+ * far as reads well, a line of 100 characters for the hints. */
+const WIDE = "max-w-4xl";
+const WIDE_HINT = "max-w-[100ch]";
+
+/** `wide`: its hint grows with the pane as its fields do (WIDE), not stopping at a narrow column. */
+function Row({ label, hint, wide = false, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2">
       <div className="pt-2 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
       <div className="min-w-0">
         {children}
-        {hint && <p className="mt-1.5 max-w-xl text-xs text-mute">{hint}</p>}
+        {hint && <p className={cx("mt-1.5 text-xs text-mute", wide ? WIDE_HINT : "max-w-xl")}>{hint}</p>}
       </div>
     </div>
   );
