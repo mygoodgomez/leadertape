@@ -667,7 +667,7 @@ class JobManager:
                     plan = pipeline.analyse(opts, self.services(opts))
                     plan.save(self.folder(job.id) / "plan.json")
                     self.update(job.id, status="review", step=None, fraction=None, **self.summary_fields(job.id, plan))
-                    self.notify("review", f"Ready to review: {self.name(job.id)}")
+                    self.notify("review", f"Ready to review: {self.name(job.id)}", job.id)
                 else:
                     self.files.ready()               # (it may have waited its turn for a while)
                     plan = self.plan_to_make(job.id)
@@ -683,7 +683,7 @@ class JobManager:
                     self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None,
                                 out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
-                    self.notify("made", f"Files made: {self.name(job.id)}")
+                    self.notify("made", f"Files made: {self.name(job.id)}", job.id)
         except events.Cancelled:
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
             self.update(job.id, status=self._stopped(job), error=None, **cleared)
@@ -699,7 +699,7 @@ class JobManager:
 
     def _failed(self, job: Job) -> None:
         what = "ID'ing tracks" if job.stage == "analyse" else "Making the files"
-        self.notify("failed", f"{what} failed: {self.name(job.id)}")
+        self.notify("failed", f"{what} failed: {self.name(job.id)}", job.id)
 
     def name(self, job_id: str) -> str:
         """The rip's name, as the page gives it: "Artist – Album" once known, else when it was recorded."""

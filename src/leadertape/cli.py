@@ -154,7 +154,18 @@ def serve(argv: list[str]) -> int:
     # For development: record FILE, played in real time, instead of an audio interface, to try recording
     # without a turntable. `none`: there's no interface at all.
     ap.add_argument("--fake-input", metavar="FILE", help=argparse.SUPPRESS)
+    # Started by the Mac app's shell, which reads stdout and holds stdin open: see server/shell.py.
+    ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    shell = token = None
+    if args.app:
+        from .server import shell as app_shell
+        if args.lan:
+            ap.error("--app can't be used with --lan.")
+        if not (token := app_shell.token()):
+            ap.error(f"--app needs the shell's token in {app_shell.TOKEN_VAR}, at least "
+                     f"{app_shell.SHORTEST_TOKEN} characters long.")
+        shell = app_shell.Shell()           # stdout is the shell's from here on
     fake = None
     if args.fake_input == "none":
         fake = {"file": None}
@@ -180,10 +191,11 @@ def serve(argv: list[str]) -> int:
     if problem := webbuild.build():           # in a checkout, after pulling changes to web/
         print(problem, file=sys.stderr)
     key = launch.lan_key() if args.lan else None
-    app = create_app(args.folder, args.out, home=home, notify=not args.no_notify,
-                     lan_key=key, fake_input=fake)
+    app = create_app(args.folder, args.out, home=home, notify=not args.no_notify, token=token,
+                     lan_key=key, fake_input=fake, show_notification=shell and shell.notify)
     url = f"http://127.0.0.1:{args.port}/"
-    print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)
+    if not shell:                              # (the shell is told by the ready line instead)
+        print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)
     if key:
         phone = f"http://{launch.lan_address()}:{args.port}/?key={key}"
         print(f"\nOn a phone on the same network, scan this or open {phone}\n"
@@ -193,14 +205,20 @@ def serve(argv: list[str]) -> int:
         threading.Timer(1.0, webbrowser.open, [url]).start()
     # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
     # (it waits for every request to finish); anything else still going is cut off after a few seconds.
-    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port,
-                                           log_level="warning", timeout_graceful_shutdown=5))
+    server_class = app_shell.server_class(shell.ready) if shell else uvicorn.Server
+    server = server_class(uvicorn.Config(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port,
+                                         log_level="warning", timeout_graceful_shutdown=5))
     handle_exit = server.handle_exit
 
     def on_exit(sig, frame) -> None:
         app.state.stopping.set()
         handle_exit(sig, frame)
     server.handle_exit = on_exit
+    if shell:
+        def on_stdin_closed() -> None:         # as Ctrl-C, without a signal to pass on once stopped
+            app.state.stopping.set()
+            server.should_exit = True
+        shell.on_stdin_closed(on_stdin_closed)
     try:
         server.run()
     except KeyboardInterrupt:                  # uvicorn passes Ctrl-C on once it has stopped cleanly

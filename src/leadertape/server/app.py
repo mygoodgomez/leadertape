@@ -37,7 +37,7 @@ from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
-from .notices import Notifier
+from .notices import Notifier, Show
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -144,11 +144,12 @@ class PreviewCache:
 def create_app(recordings: Path | None = None, files: Path | None = None, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
-               fake_input: dict | None = None) -> FastAPI:
+               fake_input: dict | None = None, show_notification: Show | None = None) -> FastAPI:
     """`recordings`, `files`: the folders recordings and the made files go in, for this run, whatever Settings says
     (`leadertape serve --folder` and `--out`); without them, Settings' (see folders.py).
     `notify`: false under --no-notify, when no notification is sent, whatever Settings says.
-    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput)."""
+    `fake_input`: what the recorder records instead of an audio interface (see record_worker.FakeInput).
+    `show_notification`: how a notification is shown, instead of osascript (the Mac app's: server/shell.py)."""
     home = home or paths.home()
     defaults_file = home / "settings.json"
 
@@ -167,7 +168,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         n = defaults().notify
         return n.on and getattr(n, kind)
 
-    notifier = Notifier(notify, wants)
+    notifier = Notifier(notify, wants, show_notification)
     recordings_folder = folders.recordings(recordings, lambda: defaults().recordings_folder)
     files_folder = folders.files(files, lambda: defaults().files_folder)
     with contextlib.suppress(LeadertapeError):      # there to be found; if it can't be, Record and the upload say why

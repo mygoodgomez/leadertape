@@ -419,6 +419,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
   - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
   - `launch.py`: `--lan`.
+  - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line and the notifications as JSON on stdout, the app's own token, and stopping when stdin closes.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/leadertape/server/static/` (git-ignored).
   - `JobPage.tsx`: a rip's page: its stage before the tracks are ID'd (`RipStages.tsx`: Record, the recording being made, its release info), its progress (while the files are made, the tracks as a checklist), the files once made (shown once: `made_seen`), then the review (which stays after the files are made, and asks before Make files replaces files of the same names).
@@ -442,7 +443,7 @@ While you work, run the quick tests, the ones that don't rip, serve or record:
 .venv/bin/pytest -m "not slow"
 ```
 
-That's 277 of the 510 tests, in about 20 seconds on a Mac, where the whole suite takes under 2 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
+That's 277 of the 519 tests, in about 20 seconds on a Mac, where the whole suite takes under 2 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
 
 To run the tests nearest what you changed:
 
@@ -469,7 +470,7 @@ To run the tests nearest what you changed:
 | `server/notices.py` | `test_notifications.py` |
 | `server/schemas.py` | `test_openapi.py`, `test_server.py` |
 | `server/launch.py` | `test_launch.py` |
-| `cli.py` (`serve`) | `test_serve.py` |
+| `cli.py` (`serve`), `server/shell.py` | `test_serve.py` |
 | `web/` | `test_e2e.py` |
 
 The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install chromium`. The test run builds the page itself, once before any test starts, when `web/` has changed since the last build, so the browser tests never run against an old page. If it can't (no Node, a failed build), the browser tests skip and say why. Set `LEADERTAPE_REQUIRE_E2E=1` when they must run: then a page that can't be built, or Playwright missing, ends the run with an error instead of a quiet skip. It runs in Chromium. To run it in WebKit, the engine of Safari, as well: `.venv/bin/playwright install webkit` once, then `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (four at a time, as WebKit works the Mac harder: with one for each core, the recording tests can run out of time). With `LEADERTAPE_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, at 1320 × 840 and 1100 × 700. With `LEADERTAPE_FAILURES=<folder>`, a browser test that fails leaves what it saw in `<folder>/<test name>/`: a screenshot of each page, the console messages and page errors (`console.txt`), and a Playwright trace of every step (`trace-1.zip`, opened with `.venv/bin/playwright show-trace`). With only `LEADERTAPE_SHOTS` set, they go in its `failed/` folder. The trace is recorded only while one of the two is set, as it slows the browser tests by about a third. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token. A test still running after 5 minutes has hung: it's stopped, with a traceback (`pytest-timeout`).

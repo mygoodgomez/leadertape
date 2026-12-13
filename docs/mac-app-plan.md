@@ -252,6 +252,17 @@ interface kept as a rip; a notification arrives as a line and `osascript` isn't 
 
 **Nik can:** nothing new to see; `leadertape serve` is unchanged.
 
+**Built (12 December),** in `server/shell.py`, with `--app` in `serve()` (`cli.py`). As planned, and also:
+- Without a token, or with one under 16 characters, `--app` refuses to start (exit 2, the reason on stderr). The
+  shell can't make calls with a token it didn't choose.
+- Nothing else reaches stdout because the engine points its own stdout at stderr as it starts, for every child it
+  starts too: a stray `print`, a library, ffmpeg. Only the shell's lines are written to the real one.
+- A notification carries its rip's id, for clicking it to open that rip (B4): `Notifier` is now told which rip each
+  is about. The test notification is `{"t": "notify", "kind": "test", "text": "…", "rip": null}`. The text is cut to
+  200 characters, as for `osascript`.
+- Stopped by stdin closing, it ends with status 0 (Ctrl-C's is 130). Anything written on stdin is ignored for now.
+- `create_app` takes `show_notification`, for a notification to be shown some other way than `osascript`.
+
 
 ### A3. Files by path, and Locate…
 
