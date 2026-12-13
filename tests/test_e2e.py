@@ -517,7 +517,11 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     box.fill("1. First\n2. Second")
     expect(page.get_by_text("Line 1 has no artist")).to_be_visible()
     box.fill("https://www.discogs.com/release/123-TEST")
-    expect(page.get_by_text("Discogs release 123: the whole release")).to_be_visible()
+    link = page.get_by_text("Discogs release 123: the whole release; the recording shows which tracks are on it")
+    expect(link).to_be_visible()
+    # With no tracks listed, the line has the box's whole width (not the left of two columns), so it's on one line.
+    assert abs(link.locator("..").bounding_box()["width"] - box.bounding_box()["width"]) <= 1
+    assert link.evaluate("(el) => el.getClientRects().length") == 1
     box.fill("Artsit: TEST Artist\nAlbum: TEST EP\n\nA1  First  1:00\nA2  Second  0:45")
     expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
     expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
