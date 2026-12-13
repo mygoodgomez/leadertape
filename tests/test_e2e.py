@@ -2262,6 +2262,34 @@ REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disc
     window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
 
 
+def test_a_cover_safari_hasnt_decoded_yet_in_the_browser(server, tmp_path, new_context):
+    """Safari can say an image has loaded before its pixels can be read: drawn then, it's black. The cover's dither is
+    made from a bitmap of it instead, so here, where every image drawn straight onto a canvas is black, it's still
+    the cover's own colours."""
+    from playwright.sync_api import expect
+    art = two_colour_cover(tmp_path / "TEST cover.png")
+    context = new_context(viewport={"width": 1200, "height": 900})
+    context.add_init_script("""{ const draw = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function (img, ...rest) {
+          draw.call(this, img, ...rest);
+          if (img instanceof HTMLImageElement) { this.fillStyle = "#000"; this.fillRect(0, 0, this.canvas.width, this.canvas.height); }
+        }; }""")
+    page = context.new_page()
+    html = page.request.get(server).text()
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+        f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
+    assert r.ok, r.text()
+    until(page, server, r.json()["id"], "review", timeout=60)
+    page.goto(f"{server}#/rip/{r.json()['id']}")
+    cover = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP").locator(".cover")
+    expect(cover).to_have_attribute("data-dither", "done")
+    [small] = page.evaluate(COVER_CANVASES, [cover.element_handle()])
+    red, blue = small["left"], small["right"]
+    assert red[0] > 150 and red[1] < 90 and red[2] < 90, small
+    assert blue[2] > 150 and blue[0] < 90, small
+
+
 def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     """A cover is shown as a dither of itself in four of its own colours, made at the size it's shown, over the
     image itself, which shows instead when the cover is pointed at or focused with the keyboard. One that was there

@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
-import { ditherCover } from "./dither";
+import { ditherCover, type CoverPixels } from "./dither";
 import { host } from "./host";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -198,6 +198,7 @@ function DitheredCover({ url, develop, onError, className }: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [cells, setCells] = useState<{ w: number; h: number; cell: number; x: number; y: number } | null>(null);
   const [stage, setStage] = useState<CoverStage>("loading");
+  const [pixels, setPixels] = useState<CoverPixels | null>(null);
   // Pointed at, or the link or button it's in focused with the keyboard: on the way to the image (`reveal` 1 to
   // REVEAL's length), then the image (IMAGE). 0: its dither.
   const [wanted, setWanted] = useState(false);
@@ -251,11 +252,22 @@ function DitheredCover({ url, develop, onError, className }: {
     return () => ro.disconnect();
   }, []);
 
-  const loaded = () => setStage((s) => s !== "loading" ? s
-    : develop && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "placeholder" : "done");
+  // Loaded, it's dithered from a bitmap of it: Safari can say an image has loaded before its pixels can be read, and
+  // drawn then, it's black. A bitmap can be read once it's made. (Without one, the image itself.)
+  const loaded = () => {
+    const el = img.current;
+    if (!el || stage !== "loading") return;
+    const ready = (from: CoverPixels) => {
+      setPixels(from);
+      setStage((s) => s !== "loading" ? s
+        : develop && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "placeholder" : "done");
+    };
+    createImageBitmap(el).then(ready, () => ready(el));
+  };
   useLayoutEffect(() => {
     if (img.current?.complete && img.current.naturalWidth) loaded();       // already loaded, from the cache
   }, []);
+  useEffect(() => () => { if (pixels instanceof ImageBitmap) pixels.close(); }, [pixels]);
 
   // Developing: the drawn record, a coarse dither, a finer one, then the cover's, in hard steps over 300 ms.
   useEffect(() => {
@@ -268,17 +280,17 @@ function DitheredCover({ url, develop, onError, className }: {
   useLayoutEffect(() => {
     const coarse = COARSENESS[stage];
     const step = reveal >= 1 && reveal < IMAGE ? REVEAL[reveal - 1] : null;
-    if (!coarse || reveal >= IMAGE || !cells || !img.current || !canvas.current) return;
+    if (!coarse || reveal >= IMAGE || !cells || !pixels || !canvas.current) return;
     const w = step ? cells.w * step.finer : Math.ceil(cells.w / coarse), h = step ? cells.h * step.finer : Math.ceil(cells.h / coarse);
     try {
-      const dither = ditherCover(img.current, url, w, h, step?.colours);
+      const dither = ditherCover(pixels, url, w, h, step?.colours);
       canvas.current.width = w;
       canvas.current.height = h;
       canvas.current.getContext("2d")!.putImageData(dither, 0, 0);
     } catch {
       setStage("plain");        // its pixels couldn't be read: the image as it is
     }
-  }, [stage, cells, url, reveal]);
+  }, [stage, cells, url, reveal, pixels]);
 
   return (
     <span ref={box} data-dither={stage} data-reveal={reveal === IMAGE ? "image" : reveal || undefined}

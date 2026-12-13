@@ -24,15 +24,18 @@ function remember<T>(cache: Map<string, T>, key: string, value: T) {
   return value;
 }
 
+/** A cover's pixels to dither: the image, or a bitmap of it (see ui.tsx's DitheredCover). */
+export type CoverPixels = HTMLImageElement | ImageBitmap;
+
 /** The image, cropped to fill `w` by `h` as `object-fit: cover` crops it, scaled down to that many pixels. */
-function sample(img: HTMLImageElement, w: number, h: number): Uint8ClampedArray {
+function sample(img: CoverPixels, w: number, h: number): Uint8ClampedArray {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const g = canvas.getContext("2d", { willReadFrequently: true })!;
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = "high";
-  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const [iw, ih] = img instanceof HTMLImageElement ? [img.naturalWidth, img.naturalHeight] : [img.width, img.height];
   const scale = Math.max(w / iw, h / ih);
   const sw = w / scale, sh = h / scale;
   g.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, w, h);
@@ -100,7 +103,7 @@ export function atkinson(pixels: Uint8ClampedArray, w: number, h: number, palett
 /** The dither of the cover at `url` (loaded in `img`), `w` by `h` cells in `colours` of its own colours (four, as
  * it's shown; more on the way to the image itself, when it's pointed at), worked out once for each. Throws if its
  * pixels can't be read. */
-export function ditherCover(img: HTMLImageElement, url: string, w: number, h: number, colours = COLOURS): Dither {
+export function ditherCover(img: CoverPixels, url: string, w: number, h: number, colours = COLOURS): Dither {
   const key = `${w}x${h} ${colours} ${url}`;
   const known = dithers.get(key);
   if (known) return known;
