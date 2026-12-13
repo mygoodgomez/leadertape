@@ -5,7 +5,7 @@
 # - LGPL: never --enable-gpl, never --enable-nonfree (the app couldn't be given out at all with that);
 # - with LAME (MP3s), soxr (the resampler Leadertape asks for when it's there: audio.resampler) and dav1d (AVIF
 #   covers), and all of ffmpeg's own decoders and filters: people drop all kinds of files;
-# - no ffplay, no docs; Apple silicon, macOS 13 and later.
+# - no ffplay, no docs; Apple silicon, the macOS in MACOS (mac/build.sh gives it; 14.0 by itself) and later.
 #
 #   mac/build-ffmpeg.sh       # prints the folder holding bin/ffmpeg and bin/ffprobe
 #
@@ -25,10 +25,11 @@ DAV1D=1.5.5       DAV1D_SHA=afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0f
 TOOLS="cmake==4.5.1 meson==1.12.1 ninja==1.13.2 pkgconf==3.0.7.post0"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
 
-export MACOSX_DEPLOYMENT_TARGET=13.0
+MACOS=${MACOS:-14.0}
+export MACOSX_DEPLOYMENT_TARGET=$MACOS
 export PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH=   # nothing from Homebrew finds its way in
 
-key=$(cat "$0" | shasum -a 256 | cut -c1-10)
+key=$( (cat "$0"; echo "$MACOS") | shasum -a 256 | cut -c1-10)
 OUT=$PWD/.cache/ffmpeg-$FFMPEG-$key
 if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ]; then
   echo "$OUT"
@@ -73,7 +74,7 @@ work=$PWD/.cache/ffmpeg-work
 rm -rf "$work" "$OUT"
 mkdir -p "$work"
 DEPS=$work/deps
-CFLAGS="-O2 -mmacosx-version-min=13.0"
+CFLAGS="-O2 -mmacosx-version-min=$MACOS"
 
 log "LAME $LAME"
 tar -xzf "$(fetch lame-$LAME.tar.gz https://downloads.sourceforge.net/project/lame/lame/$LAME/lame-$LAME.tar.gz $LAME_SHA)" -C "$work"
@@ -88,7 +89,7 @@ log "soxr $SOXR"
 tar -xJf "$(fetch soxr-$SOXR-Source.tar.xz https://downloads.sourceforge.net/project/soxr/soxr-$SOXR-Source.tar.xz $SOXR_SHA)" -C "$work"
 (cd "$work/soxr-$SOXR-Source" &&
   cmake -S . -B build -Wno-dev -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DBUILD_SHARED_LIBS=OFF \
+        -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOS -DBUILD_SHARED_LIBS=OFF \
         -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_LSR_BINDINGS=OFF -DWITH_OPENMP=OFF >&2 &&
   cmake --build build -j "$JOBS" >&2 && cmake --install build >&2)
 
@@ -96,7 +97,7 @@ log "dav1d $DAV1D"
 tar -xjf "$(fetch dav1d-$DAV1D.tar.bz2 https://code.videolan.org/videolan/dav1d/-/archive/$DAV1D/dav1d-$DAV1D.tar.bz2 $DAV1D_SHA)" -C "$work"
 (cd "$work/dav1d-$DAV1D" &&
   meson setup build --prefix="$DEPS" --libdir=lib --buildtype=release --default-library=static \
-        -Denable_tools=false -Denable_tests=false -Dc_args="-mmacosx-version-min=13.0" >&2 &&
+        -Denable_tools=false -Denable_tests=false -Dc_args="-mmacosx-version-min=$MACOS" >&2 &&
   meson compile -C build >&2 && meson install -C build >&2)
 
 log "ffmpeg $FFMPEG"
@@ -107,7 +108,7 @@ tar -xJf "$(fetch ffmpeg-$FFMPEG.tar.xz https://ffmpeg.org/releases/ffmpeg-$FFMP
     --disable-autodetect --enable-audiotoolbox --enable-videotoolbox --enable-zlib --enable-bzlib --enable-iconv \
     --enable-libmp3lame --enable-libsoxr --enable-libdav1d \
     --disable-ffplay --disable-doc --disable-debug --disable-shared --enable-static \
-    --extra-cflags="-I$DEPS/include $CFLAGS" --extra-ldflags="-L$DEPS/lib -mmacosx-version-min=13.0" \
+    --extra-cflags="-I$DEPS/include $CFLAGS" --extra-ldflags="-L$DEPS/lib -mmacosx-version-min=$MACOS" \
     --extra-libs=-liconv >&2 &&
   # `ffmpeg -buildconf` repeats the configure line: without the folders it was built in, which name this Mac's user.
   sed -i '' -e "s|$DEPS|DEPS|g" -e "s|$OUT|PREFIX|g" config.h &&

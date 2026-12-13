@@ -1,5 +1,5 @@
 # Leadertape's dependencies in the app, each the very file to install: made by `mac/build.sh lock`, for
-# Apple silicon and macOS 13.0 on. Don't edit it by hand.
+# Apple silicon and macOS 14.0 on. Don't edit it by hand.
 annotated-doc==0.0.7 --hash=sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6    # annotated_doc-0.0.7-py3-none-any.whl
 annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0    # annotated_types-0.8.0-py3-none-any.whl
 anyio==4.16.0 --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026    # anyio-4.16.0-py3-none-any.whl
@@ -9,13 +9,13 @@ fastapi==0.168.0 --hash=sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83ca
 h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86    # h11-0.16.0-py3-none-any.whl
 idna==3.22 --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4    # idna-3.22-py3-none-any.whl
 mutagen==1.48.1 --hash=sha256:4f077fe87d3fc7fba259aa63d8c026b18382ca6a42ef37c61e16f1b1b5b82fe7    # mutagen-1.48.1-py3-none-any.whl
-numpy==2.5.5 --hash=sha256:7e71ac4284c700afa654e2d15b1b174166710dca932f24045e5dc92001b5bda0    # numpy-2.5.5-cp313-cp313-macosx_11_0_arm64.whl
+numpy==2.5.5 --hash=sha256:e0cf407a83118faf0463ade48a4533982f1737c7c58aac29e08855f7d9ad2977    # numpy-2.5.5-cp313-cp313-macosx_14_0_arm64.whl
 opentelemetry-api==1.46.1 --hash=sha256:d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5    # opentelemetry_api-1.46.1-py3-none-any.whl
 pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e    # pycparser-3.12-py3-none-any.whl
 pydantic==2.14.4 --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc    # pydantic-2.14.4-py3-none-any.whl
 pydantic_core==2.50.5 --hash=sha256:639a51931869c0594d8723b2f529c547db1aa33dc9571d001dc205d896170c08    # pydantic_core-2.50.5-cp313-cp313-macosx_11_0_arm64.whl
 python-multipart==0.0.34 --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91    # python_multipart-0.0.34-py3-none-any.whl
-scipy==1.18.1 --hash=sha256:e6fb6a55cc0ba97b59a1f288fb86dc6fce8bdfc0fffcbfd015e3a954bf2a2d93    # scipy-1.18.1-cp313-cp313-macosx_12_0_arm64.whl
+scipy==1.18.1 --hash=sha256:ea324d9dd34c38bfb9bec8ca4d1b407db97dbb74029f566b8e322b1b6fe56fe6    # scipy-1.18.1-cp313-cp313-macosx_14_0_arm64.whl
 segno==1.6.6 --hash=sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7    # segno-1.6.6-py3-none-any.whl
 sounddevice==0.5.6 --hash=sha256:e3aef00ad8b1d1740eb66d9a7671eab88a4d2b8fa4ab33498d742e63b65c309c    # sounddevice-0.5.6-py3-none-macosx_10_6_x86_64.macosx_10_6_universal2.whl
 starlette==1.10.0 --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4    # starlette-1.10.0-py3-none-any.whl

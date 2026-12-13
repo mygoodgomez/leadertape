@@ -491,7 +491,7 @@ Needs B0's answers.
    test suite with the bundle's `bin` first on `PATH`.
 4. Compile the shell (`swift build -c release`) and lay out the bundle of section 1, with `Info.plist` made
    from a template: the version from `pyproject.toml`, the bundle identifier, `NSMicrophoneUsageDescription`
-   ("Leadertape records from your audio interface."), `LSMultipleInstancesProhibited`, macOS 13 as the oldest.
+   ("Leadertape records from your audio interface."), `LSMultipleInstancesProhibited`, macOS 14 as the oldest.
 5. Gather the licences of everything bundled into `Resources/licences/` (Python, numpy, scipy and what its
    wheel carries, mutagen, FastAPI and its dependencies, sounddevice and PortAudio, ffmpeg, LAME, soxr, the
    font). The app is GPL-3.0-or-later (`LICENSE`, issue #104), so whoever has a copy can ask for the exact
@@ -509,18 +509,19 @@ the shell wrote for it, records ten seconds, stops, sees the rip, quits the app,
 **Nik can:** `mac/build.sh && open dist/Leadertape.app`.
 
 **Built (12 December).** `mac/build.sh` and `mac/check.sh`, as above. From nothing, a build takes about two and a
-half minutes (two of them building ffmpeg); after that, about 30 s. The app is 235 MB (the spike's was 310), 96 MB
-zipped: scipy 90 MB, numpy 31, ffmpeg and ffprobe 45, the rest of Python and its packages about 70. What it holds, and
+half minutes (two of them building ffmpeg); after that, about 30 s. The app is 198 MB (the spike's was 310), 80 MB
+zipped: scipy 66 MB, numpy 18, ffmpeg and ffprobe 45, the rest of Python and its packages about 70. What it holds, and
 what differs from the plan:
 - **Python** 3.13.18 from python-build-standalone (20261211), checked against the checksum in the script. The
   dependencies come from `mac/requirements.lock`, which pins each to the very file, by its hash. `mac/build.sh lock`
-  writes it, for Apple silicon and macOS 13, at the versions in `.venv` (the ones the tests run with). Taken out: pip,
+  writes it, for Apple silicon and macOS 14, at the versions in `.venv` (the ones the tests run with). Taken out: pip,
   Tk and its libraries, IDLE, the headers, the dependencies' tests, sounddevice's PortAudio for Windows. Every `.py`
   is compiled with `--invalidation-mode unchecked-hash`: its `.pyc` is used without looking at the `.py`, so
   nothing is checked or written at run time.
-- **macOS 13 has a price.** For macOS 14 and later, numpy and scipy are built on Apple's Accelerate. For 13 they
-  carry OpenBLAS: about 40 MB more, and not the build the tests run with on this Mac (theirs is the macOS 14 one).
-  `MACOS`, at the top of `build.sh`, moves both the wheels and `LSMinimumSystemVersion`. Worth deciding before C1.
+- **macOS 14 and later** (decided 13 December). For 13, numpy and scipy would carry OpenBLAS: about 40 MB more,
+  and not the build the tests run with on this Mac. From 14 they're built on Apple's Accelerate, and 15 or later
+  would choose the very same files, so 14 is where the saving stops. `MACOS`, at the top of `build.sh`, moves the
+  wheels, ffmpeg's build and `LSMinimumSystemVersion` together.
 - **ffmpeg** (`mac/build-ffmpeg.sh`): ffmpeg 9.1, LAME 4.1, soxr 0.1.3, and dav1d 1.5.5 for AVIF covers, which ffmpeg
   can't decode by itself. Each source is checked against the checksum Homebrew's formula has for it. Static, LGPL,
   loading nothing but macOS's own libraries, and `ffmpeg -buildconf` doesn't name the folders it was built in. The
@@ -542,7 +543,7 @@ what differs from the plan:
   Developer ID yet.
 - **The licences**, in `Contents/Resources/licences`, with a `README.txt` saying what's what: Leadertape's; Python's
   and what it's built with (from the release's full build, less Tk's); each package's, as its wheel carries them
-  (numpy's and scipy's name OpenBLAS and the GCC runtime they carry); PortAudio's, from `mac/licences/`, as
+  (numpy's names OpenBLAS, which its macOS 14 build doesn't carry; scipy's the GCC runtime it does); PortAudio's, from `mac/licences/`, as
   sounddevice doesn't carry it; ffmpeg's, LAME's, soxr's and dav1d's; the font's. Not yet: the source that goes with
   each release (C1).
 - **`check.sh`**: everything to a temporary folder, a made-up side on the pretend interface, launched with `open
@@ -819,6 +820,7 @@ them.
 |---|---|---|
 | The name | Decided: Leadertape, one word with a capital (`leadertape` where a computer needs it). Engineers spliced white leader tape between the songs on a master, so each gap could be seen; this finds the gaps and cuts there. As it doesn't say "vinyl", the line that goes with it always does: "Leadertape: rip vinyl into tagged tracks." It was vinylrip until 12 December, and what it wrote then is still known as its own (`archive.OLD_NAME`) | B2, B9, C1, C2 |
 | The wrapper | Decided: a small Swift shell with a web view (Tauri and Electron were weighed) | section 1 |
+| The oldest macOS | Decided: 14, on Apple silicon. numpy and scipy are built on Accelerate from 14, and are about 40 MB bigger for 13; 15 or later saves nothing more | B1, C1 |
 | Where the work is done | Decided: on Nik's Mac; a Mac build in GitHub Actions once the repo is public | section 3 |
 | A recording the person already has | Decided: used where it is, never copied, never trashed | A3, B6 |
 | A recording that has moved | Decided: "Locate…", checked by its checksum; no bookmarks | A3, B6 |

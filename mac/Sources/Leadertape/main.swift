@@ -271,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         web.navigationDelegate = self
         web.uiDelegate = self
         #if DEBUG
-        if #available(macOS 13.3, *) { web.isInspectable = true }
+        web.isInspectable = true
         #endif
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),

@@ -28,7 +28,7 @@ cd "$(dirname "$0")"
 MAC=$PWD
 ROOT=$(cd .. && pwd)
 
-MACOS=13.0                         # the oldest macOS the app runs on: LSMinimumSystemVersion, and the wheels chosen
+MACOS=14.0                         # the oldest macOS the app runs on: LSMinimumSystemVersion, and the wheels chosen
 PBS_TAG=20261211
 PBS_URL=https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_TAG
 PYTHON=3.13.18
@@ -149,7 +149,7 @@ print(f"{len(mods)} of Leadertape's modules import; numpy {numpy.__version__}, P
 PY
 
 say "ffmpeg and ffprobe"
-FFMPEG=$(BUILD_PYTHON="$BUILDER/python/bin/python3" "$MAC/build-ffmpeg.sh")
+FFMPEG=$(MACOS=$MACOS BUILD_PYTHON="$BUILDER/python/bin/python3" "$MAC/build-ffmpeg.sh")
 mkdir -p "$RES/bin"
 cp "$FFMPEG/bin/ffmpeg" "$FFMPEG/bin/ffprobe" "$RES/bin/"
 
