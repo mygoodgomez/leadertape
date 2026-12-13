@@ -840,12 +840,15 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     expect(fmt).to_have_text("MP3")
     expect(out).to_contain_text("Makes: MP3 (320 kbps)")
     expect(out).to_contain_text(re.compile(r"First file: .+ › out › TEST Artist - TEST EP › TEST Artist - First\.mp3"))
+    back = out.get_by_role("button", name="Back to the defaults")
+    expect(back).to_have_count(0)                    # at the defaults: nothing to go back to
     shoot(page, "2e-review-output")
     # Each choice is saved, and comes back in the plan: what it makes says so once it has.
     pick(page, fmt, "AIFF")
     expect(out).to_contain_text("Makes: AIFF (24-bit, the recording's rate)")
     expect(fmt).to_have_text("AIFF")
     expect(out).to_contain_text("TEST Artist - First.aiff")
+    expect(back).to_be_visible()
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_text("24-bit")
     assert making() == "AIFF (24-bit, the recording's rate)"
     mp3 = out.get_by_role("combobox", name="MP3 quality")
@@ -860,6 +863,14 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     expect(out).to_contain_text("Makes: MP3 (320 kbps)")
     expect(mp3).to_have_text("320 kbps")
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_count(0)
+    expect(back).to_have_count(0)                    # back at the defaults by hand
+    # Away from them again, and back with the button, which goes once it's there.
+    pick(page, mp3, "V0")
+    expect(back).to_be_visible()
+    back.click()
+    expect(mp3).to_have_text("320 kbps")
+    assert making() == "MP3 (320 kbps)"
+    expect(back).to_have_count(0)
 
     # Correct a title; the MP3 is named after it.
     page.get_by_role("button", name="Track 2: Second").click()

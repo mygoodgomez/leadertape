@@ -26,7 +26,7 @@ export function formatName(format: Format) {
 
 /** A rip's output, in its review's inspector, edited in place: the format and what goes with it, a line each;
  * what that makes; then the file and folder names, what they make of the first track, and the way back to the
- * defaults. */
+ * defaults, when it isn't at them. */
 export function OutputGroup({ plan, onChange }: { plan: Plan; onChange: (next: OutputSettings) => void }) {
   const out = plan.settings.output;
   // New rips' output, from Settings, for "Back to the defaults". The volume is the cleanup's (it's set there),
@@ -36,14 +36,17 @@ export function OutputGroup({ plan, onChange }: { plan: Plan; onChange: (next: O
     api.settings().then((s) => setDefaults(s.output)).catch(() => {});
   }, []);
   const isDefault = !defaults || JSON.stringify({ ...defaults, level: out.level }) === JSON.stringify(out);
+  // (Not there at all while there's nothing to go back to, nor until the defaults are known.)
   return (
     <Group legend="Output" id="output">
       <OutputFields value={out} onChange={onChange} layout="inspector" made={plan.first_file}
         making={plan.making + (out.archive ? ", and a cue sheet" : "")}>
-        <button type="button" className={cx(BRACKETED, "px-1.5 disabled:text-faint")} disabled={isDefault}
-          {...help("The output new rips get, as set in Settings")} onClick={() => defaults && onChange({ ...defaults, level: out.level })}>
-          <Brackets>Back to the defaults</Brackets>
-        </button>
+        {defaults && !isDefault && (
+          <button type="button" className={cx(BRACKETED, "px-1.5")}
+            {...help("The output new rips get, as set in Settings")} onClick={() => onChange({ ...defaults, level: out.level })}>
+            <Brackets>Back to the defaults</Brackets>
+          </button>
+        )}
       </OutputFields>
     </Group>
   );
