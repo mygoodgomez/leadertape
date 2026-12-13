@@ -12,6 +12,9 @@
 // `window.leadertapeHost.send(name, detail)`, from the console or a test. Every message is kept, in order, in
 // `window.leadertapeHostCalls`.
 //
+// A recording dropped on the window: the app says where it was dropped from (`dropped`). Here, the paths in
+// `answers.dropped` if a test has set them, else a path typed into the box.
+//
 // The microphone refused, from the console or a test: `window.leadertapeHost.refuseMicrophone()` (or with
 // "restricted"), as if it had been switched off in System Settings and the window had come back to the front.
 // "Ask for permission again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless
@@ -38,7 +41,7 @@ function answer(id: number | undefined, value: unknown): void {
 }
 
 /** A path to ask for, where the app shows the Mac's panel. */
-interface Question { title: string; what: string; current: string; id?: number }
+interface Question { title: string; what: string; current: string; id?: number; many?: boolean }
 let ask: (q: Question) => void = (q) => answer(q.id, null);
 
 const calls: HostMessage[] = [];
@@ -48,7 +51,7 @@ const switches = { ...APP_SWITCHES };
  * recording. */
 const answers: {
   notifications: NotificationsAllowed; whenAsked: "allowed" | "denied";
-  microphone: MicrophoneAllowed; microphoneAgain: MicrophoneAllowed;
+  microphone: MicrophoneAllowed; microphoneAgain: MicrophoneAllowed; dropped?: string[] | null;
 } = { notifications: "allowed", whenAsked: "allowed", microphone: "allowed", microphoneAgain: "allowed" };
 
 /** Whether macOS lets Leadertape record changed: the app tells the page. */
@@ -65,6 +68,8 @@ const handlers: Record<string, (args: unknown[], id?: number) => void> = {
     title: purpose === "locate" ? "Locate the recording" : "Choose a recording", what: "recording",
     current: typeof folder === "string" && folder ? `${folder.replace(/\/$/, "")}/` : "", id,
   }),
+  dropped: (_args, id) => answers.dropped !== undefined ? answer(id, answers.dropped)
+    : ask({ title: "Where was it dropped from?", what: "recording", current: "", id, many: true }),
   notifications: ([what], id) => {
     if (what === "ask" && answers.notifications === "unasked") answers.notifications = answers.whenAsked;
     answer(id, answers.notifications);
@@ -103,7 +108,7 @@ function Panel() {
   // Once the box is open, which gives its first button the focus: the path, to type.
   useEffect(() => { if (question) field.current?.select(); }, [question]);
   const close = (value: string | null) => {
-    if (question) answer(question.id, value);
+    if (question) answer(question.id, question.many && value !== null ? [value] : value);
     setQuestion(null);
   };
   return (

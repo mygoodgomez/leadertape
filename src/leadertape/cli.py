@@ -196,7 +196,7 @@ def serve(argv: list[str]) -> int:
     key = launch.lan_key() if args.lan else None
     app = create_app(args.folder, args.out, home=home, notify=not args.no_notify, token=token,
                      lan_key=key, fake_input=fake, show_notification=shell and shell.notify,
-                     fake_host=args.fake_host, app_shell=args.app)
+                     fake_host=args.fake_host, app_shell=args.app, show_in_finder=shell and shell.reveal)
     def listening(port: int) -> None:
         """Said once the server is listening, so the page can be opened straight away, on the port it's really on
         (with --port 0, the free one it was given). The shell is told by the ready line instead."""

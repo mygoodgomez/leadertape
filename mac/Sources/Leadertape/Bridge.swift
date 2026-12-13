@@ -25,6 +25,7 @@ extension AppDelegate: WKScriptMessageHandler {
             screen = "page"
             if fullScreen { send("window", ["fullscreen": true]) }
             notices.pageReady()
+            ripWaiting()                           // files opened before the page was there (Finder.swift)
         case "titleBar":
             guard let place = args.first as? [String: Any] else { return }
             let height = (place["height"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
@@ -55,6 +56,8 @@ extension AppDelegate: WKScriptMessageHandler {
             chooseFolder(at: args.first as? String, id: id)
         case "chooseFile":
             chooseFile(purpose: args.first as? String ?? "open", folder: args.count > 1 ? args[1] as? String : nil, id: id)
+        case "dropped":
+            answerDropped(id)                      // (Finder.swift)
         case "notifications":
             notices.answer(id, ask: args.first as? String == "ask")
         case "openNotificationSettings":

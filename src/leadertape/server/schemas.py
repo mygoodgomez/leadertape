@@ -162,6 +162,9 @@ class LocalRecording(BaseModel):
     or to find a rip's recording where it was moved ("Locate…")."""
     path: str
     tracklist_text: str | None = Field(None, max_length=100_000)   # (a new rip's release info, as NewJob's)
+    # (A new rip's.) A file that's a rip already: that rip, rather than refused. A file opened from the Finder, the
+    # Dock or File › Open Recording… (B6) goes to its rip, as a document opened again goes to its window.
+    open_its_rip: bool = False
 
 
 class NewJob(BaseModel):
@@ -528,6 +531,8 @@ class Activity(Out):
     # For the Mac app; a browser has no use for them:
     busy: str | None                 # a recording, an ID or a make running, in a few words ("Recording"): the app
                                      # keeps the Mac awake while it isn't null
+    progress: float | None           # how far an ID or a make has got, 0–1 (shell.progress): the app's Dock icon
+                                     # shows it as a bar; null while no rip is running
     quit: QuitQuestion | None        # what the app asks before quitting now; null: it quits without asking
 
 

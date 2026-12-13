@@ -41,6 +41,15 @@
 # answered “Stop and quit”: nothing of the app's is left running, the rip is kept with what was recorded, and the
 # assertion is gone.
 #
+# Then files from the Finder, the Dock and the window (B6), each a recording in a folder of the person's own: one opened
+# as the Finder and the Dock open it (asked of a launch for a check on SIGUSR2, then again from outside the app with
+# `open -a`, an Apple event to the app already running), a rip of it where it is, and its rip again the second time; a
+# file the engine can't read, refused in its words; and one dropped on New rip, where the page asks the shell where it
+# came from. Nothing is copied. Then the bar on the Dock icon (written into the info file: a launch for a check has no
+# Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after; and
+# File › Show in Finder, only once the success screen is up, noting the file it would show (a check opens no Finder
+# window). The engine reaches no catalog on the network in any launch: its proxy is a port nothing listens on.
+#
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
 #
@@ -155,15 +164,22 @@ printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T
 "$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi \
   -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=20" -c:a pcm_s24le "$T/side.wav"
 
-# launch INFO SIDE [ARG…]: the app, with everything in $T, its pretend interface playing SIDE, and ARGs as launch
-# arguments; INFO is where it says what it shows. Its pid in $SHELL_PID once it has said.
+# check_env INFO SIDE: in $ENV, the environment of a launch for the check: everything in $T, its pretend interface
+# playing SIDE, INFO where it says what it shows. And no catalog on the network is reached: the engine's proxy is a
+# port nothing listens on, so a lookup fails at once, as offline.
+check_env() {
+  ENV=(--env LEADERTAPE_UNSEEN="$([ -n "$shot" ] || echo 1)"
+       --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env"
+       --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$1" --env LEADERTAPE_FAKE_INPUT="$2"
+       --env HTTPS_PROXY=http://127.0.0.1:9 --env HTTP_PROXY=http://127.0.0.1:9 --env NO_PROXY=127.0.0.1,localhost)
+}
+# launch INFO SIDE [ARG…]: the app, launched for the check (check_env), and ARGs as launch arguments. Its pid in
+# $SHELL_PID once it has said.
 launch() {
   local info=$1 side=$2
   shift 2
-  open -n $([ -n "$shot" ] || echo -g) --env LEADERTAPE_UNSEEN="$([ -n "$shot" ] || echo 1)" \
-          --env LEADERTAPE_HOME="$T/home" --env LEADERTAPE_CACHE="$T/cache" --env LEADERTAPE_ENV="$T/home/.env" \
-          --env LEADERTAPE_LOGS="$T/logs" --env LEADERTAPE_SHELL_INFO="$info" --env LEADERTAPE_FAKE_INPUT="$side" \
-          "$APP" ${1+--args "$@"}
+  check_env "$info" "$side"
+  open -n $([ -n "$shot" ] || echo -g) "${ENV[@]}" "$APP" ${1+--args "$@"}
   for _ in $(seq 100); do [ -s "$info" ] && break; sleep 0.1; done
   [ -s "$info" ] || fail "the app didn't start within 10 s"
   SHELL_PID=$(field "$info" shell_pid)
@@ -225,6 +241,25 @@ until_page() {
     sleep 0.25
   done
   fail "in the page, $2 gave “$SAID”, not “$3”, after $4 s"
+}
+# for_check INFO WHAT VALUE…: has the app (a launch for a check only) do WHAT, on SIGUSR2 (Finder.swift): `open` the
+# files named as if from the Finder or the Dock, keep them as if just dropped on the window (`drop`), or choose the
+# `menu` item named.
+for_check() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; n, what, *v = sys.argv[1:]
+print(json.dumps({"n": int(n), what: v[0] if what == "menu" else v}))' "$DONE" "${@:2}" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+}
+# until_set INFO FIELD SECONDS: waits until the app says FIELD is anything at all; fails if it doesn't in time.
+until_set() {
+  for _ in $(seq $(( $3 * 10 ))); do
+    [ -n "$(field "$1" "$2")" ] && return
+    sleep 0.1
+  done
+  fail "the app's $2 is still nothing after $3 s"
 }
 # What Settings › General › The app's three switches show, in the page: on (true) or off (false), in order.
 SWITCHES='["Show the recording in the menu bar", "Show progress on the Dock icon", "Check for updates automatically"]
@@ -512,6 +547,134 @@ RECORDING=$(field "$T/home/jobs/$RIP/job.json" recording)
 LENGTH=$("$APP/Contents/Resources/bin/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$RECORDING")
 awk "BEGIN { exit !($LENGTH >= 6) }" || fail "the recording kept is $LENGTH s long"
 ok "the rip kept, recorded: $(basename "$RECORDING"), $LENGTH s"
+grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
+ok "no traceback in the engine's log"
+
+# Files from the Finder, the Dock and the window (B6): recordings of the person's own, in a folder of theirs, each made
+# a rip where it is, nothing copied; the bar on the Dock icon while a rip is ID'ing tracks and making files, as its
+# switch says (written into the info file, as a launch for a check has no Dock icon); and File › Show in Finder, which a
+# launch for a check only notes.
+I=$T/shell-finder.json
+THEIRS="$T/Their Music"
+mkdir -p "$THEIRS"
+# Side B: two tracks of 2:30, 3 s apart. Side C: the side recorded from. And a .wav that isn't one.
+"$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi -i \
+  "aevalsrc=if(lt(mod(t\\,153)\\,150)\\,0.3*sin(2*PI*(220+110*floor(t/153))*t)\\,0)|if(lt(mod(t\\,153)\\,150)\\,0.3*sin(2*PI*(277+110*floor(t/153))*t)\\,0):s=44100:d=303" \
+  -c:a pcm_s16le "$THEIRS/side B.wav"
+cp "$T/side.wav" "$THEIRS/side C.wav"
+printf 'TEST not audio' > "$THEIRS/broken.wav"
+launch "$I" "$T/side.wav"
+until_said "$I" screen page 60
+PORT=$(field "$I" port)
+TOKEN=$(field "$I" token)
+api GET /api/activity
+RIPS=$(field "$T/answer.json" rips)
+# Opened as from the Finder ("Open With") or the Dock (a drop on the icon), without LaunchServices.
+for_check "$I" open "$THEIRS/side B.wav"
+until_set "$I" finder.opened.0.path 15
+RIP=$(field "$I" finder.opened.0.rip)
+[ -n "$RIP" ] || fail "side B.wav wasn't opened: $(field "$I" finder.opened.0.refused)"
+until_page "$I" 'location.hash' "#/rip/$RIP" 10
+api GET "/api/jobs/$RIP"
+[ "$(field "$T/answer.json" recording)|$(field "$T/answer.json" ours)" = "$THEIRS/side B.wav|False" ] ||
+  fail "the rip's recording is $(field "$T/answer.json" recording), ours $(field "$T/answer.json" ours)"
+ok "a recording opened from the Finder or the Dock: a rip of it where it is, and the page at it"
+# From outside the app, as the Finder's "Open With" does: an Apple event to the app running (`open -a`), with the
+# check's own environment, so that what started, if it weren't running, would be a launch for the check too. (As it
+# is running, `open` says it can't set that environment.)
+kill -0 "$SHELL_PID" 2>/dev/null || fail "the app isn't running, to open a file with"
+check_env "$I" "$T/side.wav"
+SAID=$(open -g -a "$APP" "${ENV[@]}" "$THEIRS/side B.wav" 2>&1) || fail "open -a: $SAID"
+case $SAID in ""|*"was already running"*) ;; *) fail "open -a said: $SAID" ;; esac
+until_set "$I" finder.opened.1.path 15
+[ "$(field "$I" finder.opened.1.rip)" = "$RIP" ] || fail "opened again: $(field "$I" finder.opened.1)"
+api GET /api/activity
+[ "$(field "$T/answer.json" rips)" = $(( RIPS + 1 )) ] || fail "there are $(field "$T/answer.json" rips) rips, not $(( RIPS + 1 ))"
+[ "$(pgrep -x Leadertape | wc -l | tr -d ' ')" = 1 ] || fail "more than one Leadertape running: $(pgrep -x Leadertape)"
+ok "opened again from outside the app (open -a, as “Open With” does): its rip, not a second one, in the same app"
+for_check "$I" open "$THEIRS/broken.wav"
+until_said "$I" finder.opened.2.refused "“broken.wav” can't be read as a recording." 15
+ok "a file the engine can't read, in its words: $(field "$I" finder.opened.2.refused) (on the window; a check only notes it)"
+# Dropped on New rip: the page takes the drop, and asks the shell where the file came from (here, kept for it as if
+# just dropped on the window: the drag itself is for the eyes).
+in_page "$I" 'location.hash = "#/"; ""'
+until_page "$I" 'document.querySelector("[aria-label=\"Release info\"]") ? "New rip" : location.hash' "New rip" 10
+for_check "$I" drop "$THEIRS/side C.wav"
+in_page "$I" '((dt) => { dt.items.add(new File(["TEST"], "side C.wav", { type: "audio/wav" }));
+  for (const type of ["dragover", "drop"])
+    window.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  return ""; })(new DataTransfer())'
+[ -z "$SAID" ] || fail "dropping in the page: $SAID"
+until_said "$I" finder.dropped.0 "$THEIRS/side C.wav" 10
+until_page "$I" 'location.hash.startsWith("#/rip/") ? "a rip" : location.hash' "a rip" 10
+in_page "$I" 'location.hash.slice(6)'
+api GET "/api/jobs/$SAID"
+[ "$(field "$T/answer.json" recording)|$(field "$T/answer.json" ours)" = "$THEIRS/side C.wav|False" ] ||
+  fail "the dropped rip's recording is $(field "$T/answer.json" recording), ours $(field "$T/answer.json" ours)"
+ok "a recording dropped on New rip: the page asked the shell where it was dropped from, and made a rip of it there"
+ls "$T/Recordings" | grep -q "side [BC]" && fail "a recording was copied into the Recordings folder: $(ls "$T/Recordings")"
+ok "nothing copied: $(ls "$THEIRS" | wc -l | tr -d ' ') files in “Their Music”, as they were"
+
+# The Dock icon's bar while ID'ing tracks: not while its switch is off, there at once as it's switched on, gone at
+# once as it's switched off, and gone once the ID is done. ID'ing side B takes a few seconds: looking it up fails, and
+# is tried again.
+in_page "$I" 'location.hash = "#/settings"; ""'
+until_page "$I" "$SWITCHES" "true true true" 10
+click "$I" "Show progress on the Dock icon"
+until_said "$I" finder.dock.switch False 5
+api PUT "/api/jobs/$RIP/tracklist" '{"text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First  2:30\nA2  Second  2:30\n"}'
+api POST "/api/jobs/$RIP/find"
+until_said "$I" awake "ID'ing tracks" 10
+[ -z "$(field "$I" finder.dock.bar)" ] && [ "$(field "$I" finder.dock.came)" = 0 ] ||
+  fail "a bar on the Dock icon with its switch off: $(field "$I" finder.dock)"
+ok "ID'ing tracks, with “Show progress on the Dock icon” off: no bar"
+click "$I" "Show progress on the Dock icon"
+until_set "$I" finder.dock.bar 3
+BAR=$(field "$I" finder.dock.bar)
+[ "$(field "$I" awake)" = "ID'ing tracks" ] || fail "the ID was over before the bar could be seen"
+ok "switched on: the bar at once, at $BAR"
+click "$I" "Show progress on the Dock icon"
+until_said "$I" finder.dock.bar "" 3
+[ "$(field "$I" awake)" = "ID'ing tracks" ] || fail "the ID was over before the bar could be switched off"
+ok "switched off while ID'ing: the bar gone at once"
+click "$I" "Show progress on the Dock icon"
+until_set "$I" finder.dock.bar 3
+until_said "$I" awake "" 60
+until_said "$I" finder.dock.bar "" 5
+api GET "/api/jobs/$RIP"
+[ "$(field "$T/answer.json" status)" = review ] || fail "the rip is $(field "$T/answer.json" status): $(field "$T/answer.json" error)"
+ok "the tracks ID'd: the bar gone (shown at $(field "$I" finder.dock.values))"
+# Making the files, on the rip's page: the bar again, gone once they're made. File › Show in Finder only once the
+# success screen is up.
+in_page "$I" "location.hash = \"#/rip/$RIP\"; \"\""
+for_check "$I" menu "Show in Finder"
+[ "$(field "$I" finder.menu.chosen)" = False ] || fail "File › Show in Finder could be chosen before anything was made"
+CAME=$(field "$I" finder.dock.came)
+api POST "/api/jobs/$RIP/render" '{}'
+for _ in $(seq 600); do
+  api GET "/api/jobs/$RIP"
+  case $(field "$T/answer.json" status) in done|failed) break ;; esac
+  sleep 0.1
+done
+[ "$(field "$T/answer.json" status)" = done ] || fail "the rip is $(field "$T/answer.json" status): $(field "$T/answer.json" error)"
+until_said "$I" awake "" 10
+until_said "$I" finder.dock.bar "" 5
+[ "$(field "$I" finder.dock.came)" -gt "$CAME" ] || fail "no bar on the Dock icon while making files"
+ok "making files: the bar came, and went once they were made"
+for _ in $(seq 40); do
+  for_check "$I" menu "Show in Finder"
+  [ "$(field "$I" finder.menu.chosen)" = True ] && break
+  sleep 0.25
+done
+[ "$(field "$I" finder.menu.chosen)" = True ] || fail "File › Show in Finder couldn't be chosen on the success screen"
+until_set "$I" finder.revealed.0 10
+SHOWN=$(field "$I" finder.revealed.0)
+case $SHOWN in "$T/Processed Rips/TEST Artist - TEST EP/"*.mp3) ;; *) fail "Show in Finder showed $SHOWN" ;; esac
+grep -q "not shown in the Finder (a check): $SHOWN" "$T/logs/shell.log" || fail "the shell's log doesn't say it showed nothing"
+ok "File › Show in Finder, on the success screen: “$(basename "$SHOWN")” noted, not shown (a check opens no Finder window)"
+all_quit
+[ -z "$(field "$I" asked)" ] || fail "with nothing running, quitting asked: $(field "$I" asked.0.heading)"
+ok "quit: nothing of the app's left running"
 grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
 ok "no traceback in the engine's log"
 

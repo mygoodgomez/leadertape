@@ -8,7 +8,7 @@ import { host } from "./host";
 import { go } from "./nav";
 import { RecordItNow } from "./Record";
 import { ReleaseInfoField, useCheck } from "./Tracklist";
-import { Button, Callout, Icon, Section, Spinner, Step, help, num, pathText } from "./ui";
+import { Button, Callout, Icon, Section, Spinner, Step, fileName, help, num, pathText } from "./ui";
 
 const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
   none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
@@ -54,7 +54,8 @@ export function NewRipPage() {
   }
 
   /** Files dropped or chosen: a .txt goes in the release info box; a recording is copied into the
-   * Recordings folder and is ripped. */
+   * Recordings folder and is ripped. In the Mac app a recording is dropped, never chosen here, and is ripped where it
+   * is: the app says where it was dropped from. */
   async function add(files: File[]) {
     setError(null);
     setNotice(null);
@@ -65,6 +66,11 @@ export function NewRipPage() {
     if (!audio.length) {
       if (!texts.length && files.length) setError(`“${files[0].name}” isn't a recording Leadertape can use (WAV, AIFF, FLAC or MP3).`);
       return;
+    }
+    if (host.native) {
+      const path = (await host.dropped())?.find((p) => fileName(p) === audio[0].name);
+      if (!path) return setError(`Leadertape couldn't tell where “${audio[0].name}” was dropped from. Use “Choose a file” instead.`);
+      return ripWhereItIs(path);
     }
     setUpload(0);
     try {
@@ -161,9 +167,9 @@ export function NewRipPage() {
               </div>
             )}
             <p className="mt-2.5 text-xs leading-relaxed text-mute">
-              The file is copied into {settings
+              {host.native ? "The file stays where it is" : <>The file is copied into {settings
                 ? <span {...help(settings.recordings_folder)}>{pathText(settings.recordings_folder)}</span>
-                : "the folder for recordings"} and opens as a rip. Release info filled in below goes with it; if it's empty, the rip asks for it.
+                : "the folder for recordings"}</>} and opens as a rip. Release info filled in below goes with it; if it's empty, the rip asks for it.
             </p>
           </div>
         </Section>

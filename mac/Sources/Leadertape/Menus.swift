@@ -48,9 +48,9 @@ extension AppDelegate {
             .separator(),
             item("Quit Leadertape", #selector(NSApplication.terminate(_:)), "q"),
         ])
-        // (File › Open Recording… ⌘O comes with B6.)
         menu("File", [
             go("New Rip", "#/", "n"),
+            item("Open Recording…", #selector(openRecording(_:)), "o", mine: true),       // (Finder.swift)
             .separator(),
             page("Show in Finder", "showInFinder", [:], "r", [.command, .shift]),
             .separator(),

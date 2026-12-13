@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notices.start()
         followSwitches()                                    // (Switches.swift)
         menuBar.start()
+        followFinderAndDock()                               // (Finder.swift)
         askForMicrophone()
         engine.start()
         writeInfo()
@@ -297,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func showLog() {
-        NSWorkspace.shared.activateFileViewerSelecting([engineLog])
+        showInFinder(engineLog)                             // (Finder.swift)
     }
 
     /// LEADERTAPE_SHELL_INFO, for mac/check.sh: readable by this user only, as it holds the token.
@@ -311,7 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "microphone_told": microphoneTold ?? NSNull(),
             "window_open": window?.isVisible ?? false, "awake": awake.reason ?? NSNull(), "asked": quitting.asked,
             "notified": notices.notified, "clicked": notices.clicked ?? NSNull(),
-            "switches": switchesInfo(), "menu_bar": menuBar.info(),
+            "switches": switchesInfo(), "menu_bar": menuBar.info(), "finder": finderInfo(),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])

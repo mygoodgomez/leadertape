@@ -38,7 +38,7 @@ from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
 from .notices import Notifier, Show, rip_name
-from .shell import activity_now, busy as busy_words, quit_question
+from .shell import activity_now, busy as busy_words, progress as progress_of, quit_question
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -146,7 +146,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                token: str | None = None, port: int | None = None, lan_key: str | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
                fake_input: dict | None = None, show_notification: Show | None = None,
-               fake_host: bool = False, app_shell: bool = False) -> FastAPI:
+               fake_host: bool = False, app_shell: bool = False,
+               show_in_finder: Callable[[Path], None] | None = None) -> FastAPI:
     """`recordings`, `files`: the folders recordings and the made files go in, for this run, whatever Settings says
     (`leadertape serve --folder` and `--out`); without them, Settings' (see folders.py).
     `notify`: false under --no-notify, when no notification is sent, whatever Settings says.
@@ -154,7 +155,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     `show_notification`: how a notification is shown, instead of osascript (the Mac app's: server/shell.py).
     `fake_host`: the page is given a pretend Mac app (`--fake-host`: web/src/fakehost.tsx).
     `app_shell`: started by the Mac app (`--app`). With it, or `fake_host`, a recording can be used where it is, by
-    its path (`inbox/local`), and found again where it was moved (`locate`): only the app can hand over a path."""
+    its path (`inbox/local`), and found again where it was moved (`locate`): only the app can hand over a path.
+    `show_in_finder`: how a file is shown in the Finder, instead of `open -R` (the Mac app's: server/shell.py)."""
     native = app_shell or fake_host
     home = home or paths.home()
     defaults_file = home / "settings.json"
@@ -281,7 +283,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         """What's happening anywhere, for the title bar, and the rips for the sidebar: the recording being
         made, the rip running, how many rips there are and how many wait on you, and the newest few. Given its
         id, the rip on screen too, so its page sees a change made elsewhere (or that it's gone). And for the Mac
-        app, what it keeps the Mac awake for and what it asks before quitting, in words ready to show (shell.py)."""
+        app, what it keeps the Mac awake for, how far an ID or a make has got (for its Dock icon) and what it asks
+        before quitting, in words ready to show (shell.py)."""
         with recorder.lock:
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
@@ -297,15 +300,18 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return {"take": take, "running": job(running), "rips": len(every),
                 "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip),
                 "busy": busy_words(phase, stage),
+                "progress": run and progress_of(stage, run.step, run.fraction, run.overall),
                 "quit": quit_question(phase, stage, run and rip_name(run.title, run.recorded or run.created))}
 
     def shell_activity() -> dict:
-        """/api/activity's `busy`, and whether a recording is being made, without listing the rips: looked at every
-        half second for the Mac app (shell.py)."""
+        """/api/activity's `busy` and `progress`, and whether a recording is being made, without listing the rips:
+        looked at every half second for the Mac app (shell.py)."""
         with recorder.lock:
             phase = recorder.phase if recorder.mode == "record" and recorder.busy else None
         running = jobs.running
-        return activity_now(phase, running and jobs.get(running).stage)
+        run = running and jobs.get(running)
+        return activity_now(phase, run and run.stage,
+                            run and progress_of(run.stage, run.step, run.fraction, run.overall))
     app.state.activity = shell_activity
 
     @app.get("/api/settings")
@@ -425,7 +431,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def rip_where_it_is(body: schemas.LocalRecording) -> schemas.Job:
         """A rip of a recording on this Mac, read where it is: not copied, and never put in the Trash with the rip
         (`ours` false). Only in the Mac app (and `--fake-host`), which hands over the path of a file chosen in its
-        panel or dropped on it. The release info, if given, as `new_job`'s."""
+        panel or dropped on it. The release info, if given, as `new_job`'s. With `open_its_rip`, a file that's a rip
+        already answers with that rip."""
         native_only()
         recording = Path(body.path).expanduser()
         if not recording.is_absolute():
@@ -440,6 +447,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         except Exception as e:  # noqa: BLE001
             raise LeadertapeError(f"“{recording.name}” can't be read as a recording.") from e
         if rip := next((j for j in jobs.list() if jobs.uses(j, recording)), None):
+            if body.open_its_rip:
+                return out(rip)
             raise LeadertapeError(f"“{recording.name}” is a rip already: “{jobs.name(rip.id)}”.")
         job = jobs.create(recording, rip_settings(), body.tracklist_text, ours=False)
         return out(job)
@@ -780,7 +789,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             p = next((f for f in named.values() if f.exists()), plan.folder)
             if not p.exists():
                 raise LeadertapeError("The files aren't there any more.")
-        inputs.reveal(p)
+        (show_in_finder or inputs.reveal)(p)
         return {"opened": str(p)}
 
     @app.patch("/api/jobs/{job_id}/plan")

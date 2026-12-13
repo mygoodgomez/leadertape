@@ -10,12 +10,15 @@
   from Finder), as the page does.
 - **Closing stdin stops it**, as Ctrl-C does, so an app that crashes leaves nothing running. What's being recorded
   is kept, as the recorder keeps it on Ctrl-C.
-- **What's running, as it changes**: `{"t": "activity", "busy": "Recording", "recording": true}` when a recording,
-  an ID or a make starts or ends (`busy` as /api/activity has it: null once nothing is). While it isn't null, the app
-  keeps the Mac from falling asleep by itself (docs/mac-app-plan.md, B3). What it asks before quitting is
-  /api/activity's `quit`, asked for when it quits: the words, like everything about rips, are the engine's.
-  `recording` is true from a recording's start until it's saved: the app's menu bar item (B5) shows it meanwhile,
-  from /api/record/events, as the page does.
+- **What's running, as it changes**: `{"t": "activity", "busy": "Recording", "recording": true, "progress": null}`
+  when a recording, an ID or a make starts or ends, and as an ID or a make gets on (`busy` and `progress` as
+  /api/activity has them: null once nothing is). While `busy` isn't null, the app keeps the Mac from falling asleep by
+  itself (docs/mac-app-plan.md, B3); while `progress` isn't, it shows it as a bar on its Dock icon (B6). What it asks
+  before quitting is /api/activity's `quit`, asked for when it quits: the words, like everything about rips, are the
+  engine's. `recording` is true from a recording's start until it's saved: the app's menu bar item (B5) shows it
+  meanwhile, from /api/record/events, as the page does.
+- **Show in Finder is the shell's**: `{"t": "reveal", "path": "…"}`, for the shell to show the file in the Finder
+  (B6), so a launch of the app for a check can say what it would have shown instead of opening a Finder window.
 """
 
 import importlib.metadata
@@ -25,6 +28,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 TOKEN_VAR = "LEADERTAPE_TOKEN"
 SHORTEST_TOKEN = 16             # characters: the shell makes a long random one each launch
@@ -55,6 +59,10 @@ class Shell:
         """A notification, for the shell to show (see notices.Notifier)."""
         self.line(t="notify", kind=kind, text=text, rip=rip)
 
+    def reveal(self, path: Path) -> None:
+        """A file or folder, for the shell to show in the Finder, selected (as `open -R` does without the app)."""
+        self.line(t="reveal", path=str(path))
+
     def on_stdin_closed(self, stop: Callable[[], None]) -> None:
         """Calls `stop` once stdin is closed (the shell quit or crashed), from a thread of its own. Anything the
         shell writes on stdin is ignored for now."""
@@ -68,8 +76,9 @@ class Shell:
         threading.Thread(target=watch, name="shell-stdin", daemon=True).start()
 
     def follow(self, activity: Callable[[], dict], every: float = 0.5) -> None:
-        """Tells the shell what's running (`activity()`, see `activity_now` below) each time it changes, looked at every
-        `every` seconds from a thread of its own: an `activity` line. Nothing is said while nothing has started."""
+        """Tells the shell what's running and how far it's got (`activity()`, see `activity_now` below) each time it
+        changes, looked at every `every` seconds from a thread of its own: an `activity` line. Nothing is said while
+        nothing has started."""
         def watch() -> None:
             said = activity_now(None, None)
             while True:
@@ -101,10 +110,29 @@ def busy(take: str | None, stage: str | None) -> str | None:
     return None
 
 
-def activity_now(take: str | None, stage: str | None) -> dict:
-    """The shell's `activity` line: what's running (`busy`), and whether a recording is (from its start until it's
-    saved). `take` and `stage` as for `busy`."""
-    return {"busy": busy(take, stage), "recording": take is not None}
+def activity_now(take: str | None, stage: str | None, progress: float | None = None) -> dict:
+    """The shell's `activity` line: what's running (`busy`), whether a recording is (from its start until it's
+    saved), and how far an ID or a make has got (`progress`, see below). `take` and `stage` as for `busy`."""
+    return {"busy": busy(take, stage), "recording": take is not None, "progress": progress}
+
+
+# The steps of ID'ing tracks, in the order they come (pipeline.analyse): how far an ID has got goes by them.
+ANALYSE_STEPS = ("tracklist", "release", "checksum", "analyse", "match", "tracks", "level")
+
+
+def progress(stage: str | None, step: str | None, fraction: float | None, overall: float | None) -> float | None:
+    """How far the rip ID'ing tracks or making files has got, 0 to 1 in hundredths, for the bar on the Dock icon:
+    `stage`, `step`, `fraction` and `overall` are the running rip's (`stage` null when none is running). A make goes
+    by its tracks (`overall`, as the page's bar does); an ID by its steps, each an equal part, and how far through
+    the one it's on (`fraction`), when that's known. Null when no rip is running: a recording has no end to go by."""
+    if stage is None:
+        return None
+    if stage == "render":
+        done = overall or 0.0
+    else:
+        at = ANALYSE_STEPS.index(step) if step in ANALYSE_STEPS else 0
+        done = (at + min(1.0, max(0.0, fraction or 0.0))) / len(ANALYSE_STEPS)
+    return round(min(1.0, max(0.0, done)), 2)
 
 
 def quit_question(take: str | None, stage: str | None, rip: str | None) -> dict | None:
