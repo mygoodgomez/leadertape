@@ -496,6 +496,14 @@ class RipSummary(Out):
     recorded: str | None
 
 
+class QuitQuestion(Out):
+    """What the Mac app asks before it quits while something's running, ready to show (server/shell.py)."""
+    heading: str                     # "A record is being recorded."
+    text: str                        # "Quitting stops the recording and keeps what's recorded."
+    keep: str                        # the button that doesn't quit: "Keep recording"
+    quit: str                        # the one that does: "Stop and quit"
+
+
 class Activity(Out):
     """What's happening anywhere, for the title bar and the sidebar: one request for both."""
     take: TakeNow | None             # a recording being made (or stopping, or being saved)
@@ -504,6 +512,10 @@ class Activity(Out):
     to_review: int                   # rips waiting on you: recorded (release info, a look) or ready to review
     recent: list[RipSummary]         # the newest rips, as Rips lists them (newest first)
     open: Job | None                 # the rip asked after (the one on screen); null if there's none by that id
+    # For the Mac app; a browser has no use for them:
+    busy: str | None                 # a recording, an ID or a make running, in a few words ("Recording"): the app
+                                     # keeps the Mac awake while it isn't null
+    quit: QuitQuestion | None        # what the app asks before quitting now; null: it quits without asking
 
 
 class ProgressEvent(Out):

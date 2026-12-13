@@ -33,10 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         note("--- launched, \(Bundle.main.bundlePath), \(appVersion)")
-        // SIGTERM (mac/check.sh, or the system) quits as Quit does, so the engine is stopped properly.
+        // SIGTERM (mac/check.sh, or the system) quits as Quit does, so the engine is stopped properly: asking first
+        // if something's running (Quitting.swift). From the run loop, not this handler, so the main queue isn't held
+        // up while the question waits.
         signal(SIGTERM, SIG_IGN)
         sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        sigterm?.setEventHandler { note("SIGTERM"); NSApp.terminate(nil) }
+        sigterm?.setEventHandler { note("SIGTERM"); RunLoop.main.perform { NSApp.terminate(nil) } }
         sigterm?.resume()
 
         NSWindow.allowsAutomaticWindowTabbing = false       // one window, so no tabs
@@ -44,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         makeWindow()
         engine.onReady = { [weak self] _ in self?.loadPage() }
         engine.onFailed = { [weak self] wasReady, why in self?.engineFailed(wasReady: wasReady, why: why) }
+        followTheEngine()                                   // (Quitting.swift)
         askForMicrophone()
         engine.start()
         writeInfo()
@@ -303,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "loaded": loaded, "screen": screen, "screens": screens, "failure": failure ?? NSNull(),
             "microphone": microphone, "theme": theme, "title_bar": web.map { $0.titleBar.height } ?? NSNull(),
             "microphone_told": microphoneTold ?? NSNull(),
+            "window_open": window?.isVisible ?? false, "awake": awake.reason ?? NSNull(), "asked": quitting.asked,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])

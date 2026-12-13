@@ -47,7 +47,7 @@ How they talk:
 | From → to | How | For |
 |---|---|---|
 | shell → engine | HTTP to `127.0.0.1:<port>`, with the engine's token | what's running (`/api/activity`), the meters (`/api/record/events`), Stop, a file opened from Finder |
-| engine → shell | JSON lines on the engine's stdout | "ready" with the port, and each notification to show |
+| engine → shell | JSON lines on the engine's stdout | "ready" with the port, each notification to show, and what's running as it changes (B3) |
 | page → shell | `window.webkit.messageHandlers.leadertape.postMessage(…)` | the app's switches, dragging the window, choosing a folder |
 | shell → page | a `leadertape:host` event on `window` | menu commands (Settings, New rip, the sidebar, Undo), a notification clicked, full screen on or off |
 
@@ -703,6 +703,42 @@ Needs B2.
 **Tests:** by `mac/check.sh`: quit during a pretend recording answers through the alert (the script chooses
 "Stop and quit" with a launch argument made for it), the rip is kept, nothing is left running. By eye: the
 alert's words; `pmset -g assertions` shows the assertion while recording and not after.
+
+**Built (13 December).** `Quitting.swift` in the shell, and two fields of `/api/activity` in the engine. As planned, and:
+- **The engine's words.** `/api/activity` has `busy` (what's running, in a few words: "Recording", "ID'ing tracks",
+  "Making files"; null when nothing is) and `quit` (`{heading, text, keep, quit}`, null when quitting loses nothing),
+  both from `server/shell.py`. A browser ignores them. Recording: "A record is being recorded." / "Quitting stops the
+  recording and keeps what's recorded.", "Keep recording" and "Stop and quit". ID'ing: "ID'ing tracks: <the rip's
+  name>" / "Quitting interrupts it. It can be started again from the rip, with “Carry on”.", "Keep ID'ing tracks";
+  making files the same with "Making files: …" and "Keep making files". A recording that's been stopped and is being
+  saved asks nothing: quitting waits for it, as the engine does.
+- **Kept awake by a stream, not by asking.** With `--app`, the engine looks at what's running twice a second (in
+  memory, no rips read) and, when it changes, says so on the stdout it already writes the shell's lines to: `{"t":
+  "activity", "busy": "Recording"}`. The shell holds one `ProcessInfo` activity (user-initiated, idle system sleep off)
+  while `busy` isn't null, named in its words, so `pmset -g assertions` lists `PreventUserIdleSystemSleep named:
+  "Recording"` for Leadertape. Polling `/api/activity` from the shell would list every rip every few seconds for as
+  long as the app runs, window closed or not, and would itself be slowed by App Nap while nothing runs; the line
+  comes at once, napped or not. The question itself is still asked of `/api/activity` as the app quits, so it's
+  never stale; if the engine doesn't answer within 3 s, the app quits without asking (the recording is still kept).
+- **The question** is a sheet on the window, brought back (and out of the Dock) if it was closed or minimised; an
+  app-modal alert if a panel is already open on it. Return is the button that doesn't quit; the other is marked
+  destructive. ⌘Q, Quit in the Dock, logging out, shutting down and SIGTERM all ask, through
+  `applicationShouldTerminate`. SIGTERM's handler now asks from the run loop, not from the main queue, which isn't
+  served while the app waits for the answer.
+- **Stopping the engine:** as B2's `Engine.stop` (stdin closed, 8 s, ended, killed), then anything the engine
+  started and left running (an ffmpeg making a file goes on to the end of its track) is ended: it's all in the
+  engine's process group. After "Stop and quit" during a recording the app is gone in under a second.
+- **For `check.sh`** (and only a launch with `LEADERTAPE_SHELL_INFO`): `--answer-quit BUTTON`, once for each question,
+  presses that button a second after the question is shown; `--close-window` closes the window once the page has
+  drawn. Under `LEADERTAPE_UNSEEN` the question, like the window, is on the screen but transparent and takes no
+  focus, so only `--answer-quit` answers it. The shell's info file says what was asked and answered, whether the window is open and what the Mac is kept
+  awake for. `check.sh` sees the assertion while recording and gone after, quitting with nothing running ask nothing,
+  and then, with the window closed: the recording carrying on, SIGTERM bringing the window back with the plan's
+  question, “Keep recording” carrying on recording, SIGTERM again and “Stop and quit” leaving nothing running, the rip
+  recorded with what was recorded, and the assertion gone with the app.
+- **Not checked by script:** the question while ID'ing or making (the engine's tests check its words), ⌘Q and logging
+  out (the same `applicationShouldTerminate` as SIGTERM), a side recorded with the window closed and the Mac left
+  alone (B0's sixth question), and whether macOS's App Nap reaches the engine at all: it's a child process, not an app.
 
 
 ### B4. Notifications

@@ -10,6 +10,10 @@
   from Finder), as the page does.
 - **Closing stdin stops it**, as Ctrl-C does, so an app that crashes leaves nothing running. What's being recorded
   is kept, as the recorder keeps it on Ctrl-C.
+- **What's running, as it changes**: `{"t": "activity", "busy": "Recording"}` when a recording, an ID or a make
+  starts or ends (`busy` as /api/activity has it: null once nothing is). While it isn't null, the app keeps the Mac
+  from falling asleep by itself (docs/mac-app-plan.md, B3). What it asks before quitting is /api/activity's `quit`,
+  asked for when it quits: the words, like everything about rips, are the engine's.
 """
 
 import importlib.metadata
@@ -17,6 +21,7 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable
 
 TOKEN_VAR = "LEADERTAPE_TOKEN"
@@ -59,6 +64,54 @@ class Shell:
                 pass
             stop()
         threading.Thread(target=watch, name="shell-stdin", daemon=True).start()
+
+    def follow(self, busy: Callable[[], str | None], every: float = 0.5) -> None:
+        """Tells the shell what's running (`busy()`, see `busy` below) each time it changes, looked at every `every`
+        seconds from a thread of its own: an `activity` line. Nothing is said while nothing has started."""
+        def watch() -> None:
+            said = None
+            while True:
+                try:
+                    now = busy()
+                except Exception:  # noqa: BLE001  (a rip deleted as it's looked at, say: looked at again next time)
+                    now = said
+                if now != said:
+                    self.line(t="activity", busy=now)
+                    said = now
+                time.sleep(every)
+        threading.Thread(target=watch, name="shell-activity", daemon=True).start()
+
+
+# --- what's running, in the app's words (/api/activity's `busy` and `quit`) ----------------------------------------
+
+QUIT = "Stop and quit"
+INTERRUPTED = "Quitting interrupts it. It can be started again from the rip, with “Carry on”."
+
+
+def busy(take: str | None, stage: str | None) -> str | None:
+    """What's running that the Mac shouldn't fall asleep during, in a few words: a recording (`take`: its phase,
+    null when there's none, as a level check isn't one), or a rip ID'ing tracks or making files (`stage`: the running
+    rip's, `analyse` or `render`; null when none is running). Null when nothing is."""
+    if take:
+        return "Recording"
+    if stage:
+        return "ID'ing tracks" if stage == "analyse" else "Making files"
+    return None
+
+
+def quit_question(take: str | None, stage: str | None, rip: str | None) -> dict | None:
+    """What the Mac app asks before quitting while something's running, ready to show: a heading, a sentence and its
+    two buttons, the one that doesn't quit first. `take` and `stage` as for `busy`; `rip`, the running rip's name. Null
+    when quitting loses nothing: nothing is running, or a recording that's been stopped is being saved (quitting waits
+    for that)."""
+    if take in ("starting", "recording"):
+        return {"heading": "A record is being recorded.", "text": "Quitting stops the recording and keeps what's recorded.",
+                "keep": "Keep recording", "quit": QUIT}
+    if stage == "analyse":
+        return {"heading": f"ID'ing tracks: {rip}", "text": INTERRUPTED, "keep": "Keep ID'ing tracks", "quit": QUIT}
+    if stage == "render":
+        return {"heading": f"Making files: {rip}", "text": INTERRUPTED, "keep": "Keep making files", "quit": QUIT}
+    return None
 
 
 def token() -> str | None:

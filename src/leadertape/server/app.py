@@ -37,7 +37,8 @@ from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
 from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cant_find, cover_url
-from .notices import Notifier, Show
+from .notices import Notifier, Show, rip_name
+from .shell import busy as busy_words, quit_question
 from .recorder import Recorder
 from .webbuild import STATIC
 
@@ -262,7 +263,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def activity(rip: str | None = None) -> schemas.Activity:
         """What's happening anywhere, for the title bar, and the rips for the sidebar: the recording being
         made, the rip running, how many rips there are and how many wait on you, and the newest few. Given its
-        id, the rip on screen too, so its page sees a change made elsewhere (or that it's gone)."""
+        id, the rip on screen too, so its page sees a change made elsewhere (or that it's gone). And for the Mac
+        app, what it keeps the Mac awake for and what it asks before quitting, in words ready to show (shell.py)."""
         with recorder.lock:
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
@@ -273,8 +275,20 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         def job(job_id: str | None) -> dict | None:
             return out(by_id[job_id]) if job_id in by_id else None
         recent = [{k: getattr(j, k) for k in schemas.RipSummary.model_fields} for j in every[:RECENT]]
+        phase, run = take and take["phase"], by_id.get(running)
+        stage = run and run.stage
         return {"take": take, "running": job(running), "rips": len(every),
-                "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip)}
+                "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip),
+                "busy": busy_words(phase, stage),
+                "quit": quit_question(phase, stage, run and rip_name(run.title, run.recorded or run.created))}
+
+    def busy_now() -> str | None:
+        """/api/activity's `busy`, without listing the rips: looked at every half second for the Mac app."""
+        with recorder.lock:
+            phase = recorder.phase if recorder.mode == "record" and recorder.busy else None
+        running = jobs.running
+        return busy_words(phase, running and jobs.get(running).stage)
+    app.state.busy = busy_now
 
     @app.get("/api/settings")
     def get_settings() -> schemas.AppSettings:

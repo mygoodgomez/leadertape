@@ -411,6 +411,14 @@ not in this checkout's `data/`, and writes what it does to `~/Library/Logs/Leade
 engine's own `engine.log`, each started afresh at 5 MB). If its engine doesn't start, or stops, the window says so,
 with the end of `engine.log`, "Try again" and "Show the log".
 
+Closing the window doesn't quit the app: whatever is running carries on, and clicking it in the Dock brings the
+window back. Quitting while a record is being recorded, or while a rip is ID'ing tracks or making files, asks first
+(logging out and shutting down too); a recording stopped that way is kept, and an ID or a make is started again from
+its rip. While any of those runs, the app keeps the Mac from falling asleep by itself, and macOS doesn't slow it down
+for being in the background. **Closing a laptop's lid still puts it to sleep**, though, and the recording then stops
+as it does when the interface goes away (see [Recording from the audio interface](#recording-from-the-audio-interface)):
+leave the lid open while a side records.
+
 ## Code layout
 
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
@@ -446,7 +454,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
   - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
   - `launch.py`: `--lan`.
-  - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line and the notifications as JSON on stdout, the app's own token, and stopping when stdin closes.
+  - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line, the notifications and what's running as JSON on stdout, the app's own token, and stopping when stdin closes; and what the app asks before quitting.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/leadertape/server/static/` (git-ignored).
   - `JobPage.tsx`: a rip's page: its stage before the tracks are ID'd (`RipStages.tsx`: Record, the recording being made, its release info), its progress (while the files are made, the tracks as a checklist), the files once made (shown once: `made_seen`), then the review (which stays after the files are made, and asks before Make files replaces files of the same names).
