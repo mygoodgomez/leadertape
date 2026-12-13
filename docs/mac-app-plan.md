@@ -215,6 +215,8 @@ playing after the Mac has slept.
   (`focus.ts`); a modal opened by a click drew a focus ring on its first button; the mark came out blotted, at 15px
   instead of 16; a play Safari refuses before any click left the button loading; and sound the system had stopped
   ("interrupted", after sleep say) wasn't started again by the next play.
+  Found later, on a real rip: a cover dithered the moment it loaded came out black about one time in five, as
+  Safari can say an image has loaded before its pixels can be read. Fixed by dithering a bitmap of it.
 - Tests that leaned on Chromium: in Safari Tab stops only at fields, unless a setting is on, so there the tests press
   Option-Tab. The app's window will need its own answer (`WKPreferences.tabFocusesLinks`, or the Mac's keyboard
   navigation setting): B1.
