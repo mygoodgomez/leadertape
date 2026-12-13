@@ -1744,7 +1744,7 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     page.wait_for_timeout(1200)
     expect(balloon).to_have_count(0)
     # Settings too: a switch's explanation comes up as a label's does, sooner than a button's.
-    page.goto(server + "#/settings/output")
+    page.goto(server + "#/settings/files-and-output")
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
     expect(page.locator("[title]")).to_have_count(0)
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
@@ -2530,7 +2530,8 @@ def test_settings_and_offline(server, page):
     level.get_by_role("radio", name="Peak −1 dB").click()
     expect(page.get_by_label("Target LUFS")).to_be_hidden()
     shoot(page, "5-settings-cleanup")
-    tabs.get_by_role("link", name="Output").click()
+    tabs.get_by_role("link", name="Files & Output").click()
+    expect(page).to_have_url(re.compile(r"#/settings/files-and-output$"))
     expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
     # One format at a time: choosing one replaces the other.
     fmt = page.get_by_role("radiogroup", name="Format")
@@ -2540,10 +2541,9 @@ def test_settings_and_offline(server, page):
     fmt.get_by_role("radio", name="MP3").click()
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings")
-    expect(page.get_by_label("File name template")).to_have_count(0)                     # (on the Files pane)
+    expect(page.get_by_label("File name template")).to_be_visible()             # (on the same pane, Files & Output)
 
-    # The folders given to `leadertape serve` are shown, and not to be typed over.
-    tabs.get_by_role("link", name="Files").click()
+    # The folders given to `leadertape serve` are shown, on the same pane, and not to be typed over.
     main = page.get_by_role("main")
     expect(main.get_by_text(re.compile(r"› inbox // set by “leadertape serve”$"))).to_be_visible()
     expect(main.get_by_text(re.compile(r"› out // set by “leadertape serve”$"))).to_be_visible()
@@ -2573,7 +2573,8 @@ def test_settings_and_offline(server, page):
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
     expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
-    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute("href", "#/settings/output")
+    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute(
+        "href", "#/settings/files-and-output")
     expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
@@ -2734,9 +2735,19 @@ def test_settings_panes_in_the_browser(server, page):
     expect(page.get_by_role("heading", name="The app")).to_have_count(0)
     expect(page.get_by_text("Show the recording in the menu bar")).to_have_count(0)
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 0         # no room for the window's buttons
-    tabs.get_by_role("link", name="Files").click()
+    tabs.get_by_role("link", name="Files & Output").click()
     expect(page.get_by_role("heading", name="Folders")).to_be_visible()
     expect(page.get_by_role("button", name=re.compile("^Change"))).to_have_count(0)   # the app's folder panel
+    # Files and Output were two panes, and are one: their old addresses open it, at its own address.
+    expect(tabs.get_by_role("link")).to_have_text(
+        ["General", "Recording", "Cleanup", "Files & Output", "Notifications", "Discogs"])
+    for old in ("files", "output"):
+        page.goto(server + f"#/settings/{old}")
+        expect(page).to_have_url(re.compile(r"#/settings/files-and-output$"))
+        expect(tabs.get_by_role("link", name="Files & Output")).to_have_attribute("aria-current", "page")
+        expect(page.get_by_role("heading", name="Folders")).to_be_visible()
+        expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
+        expect(page.get_by_role("heading", name="Names")).to_be_visible()
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
     expect(page).to_have_url(re.compile(r"#/settings/recording$"))
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
@@ -2791,7 +2802,7 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     from playwright.sync_api import expect
     server, home = own_folders
     saved = lambda: page.request.get(server + "api/settings").json()                # noqa: E731
-    page.goto(server + "#/settings/files")
+    page.goto(server + "#/settings/files-and-output")
     recordings, files = page.get_by_label("Recordings folder"), page.get_by_label("Processed files folder")
     expect(recordings).to_have_value("Music › Leadertape › Raw Recordings")
     expect(recordings).to_have_attribute("aria-description", str(home / "Music/Leadertape/Raw Recordings"))
@@ -3245,7 +3256,7 @@ def fake_host_rip_server(offline_rip, tmp_path):
 
 @pytest.fixture
 def fake_host_folders_server(tmp_path):
-    """`leadertape serve --fake-host` with no folders given, so Settings › Files has its fields."""
+    """`leadertape serve --fake-host` with no folders given, so Settings › Files & Output has its fields."""
     app = create_app(home=tmp_path / "home", services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
     yield from serve(app)
 
@@ -3338,7 +3349,7 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     expect(page.get_by_text("Leadertape 0.0.0 (pretend app)")).to_be_visible()
 
     # A folder, chosen: the panel opens at the folder that's set.
-    page.goto(server + "#/settings/files")
+    page.goto(server + "#/settings/files-and-output")
     field = page.get_by_role("textbox", name="Recordings folder")
     expect(field).to_be_visible()
     before = page.request.get(server + "api/settings").json()["recordings_folder"]
@@ -3476,7 +3487,7 @@ def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, 
     a browser: a field that saves as it's left is saved, not taken away with what was typed."""
     from playwright.sync_api import expect
     server = fake_host_folders_server
-    page.goto(server + "#/settings/files")
+    page.goto(server + "#/settings/files-and-output")
     field = page.get_by_role("textbox", name="Recordings folder")
     typed = tmp_path / "Typed recordings"
     field.focus()
@@ -3699,9 +3710,9 @@ def token_of(page, server) -> dict:
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
 def test_a_folder_leadertape_isnt_allowed_to_use_in_the_browser(own_folders, page):
-    """Settings › Files says it of the folder that's set as the pane opens, and of one typed; in a browser without
-    System Settings, as it isn't Leadertape that macOS asks there. Allowed again, it says nothing once the page comes
-    back to the front."""
+    """Settings › Files & Output says it of the folder that's set as the pane opens, and of one typed; in a browser
+    without System Settings, as it isn't Leadertape that macOS asks there. Allowed again, it says nothing once the page
+    comes back to the front."""
     from playwright.sync_api import expect
     server, home = own_folders
     vinyl, elsewhere = home / "Music" / "Vinyl", home / "Music" / "Elsewhere"
@@ -3712,7 +3723,7 @@ def test_a_folder_leadertape_isnt_allowed_to_use_in_the_browser(own_folders, pag
     main = page.get_by_role("main")
     refused = main.get_by_role("alert").filter(has_text="Vinyl")
     with refusing(vinyl, 0o500):
-        page.goto(server + "#/settings/files")
+        page.goto(server + "#/settings/files-and-output")
         expect(refused).to_have_text("Leadertape isn't allowed to use Music › Vinyl. Choose another folder.")
         expect(main.get_by_role("button", name="Open System Settings")).to_have_count(0)
         expect(page.get_by_label("Recordings folder")).to_have_value("Music › Vinyl")       # still the one set
@@ -3744,7 +3755,7 @@ def test_a_folder_macos_refused_in_the_app_in_the_browser(fake_host_folders_serv
     main = page.get_by_role("main")
     refused = main.get_by_role("alert").filter(has_text=shown(vinyl))
     with refusing(vinyl):
-        page.goto(server + "#/settings/files")
+        page.goto(server + "#/settings/files-and-output")
         expect(refused).to_have_text(f"Leadertape isn't allowed to use {shown(vinyl)}. {FILES_AND_FOLDERS}, or choose "
                                      "another folder.")
         shoot(page, "b8-folder-refused-in-the-app")

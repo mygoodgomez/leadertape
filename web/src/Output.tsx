@@ -1,5 +1,5 @@
 // What a rip makes: the formats, their bit depth and sample rate, the cue sheet, and what the files and folders
-// are called: for new rips in Settings (the names in its Files pane), and for each rip in its review's inspector.
+// are called: for new rips in Settings (its Files & Output pane), and for each rip in its review's inspector.
 // The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState, type ReactNode } from "react";

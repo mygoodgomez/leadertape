@@ -1630,7 +1630,7 @@ def test_a_folder_that_cant_be_written_to_is_refused_and_said_before_starting(ow
         for r in (own_folders.post("/api/record", json={}), upload(own_folders, "TEST a.wav"),
                   own_folders.post(f"/api/jobs/{rip}/render")):
             assert r.status_code == 400, r.text
-            assert r.json() == {"detail": f"{refused} Choose another in Settings › Files.", "refused": True}
+            assert r.json() == {"detail": f"{refused} Choose another in Settings › Files & Output.", "refused": True}
         assert own_folders.app.state.recorder.phase == "idle" and in_folder(folder) == []
         assert [j["status"] for j in own_folders.get("/api/jobs").json()] == ["review"]   # no rip for the take
     finally:

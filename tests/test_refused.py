@@ -98,7 +98,7 @@ def test_the_sentence():
         "Leadertape isn't allowed to use Documents › Vinyl. Choose another folder.")
     assert str(folders.NotAllowed(vinyl, app=True, choose="settings")) == (
         "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
-        "and Folders, or choose another in Settings › Files.")
+        "and Folders, or choose another in Settings › Files & Output.")
     assert str(folders.NotAllowed(vinyl, app=True)) == (
         "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
         "and Folders.")
@@ -109,8 +109,8 @@ def test_the_sentence():
 
 
 def test_settings_says_so_of_a_folder_it_cant_use_and_stops_once_it_can(server):
-    """Settings › Files asks whether each folder can be used as it opens (and as the page comes back to the front):
-    one refused says so in the sentence, with `refused` for "Open System Settings"; allowed again, it doesn't."""
+    """Settings › Files & Output asks whether each folder can be used as it opens (and as the page comes back to the
+    front): one refused says so in the sentence, with `refused` for "Open System Settings"; allowed again, it doesn't."""
     recordings = server.vinyl / "Recordings"
     fine = {"problem": None, "refused": False}
     assert server.get("/api/settings/folders").json() == {"recordings_folder": fine, "files_folder": fine}
@@ -153,7 +153,7 @@ def test_record_says_so_before_it_starts(server):
     with refusing(recordings, 0o500):
         r = server.post("/api/record", json={})
     assert r.status_code == 400
-    assert r.json() == {"detail": said(recordings, *allow(server.native)) + " another in Settings › Files.",
+    assert r.json() == {"detail": said(recordings, *allow(server.native)) + " another in Settings › Files & Output.",
                         "refused": True}
     assert server.app.state.recorder.phase == "idle"
     assert server.get("/api/record").status_code == 200
@@ -167,7 +167,7 @@ def test_the_recorder_refused_says_so_too(server, monkeypatch, offline_rip):
     with refusing(recordings, 0o500):
         r = server.post("/api/record", json={})
     assert r.status_code == 400, r.text
-    assert r.json()["detail"] == said(recordings, *allow(server.native)) + " another in Settings › Files."
+    assert r.json()["detail"] == said(recordings, *allow(server.native)) + " another in Settings › Files & Output."
     assert server.get("/api/record").json()["error"] == r.json()["detail"]
 
 
@@ -188,7 +188,7 @@ def test_an_upload_says_so(server):
     with refusing(recordings, 0o500):
         r = server.post("/api/inbox", files=[("files", ("TEST a.wav", b"TEST", "audio/wav"))])
     assert r.status_code == 400 and r.json()["refused"]
-    assert r.json()["detail"] == said(recordings, *allow(server.native)) + " another in Settings › Files."
+    assert r.json()["detail"] == said(recordings, *allow(server.native)) + " another in Settings › Files & Output."
 
 
 def test_a_rips_recording_in_a_folder_refused_says_so_not_that_its_gone(server):
@@ -233,7 +233,7 @@ def test_making_the_files_says_so(server):
     made = server.vinyl / "Made"
     rip = server.post("/api/jobs", json={"recording": "TEST side A.aif", "tracklist_text": TRACKLIST}).json()["id"]
     assert wait(server, rip, ("review", "failed"))["status"] == "review"
-    sentence = said(made, *allow(server.native)) + " another in Settings › Files."
+    sentence = said(made, *allow(server.native)) + " another in Settings › Files & Output."
     with refusing(made, 0o500):
         r = server.post(f"/api/jobs/{rip}/render")
         assert r.status_code == 400 and r.json() == {"detail": sentence, "refused": True}

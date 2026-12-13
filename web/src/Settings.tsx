@@ -1,6 +1,7 @@
-// Settings, in seven panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
-// own switches), Recording (the interface, its live meter, and auto-stop), Cleanup and Output (the defaults for
-// new rips), Files (where recordings and files go, and what they're called), Notifications, and the Discogs token. A change is saved as it's made.
+// Settings, in six panes with a tab row (#/settings/<pane>): General (the theme, and in the Mac app the app's
+// own switches), Recording (the interface, its live meter, and auto-stop), Cleanup (the default for new rips), Files &
+// Output (where recordings and files go, the format new rips make, and what the files are called), Notifications,
+// and the Discogs token. A change is saved as it's made.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Settings } from "./api";
@@ -16,8 +17,7 @@ const PANES = [
   { id: "general", label: "General" },
   { id: "recording", label: "Recording" },
   { id: "cleanup", label: "Cleanup" },
-  { id: "output", label: "Output" },
-  { id: "files", label: "Files" },
+  { id: "files-and-output", label: "Files & Output" },
   { id: "notifications", label: "Notifications" },
   { id: "discogs", label: "Discogs" },
 ] as const;
@@ -25,9 +25,16 @@ type Pane = (typeof PANES)[number]["id"];
 
 type Save = (change: Partial<AppSettings> & { discogs_token?: string }) => Promise<void>;
 
-/** `pane`: from the address (#/settings/recording); none, or one there isn't, is General. */
+/** Panes there were, and the one each is part of now: Files and Output became Files & Output. */
+const MOVED: Record<string, Pane> = { files: "files-and-output", output: "files-and-output" };
+
+/** `pane`: from the address (#/settings/recording); none, or one there isn't, is General. One that moved (MOVED) is
+ * the pane it's part of now, at its own address. */
 export function SettingsPage({ pane: asked }: { pane: string | null }) {
-  const pane: Pane = PANES.find((p) => p.id === asked)?.id ?? "general";
+  const pane: Pane = PANES.find((p) => p.id === (MOVED[asked ?? ""] ?? asked))?.id ?? "general";
+  useEffect(() => {
+    if (asked && MOVED[asked]) location.replace(`#/settings/${MOVED[asked]}`);
+  }, [asked]);
   const [s, setS] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -70,8 +77,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
           : !s ? <div className="mt-11 flex justify-center text-mute"><Spinner /></div>
           : pane === "recording" ? <Recording s={s} save={save} />
           : pane === "cleanup" ? <Cleanup s={s} save={save} />
-          : pane === "output" ? <Output s={s} save={save} />
-          : pane === "files" ? <Files s={s} save={save} onSaved={done} />
+          : pane === "files-and-output" ? <FilesAndOutput s={s} save={save} onSaved={done} />
           : pane === "notifications" ? <Notifications s={s} onChange={(notify) => save({ notify })} />
           : <Discogs s={s} save={save} />}
       </div>
@@ -227,7 +233,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
   );
 }
 
-// --- Cleanup and Output: the defaults for new rips ------------------------------------------------------
+// --- Cleanup: the default for new rips ----------------------------------------------------------------
 
 function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
   const level = levelOf(s.loud, s.output);
@@ -271,21 +277,11 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
   );
 }
 
-function Output({ s, save }: { s: AppSettings; save: Save }) {
-  return (
-    <>
-      <Section title="Output format">
-        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
-      </Section>
-      <p className="text-xs text-mute">Each rip can be changed in its review. Changing these doesn&apos;t change rips already started.</p>
-    </>
-  );
-}
+// --- Files & Output -----------------------------------------------------------------------------------
 
-// --- Files --------------------------------------------------------------------------------------------
-
-/** Where things go: the two folders, and what the files and their folders are called. */
-function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
+/** Where things go, and what new rips make: the two folders, the format, and what the files and their folders are
+ * called. */
+function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
   const [now, askNow] = useFoldersNow();
   const saved = (settings: AppSettings) => { onSaved(settings); askNow(); };
   return (
@@ -302,14 +298,17 @@ function Files({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now
           </Row>
         </div>
       </Section>
+      <Section title="Output format">
+        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
+      </Section>
       <Section title="Names">
         <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2 gap-y-4 [&_[tabindex]]:leading-8">
           <Names value={s.output} onChange={(output) => save({ output })} where={s.files_folder} />
         </div>
       </Section>
       <p className="text-xs text-mute">
-        Changing a folder moves nothing: what&apos;s there stays, and rips go on reading their recordings. The names can be
-        changed for each rip in its review.
+        Changing a folder moves nothing: what&apos;s there stays, and rips go on reading their recordings. The format and
+        the names can be changed for each rip in its review; changing them here doesn&apos;t change rips already started.
       </p>
     </>
   );

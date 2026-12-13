@@ -157,7 +157,7 @@ export const api = {
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),
-  /** Whether each of the two folders can be used now, and if not, why (Settings › Files). */
+  /** Whether each of the two folders can be used now, and if not, why (Settings › Files & Output). */
   foldersNow: () => call<FoldersNow>("GET", "/api/settings/folders"),
   /** Send a notification now, to see that macOS shows them. */
   testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
