@@ -139,6 +139,48 @@ def test_a_discogs_page_pasted():
                              ("B1", "Another One", "DJ Chupacabra*", "Modem", "4:30")]
 
 
+# A Discogs page as it copies now (Nik's, December 2026): the cover's caption and "More images" between the title
+# line and the label, and no "Tracklist" heading.
+COWGIRL = """Underworld – Cowgirl
+Underworld - Cowgirl album cover
+More images
+
+Label:
+JBO – JBO5012516, V2 – JBO5012516
+Format:
+Vinyl, 12", 33 ⅓ RPM, Single
+Country:
+UK & Europe
+Released:
+Aug 21, 2000
+Genre:
+Electronic
+Style:
+Progressive House
+A        Cowgirl (Bedrock Mix)
+Engineer [Remix] – Jon Gray
+Remix – Bedrock
+Remix, Producer [Additional] – John Digweed, Nick Muir
+11:53
+B        Cowgirl (Futureshock Mix)
+Remix, Producer [Additional] – Futureshock
+8:07
+"""
+
+
+def test_a_discogs_page_with_its_cover_s_caption_pasted():
+    """The cover's caption ("… album cover") is the page's, not the release's name: the title line above it is, and
+    nothing is left out. A track that happens to end "album cover" is still a track."""
+    t = tracklist.parse(COWGIRL)
+    b = t.blocks[0]
+    assert (b.artist, b.album, b.label, b.catno, b.year) == ("Underworld", "Cowgirl", "JBO", "JBO5012516", "2000")
+    assert [(r.position, r.title, r.time) for r in b.rows] == [
+        ("A", "Cowgirl (Bedrock Mix)", "11:53"), ("B", "Cowgirl (Futureshock Mix)", "8:07")]
+    assert t.notes == []
+    assert [r.title for r in tracklist.parse("X – Y\nA1 Z - The Album Cover 3:00\nA2 Z - Album Cover\n").blocks[0].rows] \
+        == ["Z - The Album Cover", "Z - Album Cover"]
+
+
 def test_a_discogs_compilation_pasted():
     text = ("Various – Some Comp\nLabel:\tComp Rec – CR001\nReleased:\t2001\nTracklist\n"
             "A1\tBass Culture –\tNight Moves\t6:10\nA2\tDJ X –\tThing\t5:00\nSide B Heading\nB1\tSomeone*\tElse\t7:00\n")

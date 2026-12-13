@@ -173,6 +173,9 @@ NOISE = {
     "includes unlimited streaming via the free bandcamp app, plus high-quality download in mp3, flac and more.",
     "position", "title", "duration", "artist",
 }
+# A Discogs page's cover, as it copies: the image's caption, "Artist - Title album cover", on a line of its own
+# before the tracks. Not the release's name (that's the line above it), and not a track.
+COVER_CAPTION = re.compile(r".+\s[-–—]\s.+\salbum cover", re.IGNORECASE)
 # Discogs sections that come after the tracklist: nothing after them is a track.
 AFTER_TRACKS = {"credits", "notes", "barcode and other identifiers", "companies, etc.", "companies etc",
                 "other versions", "versions", "reviews", "videos", "lists", "contributors", "recommendations",
@@ -344,6 +347,9 @@ class _Parser:
                 self.stopped, self.page = True, True
                 continue
             if self.stopped:
+                continue
+            if COVER_CAPTION.fullmatch(stripped) and not self.block.rows:
+                self.page = True
                 continue
             if low in NOISE or PRICE.match(stripped) or COUNT_LINE.match(stripped):
                 if low in ("tracklist", "hide credits", "show credits", "buy track", "buy digital album", "lyrics"):
