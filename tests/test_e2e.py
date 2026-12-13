@@ -31,6 +31,26 @@ pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
+# Nothing the pages play reaches the speakers. Chromium is started muted; WebKit can't be, so in every page the
+# sound on its way to an audio context's output goes through a gain of 0 first. All the page plays goes through
+# its context (player.ts), and the analysers its meters and spectrum read sit before the output, so they still
+# see every sound.
+QUIET = """(() => {
+  const connect = AudioNode.prototype.connect;
+  const silent = new WeakMap();
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (!(to instanceof AudioDestinationNode)) return connect.call(this, to, ...rest);
+    let gain = silent.get(to);
+    if (!gain) {
+      gain = to.context.createGain();
+      gain.gain.value = 0;
+      connect.call(gain, to);
+      silent.set(to, gain);
+    }
+    connect.call(this, gain, ...rest);
+    return to;
+  };
+})()"""
 
 # Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
 PAGE = """TEST Artist – TEST EP
@@ -112,11 +132,11 @@ def timeouts_stop_the_test():
 @pytest.fixture
 def new_context(browser, request):
     """Makes the test's browser contexts, each fresh (no storage or cookies from another test), with the options
-    given. Every page in them is watched: when the test is over, none may have thrown an error, whether or not the
-    test remembered to check. (If the test failed, its page errors are shown with that failure.) If it failed, and
-    there's a folder for it (failures_folder), what it saw is kept in <folder>/<test>/: a screenshot of each page,
-    the console, and a trace of each context, which `playwright show-trace` opens. Traces are recorded only when
-    there's a folder to keep them in: recording slows the browser tests by about a third."""
+    given, and silent (QUIET). Every page in them is watched: when the test is over, none may have thrown an error,
+    whether or not the test remembered to check. (If the test failed, its page errors are shown with that failure.)
+    If it failed, and there's a folder for it (failures_folder), what it saw is kept in <folder>/<test>/: a
+    screenshot of each page, the console, and a trace of each context, which `playwright show-trace` opens. Traces
+    are recorded only when there's a folder to keep them in: recording slows the browser tests by about a third."""
     timeouts_stop_the_test()
     folder = failures_folder()
     contexts, pages, errors, console = [], [], [], []
@@ -135,6 +155,7 @@ def new_context(browser, request):
 
     def make(**options):
         context = browser.new_context(**options)
+        context.add_init_script(QUIET)
         context.on("page", watch)
         if folder:
             context.tracing.start(screenshots=True, snapshots=True)
