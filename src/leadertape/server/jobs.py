@@ -20,6 +20,7 @@ one time it does, to ask before replacing them). While they're being made, and a
 import dataclasses
 import datetime as dt
 import json
+import os
 import queue
 import re
 import shutil
@@ -34,7 +35,7 @@ from pathlib import Path
 from .. import LeadertapeError, archive, art, audio, clean, events, inputs, metadata, migrate, paths, pipeline
 from .. import tracklist as leadertape_tracklist
 from ..clean import CleanSpec, LoudSpec
-from ..folders import Folder, shown
+from ..folders import Folder, NotAllowed, allowed, refused, shown
 from ..output import OutputSpec
 from ..plan import Options, Plan
 from ..services import Services
@@ -336,8 +337,9 @@ class JobManager:
         """A rip of the file `recording`, read where it is, with its tracklist as `text` (which can be a release
         link), or none yet: then it waits for one, and Find tracks starts with it. `ours`: Leadertape wrote the file
         (see Job.ours)."""
-        if not recording.is_file():
-            raise LeadertapeError(f"There's no recording “{recording.name}” in {shown(recording.parent)}.")
+        with allowed(recording.parent, self.files.app):
+            if not recording.is_file():
+                raise LeadertapeError(f"There's no recording “{recording.name}” in {shown(recording.parent)}.")
         text = given_text(text)
         if text:
             leadertape_tracklist.parse(text)          # says what's missing, now
@@ -506,11 +508,36 @@ class JobManager:
     @staticmethod
     def missing(job: Job) -> bool:
         """Whether the rip's recording should be there and isn't: moved, renamed, deleted, or on a disk that isn't
-        plugged in. (Not while it's being recorded, or before it is.)"""
-        return bool(job.recording) and job.status not in ("new", "recording") and not Path(job.recording).is_file()
+        plugged in. (Not while it's being recorded, or before it is. Nor in a folder Leadertape isn't allowed to look
+        in: it may well be there. `not_allowed` says that.)"""
+        if not job.recording or job.status in ("new", "recording"):
+            return False
+        try:
+            return not Path(job.recording).is_file()
+        except OSError as e:
+            return not refused(e)
+
+    def not_allowed(self, job: Job) -> NotAllowed | None:
+        """Leadertape isn't allowed to read the rip's recording, where it is: the sentence that says so, about its
+        folder. (Allowed again, in System Settings say, it's read as before.)"""
+        if not job.recording or job.status in ("new", "recording"):
+            return None
+        try:
+            Path(job.recording).is_file()
+        except OSError as e:
+            if refused(e):
+                return NotAllowed(Path(job.recording).parent, self.files.app)
+        return None
+
+    def cant_read(self, job: Job) -> str | None:
+        """Why the rip's recording can't be read where it was, if it can't: not there, or not allowed."""
+        refusal = self.not_allowed(job)
+        return str(refusal) if refusal else cant_find(job) if self.missing(job) else None
 
     def recording_there(self, job: Job) -> None:
-        """Says it can't find the rip's recording, if it can't."""
+        """Says it can't find the rip's recording, or isn't allowed to read it, if so."""
+        if refusal := self.not_allowed(job):
+            raise refusal
         if self.missing(job):
             raise LeadertapeError(cant_find(job))
 
@@ -526,9 +553,10 @@ class JobManager:
                 raise LeadertapeError("Stop the rip before locating its recording.")
             plan = self.plan(job_id)
             known = job.checksum or (plan.checksum if plan else None)
-        if not found.is_file():
-            raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
-        checksum = pipeline.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
+        with allowed(found.parent, self.files.app):
+            if not found.is_file():
+                raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
+            checksum = pipeline.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
         if known and checksum != known:
             # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
             # recording went before it was read: then it's taken as it is.
@@ -763,14 +791,31 @@ class JobManager:
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
             self.update(job.id, status=self._stopped(job), error=None, **cleared)
             sink(events.Event("log", "Stopped."))
-        except LeadertapeError as e:
-            self.update(job.id, status="failed", error=str(e))
-            sink(events.Event("error", str(e)))
-            self._failed(job)
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
-            self.update(job.id, status="failed", error=f"Unexpected error: {e}")
-            sink(events.Event("error", "".join(traceback.format_exception(e))))
+            said = e if isinstance(e, LeadertapeError) else self.refusal(e, job)
+            if said:
+                self.update(job.id, status="failed", error=str(said))
+                sink(events.Event("error", str(said)))
+            else:
+                self.update(job.id, status="failed", error=f"Unexpected error: {e}")
+                sink(events.Event("error", "".join(traceback.format_exception(e))))
             self._failed(job)
+
+    def refusal(self, e: BaseException, job: Job) -> NotAllowed | None:
+        """`e`, or what caused it, as the sentence about the folder Leadertape isn't allowed to use, if that's what it
+        is: the folder the files go in (where another can be chosen in Settings), or the recording's, or the one the
+        file refused is in."""
+        while e is not None and not refused(e):
+            e = e.__cause__
+        if e is None:
+            return None
+        where = Path(os.path.abspath(e.filename)) if isinstance(e, OSError) and e.filename else None
+        made = self.files.path
+        if where is None or where.is_relative_to(made):
+            return self.files.not_allowed()
+        if job.recording and where.is_relative_to(Path(job.recording).parent):
+            return NotAllowed(Path(job.recording).parent, self.files.app)
+        return NotAllowed(where.parent, self.files.app)
 
     def _failed(self, job: Job) -> None:
         what = "ID'ing tracks" if job.stage == "analyse" else "Making the files"

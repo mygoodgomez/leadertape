@@ -36,7 +36,7 @@ from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cant_find, cover_url
+from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
 from .notices import Notifier, Show, rip_name
 from .shell import busy as busy_words, quit_question
 from .recorder import Recorder
@@ -175,8 +175,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return n.on and getattr(n, kind)
 
     notifier = Notifier(notify, wants, show_notification)
-    recordings_folder = folders.recordings(recordings, lambda: defaults().recordings_folder)
-    files_folder = folders.files(files, lambda: defaults().files_folder)
+    recordings_folder = folders.recordings(recordings, lambda: defaults().recordings_folder, app=native)
+    files_folder = folders.files(files, lambda: defaults().files_folder, app=native)
     with contextlib.suppress(LeadertapeError):      # there to be found; if it can't be, Record and the upload say why
         recordings_folder.ready()
     jobs = JobManager(home / "jobs", files_folder, notify=notifier, services=services)
@@ -223,6 +223,24 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     async def user_error(request: Request, e: LeadertapeError):
         return JSONResponse({"detail": str(e)}, status_code=400)
 
+    # A folder Leadertape isn't allowed to use (folders.NotAllowed): the sentence, and `refused`, for the page to
+    # put "Open System Settings" beside it in the app. And a refusal met anywhere else, as the same sentence about
+    # the folder it was in (the Recordings folder, the one the files go in, or wherever it was), not a traceback.
+    @app.exception_handler(folders.NotAllowed)
+    async def not_allowed(request: Request, e: folders.NotAllowed):
+        return JSONResponse({"detail": str(e), "refused": True}, status_code=400)
+
+    @app.exception_handler(PermissionError)      # (EPERM and EACCES: see folders.refused)
+    async def permission_error(request: Request, e: PermissionError):
+        return await not_allowed(request, refusal(e))
+
+    def refusal(e: OSError) -> folders.NotAllowed:
+        where = Path(os.path.abspath(e.filename)) if e.filename else None
+        for folder in (recordings_folder, files_folder):
+            if where is None or where.is_relative_to(folder.path):
+                return folder.not_allowed()
+        return folders.NotAllowed(where.parent, native)
+
     def job_or_404(job_id: str):
         try:
             return jobs.get(job_id)
@@ -231,7 +249,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     def out(job) -> dict:
         """A rip as the page gets it: as saved, and whether its recording is missing (looked at now)."""
-        return {**dataclasses.asdict(job), "missing": jobs.missing(job)}
+        refusal = jobs.not_allowed(job)
+        return {**dataclasses.asdict(job), "missing": jobs.missing(job), "not_allowed": refusal and str(refusal)}
 
     def native_only() -> None:
         if not native:
@@ -248,9 +267,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     @app.get("/api/system")
     def system() -> schemas.SystemInfo:
         def free_gb(p: Path) -> float:
-            while not p.exists():
-                p = p.parent
-            return round(shutil.disk_usage(p).free / 1024 ** 3, 1)
+            return round(folders.free_bytes(p) / 1024 ** 3, 1)
         return {
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "discogs_token": bool(discogs.token()),
@@ -313,7 +330,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 if folder.given:
                     raise LeadertapeError(f"The {folder.what} is set by `leadertape serve {flag}`, for as long as it runs.")
                 typed = (given[name] or "").strip()
-                given[name] = str(folders.check(typed, folder.what)) if typed else None
+                given[name] = str(folders.check(typed, folder.what, native)) if typed else None
         d = schemas.Defaults(**{**now, **given})
         if d.clean not in ("none", *clean.PRESETS):
             raise LeadertapeError("Unknown cleanup preset.")
@@ -328,6 +345,16 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         if "discogs_token" in body.model_fields_set:
             discogs.save_token(body.discogs_token)
         return get_settings()
+
+    @app.get("/api/settings/folders")
+    def folders_now() -> schemas.FoldersNow:
+        """Whether each of the two folders can be used now, as Settings › Files says it: asked as the pane opens and
+        each time the page comes back to the front, so a folder allowed in System Settings meanwhile (or its disk
+        plugged in) stops saying it can't. Trying it is what has macOS ask, in a folder it guards. Nothing is made."""
+        def now(folder: folders.Folder) -> dict:
+            e = folder.problem()
+            return {"problem": e and str(e), "refused": isinstance(e, folders.NotAllowed)}
+        return {"recordings_folder": now(recordings_folder), "files_folder": now(files_folder)}
 
     @app.post("/api/notify/test")
     def test_notification() -> schemas.NotifySent:
@@ -358,6 +385,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         its rip."""
         inbox = recordings_folder.ready()
         saved, already = [], []
+        with folders.allowed(inbox, native, "settings"):
+            return await save_uploads(inbox, files, saved, already)
+
+    async def save_uploads(inbox: Path, files: list[UploadFile], saved: list[str], already: list[str]) -> dict:
         for f in files:
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
@@ -400,8 +431,9 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             raise LeadertapeError("A recording's whole path is needed.")
         if Path(recording.name).suffix.lower() not in inputs.AUDIO_EXTS:
             raise LeadertapeError(f"“{recording.name}” isn't a recording Leadertape can use (WAV, AIFF, FLAC or MP3).")
-        if not recording.is_file():
-            raise LeadertapeError(f"There's no recording “{recording.name}” in {folders.shown(recording.parent)}.")
+        with folders.allowed(recording.parent, native):
+            if not recording.is_file():
+                raise LeadertapeError(f"There's no recording “{recording.name}” in {folders.shown(recording.parent)}.")
         try:
             audio.probe(recording)
         except Exception as e:  # noqa: BLE001
@@ -812,8 +844,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         """How long the rip's recording is, and its sample rate and bit depth, once it's in."""
         job = job_or_404(job_id)
         src = Path(job.recording) if job.recording else None
-        if jobs.missing(job):
-            raise HTTPException(404, cant_find(job))
+        if why := jobs.cant_read(job):
+            raise HTTPException(404, why)
         if job.status in ("new", "recording") or src is None or not src.is_file():
             raise HTTPException(404, "The recording isn't in yet.")
         try:
@@ -833,7 +865,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         import numpy as np
         if plan is None:
             src = Path(job.recording) if job.recording else None
-            if job.status in ("new", "recording") or src is None or not src.is_file():
+            if job.status in ("new", "recording") or src is None or jobs.cant_read(job) or not src.is_file():
                 raise HTTPException(404, "No waveform yet.")
             offset = inputs.parse_time(job.settings.start)
             peaks_file, gaps = pipeline.recording_peaks(src, offset), []
@@ -855,8 +887,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         ID'd, once the recording is in, the recording as it is."""
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
-        if jobs.missing(job):
-            raise HTTPException(404, cant_find(job))
+        if why := jobs.cant_read(job):
+            raise HTTPException(404, why)
         if plan is None:
             src = Path(job.recording) if job.recording else None
             if job.status in ("new", "recording") or src is None or not src.is_file():
@@ -1084,7 +1116,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
     made = False
     for i, it in enumerate(plan.items):
         seg = it.segment
-        there = [key for key, f in it.files.items() if f.exists()]
+        there = [key for key, f in it.files.items() if folders.there(f)]
         play = next((key for key in PLAY_ORDER if key in there), None)
         made = made or bool(there)
         tracks.append({
@@ -1125,7 +1157,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
         "notes": plan.notes(r), "unrecorded": plan.unrecorded,
         "chain": r.chain, "cleanup": plain_cleanup(plan), "folder": str(plan.folder),
         "folders": [{"path": str(folder), "file": next(
-            (names[f] for it in plan.items if plan.folder_of(it) == folder for f in it.files.values() if f.exists()),
+            (names[f] for it in plan.items if plan.folder_of(it) == folder for f in it.files.values() if folders.there(f)),
             None)} for folder in plan.folders],
         "settings": {
             "clean": dataclasses.asdict(plan.options.clean) if plan.options.clean else None,

@@ -4,13 +4,13 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="leadertape-tok
 
 // The shapes come from the server (src/leadertape/server/schemas.py), generated into api.gen.ts.
 import type {
-  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, InputDevices, Saved, Job, JobSettings, LocalRecording, NameExampleResult, NewJob,
+  Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, FoldersNow, InputDevices, Saved, Job, JobSettings, LocalRecording, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
   SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
 export type {
-  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, FilesThere, InputDevice, InputDevices, Job, LiveState,
+  Activity, AppSettings, CleanSettings, CleanStats, Clicks, EqSettings, FilesThere, FolderNow, FoldersNow, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
@@ -44,6 +44,12 @@ export class OfflineError extends ApiError {}
 /** What a refused Make files says is already there, if that's why it was refused. */
 export function filesThere(e: unknown): FilesThere | null {
   return e instanceof ApiError && e.status === 409 ? (e.body as FilesThere) : null;
+}
+
+/** Whether a request was refused because Leadertape isn't allowed to use a folder (macOS refused it, or the folder's
+ * permissions): its message says so, and in the app the page offers System Settings beside it. */
+export function refusedFolder(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 400 && (e.body as { refused?: boolean } | null)?.refused === true;
 }
 
 /** A request's error message, or null when the banner already covers it. */
@@ -151,6 +157,8 @@ export const api = {
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),
+  /** Whether each of the two folders can be used now, and if not, why (Settings › Files). */
+  foldersNow: () => call<FoldersNow>("GET", "/api/settings/folders"),
   /** Send a notification now, to see that macOS shows them. */
   testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),

@@ -328,6 +328,16 @@ class NotifySettings(Out):
     take_end: bool
 
 
+class FolderNow(Out):
+    problem: str | None              # why it can't be used now, as Settings › Files says it; null: it can
+    refused: bool                    # because Leadertape isn't allowed to use it (folders.NotAllowed)
+
+
+class FoldersNow(Out):
+    recordings_folder: FolderNow
+    files_folder: FolderNow
+
+
 class AppSettings(Out):
     clean: Preset
     derumble: bool | None
@@ -467,6 +477,7 @@ class Job(Out):
                                      # opens to it until it has, and to its review after)
     checksum: str | None             # the recording's sha256, once read: how "Locate…" knows it
     missing: bool                    # its recording isn't where it was (moved, renamed, deleted, a disk unplugged)
+    not_allowed: str | None          # Leadertape isn't allowed to read its recording there: the sentence that says so
     version: int
 
 

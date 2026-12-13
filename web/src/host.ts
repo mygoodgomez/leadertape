@@ -185,6 +185,8 @@ export const host = {
     askFirst ? ask<NotificationsAllowed>("notifications", "ask") : ask<NotificationsAllowed>("notifications"),
   /** System Settings, at Leadertape's notifications. */
   openNotificationSettings: (): void => post("openNotificationSettings"),
+  /** System Settings, at Privacy & Security › Files and Folders: where a folder macOS refused Leadertape is allowed. */
+  openFilesAndFoldersSettings: (): void => post("openFilesAndFoldersSettings"),
   /** Whether macOS lets Leadertape record, as the app said when the page loaded; null in a browser. */
   get microphoneAtLoad(): MicrophoneAllowed | null { return shell()?.microphone ?? null; },
   /** Whether macOS lets Leadertape record now; null in a browser. A change comes as the `microphone` event. */
