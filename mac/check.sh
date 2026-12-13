@@ -15,10 +15,13 @@
 # recorded from it, and the question would be on the screen), and New rip asking through the bridge whether it may
 # record (allowed, on the pretend interface, so it says nothing). Then, through the engine the app started and with
 # the token it made, as the page would: it records ten seconds, stops, and sees the rip with its recording. While it
-# records, the app holds a power assertion that keeps the Mac from falling asleep by itself (`pmset -g assertions`,
-# only read), and lets it go once the recording's saved. It ends the engine, as if it had crashed, and sees the window
-# say so. It quits the app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the
-# app's is left running, and that the rip is still there.
+# records, the app holds a power assertion that keeps the Mac from falling asleep by itself (`pmset -g assertions`, only
+# read), and lets it go once the recording's saved. It sends the test notification, and records again to the end of the
+# side, which stops by itself and notifies; it sees each become a notification with the engine's words, about the right
+# rip (written into the shell's info file: a launch for a check never shows one, nor has macOS ask whether it may), and
+# a click on the last open that rip. It ends the engine, as if it had crashed, and sees the window say so. It quits the
+# app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the app's is left running, and
+# that the rip is still there.
 #
 # Then it quits while a record is being recorded, with the window closed (B3): the app is launched with launch
 # arguments that close its window once the page has drawn, and press the buttons named on the questions it asks
@@ -84,11 +87,12 @@ field() {
   /usr/bin/python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-try:
-    for k in sys.argv[2].split("."):
+for k in sys.argv[2].split("."):
+    try:
         d = d[int(k)] if isinstance(d, list) else d[k]
-except (IndexError, KeyError):
-    d = None
+    except (IndexError, KeyError, TypeError):       # not there (yet): as null
+        d = None
+        break
 print("" if d is None else ",".join(map(str, d)) if isinstance(d, list) else d)' "$1" "$2"
 }
 
@@ -132,9 +136,9 @@ ok "the licences, for About's Acknowledgements: $(ls "$APP/Contents/Resources/li
 
 mkdir -p "$T/home"
 printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T/Processed Rips" > "$T/home/settings.json"
-# The side: 40 s at 48 kHz, 24-bit, slightly different in each channel. Made with the app's own ffmpeg.
+# The side: 20 s at 48 kHz, 24-bit, slightly different in each channel. Made with the app's own ffmpeg.
 "$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi \
-  -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=40" -c:a pcm_s24le "$T/side.wav"
+  -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=20" -c:a pcm_s24le "$T/side.wav"
 
 # launch INFO SIDE [ARG…]: the app, with everything in $T, its pretend interface playing SIDE, and ARGs as launch
 # arguments; INFO is where it says what it shows. Its pid in $SHELL_PID once it has said.
@@ -248,6 +252,34 @@ ok "recorded and stopped: rip $RIP, $(basename "$RECORDING"), $LENGTH s"
 until_said "$T/shell.json" awake "" 5
 let_go 3
 ok "the recording saved: the assertion let go"
+
+# Notifications: what the shell would have shown, written into its info file. The test notification first, about
+# no rip, so clicking it goes to Rips.
+api POST /api/notify/test
+until_said "$T/shell.json" notified.0.kind test 10
+[ "$(field "$T/shell.json" notified.0.title)|$(field "$T/shell.json" notified.0.body)" = \
+  "Leadertape|Leadertape notifications are working" ] ||
+  fail "the test notification: $(field "$T/shell.json" notified.0)"
+[ -z "$(field "$T/shell.json" notified.0.rip)" ] && [ "$(field "$T/shell.json" notified.0.hash)" = "#/rips" ] ||
+  fail "the test notification goes to $(field "$T/shell.json" notified.0.hash)"
+ok "the test notification: “Leadertape notifications are working”, going to Rips"
+# A recording that runs to the end of the side stops by itself, and says so.
+api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
+ENDED=$(field "$T/answer.json" job)
+until_said "$T/shell.json" notified.1.kind take_end 40
+BODY=$(field "$T/shell.json" notified.1.body)
+case $BODY in "Needle's up: Recording, "*", 0:20 recorded") ;; *) fail "the notification said: $BODY" ;; esac
+[ "$(field "$T/shell.json" notified.1.rip)|$(field "$T/shell.json" notified.1.hash)" = "$ENDED|#/rip/$ENDED" ] ||
+  fail "the notification is about $(field "$T/shell.json" notified.1.rip), going to $(field "$T/shell.json" notified.1.hash)"
+ok "a recording to the end of the side: “${BODY}”, going to rip $ENDED"
+# Clicked (SIGUSR1, in a launch for a check): the window back, at that rip.
+kill -USR1 "$SHELL_PID"
+until_said "$T/shell.json" clicked.page "#/rip/$ENDED" 10
+ok "clicked: the page went to #/rip/$ENDED"
+[ "$(field "$T/shell.json" notified.2.kind)" = "" ] || fail "more notifications: $(field "$T/shell.json" notified)"
+grep -q "asking macOS" "$T/logs/shell.log" && fail "the shell asked macOS whether it may notify"
+[ "$(grep -c "notification not shown (a check)" "$T/logs/shell.log")" = 2 ] || fail "the shell's log: $(grep -i notif "$T/logs/shell.log")"
+ok "none shown, and macOS not asked whether Leadertape may notify"
 
 WINDOW=$(field "$T/shell.json" window)
 if [ -z "$shot" ]; then

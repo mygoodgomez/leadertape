@@ -4,7 +4,6 @@
 
 import AppKit
 import UniformTypeIdentifiers
-import UserNotifications
 import WebKit
 
 /// The recordings the file panel offers: those Leadertape rips (`ACCEPT` in web/src/Home.tsx, but for the tracklist).
@@ -25,6 +24,7 @@ extension AppDelegate: WKScriptMessageHandler {
             show(nil)
             screen = "page"
             if fullScreen { send("window", ["fullscreen": true]) }
+            notices.pageReady()
         case "titleBar":
             guard let place = args.first as? [String: Any] else { return }
             let height = (place["height"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
@@ -56,15 +56,7 @@ extension AppDelegate: WKScriptMessageHandler {
         case "chooseFile":
             chooseFile(purpose: args.first as? String ?? "open", folder: args.count > 1 ? args[1] as? String : nil, id: id)
         case "notifications":
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
-                let allowed: String
-                switch settings.authorizationStatus {
-                case .denied: allowed = "denied"
-                case .notDetermined: allowed = "unasked"
-                default: allowed = "allowed"           // authorized, provisional, ephemeral
-                }
-                DispatchQueue.main.async { self.answer(id, allowed) }
-            }
+            notices.answer(id, ask: args.first as? String == "ask")
         case "openNotificationSettings":
             let app = Bundle.main.bundleIdentifier ?? "app.leadertape"
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(app)")!)

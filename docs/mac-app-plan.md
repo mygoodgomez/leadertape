@@ -373,7 +373,7 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `chooseFile(purpose, folder?)` | The Mac's file panel, for a recording: `open` ("Choose a file" on New rip) or `locate` (opened at `folder`, the recording's old one) | the path, or `null` |
 | `menus(state)` | What the menus can do now: `{showInFinder: true}` only while the success screen is up | |
 | `themeChanged(theme)` | `light`, `dark` or `system`: the window's own parts follow | |
-| `notifications` | Whether macOS lets Leadertape notify | `allowed`, `denied` or `unasked` |
+| `notifications(ask?)` | Whether macOS lets Leadertape notify. With `"ask"` (B4: Show system notifications switched on), macOS asks the person first if it hasn't yet | `allowed`, `denied` or `unasked` |
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
 | `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
 | `askForMicrophone` | "Ask for permission again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
@@ -752,6 +752,28 @@ the `denied` line of A5 when macOS says no.
 
 **Tests:** by eye, each of the five kinds (pretend interface; a rip made to fail), the click, and permission
 refused.
+
+**Built (13 December),** in `mac/Sources/Leadertape/Notifications.swift`, with a few lines in `AppDelegate.swift` and
+`Bridge.swift`. As planned, and:
+- **The words are the engine's.** Each `notify` line is shown with "Leadertape" as its title (as `osascript` showed it)
+  and the line's text as its body, silently (as `osascript`'s were), with the app's own icon, so B9's when it's there.
+  Clicking it brings the window forward (out of the Dock, or opened again if it was closed) and sends the page
+  `navigate` to `#/rip/<id>`, or `#/rips` when it's about no rip (the test notification). Clicked before the page is
+  shown (the launch screen, an engine that stopped), it goes there once the page says `ready`.
+- **macOS is asked** the first time a notification would be shown, or when the page asks: `notifications` with
+  `"ask"`, which Settings › Notifications sends as "Show system notifications" is switched on, and is answered once
+  the person has. So the page learns it went on, not the engine: it's the person's click in the window, the question
+  comes up at once, and the `denied` line shows as soon as they say no (macOS's question needn't take the focus
+  from the window, so asking again on `focus` might not see it). The switch is on to begin with, so nothing is asked at launch
+  unless a notification is sent. One question at a time: notifications that come while it's up wait for the answer,
+  and are shown if it's yes. Refused, nothing is shown and the shell's log says why.
+- **A launch by `check.sh`** (`LEADERTAPE_SHELL_INFO`) never asks and never shows one: what it would have shown (kind,
+  title, body, rip, where clicking goes) is written into the info file as `notified`, and SIGUSR1 acts as a click on
+  the last of them (`clicked`, with the page's address after). `check.sh` sends the test notification and records to
+  the end of its pretend side (`take_end`), sees both with the engine's words and the right rip, clicks the second
+  and sees the page at that rip. Its side is 20 s now, not 40.
+- **By eye** (not by a script): each of the five kinds as macOS shows it, a click from Notification Centre, and
+  permission refused.
 
 
 ### B5. The menu bar item

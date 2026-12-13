@@ -2,7 +2,7 @@
 // own switches), Recording (the interface, its live meter, and auto-stop), Cleanup and Output (the defaults for
 // new rips), Files (where recordings and files go, and what they're called), Notifications, and the Discogs token. A change is saved as it's made.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type AppSettings, type NotifySettings, type Settings } from "./api";
 import { host, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
@@ -408,7 +408,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
   const flag = s.notify_off_by_flag;       // started with --no-notify: nothing here can be changed
   const on = s.notify.on;
   const [test, setTest] = useState<{ sending: boolean; said: string | null }>({ sending: false, said: null });
-  const allowed = useNotificationsAllowed();
+  const [allowed, askPerson] = useNotificationsAllowed();
 
   async function sendTest() {
     setTest({ sending: true, said: null });
@@ -427,7 +427,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
       <div className="space-y-5">
         <Row label="Show" hint={flag ? undefined : on ? undefined : "Off: Leadertape shows no system notifications. Switch them on to choose which."}>
           <SwitchLine label="Show system notifications" checked={on && !flag} disabled={flag}
-            onChange={(v) => onChange({ ...s.notify, on: v })} />
+            onChange={(v) => { onChange({ ...s.notify, on: v }); if (v) askPerson(); }} />
           {flag && <p className="mt-1.5 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
           {allowed === "denied" && on && !flag && (
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
@@ -464,18 +464,23 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
 }
 
 /** In the Mac app, whether macOS lets Leadertape notify: asked when the pane opens, and again when the window comes
- * back to the front (it may have been changed in System Settings meanwhile). Null in a browser. */
-function useNotificationsAllowed(): NotificationsAllowed | null {
+ * back to the front (it may have been changed in System Settings meanwhile). Null in a browser. With it, how to have
+ * macOS ask the person, if it hasn't yet (Show system notifications, switched on): never before, so not at launch. */
+function useNotificationsAllowed(): [NotificationsAllowed | null, () => void] {
   const [allowed, setAllowed] = useState<NotificationsAllowed | null>(null);
+  const live = useRef(true);
   useEffect(() => {
     if (!host.native) return;
-    let live = true;
-    const ask = () => host.notifications().then((a) => live && setAllowed(a));
+    live.current = true;
+    const ask = () => host.notifications().then((a) => live.current && setAllowed(a));
     ask();
     window.addEventListener("focus", ask);
-    return () => { live = false; window.removeEventListener("focus", ask); };
+    return () => { live.current = false; window.removeEventListener("focus", ask); };
   }, []);
-  return allowed;
+  const askPerson = useCallback(() => {
+    if (host.native) host.notifications(true).then((a) => live.current && setAllowed(a));
+  }, []);
+  return [allowed, askPerson];
 }
 
 // --- Discogs ------------------------------------------------------------------------------------------
