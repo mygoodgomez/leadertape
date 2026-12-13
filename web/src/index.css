@@ -18,6 +18,7 @@
   --dot: rgb(0 0 0 / 0.14);
   --accent: #ff4f00;
   --accent-ink: #d63c00;     /* the accent as text, dark enough to read */
+  --accent-on-ink: #ff7b47;  /* the accent as text on ink (a selected row): dark mode's accent as text */
   --accent-soft: rgb(255 79 0 / 0.07);
   --clip: #e0001b;           /* a meter's clip light, and nothing else: red, as on any meter */
   color-scheme: light;
@@ -35,6 +36,7 @@
   --dot: rgb(255 255 255 / 0.09);
   --accent: #ff5a1a;
   --accent-ink: #ff7b47;
+  --accent-on-ink: #d63c00;  /* on ink, light here: light mode's accent as text */
   --accent-soft: rgb(255 90 26 / 0.12);
   --clip: #ff2b40;
   color-scheme: dark;
@@ -53,6 +55,7 @@
   --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
+  --color-accent-on-ink: var(--accent-on-ink);
   --color-accent-soft: var(--accent-soft);
   --color-clip: var(--clip);
 }

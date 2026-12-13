@@ -884,6 +884,43 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     shoot(page, "2b-review-editing")
 
 
+# How much a text stands out from the background behind it (WCAG's contrast ratio, 1 to 21), from their computed
+# colours: [text, background] → ratio.
+CONTRAST = """([text, back]) => {
+    const rgb = (el, prop) => getComputedStyle(el)[prop].match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const [a, b] = [lum(rgb(text, "color")), lum(rgb(back, "backgroundColor"))];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}"""
+
+
+def test_a_release_length_that_differs_reads_on_the_selected_row_in_the_browser(server, page):
+    """A track much longer or shorter than the release says is in orange, in its Release column: on the row the
+    review is on, which is ink (black in light mode, near white in dark), in the orange the page has for text on ink:
+    dark mode's orange for text in light mode, light mode's in dark. As the track's number is when it has something
+    to check. Light mode's reads as text does (4.5:1); dark mode's is the darkest orange the page has."""
+    from playwright.sync_api import expect
+    job, headers = found(page, server)
+    first = page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"][0]
+    r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers,
+                           data={"trims": {"0": {"end": round(first["starts_at"] + 20, 3)}}})     # 15 s short of 0:35
+    assert r.ok, r.text()
+    page.set_viewport_size({"width": 1320, "height": 840})          # wide enough for the Release column
+    page.goto(f"{server}#/rip/{job}")
+    row = page.get_by_role("button", name="Track 1: First")
+    row.click()
+    expect(row).to_have_attribute("aria-expanded", "true")
+    release = row.get_by_text("0:35", exact=True)
+    expect(release).to_be_visible()
+    page.mouse.move(*AWAY)
+    for scheme, colour, least in (("light", "rgb(255, 123, 71)", 4.5), ("dark", "rgb(214, 60, 0)", 3.9)):
+        page.emulate_media(color_scheme=scheme)
+        expect(release).to_have_css("color", colour)
+        assert page.evaluate(CONTRAST, [release.element_handle(), row.element_handle()]) >= least, scheme
+    page.emulate_media(color_scheme="light")
+
+
 def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     """The EQ's switch sends no EQ when off, and its bands again when on, even after a reload; a track's start typed
     in its row is set there, said to be set by hand, and Auto (that edge) or Revert (both) puts it back where
