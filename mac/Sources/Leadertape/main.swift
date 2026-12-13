@@ -19,6 +19,9 @@
 // - LEADERTAPE_SHELL_INFO, for mac/check.sh: a file the shell writes, as JSON, what's needed to talk to the engine
 //   (its port and token, its pid and the shell's) and what the window shows. A launch with it keeps nothing of
 //   its own: not the window's place, the page's storage or the app's switches.
+// - LEADERTAPE_UNSEEN=1, for mac/check.sh: nothing of the app is seen. Its window is on the screen, so WebKit runs
+//   the page as for one that's looked at, but wholly transparent, and clicks go through it; it takes no focus, and
+//   it has no Dock icon or menu bar of its own.
 // - Everything else, LEADERTAPE_HOME and the rest included, is passed on to the engine as it is.
 
 import AppKit
@@ -32,6 +35,7 @@ let fakeInput = environment["LEADERTAPE_FAKE_INPUT"].flatMap { $0.isEmpty ? nil 
 let infoFile = environment["LEADERTAPE_SHELL_INFO"].flatMap { $0.isEmpty ? nil : $0 }
 /// A launch by mac/check.sh: it keeps nothing of its own, so the person's app is left as it was.
 let keepsNothing = infoFile != nil
+let unseen = environment["LEADERTAPE_UNSEEN"] == "1"
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 
 /// A log that's started afresh, before it's written to, once it's reached 5 MB.
@@ -71,5 +75,5 @@ freshen(logs.appendingPathComponent("shell.log"))
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(unseen ? .accessory : .regular)
 app.run()
