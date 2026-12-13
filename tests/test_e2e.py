@@ -3450,6 +3450,49 @@ def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_rip_server, 
     assert not boxes
 
 
+def test_a_recording_dropped_in_the_app_is_used_where_it_is_in_the_browser(fake_host_rip_server, offline_rip, tmp_path,
+                                                                           page):
+    """In the app, a recording dropped on New rip is a rip where it is (B6): the page gets the file's bytes, and asks
+    the app where it was dropped from. Nothing is uploaded or copied. If the app can't say, the page says so."""
+    from playwright.sync_api import expect
+    server = fake_host_rip_server
+    side = their_recording(offline_rip, tmp_path)
+    uploads = []
+    page.on("request", lambda r: uploads.append(r.url) if "/api/upload" in r.url else None)
+    page.goto(server)
+    expect(page.get_by_text("The file stays where it is and opens as a rip.")).to_be_visible()
+
+    def drop(name):
+        page.evaluate("""(name) => {
+            const dt = new DataTransfer();
+            dt.items.add(new File(["TEST"], name, { type: "audio/aiff" }));
+            for (const type of ["dragover", "drop"])
+                window.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+        }""", name)
+    # The app has nothing for it (no path, or another file's).
+    page.evaluate("window.leadertapeHost.answers.dropped = null")
+    drop(side.name)
+    expect(page.get_by_text(f"Leadertape couldn't tell where “{side.name}” was dropped from. Use “Choose a file” instead.")
+           ).to_be_visible()
+    assert host_calls(page, "dropped") == [{"name": "dropped", "args": [], "id": host_calls(page, "dropped")[0]["id"]}]
+    page.get_by_role("button", name="Dismiss").click()
+    expect(page.get_by_text(f"couldn't tell where “{side.name}”")).to_have_count(0)
+    page.evaluate("(p) => { window.leadertapeHost.answers.dropped = [p]; }", str(tmp_path / "TEST elsewhere.aif"))
+    drop(side.name)
+    expect(page.get_by_text(f"couldn't tell where “{side.name}”")).to_be_visible()
+    assert len(host_calls(page, "dropped")) == 2
+    # The app says where: a rip of it there, with the release info in the box.
+    page.get_by_label("Release info").fill(PAGE)
+    page.evaluate("(p) => { window.leadertapeHost.answers.dropped = [p]; }", str(side))
+    drop(side.name)
+    page.wait_for_url(re.compile(r"#/rip/"))
+    rip = page.url.rsplit("/", 1)[1]
+    job = page.request.get(f"{server}api/jobs/{rip}").json()
+    assert job["recording"] == str(side) and not job["ours"] and job["tracklist"]
+    assert sorted(p.name for p in (tmp_path / "inbox").iterdir()) == [RECORDING]          # no copy
+    assert not uploads
+
+
 def their_recording(offline_rip, tmp_path, name="TEST side A.aif") -> Path:
     """The test recording, as a file of the person's own, outside the Recordings folder."""
     rec, _ = offline_rip

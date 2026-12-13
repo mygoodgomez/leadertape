@@ -7,6 +7,17 @@ final class WebView: WKWebView {
     /// Where the page's title bar is, and the things to click in it, in CSS pixels from the top left: the page says,
     /// whenever they may have moved (`titleBar`, web/src/host.ts).
     var titleBar: (height: CGFloat, holes: [NSRect]) = (0, [])
+    /// The files of the last drop on the page, and when: a drop gives the page their bytes, not their paths, so the
+    /// page asks for these (`dropped`, Finder.swift) to use a recording where it is (B6).
+    var dropped: (at: Date, files: [URL]) = (.distantPast, [])
+
+    /// A drop: let through to the page, as anything dropped is, its files' paths kept first.
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !files.isEmpty { dropped = (Date(), files) }
+        return super.performDragOperation(sender)
+    }
 
     /// A press in the page's title bar, outside everything in it to click, moves the window, and a double-click there
     /// zooms it as the Mac's setting says (B0's fifth answer): decided here, as the mouse goes down, since a message

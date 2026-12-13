@@ -25,6 +25,7 @@ export interface Activity {
   recent: RipSummary[];
   open: Job | null;
   busy: string | null;
+  progress: number | null;
   quit: QuitQuestion | null;
 }
 
@@ -207,6 +208,7 @@ export interface ListedTrack {
 export interface LocalRecording {
   path: string;
   tracklist_text?: string | null;
+  open_its_rip?: boolean;
 }
 
 export interface LoudEdit {

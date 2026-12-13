@@ -1788,6 +1788,10 @@ def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
         assert r.status_code == 400, r.text
         return r.json()["detail"]
     assert refused(side) == "“TEST side A.aif” is a rip already: “TEST Artist – TEST EP”."
+    # Opened from the Finder, the Dock or File › Open Recording… (B6): its rip, as a document opened again.
+    r = app_client.post("/api/inbox/local", json={"path": str(side), "open_its_rip": True})
+    assert r.status_code == 200 and r.json()["id"] == job["id"], r.text
+    assert len(app_client.get("/api/jobs").json()) == 1
     (tmp_path / "TEST theirs" / "TEST notes.txt").write_text("TEST")
     assert "isn't a recording Leadertape can use" in refused(tmp_path / "TEST theirs" / "TEST notes.txt")
     (tmp_path / "TEST theirs" / "TEST broken.wav").write_bytes(b"TEST not audio")
@@ -1797,6 +1801,25 @@ def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
 
     assert app_client.delete(f"/api/jobs/{job['id']}").status_code == 200
     assert in_folder(trash) == [job["id"]] and side.is_file()                              # theirs stays
+
+
+def test_the_app_shows_a_made_file_in_the_finder_itself(tmp_path, catalogs, monkeypatch):
+    """In the Mac app, Show in Finder is the shell's (B6): the engine hands it the file, and doesn't run `open -R`,
+    so a launch for a check can say what it would have shown."""
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: pytest.fail(f"open -R {p}"))
+    shown = []
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
+                     services=lambda opts: offline(catalogs=catalogs), app_shell=True, show_in_finder=shown.append)
+    with TestClient(app, headers={"x-leadertape-token": TOKEN}) as client:
+        job_id = client.post("/api/inbox/local", json={"path": str(theirs(tmp_path)),
+                                                       "tracklist_text": TRACKLIST}).json()["id"]
+        assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+        assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+        assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+        r = client.post(f"/api/jobs/{job_id}/reveal")
+        first = client.app.state.jobs.plan(job_id).out_dir / "TEST Artist - First.mp3"
+        assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [first]
+    stop_jobs(app.state.jobs)
 
 
 def test_only_the_app_hands_over_a_path(client, offline_rip):

@@ -44,6 +44,7 @@ final class Engine {
     private var pending = Data()
     private var stopping = false
     private var readyBy: DispatchWorkItem?
+    private var lastBusy: String?
     /// Where this start's output begins in engine.log, for the end of it to be shown if it stops.
     private var logFrom: UInt64 = 0
 
@@ -59,6 +60,11 @@ final class Engine {
     /// Whether a recording is being made, from its start until it's saved, as it changes (the same line's
     /// `recording`: B5), on the main queue; false once the engine has ended.
     var onRecording: ((Bool) -> Void)?
+    /// How far an ID or a make has got, 0 to 1, as it changes (the same lines' `progress`: B6), on the main queue; nil
+    /// while none is running, as also once the engine has ended.
+    var onProgress: ((Double?) -> Void)?
+    /// A file to show in the Finder (`{"t": "reveal", "path"}`: B6), on the main queue.
+    var onReveal: ((String) -> Void)?
 
     var pid: Int32? { process?.processIdentifier }
     var running: Bool { process?.isRunning ?? false }
@@ -134,6 +140,7 @@ final class Engine {
         process = nil
         onActivity?(nil)
         onRecording?(false)
+        onProgress?(nil)
         readyBy?.cancel()
         if stopping { return }
         let wasReady = port != nil
@@ -164,11 +171,18 @@ final class Engine {
                 DispatchQueue.main.async { self.onNotify?(obj) }
             case "activity":
                 let busy = obj["busy"] as? String, recording = obj["recording"] as? Bool ?? false
-                note("engine busy: \(busy ?? "no")")
+                let progress = (obj["progress"] as? NSNumber)?.doubleValue
+                if busy != lastBusy { note("engine busy: \(busy ?? "no")") }       // (not each step of its progress)
+                lastBusy = busy
                 DispatchQueue.main.async {
                     self.onActivity?(busy)
                     self.onRecording?(recording)
+                    self.onProgress?(progress)
                 }
+            case "reveal":
+                guard let path = obj["path"] as? String, path.hasPrefix("/") else { continue }
+                note("engine: show in the Finder, \(path)")
+                DispatchQueue.main.async { self.onReveal?(path) }
             default:
                 note("engine sent \(t)")
             }

@@ -376,6 +376,7 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `notifications(ask?)` | Whether macOS lets Leadertape notify. With `"ask"` (B4: Show system notifications switched on), macOS asks the person first if it hasn't yet | `allowed`, `denied` or `unasked` |
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
 | `openFilesAndFoldersSettings` | System Settings, at Privacy & Security › Files and Folders, where a folder macOS refused is allowed. Added in B8 | |
+| `dropped` | Where the files just dropped on the window came from: the shell keeps their paths as it lets the drop through to the page. Added in B6 | the paths, or `null` |
 | `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
 | `askForMicrophone` | "Ask for permission again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
 
@@ -402,7 +403,8 @@ Settings" with a button when the answer is `denied`.
 
 A recording dropped on the window isn't the page's to handle in the app: the shell takes it (B6), because a
 drop gives the page a file's bytes, not its path. Anything else dropped (a cover image, a text file into the
-release info) still reaches the page as now.
+release info) still reaches the page as now. (B6 built it the other way round: the drop reaches the page as ever, and
+the page asks the shell where it came from, with `dropped`.)
 
 **Tests:** in the browser, under `--fake-host`: each call made at the right moment, each event obeyed.
 
@@ -852,6 +854,58 @@ Needs B2, A3. Builds on B0's answers 11 and 12.
 **Tests:** `mac/check.sh` opens a file with `open -a` and sees a rip of it at its own path; by eye: the Dock
 bar during a make, a drop on the icon, a drop on the window, a cover image still dropped on the cover,
 "Locate…" after moving a recording in Finder.
+
+**Built (13 December),** in `mac/Sources/Leadertape/Finder.swift` and `Dock.swift`, with a few lines in the shell's
+other files, `CFBundleDocumentTypes` in `Info.plist.in`, and in the engine and the page. As planned, and:
+- **The Dock's bar** comes from the engine, as everything about rips: `/api/activity` has `progress` (0 to 1, null while
+  no rip is running), and so does the `activity` line the shell already follows (B3), which now also goes as it
+  changes by a hundredth (`shell.progress`). A make goes by its tracks (`overall`, as the page's bar); an ID by its
+  steps, each an equal part (`shell.ANALYSE_STEPS`) and how far through the one it's on. A recording has no bar: it has
+  no end to go by, and the menu bar item is its. The bar is the page's own (`ProgressBar`): orange upright stripes in a
+  hairline box, drawn across the foot of the icon. "Show progress on the Dock icon" (B7's switch) takes it away and
+  brings it back at once.
+- **Opened from the Finder, the Dock, or File › Open Recording… ⌘O** (now in the File menu, its panel taking several):
+  `application(_:open:)`, which hands each path to `inbox/local` with the shell's token, one at a time, and sends the
+  page to the last rip. Opened before the page is shown (Leadertape started by opening a file), it waits for the page.
+  A file that's a rip already goes to that rip, as a document opened again goes to its window: `inbox/local` takes
+  `open_its_rip` for it (only the shell sends it; "Choose a file" still says it's a rip already). What the engine
+  refuses is an alert on the window in its words, with "Open System Settings" (Files and Folders) when the answer says
+  `refused` (B8's folder macOS guards). The document types are WAV, AIFF, FLAC and MP3, role Viewer, `LSHandlerRank`
+  Alternate: Leadertape is in "Open With" and takes them on its Dock icon, and opens nothing by default.
+- **The window's drop: the page takes it, and asks where it came from.** The plan left this open ("the shell tells it,
+  or lets the drag events through and keeps only the drop"). Neither: the web view lets the whole drop through, as in a
+  browser, and keeps the dropped files' paths as it does (`performDragOperation`); the page, given a recording, asks
+  for them (`dropped`, A5's table) and makes the rip with `ripWhereItIs`, the same call as "Choose a file". So a
+  recording is dropped where the page shows it can be, New rip, as in a browser, and the release info in the box goes
+  with it, and a cover still reaches the cover. Elsewhere on the window the
+  page doesn't take a drop, so neither does the app (the Dock icon takes one anywhere). If the shell has no path for
+  it, the page says "Leadertape couldn't tell where “…” was dropped from. Use “Choose a file” instead." In the app New
+  rip says "The file stays where it is and opens as a rip.", not that it's copied.
+- **Show in Finder is the shell's.** Under `--app` the engine doesn't run `open -R`: it sends `{"t": "reveal", "path"}`
+  (`create_app`'s `show_in_finder`), and the shell shows the file selected. So does "Show the log". File › Show in
+  Finder (B2) and the success screen's paths go that way, and a launch for a check notes the file instead of opening a
+  Finder window. `--fake-host` and a browser are as before.
+- **"Locate…"** was A3's and B2's already: `chooseFile("locate")` opens the panel at the folder the recording was in.
+- **For `check.sh`**, SIGUSR2's `.do` (B7) also takes `open` (paths, opened as from the Finder, without LaunchServices),
+  `drop` (paths kept as if dropped on the window) and `menu` (an item chosen, if it can be now); the info file has
+  `finder`: each file opened and its rip or refusal, the Dock's bar (`dock`: what it shows, how often it came, each
+  value), what the page was told was dropped, and what would have been shown in the Finder. `check.sh` opens a
+  recording of the person's own that way and again with `open -a` (its rip both times, one app running), is refused a
+  .wav that isn't one, drops one on New rip, ID's the first one's tracks with the Dock switch off (no bar), on (the bar
+  at once), off (gone at once) and on, sees it gone when they're ID'd, makes the files (the bar comes and goes), finds
+  File › Show in Finder disabled before and chosen on the success screen, and sees nothing copied. Every launch's
+  engine is given a proxy that nothing listens on, so no lookup reaches the network: ID'ing then takes a few seconds,
+  which is what lets the switch be seen working while it runs.
+- **Tests:** the engine's (`progress`, the activity line, `open_its_rip`, the reveal handed over) and one browser test
+  (a drop on New rip in the pretend app: refused when the app can't say where, a rip where it is when it can). Three
+  tests' words changed: the activity line and `/api/activity` now carry `progress` (`test_serve.py`, `test_record.py`).
+- **By eye only:** the bar on the Dock icon during an ID and a make, light and dark, and the switch; "Open With ›
+  Leadertape" on a WAV, AIFF, FLAC and MP3 in the Finder, with Leadertape closed and open; files dropped on the Dock
+  icon (several at once: the page at the last); File › Open Recording…; a recording dragged over the window (New rip's
+  drop target) and dropped there, with release info in the box; a cover image dropped on a release's cover; a
+  recording dropped on another page (refused); File › Show in Finder and the success screen's paths (the Finder comes
+  forward, the file selected); a file in a folder macOS refused, opened from the Finder (the alert, "Open System
+  Settings").
 
 
 ### B7. The app's switches

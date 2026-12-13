@@ -175,6 +175,10 @@ export const host = {
    * the folder it was in). The file chosen, or null. */
   chooseFile: (purpose: "open" | "locate", folder?: string): Promise<string | null> =>
     ask<string>("chooseFile", purpose, ...(folder ? [folder] : [])),
+  /** The paths of the files just dropped on the window, which the page gets as their bytes: the app takes them from
+   * the drop as it lets it through to the page, so a recording dropped on New rip is used where it is. Null in a
+   * browser, or if the app has none. */
+  dropped: (): Promise<string[] | null> => ask<string[]>("dropped"),
   /** What the menus can do now: File › Show in Finder only while the success screen is up. */
   menus: (state: { showInFinder: boolean }): void => post("menus", state),
   /** The theme chosen: the window's own parts follow it. */

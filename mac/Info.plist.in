@@ -18,5 +18,18 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 Nikki Gomez. Free software: GPL-3.0-or-later.</string>
   <key>NSMicrophoneUsageDescription</key><string>Leadertape records from your audio interface.</string>
+  <!-- The recordings Leadertape opens from the Finder and the Dock (B6), as an alternate: it's in "Open With", and
+       takes a file dropped on its icon, but doesn't become the app those files open in. -->
+  <key>CFBundleDocumentTypes</key><array><dict>
+    <key>CFBundleTypeName</key><string>Recording</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array>
+      <string>com.microsoft.waveform-audio</string>
+      <string>public.aiff-audio</string>
+      <string>org.xiph.flac</string>
+      <string>public.mp3</string>
+    </array>
+  </dict></array>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

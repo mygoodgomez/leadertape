@@ -14,6 +14,8 @@
 //   Notifications.swift  the engine's notifications, shown by macOS; clicking one
 //   Switches.swift     the app's switches, kept for the menu bar item, the Dock and updates
 //   MenuBar.swift      the menu bar item while a record is being recorded: the time, the levels and "Stop Recording"
+//   Finder.swift       files from the Finder, the Dock and the window, made rips where they are; Show in Finder
+//   Dock.swift         progress on the Dock icon
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.

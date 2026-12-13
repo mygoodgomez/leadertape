@@ -237,9 +237,9 @@ def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
         proc.stdin.close()
         assert proc.wait(5) == 0                                           # within a few seconds
         # Nothing else on stdout but what's running as it changed (the recording, then perhaps its end).
-        assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording", "recording": True}
+        assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording", "recording": True, "progress": None}
         assert [line for line in iter(lambda: lines.get(timeout=5), None)
-                if json.loads(line) != {"t": "activity", "busy": None, "recording": False}] == []
+                if json.loads(line) != {"t": "activity", "busy": None, "recording": False, "progress": None}] == []
     with engine(tmp_path, "--fake-input", "none") as (proc, lines):       # started again, as the app would be
         port = said(lines)["port"]
         status, job = ask(port, "GET", f"/api/jobs/{rip}")
@@ -260,11 +260,51 @@ def test_the_app_is_told_whats_running_as_it_changes(tmp_path):
         status, started = ask(port, "POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
                                                              "hostapi": "Test", "rate": 48000})
         assert status == 200, started
-        assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording", "recording": True}
+        assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording", "recording": True, "progress": None}
         assert ask(port, "GET", "/api/activity")[1]["busy"] == "Recording"
         assert ask(port, "POST", "/api/record/stop")[0] == 200
-        assert said(lines, timeout=30) == {"t": "activity", "busy": None, "recording": False}      # once it's saved
+        assert said(lines, timeout=30) == {"t": "activity", "busy": None, "recording": False, "progress": None}      # once it's saved
         assert ask(port, "GET", "/api/record")[1]["phase"] == "idle"
+
+
+def test_the_app_is_told_how_far_an_id_or_a_make_has_got(capfd):
+    """For the bar on the Dock icon (docs/mac-app-plan.md, B6): a make by its tracks, as the page's bar; an ID by its
+    steps, each an equal part; nothing for a recording, which has no end to go by. Said as it changes, in hundredths,
+    on the activity line."""
+    from leadertape.server.shell import ANALYSE_STEPS, Shell, activity_now, progress
+    assert progress(None, None, None, None) is None
+    assert [progress("render", "encode", 0.9, o) for o in (None, 0, 0.333, 1)] == [0, 0, 0.33, 1]
+    n = len(ANALYSE_STEPS)
+    assert progress("analyse", None, None, None) == progress("analyse", "tracklist", None, None) == 0
+    assert progress("analyse", "checksum", 0.5, None) == round(2.5 / n, 2)
+    assert progress("analyse", "level", 1, None) == 1
+    assert progress("analyse", "something new", 0.5, None) == round(0.5 / n, 2)       # not known: from the start
+    steps = [progress("analyse", s, f, None) for s in ANALYSE_STEPS for f in (None, 0.5, 1)]
+    assert steps == sorted(steps)                                                       # only ever forward
+
+    # The line: once for each change, and nothing while nothing has started.
+    idle = activity_now(None, None)
+    now = iter([idle] * 2 + [activity_now(None, "analyse", 0)] * 2
+               + [activity_now(None, "analyse", 0.43), idle])
+    told = threading.Event()
+
+    def activity():
+        try:
+            return next(now)
+        except StopIteration:
+            told.set()
+            return idle
+    shell = Shell()
+    try:
+        shell.follow(activity, every=0.02)
+        assert told.wait(5)
+        time.sleep(0.05)
+    finally:
+        os.dup2(shell._out.fileno(), 1)                 # (stdout back as it was, for the tests after)
+    out = [json.loads(line) for line in capfd.readouterr().out.splitlines()]
+    assert out == [{"t": "activity", "busy": "ID'ing tracks", "recording": False, "progress": 0},
+                   {"t": "activity", "busy": "ID'ing tracks", "recording": False, "progress": 0.43},
+                   {"t": "activity", "busy": None, "recording": False, "progress": None}]
 
 
 def test_what_the_app_asks_before_quitting():
@@ -285,9 +325,10 @@ def test_what_the_app_asks_before_quitting():
     assert [busy("saving", None), busy(None, "analyse"), busy(None, "render"), busy(None, None)] == \
         ["Recording", "ID'ing tracks", "Making files", None]
     from leadertape.server.shell import activity_now
-    assert [activity_now("saving", "render"), activity_now(None, "render"), activity_now(None, None)] == [
-        {"busy": "Recording", "recording": True}, {"busy": "Making files", "recording": False},
-        {"busy": None, "recording": False}]
+    assert [activity_now("saving", "render"), activity_now(None, "render", 0.5), activity_now(None, None)] == [
+        {"busy": "Recording", "recording": True, "progress": None},
+        {"busy": "Making files", "recording": False, "progress": 0.5},
+        {"busy": None, "recording": False, "progress": None}]
 
 
 def test_it_stops_at_once_after_a_recording_has_stopped(tmp_path):
