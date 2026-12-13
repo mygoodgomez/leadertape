@@ -104,7 +104,7 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
         <span className="flex min-w-0 flex-1 items-center pr-3"><Stripes /></span>
       </div>
       <a href="#/" className="flex items-center gap-2 text-sm font-bold tracking-tight">
-        <Mark className="size-4" /> vinylrip
+        <Mark className="size-[16px]" /> vinylrip
       </a>
       <div className="flex min-w-0 items-stretch">
         <span className="flex min-w-6 flex-1 items-center pl-3 pr-3"><Stripes /></span>

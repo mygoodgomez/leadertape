@@ -243,7 +243,7 @@ function RipRow({ job: j, onNext, onDelete }: { job: Job; onNext: () => void; on
 function NoRips() {
   return (
     <div className="flex min-h-[calc(100dvh-38px-4rem)] flex-col items-center justify-center text-center">
-      <Mark className="size-20" />
+      <Mark className="size-[80px]" />
       <h1 className="mt-8 text-2xl font-bold tracking-tight">No rips yet</h1>
       <p className="mt-4 max-w-[31rem] text-sm text-mute">
         Put a record on and press “Record”. vinylrip records the side, works out where each track starts and ends,

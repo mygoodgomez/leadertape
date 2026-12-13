@@ -96,7 +96,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 | Fonts | `@fontsource-variable/jetbrains-mono`, built into the page | The page asks nothing of the network for itself |
 | What the page keeps in the browser | `localStorage`: the theme, the sidebar full or collapsed, each rip's EQ while it's switched off | Kept per address, so the app's port should stay the same between launches (B2) |
 | Data saved by a newer version | `migrate.py` refuses a rip from a newer vinylrip, and says so | C2 adds the tests, and the same for settings |
-| Safari | The browser tests run in Chromium only | The app's web view is Safari's engine: A1 |
+| Safari | The browser tests run in Chromium, and in WebKit when asked | The app's web view is Safari's engine: A1 |
 | Keeping the Mac awake | Nothing | B3 |
 
 
@@ -206,6 +206,21 @@ scrollbars and focus rings, which Safari draws its own way.
 **Nik can:** use vinylrip in Safari at `http://127.0.0.1:8765/` and find nothing that differs from Chrome.
 
 **Tests:** the suite, twice (Chromium, WebKit), counts written down for both.
+
+**Found (12 December),** by the browser tests in WebKit, its screenshots beside Chromium's, and a look at playing,
+drawing and reconnecting. By hand in Safari itself, Nik found these good: playing, switching Original / Cleaned /
+Removed, the EQ, the help balloons, and dropping in a recording and a cover. Not tried there yet: the level meter and
+playing after the Mac has slept.
+- Fixed in the page: a clicked button didn't take the focus, so a closed modal had nothing to give it back to
+  (`focus.ts`); a modal opened by a click drew a focus ring on its first button; the mark came out blotted, at 15px
+  instead of 16; a play Safari refuses before any click left the button loading; and sound the system had stopped
+  ("interrupted", after sleep say) wasn't started again by the next play.
+- Tests that leaned on Chromium: in Safari Tab stops only at fields, unless a setting is on, so there the tests press
+  Option-Tab. The app's window will need its own answer (`WKPreferences.tabFocusesLinks`, or the Mac's keyboard
+  navigation setting): B1.
+- No different: the waveform's speed at Retina size (17 ms a frame), where a play from the middle starts, and the
+  page coming back once the server does.
+- Run WebKit four tests at a time (`-n 4`). With one for each core the Mac is too busy for the recording tests.
 
 
 ### A2. The engine, started by an app

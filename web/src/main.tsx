@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
+import "./focus";   // a clicked button has the focus in Safari too
 import "./theme";   // keeps <html data-theme> right: an OS switch under System, a choice made in another tab
 import { online } from "./api";
 import { NewRipPage } from "./Home";
