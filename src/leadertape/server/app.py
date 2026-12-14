@@ -355,7 +355,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         d = defaults()
         return {**d.model_dump(), "making": d.output.spec().describe(), "notify_off_by_flag": not notify,
                 "discogs_token_set": bool(discogs.token()), "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")),
-                "discogs_app_key": discogs.app_key() is not None,
+                "discogs_key": discogs.key_state(),
                 "recordings_folder": str(recordings_folder.path), "files_folder": str(files_folder.path),
                 "recordings_folder_by_flag": recordings is not None, "files_folder_by_flag": files is not None}
 

@@ -48,7 +48,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
   }, []);
   // A token saved or removed: the release info box's suggestions follow, without a reload (discogs.ts).
   useEffect(() => {
-    if (s) discogsUsable(s.discogs_token_set || s.discogs_app_key);
+    if (s) discogsUsable(s.discogs_token_set || s.discogs_key === "yes");
   }, [s]);
 
   const done = (now: AppSettings) => {
@@ -533,32 +533,41 @@ function useNotificationsAllowed(): [NotificationsAllowed | null, () => void] {
 /** As Discogs' API terms ask, wherever Leadertape says what it is (here, About in the Mac app, the README). */
 const DISCOGS_NOTICE = "Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.";
 
-/** The token: optional where Leadertape has its own Discogs key (the Mac app), needed where it hasn't (run from
- * source). The notice Discogs' API terms ask for, under it. */
+/** Leadertape's own Discogs key works (the Mac app): nothing to set up, and no token asked for; one saved before is
+ * shown, to be removed. A token is asked for only when it's needed: Discogs has turned the key away (until an update
+ * brings a new one), or there's no key (run from source). The notice Discogs' API terms ask for, under it. */
 function Discogs({ s, save }: { s: AppSettings; save: Save }) {
   const [token, setToken] = useState("");
-  const hint = s.discogs_app_key
-    ? "Optional. Leadertape reads Discogs links and searches Discogs for vinyl-only releases with its own key. A token of your own is used instead if you save one: free, from discogs.com/settings/developers."
-    : "Lets Leadertape read Discogs links and search Discogs for vinyl-only releases that aren't on Apple Music, with their covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
+  const ask = s.discogs_key !== "yes";
+  const saved = s.discogs_from_env ? (
+    <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
+  ) : (
+    <div className="flex items-center gap-3 pt-0.5">
+      <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
+      <Button variant="ghost" className="h-8 text-xs" onClick={() => save({ discogs_token: "" })}>Remove</Button>
+    </div>
+  );
+  const hint = s.discogs_key === "yes"
+    ? "Your own token, used instead of Leadertape's key. It isn't needed: you can remove it."
+    : s.discogs_key === "turned_away"
+      ? "Discogs has stopped accepting Leadertape's own key, so Discogs links can't be read and Discogs isn't searched until an update brings a new one. A free token of your own, from discogs.com/settings/developers, works meanwhile."
+      : "Lets Leadertape read Discogs links and search Discogs for vinyl-only releases that aren't on Apple Music, with their covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
   return (
     <Section title="Discogs">
-      <Row label="Token" hint={hint}>
-        {s.discogs_from_env ? (
-          <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
-        ) : s.discogs_token_set ? (
-          <div className="flex items-center gap-3 pt-0.5">
-            <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
-            <Button variant="ghost" className="h-8 text-xs" onClick={() => save({ discogs_token: "" })}>Remove</Button>
-          </div>
-        ) : (
-          <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
-            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
-              aria-label="Discogs token"
-              className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-faint focus:bg-paper focus:outline-none" />
-            <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
-          </form>
-        )}
-      </Row>
+      {!ask && !s.discogs_token_set ? (
+        <p className="text-sm text-ink-2">Leadertape reads Discogs links and searches Discogs for vinyl-only releases with its own key: there's nothing to set up.</p>
+      ) : (
+        <Row label="Token" hint={hint}>
+          {s.discogs_token_set ? saved : (
+            <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
+              <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
+                aria-label="Discogs token"
+                className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-faint focus:bg-paper focus:outline-none" />
+              <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
+            </form>
+          )}
+        </Row>
+      )}
       <p className="mt-5 text-xs text-mute">{DISCOGS_NOTICE}</p>
     </Section>
   );

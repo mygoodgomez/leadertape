@@ -9,7 +9,7 @@ import pytest
 
 import urllib.request
 
-from leadertape import events, paths, pipeline
+from leadertape import discogs, events, paths, pipeline
 from leadertape.services import Services
 
 SR = 48000
@@ -58,6 +58,7 @@ def private_places(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LEADERTAPE_ENV", str(root / ".env"))
     monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
     monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(root / "no-discogs-app.json"))    # no app key: tests give one
+    monkeypatch.setattr(discogs, "_turned_away", False)                                 # nor one Discogs refused
 
 
 # The macOS every test goes by (macos.py), whatever this Mac's is, so System Settings' words don't change with it. A

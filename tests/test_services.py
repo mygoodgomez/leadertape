@@ -265,3 +265,31 @@ def test_an_app_key_file_that_cant_be_used_is_no_key(tmp_path, monkeypatch, kept
     (tmp_path / "app.json").write_text(kept)
     monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(tmp_path / "app.json"))
     assert discogs.app_key() is None and not discogs.usable()
+
+
+def test_a_key_discogs_turns_away_asks_for_a_token(monkeypatch, discogs_app):
+    """Leadertape's key revoked: Discogs answers 401. From then on (until Leadertape quits) Discogs isn't asked again
+    with it, its links aren't suggested, and a token is asked for; a token saved meanwhile is used."""
+    import urllib.error
+    import urllib.request
+    from leadertape import links
+    asked = []
+
+    def refuse(req, **kw):
+        asked.append(req.get_header("Authorization"))
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    assert discogs.key_state() == "yes" and discogs.usable()
+    with pytest.raises(LeadertapeError, match="turned Leadertape's key away. Make a free one"):
+        discogs.get_release(1)
+    assert discogs.key_state() == "turned_away" and not discogs.usable() and not services.Discogs().searchable
+    assert links.sources() == "Bandcamp or Apple Music"
+    with pytest.raises(LeadertapeError, match="turned Leadertape's key away"):
+        discogs.get_release(1)
+    assert len(asked) == 1                                    # not asked again with the key
+    monkeypatch.setenv("DISCOGS_TOKEN", "TEST-token")
+    assert discogs.usable()
+    with pytest.raises(LeadertapeError, match="rejected the token"):
+        discogs.get_release(1)
+    assert asked[-1] == "Discogs token=TEST-token"

@@ -7,6 +7,9 @@ Leadertape's own app key (issue #83). The app's key and secret are never in the 
 discogs-app.json beside this file, which git ignores, and mac/build.sh puts it in the app (LEADERTAPE_DISCOGS_APP
 names another file, or one that isn't there, for none). Run from source without it, Discogs needs a token.
 
+A person is asked for a token only when it's needed: run from source without the key, or once Discogs has turned the
+key away (revoked, say), which is remembered until Leadertape quits (`key_state`). Until then, Settings asks nothing.
+
 Both answer releases, masters and searches, with covers. Discogs limits each to 60 calls a minute, counted for each
 address calls come from: so everyone using the app's key has their own 60.
 """
@@ -73,9 +76,19 @@ def app_key() -> tuple[str, str] | None:
     return (key, secret) if isinstance(key, str) and isinstance(secret, str) and key and secret else None
 
 
+_turned_away = False        # Discogs has refused the app's key since Leadertape started
+
+
+def key_state() -> str:
+    """The app's key: "yes" (this copy has it, and Discogs hasn't refused it), "turned_away" (refused), "none"."""
+    if not app_key():
+        return "none"
+    return "turned_away" if _turned_away else "yes"
+
+
 def usable() -> bool:
-    """Whether Discogs can be asked: with a token, or the app's key."""
-    return bool(token() or app_key())
+    """Whether Discogs can be asked: with a token, or the app's key while Discogs takes it."""
+    return bool(token()) or key_state() == "yes"
 
 
 NO_KEY = ("Discogs needs a token to read a link or look a release up. Make a free one at "
@@ -83,10 +96,14 @@ NO_KEY = ("Discogs needs a token to read a link or look a release up. Make a fre
           "instead of its link.")
 
 
+TURNED_AWAY = "Discogs turned Leadertape's key away. " + NO_KEY.split(". ", 1)[1]
+
+
 def _get(path: str, params: dict | None = None) -> dict:
+    global _turned_away
     tok, app = token(), app_key()
-    if not tok and not app:
-        raise LeadertapeError(NO_KEY)
+    if not tok and (not app or _turned_away):
+        raise LeadertapeError(TURNED_AWAY if app else NO_KEY)
     url = f"{API}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -104,7 +121,8 @@ def _get(path: str, params: dict | None = None) -> dict:
                 time.sleep(20 * (attempt + 1))
                 continue
             if e.code in (401, 403) and not tok:      # the app's key, no longer let in
-                raise LeadertapeError("Discogs turned Leadertape's key away. " + NO_KEY.split(". ", 1)[1]) from e
+                _turned_away = True
+                raise LeadertapeError(TURNED_AWAY) from e
             if e.code in (401, 403):
                 raise LeadertapeError("Discogs rejected the token. Check it in Settings, or in the DISCOGS_TOKEN "
                                     "environment variable if you set one.") from e
