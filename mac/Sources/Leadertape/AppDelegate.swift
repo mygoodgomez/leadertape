@@ -54,9 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         followSwitches()                                    // (Switches.swift)
         menuBar.start()
         followFinderAndDock()                               // (Finder.swift)
-        askForMicrophone()
-        engine.start()
         writeInfo()
+        // Somewhere it can't be updated (the disk image, a hidden copy of Downloads), asked first to be moved into
+        // Applications (Applications.swift); then the microphone's question, and the engine.
+        askToBeMoved { [self] in
+            askForMicrophone()
+            engine.start()
+            writeInfo()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -313,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "microphone_told": microphoneTold ?? NSNull(),
             "window_open": window?.isVisible ?? false, "awake": awake.reason ?? NSNull(), "asked": quitting.asked,
             "notified": notices.notified, "held": notices.held, "clicked": notices.clicked ?? NSNull(),
-            "switches": switchesInfo(), "menu_bar": menuBar.info(), "finder": finderInfo(),
+            "switches": switchesInfo(), "menu_bar": menuBar.info(), "finder": finderInfo(), "placement": placementAsk.info,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])

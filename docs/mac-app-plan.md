@@ -1075,7 +1075,46 @@ ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the
 
 **Tests:** on a second user account on the Mac (a clean one, no Homebrew, no Python): download the disk image
 through a browser, install, first launch with no warning from macOS beyond "downloaded from the internet", the
-microphone question, one whole rip.
+microphone question, one whole rip. And, with a real signed copy downloaded through a browser (so it's quarantined),
+the two places it can't be updated from (issue #135, built before C1: below):
+- **Opened straight from the disk image**, without dragging it out: the sheet "Move Leadertape into Applications",
+  "It's running from the disk image, where it can't be updated. …", before the microphone's question.
+  `shell.log` says where it ran from (`running from /private/var/folders/…/AppTranslocation/…`, and that it was
+  opened from `/Volumes/Leadertape/Leadertape.app`: macOS said where, which no script can check). “Quit and open
+  Applications” opens Applications and shows Leadertape on the disk image in the Finder, and quits; dragged across and
+  opened from Applications, nothing is asked.
+- **Unzipped and opened in Downloads** (the app zipped with `ditto -c -k --keepParent`, downloaded through a browser
+  and double-clicked where it landed): "Opened in Downloads, it's run by macOS from a hidden copy that can't be
+  updated. …". “Quit and open Applications” shows the Leadertape in Downloads, not the hidden copy; dragged into
+  Applications in the Finder and opened from there, nothing is asked, then or at the next launch (the Finder's move
+  is what stops macOS hiding it).
+- **“Not now”** on either: the app carries on as usual, and asks again at the next launch.
+
+**Opened where it can't be updated (issue #135, 13 December, before C1).** Opened straight from the disk image, or
+where it was downloaded, macOS runs the app from a hidden, randomised, read-only copy (App Translocation), on every
+launch until it's moved in the Finder, and an update can't reach it there; so the check is in the first copy, as
+Sparkle is. At launch, before the engine starts or the microphone is asked for, the shell (`Applications.swift`)
+looks at where it runs from: under `/AppTranslocation/`, or on a read-only volume (a disk image). There, a sheet on
+the launch screen, in the shell's words: **"Move Leadertape into Applications"**, then "It's running from the disk
+image, where it can't be updated." or "Opened in Downloads, it's run by macOS from a hidden copy that can't be
+updated." (the folder where macOS says it was opened, written as the page writes one; "Opened where it was
+downloaded" when it doesn't say), then "Quit, drag Leadertape into Applications and open it from there."
+**“Quit and open Applications”** (Return) opens Applications in the Finder, shows the Leadertape that was opened
+(not the hidden copy) and quits; **“Not now”** (Escape) carries on from there.
+- **It asks; it doesn't move itself, as LetsMove did.** A copy macOS stops hiding is one the Finder moved: moved by
+  the app, it keeps its quarantine and is hidden again at the next launch, unless the app takes its own quarantine
+  off. Replacing an older Leadertape in Applications needs macOS's "App Management" permission, and an Applications
+  that isn't this user's to write to needs an administrator. The Finder already does all of it, asking where it has
+  to, and the disk image shows Applications beside Leadertape. It would have been the most delicate code in the shell,
+  for a drag made once.
+- **Where macOS says it was opened** comes from `SecTranslocateCreateOriginalPathForURL`, which Security.framework has
+  but doesn't publish, looked up as the app runs; without it, only the words and what's shown are less precise.
+- **Tests:** `swift test` feeds the detection paths (a hidden copy, of Downloads or of the disk image; a read-only
+  volume; /Applications, ~/Applications, Downloads not hidden, a build in `dist/`, which mustn't ask) and checks the
+  words. `check.sh` sees no launch from `dist/` ask, then two launches pretend (`--pretend-at`, `--pretend-from`): on
+  a disk image it makes and mounts read-only, the sheet before the engine starts, “Not now” carrying on to the page;
+  a hidden copy of a Downloads folder, “Quit and open Applications” quitting with the engine never started, noting
+  Applications and that Downloads' Leadertape as what it would show. A real one is by hand, above.
 
 
 ### C2. Updates

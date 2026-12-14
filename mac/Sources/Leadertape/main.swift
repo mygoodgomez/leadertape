@@ -16,6 +16,7 @@
 //   MenuBar.swift      the menu bar item while a record is being recorded: the time, the levels and "Stop Recording"
 //   Finder.swift       files from the Finder, the Dock and the window, made rips where they are; Show in Finder
 //   Dock.swift         progress on the Dock icon
+//   Applications.swift where it's running from: asked to be moved into Applications from the disk image or Downloads
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.
@@ -32,7 +33,8 @@
 //   it has no Dock icon or menu bar of its own, and no menu bar item.
 // - Everything else, LEADERTAPE_HOME and the rest included, is passed on to the engine as it is.
 //
-// And for mac/check.sh, launch arguments that only a launch with LEADERTAPE_SHELL_INFO obeys: Quitting.swift says.
+// And for mac/check.sh, launch arguments that only a launch with LEADERTAPE_SHELL_INFO obeys: Quitting.swift and
+// Applications.swift say.
 
 import AppKit
 

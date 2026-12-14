@@ -55,6 +55,14 @@
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
 #
+# Last, opened where it can't be updated (issue #135): from the disk image, and from Downloads, where macOS runs it
+# from a hidden copy (App Translocation). Run from dist/, none of the launches above asked. These two pretend to be
+# there (`--pretend-at`, `--pretend-from`: Applications.swift); the disk image is a real one, made here and mounted
+# read-only where the Finder doesn't show it. Each time the sheet asking for Leadertape to be moved into Applications
+# comes before the engine starts, in the shell's words. “Not now” carries on: the engine starts and the page is
+# shown. “Quit and open Applications” quits, the engine never started, noting what it would have shown in the Finder
+# (Applications, and the Leadertape that was opened: a check opens no Finder window). Nothing is moved anywhere.
+#
 # Nothing of the app is seen while it's checked (LEADERTAPE_UNSEEN, in main.swift): it takes no focus, and its window,
 # though on the screen as the page needs, is transparent and lets clicks through. With --screenshot it's seen.
 # The screenshot is asked for, as it needs Screen Recording for the app this runs in (Terminal, say): without it,
@@ -77,7 +85,7 @@ done
 [ -d "$APP" ] || { echo "There's no app at $APP: mac/build.sh makes it."; exit 1; }
 
 ok() { printf '  ok  %s\n' "$*"; }
-fail() { printf 'FAILED  %s\n' "$*"; quit; [ -n "${T:-}" ] && { echo "--- engine.log"; tail -20 "$T/logs/engine.log" 2>/dev/null; echo "--- shell.log"; tail -20 "$T/logs/shell.log" 2>/dev/null; echo "(all in $T)"; }; exit 1; }
+fail() { printf 'FAILED  %s\n' "$*"; quit; detach; [ -n "${T:-}" ] && { echo "--- engine.log"; tail -20 "$T/logs/engine.log" 2>/dev/null; echo "--- shell.log"; tail -20 "$T/logs/shell.log" 2>/dev/null; echo "(all in $T)"; }; exit 1; }
 
 # The processes running a program from inside this app: the shell, its Python (the engine, the recorder) and
 # ffmpeg, which is started by name and so is found by the file it runs.
@@ -91,11 +99,18 @@ quit() {
   for _ in $(seq 100); do kill -0 "$SHELL_PID" 2>/dev/null || return 0; sleep 0.1; done
   kill -KILL "$SHELL_PID" 2>/dev/null || true
 }
+# The disk image check.sh mounts (below), let go of.
+detach() {
+  [ -n "${VOLUME:-}" ] || return 0
+  hdiutil detach -quiet "$VOLUME" 2>/dev/null || hdiutil detach -quiet -force "$VOLUME" 2>/dev/null || true
+  VOLUME=
+}
 # And an end with nothing wrong that isn't the end (`finished`) is a failure: macOS's bash (3.2), stopped by `set -u`
 # on a variable that isn't set, exits with 0 when there's a trap.
 on_exit() {
   local status=$?
   quit
+  detach
   [ -n "${finished:-}" ] || [ "$status" -ne 0 ] || { echo "FAILED  check.sh stopped before its end (see above)"; exit 1; }
 }
 trap on_exit EXIT
@@ -293,6 +308,17 @@ front() {
   kill -USR2 "$SHELL_PID"
   until_said "$info" switches.in_page.n "$DONE" 10
 }
+# answer INFO BUTTON: has the app (a launch for a check only) press that button on the sheet asking for it to be moved
+# into Applications (Applications.swift).
+answer() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; print(json.dumps({"n": int(sys.argv[1]), "answer": sys.argv[2]}))' \
+    "$DONE" "$2" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+  [ -z "$(field "$info" switches.in_page.said)" ] || fail "the sheet: $(field "$info" switches.in_page.said)"
+}
 # about A B MOST: whether the numbers A and B are at most MOST apart.
 about() { awk "BEGIN { d = $1 - ($2); exit !(d <= $3 && -d <= $3) }"; }
 
@@ -305,6 +331,9 @@ TOKEN=$(field "$T/shell.json" token)
 ok "launched: the engine ready on port $PORT and the page drawn, $(( $(date +%s) - started )) s after open"
 [ "$(field "$T/shell.json" screens)" = launch,page ] || fail "the window showed $(field "$T/shell.json" screens)"
 ok "the launch screen first, gone once the page said it was ready"
+[ "$(field "$T/shell.json" placement.is)|$(field "$T/shell.json" placement.heading)" = "fine|" ] ||
+  fail "run from dist/, it's $(field "$T/shell.json" placement.is): “$(field "$T/shell.json" placement.heading)”"
+ok "run from dist/: not asked to be moved into Applications"
 [ "$(field "$T/shell.json" microphone)" = "not asked (the pretend interface)" ] ||
   fail "the microphone: $(field "$T/shell.json" microphone)"
 ok "the microphone not asked for, on the pretend interface"
@@ -728,5 +757,53 @@ grep -q "no such side.wav isn't a recording that can be read" "$T/logs/engine.lo
 ok "an engine that can't start: the window says “Leadertape's engine stopped before it was ready.”, with its log"
 all_quit
 ok "quit: nothing of the app's left running"
+
+# Opened from the disk image: a real one, read-only, with a stand-in for Leadertape on it (the launch pretends to be
+# that), mounted where the Finder doesn't show it.
+mkdir -p "$T/image/Leadertape.app"
+hdiutil create -quiet -fs HFS+ -volname Leadertape -srcfolder "$T/image" "$T/Leadertape.dmg" || fail "hdiutil couldn't make the disk image"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$T/volume" "$T/Leadertape.dmg" || fail "hdiutil couldn't mount the disk image"
+VOLUME=$T/volume
+D=$T/shell-disk-image.json
+MOVE="Quit, drag Leadertape into Applications and open it from there."
+launch "$D" "$T/side.wav" --pretend-at "$VOLUME/Leadertape.app"
+until_said "$D" placement.heading "Move Leadertape into Applications" 10
+[ "$(field "$D" placement.is)" = "disk image" ] || fail "on the disk image, it's $(field "$D" placement.is)"
+[ "$(field "$D" placement.text)" = "It's running from the disk image, where it can't be updated. $MOVE" ] ||
+  fail "the sheet says “$(field "$D" placement.text)”"
+[ "$(field "$D" placement.buttons)" = "Quit and open Applications,Not now" ] || fail "the sheet's buttons: $(field "$D" placement.buttons)"
+sleep 2
+[ -z "$(field "$D" engine_pid)" ] && [ "$(field "$D" screen)" = launch ] && [ "$(field "$D" microphone)" = "not asked" ] ||
+  fail "while the sheet's up: the engine $(field "$D" engine_pid), the window $(field "$D" screen), the microphone $(field "$D" microphone)"
+ok "opened from the disk image: “Move Leadertape into Applications”, “$(field "$D" placement.text)”, before the engine starts"
+answer "$D" "Not now"
+until_said "$D" screen page 60
+[ "$(field "$D" placement.answer)" = "Not now" ] && [ -z "$(field "$D" placement.shown)" ] ||
+  fail "“Not now”: $(field "$D" placement)"
+ok "“Not now”: carried on from there, the engine started and the page drawn"
+all_quit
+ok "quit: nothing of the app's left running"
+detach
+
+# Unzipped and opened in Downloads: macOS runs a hidden copy of it, from under /AppTranslocation/.
+mkdir -p "$T/Downloads/Leadertape.app"
+H=$T/shell-hidden-copy.json
+launch "$H" "$T/side.wav" --pretend-at "$T/AppTranslocation/5E2B4C1A-0F3D-4E7B-9A61-2C8D7F0B1E44/d/Leadertape.app" \
+  --pretend-from "$T/Downloads/Leadertape.app"
+until_said "$H" placement.heading "Move Leadertape into Applications" 10
+# The folder, written from the top as the page writes one outside the home folder: "var › folders › … › Downloads".
+WHERE=$(/usr/bin/python3 -c 'import sys; print(" › ".join(p for p in sys.argv[1].split("/") if p))' "$T/Downloads")
+[ "$(field "$H" placement.is)" = "hidden copy" ] || fail "in Downloads, it's $(field "$H" placement.is)"
+[ "$(field "$H" placement.text)" = "Opened in $WHERE, it's run by macOS from a hidden copy that can't be updated. $MOVE" ] ||
+  fail "the sheet says “$(field "$H" placement.text)”"
+ok "opened in Downloads, a hidden copy: “Opened in … › Downloads, it's run by macOS from a hidden copy that can't be updated. ${MOVE}”"
+answer "$H" "Quit and open Applications"
+all_gone
+[ "$(field "$H" placement.answer)" = "Quit and open Applications" ] || fail "the sheet's answer: $(field "$H" placement.answer)"
+[ "$(field "$H" placement.shown)" = "/Applications,$T/Downloads/Leadertape.app" ] || fail "it showed $(field "$H" placement.shown)"
+grep -q "not shown in the Finder (a check): /Applications, $T/Downloads/Leadertape.app" "$T/logs/shell.log" ||
+  fail "the shell's log doesn't say it showed nothing"
+[ -z "$(field "$H" engine_pid)" ] && [ "$(field "$H" screens)" = launch ] || fail "the engine started: $(field "$H" engine_pid)"
+ok "“Quit and open Applications”: quit before the engine started, nothing left running, Applications and the Leadertape in Downloads noted, not shown"
 finished=1
 echo "All good, in $(( $(date +%s) - started )) s."
