@@ -129,7 +129,7 @@ export function InputPicker({ devices, value, onChange, disabled = false, fallba
     : Array.from({ length: pairs }, (_, k) => 2 * k + 1).map((f) => ({ value: f, label: `Inputs ${f}–${f + 1}` }));
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,9rem)] gap-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_auto] gap-2">
         <Select label="Interface" disabled={disabled} value={dev ? key(dev) : null} placeholder="Choose the audio interface" repick={fallback}
           options={devices.map((d) => ({
             value: key(d), label: twice(d) ? `${d.name} · ${d.hostapi}` : d.name,
@@ -141,9 +141,9 @@ export function InputPicker({ devices, value, onChange, disabled = false, fallba
           }} />
         <Select label="Inputs" disabled={disabled || !dev} value={dev ? value.first : null} options={inputs}
           onChange={(first) => onChange({ ...value, first })} />
-        <p aria-label="Sample rate" {...help(RATE_TIP)}
-          className={cx("flex h-8 min-w-0 items-center border border-line-strong px-2.5 text-sm", (disabled || !dev) && "opacity-50")}>
-          <span className="truncate">{dev ? khz(dev.default_rate) : "—"}</span>
+        {/* Text, not a box: there's nothing to choose (Leadertape doesn't set the rate). */}
+        <p aria-label="Sample rate" className={cx("flex h-8 items-center px-1 text-sm whitespace-nowrap", (disabled || !dev) && "opacity-50")}>
+          {dev ? <Tip tip={RATE_TIP}>{khz(dev.default_rate)}</Tip> : null}
         </p>
       </div>
       {dev && dev.channels === 1 && <p className="text-xs text-mute">This interface has one input: it records one channel.</p>}
