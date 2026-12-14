@@ -1132,28 +1132,6 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
 
-    # Open on another device (`--lan`), where there's no Finder to show it in: the path as text, no menus. (Made
-    # again first, as Done is shown once: with the page away, or it could see the make end, and have shown it.)
-    rip, job = page.url, page.url.rsplit("/", 1)[1]
-    token = page.locator('meta[name="leadertape-token"]').get_attribute("content")
-    page.goto("about:blank")
-    r = page.request.post(f"{server}api/jobs/{job}/render", headers={"x-leadertape-token": token}, data={"replace": True})
-    assert r.ok, r.text()
-    until(page, server, job, "done", timeout=120)
-    page.route(server, lambda route: route.fulfill(response=(r := route.fetch()), body=r.text().replace(
-        'name="leadertape-local" content="1"', 'name="leadertape-local" content="0"')))
-    page.goto(rip)
-    expect(files.get_by_role("listitem")).to_have_count(2)
-    expect(files.get_by_text(re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
-    expect(files.get_by_role("button", name=re.compile("› out ›"))).to_have_count(0)
-    rows.nth(1).hover()
-    expect(files.get_by_role("button", name=re.compile("^More for"), include_hidden=True)).to_have_count(0)
-    page.get_by_role("button", name="Back to review").click()
-    page.get_by_role("button", name="Make MP3s").click()
-    expect(ask.get_by_role("listitem")).to_have_count(3)
-    expect(ask.get_by_role("button")).to_have_text(["", "[Cancel]", "[Replace]"])            # (the first is Close)
-    assert len(shown) == 2
-
 
 AUDIO = "document.querySelector('audio[data-file]')"
 
@@ -2817,7 +2795,7 @@ def test_theme_in_the_browser(server, new_context):
     expect(page.get_by_role("radiogroup", name="Theme").get_by_role("radio", name="Dark")).to_have_attribute(
         "aria-checked", "true")
 
-    # Kept in this browser only: another (the phone over --lan, say) still follows its own system.
+    # Kept in this browser only: another still follows its own system.
     other = new_context(color_scheme="light").new_page()
     other.goto(server)
     expect(other.locator("html")).to_have_attribute("data-theme", "light")

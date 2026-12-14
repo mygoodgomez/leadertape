@@ -391,12 +391,10 @@ def test_the_shells_token_isnt_passed_on(monkeypatch):
     assert shell.token() == SHELL_TOKEN and "LEADERTAPE_TOKEN" not in os.environ
 
 
-def test_the_app_and_lan_dont_go_together_and_it_needs_its_token(tmp_path):
+def test_the_app_needs_its_token(tmp_path):
     def serve(*args, token=SHELL_TOKEN):
         return subprocess.run([sys.executable, "-m", "leadertape", "serve", "--app", *args], capture_output=True,
                               text=True, timeout=30, env={**own_home(tmp_path), "LEADERTAPE_TOKEN": token})
-    done = serve("--lan")
-    assert done.returncode == 2 and "--app can't be used with --lan." in done.stderr and not done.stdout
     for token in ("", "TEST-short"):
         done = serve(token=token)
         assert done.returncode == 2 and "LEADERTAPE_TOKEN" in done.stderr and not done.stdout

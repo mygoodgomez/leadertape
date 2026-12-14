@@ -123,8 +123,8 @@ def test_where_leadertape_keeps_its_own_things(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "in_checkout", lambda: False)
     support, caches, music = (tmp_path / "Library/Application Support/Leadertape", tmp_path / "Library/Caches/Leadertape",
                               tmp_path / "Music/Leadertape")
-    assert (paths.home(), paths.jobs(), paths.settings_file(), paths.lan_key_file(), paths.env_file()) == (
-        support, support / "jobs", support / "settings.json", support / "lan_key", support / ".env")
+    assert (paths.home(), paths.jobs(), paths.settings_file(), paths.env_file()) == (
+        support, support / "jobs", support / "settings.json", support / ".env")
     assert (paths.cache(), paths.previews()) == (caches, caches / "previews")
     assert (paths.recordings(), paths.files(), paths.to_process()) == (
         music / "Raw Recordings", music / "Processed Rips", music / "to-process")

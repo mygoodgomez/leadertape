@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def serve(argv: list[str]) -> int:
-    """`leadertape serve`: the web app, at http://127.0.0.1:PORT (and, with --lan, on the home network)."""
+    """`leadertape serve`: the web app, at http://127.0.0.1:PORT, on this Mac only."""
     ap = argparse.ArgumentParser(prog="leadertape serve", description="Run Leadertape, which rips vinyl into tagged tracks, on this Mac.")
     ap.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765)")
     ap.add_argument("--folder", type=Path, help="where recordings go, for this run (default: the folder set in Settings, "
@@ -149,8 +149,6 @@ def serve(argv: list[str]) -> int:
                     "so a tab already open isn't joined by another each time Leadertape starts)")
     ap.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)   # the old default's way out
     ap.add_argument("--no-notify", action="store_true", help="no macOS notifications, whatever Settings says")
-    ap.add_argument("--lan", action="store_true",
-                    help="also listen on the home network, for a phone; prints a link and QR code to sign in with")
     # For development: record FILE, played in real time, instead of an audio interface, to try recording
     # without a turntable. `none`: there's no interface at all.
     ap.add_argument("--fake-input", metavar="FILE", help=argparse.SUPPRESS)
@@ -163,8 +161,6 @@ def serve(argv: list[str]) -> int:
     shell = token = None
     if args.app:
         from .server import shell as app_shell
-        if args.lan:
-            ap.error("--app can't be used with --lan.")
         if not (token := app_shell.token()):
             ap.error(f"--app needs the shell's token in {app_shell.TOKEN_VAR}, at least "
                      f"{app_shell.SHORTEST_TOKEN} characters long.")
@@ -183,7 +179,6 @@ def serve(argv: list[str]) -> int:
     import threading
     import webbrowser
 
-    from .server import launch
     from .server.app import create_app
 
     home = paths.home()
@@ -193,27 +188,21 @@ def serve(argv: list[str]) -> int:
     from .server import webbuild
     if problem := webbuild.build():           # in a checkout, after pulling changes to web/
         print(problem, file=sys.stderr)
-    key = launch.lan_key() if args.lan else None
     app = create_app(args.folder, args.out, home=home, notify=not args.no_notify, token=token,
-                     lan_key=key, fake_input=fake, show_notification=shell and shell.notify,
+                     fake_input=fake, show_notification=shell and shell.notify,
                      fake_host=args.fake_host, app_shell=args.app, show_in_finder=shell and shell.reveal)
     def listening(port: int) -> None:
         """Said once the server is listening, so the page can be opened straight away, on the port it's really on
         (with --port 0, the free one it was given). The shell is told by the ready line instead."""
         url = f"http://127.0.0.1:{port}/"
         print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)
-        if key:
-            phone = f"http://{launch.lan_address()}:{port}/?key={key}"
-            print(f"\nOn a phone on the same network, scan this or open {phone}\n"
-                  f"(anyone with this link can use Leadertape; the connection isn't encrypted, so use it at home "
-                  f"or over Tailscale)\n{launch.qr_text(phone)}", flush=True)
         if args.open:
             threading.Thread(target=webbrowser.open, args=[url], daemon=True).start()
     # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
     # (it waits for every request to finish); anything else still going is cut off after a few seconds.
     from .server.shell import server_class as listening_server
     server_class = listening_server(shell.ready if shell else listening)
-    server = server_class(uvicorn.Config(app, host="0.0.0.0" if key else "127.0.0.1", port=args.port,
+    server = server_class(uvicorn.Config(app, host="127.0.0.1", port=args.port,
                                          log_level="warning", timeout_graceful_shutdown=5))
     handle_exit = server.handle_exit
 

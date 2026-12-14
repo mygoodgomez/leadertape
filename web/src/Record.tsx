@@ -1,7 +1,7 @@
 // Recording: from the audio interface, a whole record side after side, into the Recordings folder, with advice
 // while it records. Set up and Record on New rip (or on a rip waiting for its take); the take then shows on its
 // rip. The recording happens in the server (see src/leadertape/server/recorder.py), so it carries on if this page
-// is closed, and a phone (with --lan) can be the remote at the turntable.
+// is closed.
 
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { refreshActivity, takeTold, useActivity, useTakeSeconds } from "./activity";

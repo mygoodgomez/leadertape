@@ -2,7 +2,7 @@
 (`record_worker`), which this starts, steers and listens to.
 
 What the worker says is kept here (the meters as a waveform, the messages, what's happening), so a page that
-opens later, or a phone with --lan, sees the take as it is; and each thing it says is logged with a number, so
+opens later sees the take as it is; and each thing it says is logged with a number, so
 the event stream (`/api/record/events`) sends every page what's new since it last looked.
 
 A take is a rip's from the moment it starts (see jobs.py): a new rip's, or one waiting for its take. At Stop the

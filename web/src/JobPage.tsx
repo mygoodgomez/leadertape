@@ -608,11 +608,10 @@ function MadeLine({ onReport }: { onReport: () => void }) {
 }
 
 /** A file or folder named in a sentence or a list, which shows it in the Finder when pressed (as `PathButton`, for
- * a folder on a line of its own). On another device, where there's no Finder to show it in, its name. */
+ * a folder on a line of its own). */
 function ShownPath({ path, onShow, className, children }: {
   path: string; onShow: () => void; className?: string; children: string;
 }) {
-  if (!host.local) return <span className={className} {...help(path)}>{children}</span>;
   return (
     <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
       className={cx("cursor-pointer text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>

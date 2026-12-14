@@ -1,5 +1,6 @@
 """The web app's API, end to end on a synthetic recording (no lookups)."""
 
+import html
 import json
 import os
 import re
@@ -228,12 +229,16 @@ def test_guards(client):
     assert client.get("/api/jobs/..%2F..%2Fetc").status_code == 404
     r = client.post("/api/jobs", json={"recording": "../TEST recording.aif", "tracklist_text": TRACKLIST})
     assert r.status_code == 400
-    # `leadertape serve` in a browser: what changes nothing needs no token, and the page has it written in.
+    # `leadertape serve` in a browser: what changes nothing needs no token, and the page has it written in, with the
+    # home folder, which it writes paths from.
     plain = TestClient(client.app)
     assert plain.get("/api/system").status_code == 200
     assert plain.post("/api/jobs", json={}).status_code == 403
     if (STATIC / "index.html").exists():
-        assert f'name="leadertape-token" content="{TOKEN}"' in plain.get("/").text
+        page = plain.get("/").text
+        assert f'name="leadertape-token" content="{TOKEN}"' in page
+        assert f'name="leadertape-home" content="{html.escape(str(Path.home()), quote=True)}"' in page
+        assert "leadertape-local" not in page
 
 
 # --- the Mac app: the token on every request (issue #141) ---------------------------------------------
@@ -1125,7 +1130,7 @@ def test_only_a_finished_rips_success_screen_is_seen(client):
 
 def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
     """The folder line shows the first file in the Finder, selected; a file's own menu shows that one. Only a
-    file the plan lists, and only to a page on this Mac: from another device (--lan) it's refused."""
+    file the plan lists."""
     shown = []
     monkeypatch.setattr("leadertape.inputs.reveal", lambda p: shown.append(Path(p)))
     job_id = start(client)
@@ -1160,13 +1165,6 @@ def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
     r = client.post(reveal)
     assert r.status_code == 400 and "aren't there" in r.json()["detail"]
 
-    # From another device: refused, and nothing is shown.
-    n = len(shown)
-    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-leadertape-token": TOKEN})
-    r = phone.post(reveal)
-    assert r.status_code == 403 and "Mac Leadertape runs on" in r.json()["detail"]
-    assert len(shown) == n
-
 
 def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch):
     """The question before replacing files shows each of those it lists, and their folder, in the Finder: whatever
@@ -1199,8 +1197,6 @@ def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch)
     r = client.post(reveal, json={"there": True, "name": names[2]})
     assert r.status_code == 404 and r.json()["detail"] == f"“{report.name}” isn't there any more."
     assert len(shown) == 4
-    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-leadertape-token": TOKEN})
-    assert phone.post(reveal, json={"there": True, "name": names[0]}).status_code == 403 and len(shown) == 4
 
 
 def test_the_cue_sheet_beside_the_recording_isnt_asked_about(client, tmp_path):
@@ -1596,13 +1592,9 @@ def test_deleting_a_rip_leaves_a_recording_leadertape_didnt_write(client, tmp_pa
     assert in_folder(theirs.parent) == beside and recording.is_file()
 
 
-def test_a_recording_is_opened_where_it_is_only_from_this_mac(client, tmp_path):
-    """A whole path names any recording on this Mac, so only this Mac may give one: not a phone (--lan)."""
-    theirs = make_recording(tmp_path / "TEST side A.aif", ((2, 0.3, 220),))
-    phone = TestClient(client.app, client=("192.168.1.20", 50000), headers={"x-leadertape-token": TOKEN})
-    r = phone.post("/api/jobs", json={"recording": str(theirs)})
-    assert r.status_code == 403 and "Mac Leadertape runs on" in r.json()["detail"]
-    assert phone.post("/api/jobs", json={"recording": "TEST recording.aif"}).status_code == 200
+def test_a_recording_that_isnt_there_or_isnt_one_is_refused(client, tmp_path):
+    """A whole path names a recording anywhere on this Mac: one that's gone, or a file that isn't a recording, is
+    refused, saying so."""
     r = client.post("/api/jobs", json={"recording": str(tmp_path / "TEST gone.aif")})
     assert r.status_code == 400 and "There's no recording “TEST gone.aif”" in r.json()["detail"]
     r = client.post("/api/jobs", json={"recording": "/etc/hosts"})

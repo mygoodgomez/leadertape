@@ -13,7 +13,6 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
     "python-multipart>=0.0.12",
-    "segno>=1.6",
     "sounddevice>=0.5",
 ]
 
