@@ -64,14 +64,13 @@ func freshen(_ file: URL) {
 func note(_ text: String) {
     try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     let line = String(format: "%7.2f  %@\n", Date().timeIntervalSince(launchedAt), text)
-    let file = logs.appendingPathComponent("shell.log")
-    if let h = try? FileHandle(forWritingTo: file) {
-        h.seekToEndOfFile()
-        h.write(line.data(using: .utf8)!)
-        try? h.close()
-    } else {
-        try? line.write(to: file, atomically: true, encoding: .utf8)
-    }
+    // Appended by the system (O_APPEND), not by seeking to the end first: a second launch handing over to the first
+    // (OneCopy.swift) writes to the same log at the same moment, and a seek then a write lets one line overwrite the
+    // other's.
+    let fd = open(logs.appendingPathComponent("shell.log").path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+    guard fd >= 0 else { return }
+    _ = Array(line.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    close(fd)
 }
 
 /// What the shell keeps between launches (UserDefaults), or only in memory for a launch that keeps nothing.
