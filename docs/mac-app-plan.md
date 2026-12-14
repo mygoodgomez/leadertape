@@ -581,7 +581,8 @@ what differs from the plan:
   can't decode by itself. Each source is checked against the checksum Homebrew's formula has for it. Static, LGPL,
   loading nothing but macOS's own libraries, and `ffmpeg -buildconf` doesn't name the folders it was built in. The
   tools that build it (cmake, meson, ninja, pkg-config) come from PyPI into `mac/.cache`, made with the build's own
-  Python: nothing from Homebrew. The whole suite with it first on `PATH`: 518 passed, 1 skipped (the AVIF cover
+  Python: nothing from Homebrew. Each is the very file pinned in `build-ffmpeg.sh`, checked by its hash, as
+  `requirements.lock` pins Leadertape's own (issue #182): a file whose hash isn't that stops the build, naming it. The whole suite with it first on `PATH`: 518 passed, 1 skipped (the AVIF cover
   test makes its AVIF with SVT-AV1, an encoder this build doesn't have; reading one works).
 - **The shell, only as far as B1 needs it.** It starts the engine as A2 says: `--app`, a new token, port 8766 or any
   free one, `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE`, no `PYTHON…` variable from outside. It
@@ -1486,7 +1487,7 @@ words and looks.
   first in a copy of the feed as published (`LEADERTAPE_APPCAST`, a file or its https address; none before the first
   release); the feed signed (`sign_update` embeds the signature at its end: an edit by hand breaks it) and both
   signatures checked; written as `appcast.xml` beside the disk image. A feed that isn't signed with the key, or an
-  entry whose build isn't lower, is refused. Before anything is built, a release is refused without the key in
+  entry whose build isn't lower, is refused; the signature is checked first, before any of the feed is read (#182). Before anything is built, a release is refused without the key in
   `mac/sparkle-public-key.txt` or without an entry for its version in `CHANGELOG.md`. Nothing is published: it ends
   saying what to upload where (the disk image as the GitHub release, then the feed to the Worker). Ad hoc and
   not-notarised disk images get no entry ("No entry in the update feed: this disk image isn't for handing out"). The

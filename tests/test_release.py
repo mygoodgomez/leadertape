@@ -311,6 +311,14 @@ def test_what_the_feed_s_entry_refuses(sparkle, key, tmp_path):
     refused = appcast(tmp_path, key, "0.3.0", 300, tmp_path / "next.xml", feed=out)
     assert refused.returncode == 1 and not (tmp_path / "next.xml").exists()
     assert f"{out} isn't signed with the key updates are signed with, or was changed after" in refused.stderr
+    # Nothing of a feed is read before its signature is known to be good: one that isn't XML at all is refused for
+    # its signature, not for what it holds.
+    for garbage in (b"not a feed at all", b"<rss><channel><item><title>x</title></item>", b"\xff\xfe\x00"):
+        out.write_bytes(garbage)
+        refused = appcast(tmp_path, key, "0.3.0", 300, tmp_path / "next.xml", feed=out)
+        assert refused.returncode == 1 and not (tmp_path / "next.xml").exists()
+        assert f"{out} isn't signed with the key updates are signed with, or was changed after" in refused.stderr
+        assert "can't be read as a feed" not in refused.stderr
 
 
 def test_a_release_without_nik_s_keys_or_what_s_new_is_refused_before_anything(checkout, tmp_path):

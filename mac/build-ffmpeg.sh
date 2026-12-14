@@ -11,9 +11,11 @@
 #
 # Built once, then kept in mac/.cache (git-ignored), under a name made from the versions and this script, so a
 # change to either builds afresh. Each source is checked against the checksum written here (the same as Homebrew's
-# formula for that version). The build tools (cmake, meson, ninja, pkg-config) come from PyPI, at pinned versions, into
-# mac/.cache/tools, made with the Python in BUILD_PYTHON (mac/build.sh gives it its own), or else python3 if it's 3.10
-# or newer: nothing to install first but the Command Line Tools.
+# formula for that version). The build tools (cmake, meson, ninja, pkg-config) come from PyPI into mac/.cache/tools,
+# each the very file named in TOOLS, checked by its hash (as mac/requirements.lock pins Leadertape's own): they build
+# the ffmpeg that ships in the app. None of them needs anything else. A file whose hash isn't the one written here
+# stops the build, saying which. Made with the Python in BUILD_PYTHON (mac/build.sh gives it its own), or else python3
+# if it's 3.10 or newer: nothing to install first but the Command Line Tools.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -22,7 +24,12 @@ FFMPEG=9.1        FFMPEG_SHA=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a
 LAME=4.1          LAME_SHA=9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11
 SOXR=0.1.3        SOXR_SHA=b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889
 DAV1D=1.5.5       DAV1D_SHA=afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0ff76f3a45c8b9
-TOOLS="cmake==4.5.1 meson==1.12.1 ninja==1.13.2 pkgconf==3.0.7.post0"
+# Each tool's wheel for Apple silicon: to move one on, `pip install --dry-run --only-binary=:all: --report` names the
+# file and its sha256.
+TOOLS="cmake==4.5.1 --hash=sha256:0186dbbe478778bf84be5285ae3ed7efdf16cd7956aa10b150b52d3d3846c853    # cmake-4.5.1-py3-none-macosx_10_10_universal2.whl
+meson==1.12.1 --hash=sha256:930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02    # meson-1.12.1-py3-none-any.whl
+ninja==1.13.2 --hash=sha256:fd82e26c0706ad4ab88e5fdd26f3fab0a987a90f810160f6c322e752c6af298b    # ninja-1.13.2-py3-none-macosx_10_9_universal2.whl
+pkgconf==3.0.7.post0 --hash=sha256:47cbf6889d84297b9a4e1741ae016daa4e198f3ec8bab7ce74554cc50b77cce4    # pkgconf-3.0.7.post0-py3-none-macosx_11_0_arm64.whl"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
 
 MACOS=${MACOS:-14.0}
@@ -56,9 +63,9 @@ fetch() {        # fetch NAME URL SHA256: into .cache/src, checked
   echo "$PWD/$file"
 }
 
-log "build tools: $TOOLS"
-have=$(.cache/tools/bin/pip freeze 2>/dev/null || true)
-if [ -n "$(comm -23 <(tr ' ' '\n' <<< "$TOOLS" | sort) <(sort <<< "$have"))" ]; then
+log "build tools: $(sed 's/ .*//' <<< "$TOOLS" | tr '\n' ' ')"
+# Installed again unless .cache/tools holds just these, checked, and still works (a folder moved breaks its venv).
+if [ "$(cat .cache/tools/pinned 2>/dev/null)" != "$TOOLS" ] || ! .cache/tools/bin/python3 -c '' 2>/dev/null; then
   PY=${BUILD_PYTHON:-$(command -v python3 || true)}
   if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
     echo "The build tools need Python 3.10 or newer: set BUILD_PYTHON, or run mac/build.sh, which gives its own." >&2
@@ -66,7 +73,16 @@ if [ -n "$(comm -23 <(tr ' ' '\n' <<< "$TOOLS" | sort) <(sort <<< "$have"))" ]; 
   fi
   rm -rf .cache/tools
   "$PY" -m venv .cache/tools
-  .cache/tools/bin/pip install -q --disable-pip-version-check $TOOLS >&2
+  printf '%s\n' "$TOOLS" > .cache/tools/requirements.txt
+  # --no-deps: none of them needs anything, and anything else would come unchecked.
+  if ! .cache/tools/bin/pip install -q --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes \
+         -r .cache/tools/requirements.txt >&2; then
+    rm -rf .cache/tools
+    echo "ffmpeg's build tools couldn't be installed as pinned in mac/build-ffmpeg.sh (TOOLS). If pip says a file" \
+         "doesn't match its hash (above, with the file's name), what PyPI has isn't what was pinned: nothing's built." >&2
+    exit 1
+  fi
+  printf '%s' "$TOOLS" > .cache/tools/pinned
 fi
 export PATH=$PWD/.cache/tools/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
