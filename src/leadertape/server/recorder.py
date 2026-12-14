@@ -52,6 +52,11 @@ STATES = {"waiting": "Waiting for the needle", "lead_in": "Lead-in", "playing": 
           "run_out": "Run-out", "needle_up": "Needle up"}
 
 
+def khz(rate: int | None) -> str:
+    """A sample rate as the page writes one (`khz` in interfaces.ts): "96 kHz", "44.1 kHz"."""
+    return f"{rate / 1000:g} kHz" if rate else "another rate"
+
+
 def status_line(phase: str, state: str | None) -> str | None:
     """The take's status line: what's happening while it records, then that it's stopping and being saved. None for
     a level check, and with nothing recording."""
@@ -166,18 +171,15 @@ class Recorder:
     def busy(self) -> bool:
         return self.phase != "idle"
 
-    def start(self, mode: str, *, device: str | None, hostapi: str | None, first: int, rate: int | None,
+    def start(self, mode: str, *, device: str | None, hostapi: str | None, first: int,
               stop_at_end: bool = False, stop_after_s: float = live.STOP_AFTER_S, tracklist_text: str | None = None,
               job: str | None = None, name: str | None = None) -> dict:
         """Check the level, or record a take: for the rip `job` (one waiting for its take), or a new rip with the
         tracklist `tracklist_text`, if given.
 
-        A check listens at the interface's own rate: asking for another would set the interface to it, for every
-        app using it. A check asked for while one is starting or running joins it; one asked for while a take
+        Both are at the rate the interface is set to (see record_worker). A check asked for while one is starting or running joins it; one asked for while a take
         records, or Record waits to, doesn't start (the status says what's happening instead). Record while a
         check is starting, running or stopping stops it, waits for it, and records."""
-        if mode == "check":
-            rate = None
         text = given_text(tracklist_text) if mode == "record" and not job else None
         if text:
             tracklist.parse(text)                 # says what's missing now, not after the side's recorded
@@ -213,7 +215,7 @@ class Recorder:
             self.result, self.error = None, None
             self.ready.clear()
             self.name = name = name or f"Leadertape [{time.strftime('%Y-%m-%d %H%M%S')}].wav"
-            order = {"mode": mode, "device": device, "hostapi": hostapi, "first": first, "channels": 2, "rate": rate,
+            order = {"mode": mode, "device": device, "hostapi": hostapi, "first": first, "channels": 2,
                      "folder": str(folder), "name": name, "stop_at_end": stop_at_end, "stop_after_s": stop_after_s,
                      "fake": self.fake}
             self.order = order                    # (the last one given: the tests look)
@@ -466,6 +468,8 @@ class Recorder:
         at = format_length(seconds)
         went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
                                     "switched off?",
+                      "rate_changed": f"Another app set “{self.device}” to {khz(msg.get('rate_now'))} at {at}, so "
+                                      f"the recording stopped there: it was at {khz(msg.get('rate_was'))}.",
                       "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
         if self.mode == "check":
             self.error, self.result = went_wrong, None
@@ -479,7 +483,9 @@ class Recorder:
         self._event("status", self.status())
         if self.mode != "record" or not self.job:   # a Check level that stops says so on the page in front of you
             return None
-        why = {"input_lost": "the interface went away", "disk": "the disk is almost full"}.get(msg.get("reason"))
+        why = {"input_lost": "the interface went away",
+               "rate_changed": "another app changed the interface's sample rate",
+               "disk": "the disk is almost full"}.get(msg.get("reason"))
         if why:
             return "take_stopped", self.job, lambda name: f"Recording stopped at {at}: {why}. {name}"
         if msg.get("reason") == "end":

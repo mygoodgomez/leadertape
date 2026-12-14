@@ -26,3 +26,16 @@ def test_a_device_thats_gone_isnt_present():
     assert coreaudio.find("TEST no such device") is None
     gone = max(coreaudio.devices(), default=0) + 1000
     assert not coreaudio.present(gone)
+
+
+def test_an_inputs_rate_is_one_it_can_record_at():
+    r = subprocess.run([sys.executable, "-m", "leadertape.record_worker", "--devices"], capture_output=True, text=True)
+    inputs = json.loads(r.stdout)
+    if not isinstance(inputs, list) or not inputs:
+        pytest.skip("no audio inputs on this Mac")
+    for d in inputs:
+        assert coreaudio.rate(coreaudio.find(d["name"])) == d["default_rate"], d["name"]
+
+
+def test_a_device_thats_gone_has_no_rate():
+    assert coreaudio.rate(max(coreaudio.devices(), default=0) + 1000) is None

@@ -145,7 +145,6 @@ class Defaults(BaseModel):
     record_device: str | None = None             # the input's name (None: the Mac's default input)...
     record_hostapi: str | None = None            # ...as the system it's reached through calls it ("Core Audio")
     record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
-    record_rate: int | None = None               # Hz; None: the rate the interface is set to
     record_stop_at_end: bool = False             # auto-stop: a recording stops by itself when the record ends...
     record_stop_after_s: float = Field(60, ge=30, le=300)   # ...once the music's been over this long (s)
     notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
@@ -185,7 +184,6 @@ class RecordStart(BaseModel):
     device: str | None = None
     hostapi: str | None = None
     first: int = Field(1, ge=1, le=64)
-    rate: int | None = Field(None, ge=8000, le=384000)
     stop_at_end: bool | None = None              # stop by itself when the record ends; None: as Settings says...
     stop_after_s: float | None = Field(None, ge=30, le=300)   # ...once the music's been over this long (s)
     job: str | None = None                       # the rip to record into (one waiting for its take); None: a new one
@@ -239,8 +237,7 @@ class InputDevice(Out):
     name: str
     hostapi: str
     channels: int
-    default_rate: int                # the rate it's set to now
-    rates: list[int]                 # the rates it can record at
+    default_rate: int                # the rate it's set to now: the one it records at (Leadertape doesn't set it)
     default: bool                    # the Mac's default input
 
 
@@ -262,7 +259,9 @@ class RecordResult(Out):
     file: str | None                 # the recording's name, in the Recordings folder
     job: str | None                  # its rip
     seconds: float
-    reason: Literal["end", "disk", "input_lost"] | None   # why it stopped by itself (input_lost: unplugged); null: Stop
+    # Why it stopped by itself (input_lost: unplugged; rate_changed: another app set the interface to another sample
+    # rate); null: Stop.
+    reason: Literal["end", "disk", "input_lost", "rate_changed"] | None
     problem: str | None              # what went wrong, when something did: Find tracks doesn't start
 
 
@@ -370,7 +369,6 @@ class AppSettings(Out):
     record_device: str | None
     record_hostapi: str | None
     record_first: int
-    record_rate: int | None
     record_stop_at_end: bool
     record_stop_after_s: float
     notify: NotifySettings

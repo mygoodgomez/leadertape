@@ -120,9 +120,9 @@ def test_a_fake_input_is_a_pretend_interface_that_records_its_file_in_real_time(
     with serving(tmp_path, "--fake-input", str(take)) as call:
         status, inputs = call("GET", "/api/record/inputs")
         assert inputs == {"devices": [{"name": "Pretend interface (TEST take.wav)", "hostapi": "Test", "channels": 2,
-                                       "default_rate": 48000, "rates": [48000], "default": True}], "problem": None}
+                                       "default_rate": 48000, "default": True}], "problem": None}
         status, started = call("POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
-                                                        "hostapi": "Test", "rate": 48000})
+                                                        "hostapi": "Test"})
         assert status == 200 and started["device"] == "Pretend interface (TEST take.wav)", started
         rip = started["job"]
         deadline = time.monotonic() + 20
@@ -146,7 +146,7 @@ def test_a_fake_input_is_a_pretend_interface_that_records_its_file_in_real_time(
 def test_fake_input_none_is_no_interface(tmp_path):
     with serving(tmp_path, "--fake-input", "none") as call:
         assert call("GET", "/api/record/inputs") == (200, {"devices": [], "problem": None})
-        status, said = call("POST", "/api/record", {"device": "TEST interface", "rate": 48000})
+        status, said = call("POST", "/api/record", {"device": "TEST interface"})
         assert status == 400, said
         assert said["detail"] == "There's no audio interface (leadertape serve --fake-input none)."
         assert call("GET", "/api/record")[1]["phase"] == "idle"
@@ -240,7 +240,7 @@ def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
     with engine(tmp_path, "--fake-input", str(take)) as (proc, lines):
         port = said(lines)["port"]
         status, started = ask(port, "POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
-                                                             "hostapi": "Test", "rate": 48000})
+                                                             "hostapi": "Test"})
         assert status == 200, started
         rip = started["job"]
         deadline = time.monotonic() + 20
@@ -271,7 +271,7 @@ def test_the_app_is_told_whats_running_as_it_changes(tmp_path):
         with contextlib.suppress(queue.Empty):
             assert lines.get(timeout=1.5) is None, "a line before anything started"
         status, started = ask(port, "POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
-                                                             "hostapi": "Test", "rate": 48000})
+                                                             "hostapi": "Test"})
         assert status == 200, started
         assert said(lines, timeout=5) == {"t": "activity", "busy": "Recording", "recording": True, "progress": None}
         assert ask(port, "GET", "/api/activity")[1]["busy"] == "Recording"
@@ -352,7 +352,7 @@ def test_it_stops_at_once_after_a_recording_has_stopped(tmp_path):
     with engine(tmp_path, "--fake-input", str(take)) as (proc, lines):
         port = said(lines)["port"]
         status, started = ask(port, "POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
-                                                             "hostapi": "Test", "rate": 48000})
+                                                             "hostapi": "Test"})
         assert status == 200, started
         deadline = time.monotonic() + 20
         while (now := ask(port, "GET", "/api/record")[1])["seconds"] < 1:

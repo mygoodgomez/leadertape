@@ -51,7 +51,7 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     server.put("/api/settings", json={"output": {"formats": ["aiff"]}})   # what Settings says is made
     assert server.get("/api/record/inputs").json()["devices"][0]["name"] == "Test input"
     today = time.strftime("%Y-%m-%d")                                    # (or tomorrow, recorded over midnight)
-    r = server.post("/api/record", json={"device": "Test input", "hostapi": "Test", "rate": 48000,
+    r = server.post("/api/record", json={"device": "Test input", "hostapi": "Test",
                                          "tracklist_text": TRACKLIST})
     assert r.status_code == 200, r.text
     rip = r.json()["job"]                                                # the rip is there from Record
@@ -76,9 +76,10 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     assert job["recording"] == str(f) and job["recorded_here"] and job["ours"] and job["take_problem"] is None
     assert job["length"] == pytest.approx(len(take) / T.SR, abs=0.01)
     assert job["settings"]["output"]["formats"] == ["aiff"] and job["files_word"] == "AIFFs"
-    # The input and rate are remembered.
+    # The input is remembered. (Not a rate: it records at the one the interface is set to.)
     s = server.get("/api/settings").json()
-    assert (s["record_device"], s["record_hostapi"], s["record_first"], s["record_rate"]) == ("Test input", "Test", 1, 48000)
+    assert (s["record_device"], s["record_hostapi"], s["record_first"]) == ("Test input", "Test", 1)
+    assert "record_rate" not in s
     # A change to the rips' defaults keeps them.
     s = server.put("/api/settings", json={"clean": "light"}).json()
     assert s["clean"] == "light" and s["record_device"] == "Test input"
@@ -274,21 +275,21 @@ def test_leaving_new_rip_stops_a_check_and_never_a_take(server, tmp_path):
     assert status["result"]["file"] and not list(server.inbox.glob(".*"))
 
 
-def test_a_check_saves_nothing_and_listens_at_the_interfaces_own_rate(server, tmp_path):
-    """Listening isn't choosing: a check leaves Settings' interface as it was (Record keeps it). And it doesn't
-    ask for a rate, which would set the interface to it for every app using it."""
+def test_a_check_saves_nothing_and_record_keeps_the_interface(server, tmp_path):
+    """Listening isn't choosing: a check leaves Settings' interface as it was (Record keeps it). Neither asks for a
+    rate: both are at the one the interface is set to, which is the interface's, for every app using it."""
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
     before = server.get("/api/settings").json()
-    choice = {"device": "Test input", "hostapi": "Test", "first": 1, "rate": 96000}
+    choice = {"device": "Test input", "hostapi": "Test", "first": 1}
     assert server.post("/api/record", json={"mode": "check", **choice}).json()["phase"] == "checking"
-    assert server.recorder.order["rate"] is None
+    assert "rate" not in server.recorder.order
     assert server.get("/api/settings").json() == before
     server.post("/api/record/stop-check")
     server.recorder.wait(30)
     server.post("/api/record", json={"mode": "record", **choice})
-    assert server.recorder.order["rate"] == 96000
+    assert "rate" not in server.recorder.order
     kept = server.get("/api/settings").json()
-    assert (kept["record_device"], kept["record_hostapi"], kept["record_rate"]) == ("Test input", "Test", 96000)
+    assert (kept["record_device"], kept["record_hostapi"]) == ("Test input", "Test")
     server.post("/api/record/stop")
     server.recorder.wait(30)
 
@@ -301,7 +302,7 @@ def test_a_take_leaves_settings_it_cant_read_as_they_are(server, tmp_path, kept)
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
     path = tmp_path / "home" / "settings.json"
     path.write_text(kept)
-    r = server.post("/api/record", json={"mode": "record", "device": "Test input", "hostapi": "Test", "rate": 48000})
+    r = server.post("/api/record", json={"mode": "record", "device": "Test input", "hostapi": "Test"})
     assert r.json()["phase"] in ("starting", "recording"), r.text
     server.post("/api/record/stop")
     assert server.recorder.wait(30)["result"]["file"]
@@ -311,7 +312,7 @@ def test_a_take_leaves_settings_it_cant_read_as_they_are(server, tmp_path, kept)
 def test_a_check_stopped_while_it_starts(server, tmp_path):
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20, peak=0.05)))), speed=2)
     started = threading.Thread(target=server.recorder.start, args=("check",),
-                               kwargs={"device": None, "hostapi": None, "first": 1, "rate": None})
+                               kwargs={"device": None, "hostapi": None, "first": 1})
     started.start()
     deadline = time.monotonic() + 10
     while server.recorder.phase != "starting":
@@ -364,8 +365,7 @@ def test_the_interfaces_are_listed_afresh_while_a_check_listens(tmp_path, monkey
     """While a take records, the list is the last one (the interface is busy); while a check only listens, New
     rip's refresh asks again, so an interface just plugged in shows."""
     def device(name):
-        return {"name": name, "hostapi": "Core Audio", "channels": 2, "default_rate": 48000, "rates": [48000],
-                "default": True}
+        return {"name": name, "hostapi": "Core Audio", "channels": 2, "default_rate": 48000, "default": True}
     answers = iter([[device("TEST A")], [device("TEST B")]])
     monkeypatch.setattr("leadertape.server.app.subprocess.run",
                         lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(answers)), ""))
@@ -553,6 +553,24 @@ def test_the_file_turns_into_rf64_past_4_gb(tmp_path):
 
 
 # --- when things go wrong ------------------------------------------------------------------------------
+
+def test_another_app_changing_the_interfaces_rate(server, tmp_path):
+    """A DAW on the same interface sets it to another rate mid-side: the take stops there, keeping what's recorded,
+    and says why (tried with an Apollo, PortAudio's stream just stops; with other devices it carries on, wrongly)."""
+    take = T.take(T.up(3), *T.side(music_secs=40))
+    speed, changed_at = 8, 20.0
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=speed, rerate=[changed_at, 96000])
+    server.post("/api/record", json={})
+    result = server.recorder.wait(60)["result"]
+    assert result["reason"] == "rate_changed"
+    late = (result["seconds"] - changed_at) / speed                 # as for the device going away, below
+    assert 0 <= late <= record_worker.DEVICE_EVERY + 1.0, result["seconds"]
+    at = inputs.format_length(result["seconds"])
+    assert result["problem"] == (f"Another app set “{record_worker.FAKE_NAME}” to 96 kHz at {at}, so the recording "
+                                 f"stopped there: it was at {T.SR / 1000:g} kHz. What was recorded is kept.")
+    assert server.get(f"/api/jobs/{result['job']}").json()["take_problem"] == result["problem"]
+    assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(result["seconds"], abs=0.01)
+
 
 def test_the_interface_unplugged_while_recording(server, tmp_path):
     """The audio just stops coming (PortAudio says nothing): the take stops by itself, keeping what's recorded,

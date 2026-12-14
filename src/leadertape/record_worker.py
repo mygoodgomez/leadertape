@@ -9,11 +9,15 @@ the file (`wavfile`), and making sense of it (`live.Take`).
 Otherwise the first line on stdin is the job, as JSON:
 
     {"mode": "record" | "check", "device": "name" | null, "hostapi": "Core Audio" | null,
-     "first": 1, "channels": 2, "rate": 96000 | null, "folder": "...", "name": "Leadertape [...].wav",
+     "first": 1, "channels": 2, "folder": "...", "name": "Leadertape [...].wav",
      "stop_at_end": false, "stop_after_s": 60,
-     "fake": {"file": "...", "overflows": [12.5], "speed": 0} | null}
+     "fake": {"file": "...", "overflows": [12.5], "speed": 0, "rerate": [20.0, 48000]} | null}
 
-and the lines after it are commands: {"cmd": "stop" | "discard" | "dismiss" | "reset_hold", "id": "..."}.
+It records at the rate the interface is set to: Leadertape doesn't set it (it's the interface's, for every app
+using it; Audio MIDI Setup or the interface's own app sets it). And PortAudio, asked for another, doesn't set it
+either: it converts, so a "96 kHz" take from an interface at 44.1 kHz was 44.1 kHz audio (tried on 14 December 2026).
+
+The lines after the job are commands: {"cmd": "stop" | "discard" | "dismiss" | "reset_hold", "id": "..."}.
 The worker answers with JSON lines on stdout (`t` says which): ready, meter (the 50 ms peaks since the last,
 in dBFS), status, messages, then done, discarded or error. stdin closing (the server's gone) stops it, keeping
 what's recorded, and it goes on to save the take with no one to tell.
@@ -24,13 +28,20 @@ When things go wrong:
   device is asked after (`coreaudio`) every `DEVICE_EVERY`, and the take stops by itself (reason "input_lost"),
   keeping what's recorded, once it's gone or nothing has come for `NO_AUDIO_S`. Stopping a stream whose device
   has gone can hang, so the input is let go of after `CLOSE_WAIT_S` either way.
+- Another app (a DAW on the same interface) changes its sample rate: a device has one at a time, for every app
+  using it. Tried on 14 December 2026 with a UA Apollo, PortAudio's stream just stops ("cannot do in current
+  context") and nothing more comes; with the Studio Display's microphone it carries on, but with fewer frames a
+  second than the take's rate, so the file's time goes wrong. So the rate is asked after too, every
+  `DEVICE_EVERY`, and the take stops (reason "rate_changed"), keeping what's recorded, once it isn't the one it
+  started at.
 - The file can't be written (the disk full past the margin kept, the drive ejected): an error, and the take
   stays in its folder, hidden, and is given to its rip as one that didn't finish.
 
 `fake` plays a file into the recorder instead of an input, as fast as it's read (or `speed` times as fast as
 it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
 from there on, as an interface that's been unplugged, `gone_at` (s) has its device go away there while the audio
-carries on (as Core Audio does, from the default input), and `hang` makes letting go of it hang. `name` is
+carries on (as Core Audio does, from the default input), `rerate` ([s, Hz]) has another app set it to that rate
+there, and `hang` makes letting go of it hang. `name` is
 what the input's called (FAKE_NAME unless given), and no `file` is no interface at all (`leadertape serve
 --fake-input none`).
 """
@@ -52,7 +63,6 @@ from . import coreaudio, live, paths, wavfile
 from .folders import refused, shown
 from .inputs import sha256
 
-RATES = (44100, 48000, 88200, 96000, 176400, 192000)
 METER_EVERY = 0.1           # (s) meters are sent this often
 STATUS_EVERY = 0.5
 SYNC_EVERY = 5.0            # (s) the file's header is brought up to date this often
@@ -92,7 +102,7 @@ def sounddevice():
 
 def devices() -> list[dict]:
     """The inputs PortAudio sees now (it's started afresh in each worker, so an interface just plugged in is
-    there), with the sample rates each can record at."""
+    there), with the sample rate each is set to: the one it records at."""
     sd = sounddevice()
     apis = sd.query_hostapis()
     default = sd.default.device[0]
@@ -100,15 +110,8 @@ def devices() -> list[dict]:
     for i, d in enumerate(sd.query_devices()):
         if d["max_input_channels"] < 1:
             continue
-        rates = []
-        for r in RATES:
-            try:
-                sd.check_input_settings(device=i, channels=min(2, d["max_input_channels"]), samplerate=r, dtype="float32")
-                rates.append(r)
-            except Exception:  # noqa: BLE001  (PortAudio says no in many ways)
-                pass
         out.append({"name": d["name"], "hostapi": apis[d["hostapi"]]["name"], "channels": d["max_input_channels"],
-                    "default_rate": int(d["default_samplerate"]), "rates": rates, "default": i == default})
+                    "default_rate": int(d["default_samplerate"]), "default": i == default})
     return out
 
 
@@ -133,9 +136,11 @@ class DeviceInput:
         need = first + self.channels
         if need > info["max_input_channels"]:
             raise RuntimeError(f"“{info['name']}” has {info['max_input_channels']} inputs, not {need}.")
-        self.rate = int(job.get("rate") or info["default_samplerate"])
         self.name = info["name"]
         self.device_id = coreaudio.find(self.name)       # None: not on a Mac; it's known gone by the audio stopping
+        # The rate it's set to: Core Audio's, asked now, else PortAudio's, from when the worker started.
+        self.rate = (self.device_id is not None and coreaudio.rate(self.device_id)) or int(info["default_samplerate"])
+        self.started_at: int | None = None              # the device's own rate once it's started (coreaudio.rate)
 
         def callback(indata, frames, at, status):
             q.put((indata[:, first:need].copy(), bool(status.input_overflow)))
@@ -148,9 +153,15 @@ class DeviceInput:
 
     def start(self) -> None:
         self.stream.start()
+        if self.device_id is not None:
+            self.started_at = coreaudio.rate(self.device_id)
 
     def present(self) -> bool:
         return self.device_id is None or coreaudio.present(self.device_id)
+
+    def rate_now(self) -> int | None:
+        """The device's rate now, if it can be asked; the take's goes wrong once it isn't `started_at`."""
+        return None if self.started_at is None else coreaudio.rate(self.device_id)
 
     def close(self) -> None:
         """Let go of the input: at once (what it's still holding is the needle up after the music), and in the
@@ -188,6 +199,7 @@ class FakeInput:
         self.stopped = threading.Event()
         self.stall_at = fake.get("stall_at")
         self.played = 0.0                    # (s) of the file sent
+        self.started_at = self.rate
         self.thread = threading.Thread(target=self._play, daemon=True)
 
     def start(self) -> None:
@@ -229,6 +241,10 @@ class FakeInput:
 
     def present(self) -> bool:
         return self.fake.get("gone_at") is None or self.played < self.fake["gone_at"]
+
+    def rate_now(self) -> int | None:
+        at, to = self.fake.get("rerate") or (None, None)
+        return self.rate if at is None or self.played < at else int(to)
 
     def close(self) -> None:
         self.stopped.set()
@@ -287,6 +303,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
     last_audio = time.monotonic()
     ending = None                   # "stop" or "discard", once asked
     reason = None
+    rate_now = None                 # the device's rate, once another app has changed it
     try:
         while True:
             now = time.monotonic()
@@ -323,6 +340,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
                 last_device = now
                 if not source.present():
                     ending, reason = "stop", "input_lost"
+                elif (r := source.rate_now()) is not None and r != source.started_at:
+                    ending, reason, rate_now = "stop", "rate_changed", r
             if now - last_meter >= METER_EVERY:
                 last_meter = now
                 send_meters(take)
@@ -344,7 +363,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
     finally:
         source.close()
     if writer is None:
-        send(t="done", file=None, seconds=take.seconds, reason=reason)
+        send(t="done", file=None, seconds=take.seconds, reason=reason, rate_was=source.started_at, rate_now=rate_now)
         return
     # What the input had already given is kept: it's in the queue.
     if ending == "stop":
@@ -369,7 +388,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
     writer.path.replace(dest)
     send(t="saving", file=dest.name, seconds=take.seconds)
     save_scan(dest, take)
-    send(t="done", file=dest.name, seconds=take.seconds, reason=reason)
+    send(t="done", file=dest.name, seconds=take.seconds, reason=reason, rate_was=source.started_at, rate_now=rate_now)
 
 
 def main() -> int:

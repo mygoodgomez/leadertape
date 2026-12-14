@@ -1003,7 +1003,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             info = audio.probe(Path(fake_input["file"]))
             return {"devices": [{"name": fake_input.get("name", FAKE_NAME), "hostapi": "Test",
                                  "channels": info["channels"], "default_rate": info["sample_rate"],
-                                 "rates": [info["sample_rate"]], "default": True}],
+                                 "default": True}],
                     "problem": None}
         if listed and recorder.busy and recorder.mode == "record":
             return listed[-1]
@@ -1027,7 +1027,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
         """Check the level (nothing is saved), or record a take into the Recordings folder: a new rip's, or
-        `job`'s, waiting for its take. Record remembers the input and rate in Settings (a check doesn't: it only
+        `job`'s, waiting for its take. Record remembers the input in Settings (a check doesn't: it only
         listens); auto-stop, left out, is as Settings says."""
         if body.job:
             job_or_404(body.job)
@@ -1037,10 +1037,9 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
         # (A check, listening, saves nothing; nor does a recording, while the settings are left alone: `saved`.)
         if body.mode == "record" and not left:
-            d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
-                     record_rate=body.rate)
+            d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first)
             settings.write(defaults_file, schemas.Defaults(**d).model_dump())
-        return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
+        return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first,
                               stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
                               job=body.job)
 

@@ -275,7 +275,7 @@ function useInterface(routeKey: string) {
   if (!will) return { name: null, detail: null };
   const { dev, choice } = will;
   const inputs = dev.channels === 1 ? "Input 1" : `Inputs ${choice.first}–${choice.first + 1}`;
-  return { name: dev.name, detail: [inputs, khz(choice.rate ?? dev.default_rate), "24-bit"].join(" · ") };
+  return { name: dev.name, detail: [inputs, khz(dev.default_rate), "24-bit"].join(" · ") };
 }
 
 const AGAIN_MS = 10_000;

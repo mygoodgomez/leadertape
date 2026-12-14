@@ -3283,7 +3283,9 @@ def test_record_in_the_browser(record_server, page):
     page.goto(record_server)                                          # New rip: recording starts here
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     expect(page.get_by_text("isn't allowed to record")).to_have_count(0)     # the app's microphone: not in a browser
-    expect(page.get_by_role("combobox", name="Sample rate")).to_have_text("48 kHz")
+    # The rate the interface is set to, to read, not to choose: Leadertape doesn't set it.
+    expect(page.get_by_label("Sample rate")).to_have_text("48 kHz")
+    expect(page.get_by_role("combobox", name="Sample rate")).to_have_count(0)
     # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens when asked.
     expect(page.get_by_text("Not listening.")).to_be_visible()
     assert record_phase(page, record_server) == "idle"

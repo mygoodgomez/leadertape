@@ -46,7 +46,9 @@ export function useInterfaces({ fresh = false }: { fresh?: boolean } = {}) {
 
 // --- which one ----------------------------------------------------------------------------------------
 
-export interface InputChoice { device: string | null; hostapi: string | null; first: number; rate: number | null }
+/** The interface and which of its inputs. Not the sample rate: it records at the one the interface is set to, which
+ * Leadertape doesn't change (it's the interface's, for every app using it). */
+export interface InputChoice { device: string | null; hostapi: string | null; first: number }
 
 export function findDevice(devices: InputDevice[], c: InputChoice): InputDevice | undefined {
   return devices.find((d) => d.name === c.device && (!c.hostapi || d.hostapi === c.hostapi))
@@ -59,7 +61,7 @@ export function khz(rate: number) {
 
 /** The choice Settings keeps (the last one recorded with). */
 export function savedChoice(s: AppSettings): InputChoice {
-  return { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first, rate: s.record_rate };
+  return { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first };
 }
 
 /** Whether the interface Settings keeps (`kept`) is plugged in now: only then may a page listen to it without being
@@ -70,12 +72,12 @@ export function keptIsHere(devices: InputDevice[], kept: InputChoice): boolean {
 }
 
 /** What "Record" will record from, as New rip picks it: the saved interface if it's plugged in, else the Mac's
- * default (or the first), from its first pair of inputs at its own rate. */
+ * default (or the first), from its first pair of inputs. */
 export function willRecordFrom(devices: InputDevice[], saved: InputChoice): { dev: InputDevice; choice: InputChoice } | null {
   const dev = findDevice(devices, saved);
   if (dev) return { dev, choice: saved };
   const d = devices.find((x) => x.default) ?? devices[0];
-  return d ? { dev: d, choice: { device: d.name, hostapi: d.hostapi, first: 1, rate: null } } : null;
+  return d ? { dev: d, choice: { device: d.name, hostapi: d.hostapi, first: 1 } } : null;
 }
 
 // --- the choice kept ----------------------------------------------------------------------------------

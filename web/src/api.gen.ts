@@ -47,7 +47,6 @@ export interface AppSettings {
   record_device: string | null;
   record_hostapi: string | null;
   record_first: number;
-  record_rate: number | null;
   record_stop_at_end: boolean;
   record_stop_after_s: number;
   notify: NotifySettings;
@@ -141,7 +140,6 @@ export interface InputDevice {
   hostapi: string;
   channels: number;
   default_rate: number;
-  rates: number[];
   default: boolean;
 }
 
@@ -458,7 +456,7 @@ export interface RecordResult {
   file: string | null;
   job: string | null;
   seconds: number;
-  reason: "end" | "disk" | "input_lost" | null;
+  reason: "end" | "disk" | "input_lost" | "rate_changed" | null;
   problem: string | null;
 }
 
@@ -493,7 +491,6 @@ export interface RecordStart {
   device?: string | null;
   hostapi?: string | null;
   first?: number;
-  rate?: number | null;
   stop_at_end?: boolean | null;
   stop_after_s?: number | null;
   job?: string | null;
@@ -645,7 +642,6 @@ export interface SettingsEdit {
   record_device?: string | null;
   record_hostapi?: string | null;
   record_first?: number;
-  record_rate?: number | null;
   record_stop_at_end?: boolean;
   record_stop_after_s?: number;
   notify?: NotifyEdit;

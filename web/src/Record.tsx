@@ -114,8 +114,10 @@ export function useInputs() {
 }
 
 
-/** The interface, which pair of its inputs, and the sample rate, side by side. `fallback`: the interface shown is
+/** The interface, which pair of its inputs, and the sample rate it's set to (Leadertape doesn't change it), side by side. `fallback`: the interface shown is
  * only the one "Record" falls back on (none kept, or the kept one unplugged), so choosing it keeps it. */
+const RATE_TIP = "The rate the interface is set to, which it records at. To record at another, set the interface to it in Audio MIDI Setup or its own app.";
+
 export function InputPicker({ devices, value, onChange, disabled = false, fallback = false }: {
   devices: InputDevice[]; value: InputChoice; onChange: (c: InputChoice) => void; disabled?: boolean; fallback?: boolean;
 }) {
@@ -125,10 +127,6 @@ export function InputPicker({ devices, value, onChange, disabled = false, fallba
   const twice = (d: InputDevice) => devices.filter((x) => x.name === d.name).length > 1;
   const inputs = dev?.channels === 1 ? [{ value: 1, label: "Input 1" }]
     : Array.from({ length: pairs }, (_, k) => 2 * k + 1).map((f) => ({ value: f, label: `Inputs ${f}–${f + 1}` }));
-  const rates = dev ? [
-    { value: 0, label: `${khz(dev.default_rate)}, as the interface is set`, short: khz(dev.default_rate) },
-    ...dev.rates.filter((r) => r !== dev.default_rate).map((r) => ({ value: r, label: khz(r) })),
-  ] : [];
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,9rem)] gap-2">
@@ -139,19 +137,16 @@ export function InputPicker({ devices, value, onChange, disabled = false, fallba
           }))}
           onChange={(k) => {
             const d = devices.find((x) => key(x) === k);
-            if (d) onChange({ device: d.name, hostapi: d.hostapi, first: 1, rate: null });
+            if (d) onChange({ device: d.name, hostapi: d.hostapi, first: 1 });
           }} />
         <Select label="Inputs" disabled={disabled || !dev} value={dev ? value.first : null} options={inputs}
           onChange={(first) => onChange({ ...value, first })} />
-        <Select label="Sample rate" disabled={disabled || !dev} value={dev ? value.rate ?? 0 : null} options={rates}
-          onChange={(r) => onChange({ ...value, rate: r || null })} />
+        <p aria-label="Sample rate" {...help(RATE_TIP)}
+          className={cx("flex h-8 min-w-0 items-center border border-line-strong px-2.5 text-sm", (disabled || !dev) && "opacity-50")}>
+          <span className="truncate">{dev ? khz(dev.default_rate) : "—"}</span>
+        </p>
       </div>
       {dev && dev.channels === 1 && <p className="text-xs text-mute">This interface has one input: it records one channel.</p>}
-      {dev && value.rate !== null && value.rate !== dev.default_rate && (
-        <p className="text-xs text-mute">
-          The interface is set to {khz(dev.default_rate)}. Recording at {khz(value.rate)} sets it to that, for every app using it, until it's set back (in Audio MIDI Setup).
-        </p>
-      )}
     </div>
   );
 }
@@ -423,7 +418,7 @@ function useInputChoice() {
     api.settings().then((s) => {
       setKept(savedChoice(s));
       setChoice((c) => c ?? savedChoice(s));
-    }).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1, rate: null }));
+    }).catch(() => setChoice((c) => c ?? { device: null, hostapi: null, first: 1 }));
   }, []);
   const dev = devices && choice ? findDevice(devices, choice) : undefined;
   useEffect(() => {
@@ -433,7 +428,7 @@ function useInputChoice() {
   const choose = (c: InputChoice) => {
     setChoice(c);
     setKept(c);
-    api.saveSettings({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })
+    api.saveSettings({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first })
       .then(choiceKept).catch(() => {});
   };
   return { devices, why, reload, choice, setChoice, choose, kept, dev };
@@ -441,7 +436,7 @@ function useInputChoice() {
 
 /** "Scarlett 2i2 · inputs 1–2 · 48 kHz" */
 function inputLine(dev: InputDevice, c: InputChoice) {
-  return [dev.name, dev.channels > 2 && `inputs ${c.first}–${c.first + 1}`, khz(c.rate ?? dev.default_rate)].filter(Boolean).join(" · ");
+  return [dev.name, dev.channels > 2 && `inputs ${c.first}–${c.first + 1}`, khz(dev.default_rate)].filter(Boolean).join(" · ");
 }
 
 /** Set up and press Record, for a rip waiting for its take (New rip has RecordItNow, below). The input doesn't
@@ -476,7 +471,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const start = async (mode: "check" | "record") => {
     const s = await act(mode, () => api.record({
       mode, device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-      rate: choice?.rate ?? null, job: rip?.id ?? null,     // auto-stop: as Settings says
+      job: rip?.id ?? null,     // auto-stop: as Settings says
       tracklist_text: mode === "record" && !rip ? tracklistText : null,
     }));
     if (s?.job && mode === "record") {
@@ -494,7 +489,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
     : making ? "Recording waits while the files are made."
     : !dev ? "Choose the audio interface first." : tracklistProblem;
-  const rate = choice?.rate ?? dev?.default_rate ?? 48000;
+  const rate = dev?.default_rate ?? 48000;
   const diskLeft = status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE);
 
   return (
@@ -629,7 +624,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
     try {
       const s = await api.record({
         mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-        rate: choice?.rate ?? null, job: null, tracklist_text: tracklistText,       // auto-stop: as Settings says
+        job: null, tracklist_text: tracklistText,       // auto-stop: as Settings says
       });
       setStatus(s);
       if (s.job) {
@@ -652,7 +647,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
     : making ? "Recording waits while the files are made."
     : !dev ? "Choose the audio interface first."
     : tracklistProblem ? "The release info can't be read: fix it, or empty the box." : null;
-  const rate = choice?.rate ?? dev?.default_rate ?? 48000;
+  const rate = dev?.default_rate ?? 48000;
   const diskLeft = status ? status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE) : null;
   const problemNow = error ?? live.error;
   const reloadAll = () => {

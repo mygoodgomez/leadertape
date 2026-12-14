@@ -154,7 +154,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
   const recordPressed = useRef(false);                 // (Settings has no Record)
   const live = useLiveCheck({ status, setStatus, devices, kept, choice, dev, recordPressed });
   const choose = (c: InputChoice) => {
-    save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first, record_rate: c.rate })
+    save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first })
       .then(choiceKept);                               // (the sidebar's foot shows it)
   };
   const reloadAll = () => {
@@ -183,7 +183,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             </Callout>
           ) : (
             <div className="space-y-5">
-              <Row label="Interface" wide hint="What “Record” records from: the audio interface, which pair of its inputs, and the sample rate. Recording always makes a 24-bit WAV.">
+              <Row label="Interface" wide hint="What “Record” records from: the audio interface and which pair of its inputs. It records at the sample rate the interface is set to (in Audio MIDI Setup, or the interface's own app), always as a 24-bit WAV.">
                 <div className={cx("flex items-start gap-2", WIDE)}>
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
@@ -433,7 +433,7 @@ const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; examp
   { kind: "review", label: "Ready to review", example: "When “ID tracks” finishes: “Ready to review: Artist – Album”" },
   { kind: "made", label: "Files made", example: "When making the files finishes: “Files made: Artist – Album”" },
   { kind: "failed", label: "Something failed", example: "When “ID tracks” or making the files stops with an error: “ID'ing tracks failed: Artist – Album”" },
-  { kind: "take_stopped", label: "A recording stopped by itself", example: "When the interface goes away, the disk is almost full or the recorder stops while the record plays: “Recording stopped at 14:02: the interface went away.”" },
+  { kind: "take_stopped", label: "A recording stopped by itself", example: "When the interface goes away or another app changes its sample rate, the disk is almost full, or the recorder stops while the record plays: “Recording stopped at 14:02: the interface went away.”" },
   { kind: "take_end", label: "A recording reached the end of the record", example: "With “Auto-stop recording when the record ends”: “Needle's up: Artist – Album, 21:40 recorded”" },
 ];
 
