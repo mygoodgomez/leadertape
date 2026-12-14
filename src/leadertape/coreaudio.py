@@ -3,7 +3,8 @@
 PortAudio isn't told when the device it's recording from goes away (unplugged, or a virtual device switched
 off), and Core Audio can carry its input on from the Mac's default input instead, as if nothing happened: a take
 would go on recording the room through the Mac's microphone. So the recorder finds its device here by name (as
-PortAudio names it) and keeps asking whether it's still there.
+PortAudio names it) and keeps asking whether it's still there, and at what sample rate: a device has one at a time,
+shared by every app using it, and one of them (a DAW) can change it under the take.
 
 Elsewhere than macOS, or if Core Audio can't be reached, devices can't be found (`find` gives None), and the
 recorder goes by whether audio keeps coming.
@@ -11,7 +12,7 @@ recorder goes by whether audio keeps coming.
 
 import ctypes
 import ctypes.util
-from ctypes import byref, c_uint32, c_void_p, sizeof
+from ctypes import byref, c_double, c_uint32, c_void_p, sizeof
 
 SYSTEM = 1                  # kAudioObjectSystemObject
 UTF8 = 0x08000100           # kCFStringEncodingUTF8
@@ -89,3 +90,14 @@ def present(device: int) -> bool:
     if ca.AudioObjectGetPropertyData(device, byref(_address("livn")), 0, None, byref(size), byref(alive)):
         return False
     return bool(alive.value)
+
+
+def rate(device: int) -> int | None:
+    """The sample rate the device is at now (Audio MIDI Setup's Format), or None if it can't be asked."""
+    if not _LIBS:
+        return None
+    ca, _ = _LIBS
+    value, size = c_double(), c_uint32(sizeof(c_double))
+    if ca.AudioObjectGetPropertyData(device, byref(_address("nsrt")), 0, None, byref(size), byref(value)):
+        return None
+    return round(value.value) or None

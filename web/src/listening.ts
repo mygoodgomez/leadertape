@@ -116,7 +116,7 @@ export function useLiveCheck({ status, setStatus, devices, kept, choice, dev, re
     setError(null);
     setPending(true);
     starting.current = api.record({
-      mode: "check", device: choice.device, hostapi: choice.hostapi, first: choice.first, rate: null,
+      mode: "check", device: choice.device, hostapi: choice.hostapi, first: choice.first,
       job: null, tracklist_text: null,
     }).then(setStatus).catch((e) => {
       mine.current = false;

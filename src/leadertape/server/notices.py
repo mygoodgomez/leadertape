@@ -7,8 +7,9 @@ with --no-notify. The kinds, and what each is for:
 - review: ID'ing tracks finished, the rip is ready to review.
 - made: making the files finished.
 - failed: ID'ing tracks or making the files stopped with an error (not when it was stopped on purpose).
-- take_stopped: a recording stopped by itself because something went wrong (the interface went away, the disk is
-  almost full, the recorder stopped unexpectedly): the record's still playing and nothing's recording it.
+- take_stopped: a recording stopped by itself because something went wrong (the interface went away or another
+  app changed its sample rate, the disk is almost full, the recorder stopped unexpectedly): the record's still
+  playing and nothing's recording it.
 - take_end: a recording stopped by itself at the end of the record (Auto-stop recording when the record ends, in
   Settings).
 
