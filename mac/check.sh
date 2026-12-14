@@ -796,7 +796,7 @@ WHERE=$(/usr/bin/python3 -c 'import sys; print(" › ".join(p for p in sys.argv[
 [ "$(field "$H" placement.is)" = "hidden copy" ] || fail "in Downloads, it's $(field "$H" placement.is)"
 [ "$(field "$H" placement.text)" = "Opened in $WHERE, it's run by macOS from a hidden copy that can't be updated. $MOVE" ] ||
   fail "the sheet says “$(field "$H" placement.text)”"
-ok "opened in Downloads, a hidden copy: “Opened in … › Downloads, it's run by macOS from a hidden copy that can't be updated. $MOVE”"
+ok "opened in Downloads, a hidden copy: “Opened in … › Downloads, it's run by macOS from a hidden copy that can't be updated. ${MOVE}”"
 answer "$H" "Quit and open Applications"
 all_gone
 [ "$(field "$H" placement.answer)" = "Quit and open Applications" ] || fail "the sheet's answer: $(field "$H" placement.answer)"
