@@ -14,6 +14,7 @@ import {
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
 } from "./api";
 import { useTheme } from "./theme";
+import { useSystemSettings } from "./systemSettings";
 import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, sendable, type useRipTracklist } from "./Tracklist";
 import {
@@ -728,13 +729,18 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
  * button has it asked again (or opens System Settings where it can't be). Nothing in a browser. */
 function MicrophoneRefused() {
   const allowed = useMicrophoneAllowed();
+  const microphone = useSystemSettings()?.microphone;
   if (allowed !== "denied" && allowed !== "restricted") return null;
+  // Where macOS can't be made to ask again: System Settings, at Microphone in this macOS's words (systemSettings.ts).
+  const otherwise = !microphone ? "System Settings opens."
+    : microphone.opens ? `System Settings opens at ${microphone.pane}.`
+    : `System Settings opens: go to ${microphone.pane}.`;
   return (
     <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-sm text-accent-ink">
       Leadertape isn't allowed to record from your interface.
       {allowed === "denied" ? (
         <Button variant="ghost" onClick={host.askForMicrophone}
-          {...help("macOS asks again whether Leadertape may record. Where it can't, System Settings opens at Microphone.")}>
+          {...help(`macOS asks again whether Leadertape may record. Where it can't, ${otherwise}`)}>
           Ask for permission again
         </Button>
       ) : <span>This Mac's administrator decides that.</span>}

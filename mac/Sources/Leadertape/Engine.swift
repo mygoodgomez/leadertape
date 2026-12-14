@@ -79,6 +79,10 @@ final class Engine {
     /// A file to show in the Finder (`{"t": "reveal", "path"}`: B6), on the main queue.
     var onReveal: ((String) -> Void)?
 
+    /// System Settings' places for this Mac's macOS, from the ready line: each one's words and address, by name
+    /// (SystemSettings.swift). Nil until the engine is ready.
+    private(set) var settingsPlaces: [String: Any]?
+
     var pid: Int32? { process?.processIdentifier }
     var running: Bool { process?.isRunning ?? false }
 
@@ -90,6 +94,7 @@ final class Engine {
         env["PYTHONDONTWRITEBYTECODE"] = "1"      // nothing is written inside a signed bundle
         env["PYTHONNOUSERSITE"] = "1"
         env["LEADERTAPE_TOKEN"] = token
+        env["LEADERTAPE_MACOS"] = macOSVersion    // for System Settings' words and addresses (SystemSettings.swift)
         env.removeValue(forKey: "LEADERTAPE_FAKE_INPUT")
         env.removeValue(forKey: "LEADERTAPE_SHELL_INFO")
         return env
@@ -174,8 +179,10 @@ final class Engine {
             case "ready":
                 guard let port = (obj["port"] as? NSNumber)?.intValue else { continue }
                 note("engine ready on port \(port), version \(obj["version"] ?? "?")")
+                let places = obj["settings"] as? [String: Any]
                 DispatchQueue.main.async {
                     self.readyBy?.cancel()
+                    self.settingsPlaces = places
                     self.port = port
                     self.onReady?(port)
                 }

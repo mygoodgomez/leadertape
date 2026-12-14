@@ -162,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 note("tccutil reset Microphone \(app): \(said)")
                 guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
                     note("the microphone: System Settings opened instead")
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                    openSystemSettings("microphone")
                     return
                 }
                 tellMicrophone()           // unasked, while macOS's question is on the screen
@@ -333,6 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "window_open": window?.isVisible ?? false, "awake": awake.reason ?? NSNull(), "asked": quitting.asked,
             "notified": notices.notified, "held": notices.held, "clicked": notices.clicked ?? NSNull(),
             "switches": switchesInfo(), "menu_bar": menuBar.info(), "finder": finderInfo(), "placement": placementAsk.info,
+            "settings_opened": settingsOpened,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])

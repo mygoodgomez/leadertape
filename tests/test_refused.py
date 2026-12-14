@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="root can use any fold
 
 TOKEN = "TEST-token"
 TRACKLIST = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\nA2  Second  0:20\n"
-SETTINGS = "System Settings › Privacy & Security › Files and Folders"
+SETTINGS = "System Settings › Privacy & Security › Files & Folders"      # (on macOS 27: conftest.MACOS)
 
 
 @contextmanager
@@ -93,15 +93,15 @@ def test_the_sentence():
     vinyl = Path.home() / "Documents" / "Vinyl"
     assert str(folders.NotAllowed(vinyl, app=True, choose="here")) == (
         "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
-        "and Folders, or choose another folder.")
+        "& Folders, or choose another folder.")
     assert str(folders.NotAllowed(vinyl, app=False, choose="here")) == (
         "Leadertape isn't allowed to use Documents › Vinyl. Choose another folder.")
     assert str(folders.NotAllowed(vinyl, app=True, choose="settings")) == (
         "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
-        "and Folders, or choose another in Settings › Files & Output.")
+        "& Folders, or choose another in Settings › Files & Output.")
     assert str(folders.NotAllowed(vinyl, app=True)) == (
         "Leadertape isn't allowed to use Documents › Vinyl. Allow it in System Settings › Privacy & Security › Files "
-        "and Folders.")
+        "& Folders.")
     assert str(folders.NotAllowed(Path("/Volumes/Records/Vinyl"))) == "Leadertape isn't allowed to use Records › Vinyl."
     assert folders.refused(PermissionError(errno.EPERM, "Operation not permitted"))
     assert folders.refused(PermissionError(errno.EACCES, "Permission denied"))

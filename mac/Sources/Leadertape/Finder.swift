@@ -156,9 +156,9 @@ extension AppDelegate {
         alert.informativeText = refused.dropFirst().joined(separator: "\n")
         alert.addButton(withTitle: "OK")
         if notAllowed { alert.addButton(withTitle: "Open System Settings") }
-        let answered = { (response: NSApplication.ModalResponse) in
+        let answered = { [self] (response: NSApplication.ModalResponse) in
             guard response == .alertSecondButtonReturn else { return }
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+            openSystemSettings("files_and_folders")
         }
         if window.attachedSheet == nil { alert.beginSheetModal(for: window, completionHandler: answered) } else { answered(alert.runModal()) }
     }

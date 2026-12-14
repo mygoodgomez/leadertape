@@ -311,7 +311,7 @@ When something goes wrong, what's recorded is kept:
 
 The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If Leadertape or the Mac stops while recording, the recording goes to its rip when Leadertape starts again. What was measured while recording is kept, so **ID tracks** doesn't read the file again.
 
-The first time, macOS asks whether the app that started `leadertape serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings → Privacy & Security → Microphone.
+The first time, macOS asks whether the app that started `leadertape serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings › Privacy & Security › Microphone.
 
 **Settings** sets what new rips start with (cleanup, volume, what they make, and what the files are called; each rip's review can change them for that rip), where recordings and files go, the interface to record from and auto-stop, which notifications are sent, and saves a Discogs token. If the server stops, the page says so and reconnects by itself when it's back.
 
@@ -325,7 +325,7 @@ The Mac running `leadertape serve` shows a notification when something happens t
 - **A recording stopped by itself**: the interface went away, the disk is almost full, or the recorder stopped, while the record is still playing.
 - **A recording reached the end of the record**: with **Auto-stop recording when the record ends**, the run-out groove has played, or the needle's been up, for the time chosen after the music.
 
-Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`), so with `--lan` the phone and the Mac share it. **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings → Notifications they're listed under Script Editor. `--no-notify` turns them all off until Leadertape starts again, whatever Settings says.
+Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`), so with `--lan` the phone and the Mac share it. **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings › Notifications they're listed under Script Editor. `--no-notify` turns them all off until Leadertape starts again, whatever Settings says.
 
 Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify` (no notifications), and:
 

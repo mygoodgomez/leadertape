@@ -19,6 +19,10 @@
 // "restricted"), as if it had been switched off in System Settings and the window had come back to the front.
 // "Ask for permission again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless
 // set).
+//
+// Another macOS, for System Settings' words (systemSettings.ts): those are the engine's, so it's the engine that
+// pretends, started with LEADERTAPE_MACOS set (`LEADERTAPE_MACOS=14.6 leadertape serve --fake-host`), as the app
+// starts it with the Mac's.
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";

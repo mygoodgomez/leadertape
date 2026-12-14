@@ -26,6 +26,9 @@
 # app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the app's is left running, and
 # that the rip is still there.
 #
+# The engine goes by this Mac's macOS, as the shell gives it, for System Settings' words (issue #148), and "Open
+# System Settings" for a refused folder would open the address the engine's table has for it (a check opens nothing).
+#
 # Without the token the app made, the engine refuses everything, the page itself, an event stream and the audio
 # included, and the page isn't written with it (issue #141): the shell gives the page it, and puts it in the web view's
 # cookies, with which the page fetches, streams, and plays the recording on an <audio> element (muted).
@@ -401,6 +404,11 @@ api() {
   [ "$status" = 200 ] || fail "$1 $2 answered $status: $(cat "$T/answer.json")"
 }
 api GET /api/system
+# System Settings, in the words of this Mac's macOS (issue #148): the engine goes by the one the shell gave it.
+MACOS=$(field "$T/answer.json" macos.version)
+[ "${MACOS%.0}" = "$(sw_vers -productVersion)" ] || fail "the engine goes by macOS $MACOS, not $(sw_vers -productVersion)"
+FILES_AND_FOLDERS=$(field "$T/answer.json" macos.files_and_folders.words)
+ok "System Settings as macOS $MACOS has it: “${FILES_AND_FOLDERS}”"
 api GET /api/record/inputs
 DEVICE=$(field "$T/answer.json" devices.0.name)
 [ -n "$DEVICE" ] || fail "no pretend interface"
@@ -535,7 +543,7 @@ ok "in the window, by the cookie: a fetch, the recorder's event stream, and $(ba
 # guards once the person has said no (a check mustn't put macOS's question on the screen). Settings › Files & Output
 # and Record say so in the engine's sentence, with where macOS allows it, and nothing is recorded.
 chmod 500 "$T/Recordings"
-NOT_ALLOWED="Leadertape isn't allowed to use $(printf '%s' "${T#/}/Recordings" | sed 's|/| › |g'). Allow it in System Settings › Privacy & Security › Files and Folders, or choose another"
+NOT_ALLOWED="Leadertape isn't allowed to use $(printf '%s' "${T#/}/Recordings" | sed 's|/| › |g'). Allow it in $FILES_AND_FOLDERS, or choose another"
 api GET /api/settings/folders
 [ "$(field "$T/answer.json" recordings_folder.problem)|$(field "$T/answer.json" recordings_folder.refused)" = \
   "$NOT_ALLOWED folder.|True" ] || { chmod 755 "$T/Recordings"; fail "Settings › Files & Output: $(cat "$T/answer.json")"; }
@@ -548,6 +556,14 @@ chmod 755 "$T/Recordings"
 api GET /api/record
 [ "$(field "$T/answer.json" phase)" = idle ] || fail "the recorder is $(field "$T/answer.json" phase)"
 ok "the Recordings folder refused: “${NOT_ALLOWED%%. Allow*}. Allow it in System Settings › …”, in Settings and from Record"
+# Its "Open System Settings": the shell opens the address the engine's table has for this macOS (a check opens
+# nothing: it says what it would have).
+WANT=$("$APP/Contents/Resources/python/bin/python3" -I -B -c 'import sys
+from leadertape import macos
+print(macos.place("files_and_folders", sys.argv[1]).address)' "$MACOS")
+in_page "$I" 'window.leadertapeHost.post({name: "openFilesAndFoldersSettings", args: []}); ""'
+until_said "$I" settings_opened.0 "$WANT" 5
+ok "“Open System Settings” for a folder: $WANT"
 
 # Notifications: what the shell would have shown, written into its info file. The test notification first, about
 # no rip, so clicking it goes to Rips.

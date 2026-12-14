@@ -58,6 +58,16 @@ def private_places(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
 
 
+# The macOS every test goes by (macos.py), whatever this Mac's is, so System Settings' words don't change with it. A
+# test of another sets LEADERTAPE_MACOS itself, or takes it away to go by the Mac's own.
+MACOS = "27.2"
+
+
+@pytest.fixture(autouse=True)
+def one_macos(monkeypatch):
+    monkeypatch.setenv("LEADERTAPE_MACOS", MACOS)
+
+
 @pytest.fixture(autouse=True)
 def no_outside_calls(monkeypatch):
     """A backstop: tests pass their own services (`offline`), so reaching the network means a test forgot

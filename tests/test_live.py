@@ -293,7 +293,7 @@ def test_quiet_music_doesnt_stop_the_recording(name, parts):
 
 def test_no_signal():
     take, _, said = record(np.zeros((T.SR * 12, 2), np.float32))
-    assert set(said) == {"no_signal"} and "Privacy & Security → Microphone" in said["no_signal"]
+    assert set(said) == {"no_signal"} and "under System Settings › Privacy & Security › Microphone, then" in said["no_signal"]
     take, _, said = record(np.zeros((T.SR * 8, 2), np.float32))
     assert not said                                   # not before 10 s
 

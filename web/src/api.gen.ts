@@ -654,6 +654,20 @@ export interface SettingsEdit {
   discogs_token?: string | null;
 }
 
+export interface SettingsPlace {
+  words: string;
+  pane: string;
+  opens: boolean;
+}
+
+/** Where in System Settings Leadertape sends the person, for the macOS of the Mac it runs on (macos.py). */
+export interface SettingsPlaces {
+  version: string;
+  microphone: SettingsPlace;
+  files_and_folders: SettingsPlace;
+  notifications: SettingsPlace;
+}
+
 export interface Split {
   index: number;
   time: number;
@@ -677,6 +691,7 @@ export interface SystemInfo {
   recordings_folder: string;
   files_folder: string;
   running: string | null;
+  macos: SettingsPlaces | null;
 }
 
 export interface TakeNow {

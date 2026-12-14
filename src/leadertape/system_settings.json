@@ -1,0 +1,92 @@
+{
+  "about": [
+    "Where in System Settings Leadertape sends the person, for each macOS it runs on (issue #148): the one table, read",
+    "by the engine (leadertape/macos.py), which gives the page its words (/api/system's `macos`) and the Mac app its",
+    "addresses (the ready line). Each place, by macOS version (its major number): `pane`, the names from System",
+    "Settings in, as on the screen; `address`, what opens System Settings there (null where none is known: the app's",
+    "button then opens System Settings itself, and the words say where to go); `source`, where the words and the",
+    "address come from; `checked`, null until someone has looked, else on which macOS, when, and how. A macOS newer",
+    "than the table knows gets the newest entry; an older one, the oldest. `{bundle_id}` in an address is the app's."
+  ],
+  "app": "System Settings",
+  "places": {
+    "microphone": {
+      "14": {
+        "pane": ["Privacy & Security", "Microphone"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        "source": "Words: Apple's Mac User Guide for macOS 14, “Control access to the microphone on Mac”. Address: the one used since macOS 13, not documented by Apple.",
+        "checked": null
+      },
+      "15": {
+        "pane": ["Privacy & Security", "Microphone"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        "source": "Words: Apple's Mac User Guide for macOS 15, “Control access to the microphone on Mac”. Address: as on 14, not documented by Apple.",
+        "checked": null
+      },
+      "26": {
+        "pane": ["Privacy & Security", "Microphone"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        "source": "Words: Apple's Mac User Guide for macOS 26, “Control access to the microphone on Mac”. Address: as on 14, not documented by Apple.",
+        "checked": null
+      },
+      "27": {
+        "pane": ["Privacy & Security", "Microphone"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        "source": "The system's own files, on 27.2.1: SecurityPrivacyExtension.appex in /System/Library/ExtensionKit/Extensions.",
+        "checked": "27.2.1, 14 December 2026, from the system's files only, not by eye and not opened: the pane's name “Privacy & Security” (InfoPlist.loctable, en) and the row's “Microphone” (Localizable.loctable, MICROPHONE); the extension takes x-apple.systempreferences: addresses by its old name com.apple.preference.security (Info.plist, legacyBundleIdentifier, allowsXAppleSystemPreferencesURLScheme), and Privacy_Microphone is one of its places (its search terms, and its binary)."
+      }
+    },
+    "files_and_folders": {
+      "14": {
+        "pane": ["Privacy & Security", "Files and Folders"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        "source": "Words: Apple's Mac User Guide for macOS 14, “Control access to files and folders on Mac” (“Files and Folders”, in words). Address: the one used since macOS 13, not documented by Apple.",
+        "checked": null
+      },
+      "15": {
+        "pane": ["Privacy & Security", "Files & Folders"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        "source": "Words: Apple's Mac User Guide for macOS 15, “Control access to files and folders on Mac” (“Files & Folders”, with an ampersand, from 15 on). Address: as on 14, not documented by Apple.",
+        "checked": null
+      },
+      "26": {
+        "pane": ["Privacy & Security", "Files & Folders"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        "source": "Words: Apple's Mac User Guide for macOS 26, “Control access to files and folders on Mac”. Address: as on 14, not documented by Apple.",
+        "checked": null
+      },
+      "27": {
+        "pane": ["Privacy & Security", "Files & Folders"],
+        "address": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        "source": "The system's own files, on 27.2.1: SecurityPrivacyExtension.appex in /System/Library/ExtensionKit/Extensions.",
+        "checked": "27.2.1, 14 December 2026, from the system's files only, not by eye and not opened: the row's name “Files & Folders” (Localizable.loctable, FILE_ACCESS_COMBINED), in “Privacy & Security” as for the microphone; Privacy_FilesAndFolders is one of the extension's places (its search terms, and its binary), by the same old name."
+      }
+    },
+    "notifications": {
+      "14": {
+        "pane": ["Notifications"],
+        "address": "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}",
+        "source": "Words: Apple's Mac User Guide for macOS 14, “Change Notifications settings on Mac” (each app under Application Notifications). Address: the one used since macOS 13, not documented by Apple.",
+        "checked": null
+      },
+      "15": {
+        "pane": ["Notifications"],
+        "address": "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}",
+        "source": "Words: Apple's Mac User Guide for macOS 15, “Change Notifications settings on Mac”. Address: as on 14, not documented by Apple.",
+        "checked": null
+      },
+      "26": {
+        "pane": ["Notifications"],
+        "address": "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}",
+        "source": "Words: Apple's Mac User Guide for macOS 26, “Change Notifications settings on Mac”. Address: as on 14, not documented by Apple.",
+        "checked": null
+      },
+      "27": {
+        "pane": ["Notifications"],
+        "address": "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}",
+        "source": "The system's own files, on 27.2.1: NotificationsSettings.appex in /System/Library/ExtensionKit/Extensions.",
+        "checked": "27.2.1, 14 December 2026, from the system's files only, not by eye and not opened: the pane's name “Notifications” (InfoPlist.loctable, en), and the extension, com.apple.Notifications-Settings.extension, takes x-apple.systempreferences: addresses (Info.plist, allowsXAppleSystemPreferencesURLScheme). Not found in its files: that ?id= opens it at one app's notifications."
+      }
+    }
+  }
+}

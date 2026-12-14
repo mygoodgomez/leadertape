@@ -2,7 +2,7 @@
 (docs/mac-app-plan.md, A2). Without --app, none of this is used.
 
 - **stdout is the shell's**: one JSON object a line, and nothing else. `{"t": "ready", "port": 8766, "version":
-  "0.1.0"}` once the server is listening (with `--port 0`, on the free port it was given); `{"t": "notify", "kind":
+  "0.1.0", "settings": {…}}` once the server is listening (with `--port 0`, on the free port it was given); `{"t": "notify", "kind":
   "review", "text": "…", "rip": "<id>"}` for each notification, which the shell shows instead of osascript, unless
   Leadertape is in front (the test notification's kind is `test`, with no rip: shown even then). Everything for a person goes to stderr, which the shell writes to a
   log: anything else written to stdout, by Leadertape, a library or a child process, goes there too.
@@ -19,6 +19,10 @@
   before quitting is /api/activity's `quit`, asked for when it quits: the words, like everything about rips, are the
   engine's. `recording` is true from a recording's start until it's saved: the app's menu bar item (B5) shows it
   meanwhile, from /api/record/events, as the page does.
+- **System Settings' places come from here** (issue #148): the shell gives the engine the Mac's macOS in
+  LEADERTAPE_MACOS, and the ready line's `settings` are the places in System Settings for it, by name (macos.py:
+  `microphone`, `files_and_folders`, `notifications`), each `{"words", "pane", "address"}`, for the shell's buttons
+  to open. `{bundle_id}` in an address is the app's.
 - **Show in Finder is the shell's**: `{"t": "reveal", "path": "…"}`, for the shell to show the file in the Finder
   (B6), so a launch of the app for a check can say what it would have shown instead of opening a Finder window.
 """
@@ -31,6 +35,8 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from .. import macos
 
 TOKEN_VAR = "LEADERTAPE_TOKEN"
 SHORTEST_TOKEN = 16             # characters: the shell makes a long random one each launch
@@ -55,7 +61,9 @@ class Shell:
                 pass
 
     def ready(self, port: int) -> None:
-        self.line(t="ready", port=port, version=importlib.metadata.version("leadertape"))
+        """Listening on `port`. With System Settings' places for the macOS the shell gave (macos.py), for its "Open
+        System Settings" buttons: their words and the address that opens each (null where none is known)."""
+        self.line(t="ready", port=port, version=importlib.metadata.version("leadertape"), settings=macos.places())
 
     def notify(self, kind: str, text: str, rip: str | None) -> None:
         """A notification, for the shell to show (see notices.Notifier)."""

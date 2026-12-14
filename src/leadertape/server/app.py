@@ -34,8 +34,8 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, metadata, migrate, output, paths, pipeline,
-                reporting, settings, tracklist)
+from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, macos, metadata, migrate, output, paths,
+                pipeline, reporting, settings, tracklist)
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
@@ -291,6 +291,13 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     # --- system and settings ----------------------------------------------------------------------
 
+    def settings_places() -> dict | None:
+        """System Settings' places for this Mac's macOS, in words, for the page (the app's shell has their addresses)."""
+        if (version := macos.version()) is None:
+            return None
+        return {"version": version, **{name: {"words": p["words"], "pane": p["pane"], "opens": p["address"] is not None}
+                                       for name, p in macos.places(version).items()}}
+
     @app.get("/api/system")
     def system() -> schemas.SystemInfo:
         def free_gb(p: Path) -> float:
@@ -301,6 +308,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             "free_gb": free_gb(files_folder.path),
             "recordings_folder": str(recordings_folder.path), "files_folder": str(files_folder.path),
             "running": jobs.running,
+            "macos": settings_places(),
         }
 
     @app.get("/api/activity")
