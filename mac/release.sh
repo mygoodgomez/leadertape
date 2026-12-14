@@ -14,7 +14,7 @@
 #    this script at its end, here or on origin.
 # 2. mac/build.sh builds the app (B1) and signs it inside out, with the identity and the hardened runtime, and a
 #    secure timestamp. Every program and library in it is checked for both.
-# 3. The build number: see "TO WIRE UP", below.
+# 3. The build number, made from the version (mac/build-number.sh), checked higher than the last release's.
 # 4. The disk image: Leadertape and a shortcut to Applications, side by side in a plain window that opens with the
 #    image (no background, no toolbar or sidebar, large icons). Compressed, so it's read-only. Made by dmgbuild (from
 #    PyPI, pinned and checked, into mac/.cache), which lays out the window by writing its .DS_Store itself: no Finder
@@ -95,6 +95,28 @@ elif [ $KIND = release ]; then
 else
   echo "$VERSION: not released here (and there's no origin to ask)"
 fi
+# The build number (issue #136): higher than the last release's. Installed copies take an update only when its
+# build number (CFBundleVersion) is higher than their own, so a lower one would never reach them. It's made from the
+# version by mac/build-number.sh (0.1.0 is 100). The last release's is the newest in the appcast, when it's given
+# (LEADERTAPE_APPCAST: the feed as published, a file, from C2 on); until there's one, the newest tag v<version>'s,
+# here or on origin (0 before the first release).
+build_number_is_higher_than_the_last_release() {
+  local last=0 v n a b c
+  if [ -n "${LEADERTAPE_APPCAST:-}" ]; then
+    "$MAC/build-number.sh" check "$LEADERTAPE_APPCAST" || refuse "the build number isn't higher than the last release's (above)."
+    return
+  fi
+  for v in $( { git -C "$ROOT" tag -l 'v*'
+               git -C "$ROOT" ls-remote --tags --refs origin 'refs/tags/v*' 2>/dev/null | sed 's|.*refs/tags/||'; } |
+             sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'); do
+    IFS=. read -r a b c <<<"$v"
+    n=$(( 10#$a * 10000 + 10#$b * 100 + 10#$c ))      # as mac/build-number.sh makes it
+    if (( n > last )); then last=$n; fi
+  done
+  "$MAC/build-number.sh" check "$last" || refuse "the build number isn't higher than the last release's (above)."
+}
+build_number_is_higher_than_the_last_release
+BUILD=$("$MAC/build-number.sh")
 # What's tagged must be what's built.
 dirty=$(git -C "$ROOT" status --porcelain)
 if [ -n "$dirty" ]; then
@@ -137,17 +159,9 @@ done < <(find "$APP" -type f \( -name '*.so' -o -name '*.dylib' -o -perm +111 \)
 authority=$(codesign -d -vv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)
 echo "$n programs and libraries, each with the hardened runtime: ${authority:-ad hoc}"
 
-# ---- 3. The build number.
-# ======================================================================================================================
-# TO WIRE UP (issue #136): refuse a build number that isn't higher than the last release's. Installed copies take an
-# update only when its build number (CFBundleVersion) is higher than their own, so a lower one would never reach them.
-# How the build number is made, and where the last release's is read from (C2's appcast, or the newest tag's), is
-# #136's to settle; until then this says what the build number is, and checks nothing.
-build_number_is_higher_than_the_last_release() {
-  echo "build number $1: not yet checked against the last release's (issue #136)"
-}
-# ======================================================================================================================
-build_number_is_higher_than_the_last_release "$(plist CFBundleVersion)"
+# ---- 3. The build number, as built: the one checked above (mac/build-number.sh's).
+[ "$(plist CFBundleVersion)" = "$BUILD" ] ||
+  refuse "the app was built with the build number $(plist CFBundleVersion), but mac/build-number.sh makes $BUILD from $VERSION."
 
 # ---- 4. The disk image.
 say "The disk image"

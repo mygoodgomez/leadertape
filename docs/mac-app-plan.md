@@ -1148,8 +1148,8 @@ signed with a certificate or notarised yet.
   the image is notarised and checked, for Nik to push; a version tagged here or on origin is refused before
   anything is built, and so is a release with changes not committed. `mac/build.sh` builds and signs, as B1 does;
   then every program and library in the app is checked for the hardened runtime, and with an identity for a
-  secure timestamp and a Developer ID. The build number isn't checked yet: a marked function, `TO WIRE UP (issue
-  #136)`, is where it will be. Then the disk image, signed as the app is, notarised (`notarytool submit --wait`, and
+  secure timestamp and a Developer ID. The build number (#136) must be higher than the last release's: the newest in
+  the appcast when `LEADERTAPE_APPCAST` names it (C2), and until then the newest tag `v<version>`, here or on origin. Then the disk image, signed as the app is, notarised (`notarytool submit --wait`, and
   Apple's log when it's refused), stapled, and checked as a download: a copy marked as a browser marks one, opened
   by Gatekeeper (`spctl -a -t open --context context:primary-signature`), mounted, and the app on it assessed
   (`spctl -a -vv`) and verified (`codesign --verify --deep --strict`).
@@ -1172,7 +1172,7 @@ signed with a certificate or notarised yet.
   ad-hoc image mounts read-only with Leadertape and the shortcut, the app verifies, nothing is tagged; a version
   tagged here, then only on origin, is refused before building; `install.sh` refuses without an identity, or with one
   that isn't in the keychain, and with `--ad-hoc` replaces what's in a temporary folder.
-- **Not done:** everything that needs the certificate (steps above), and the build number (#136).
+- **Not done:** everything that needs the certificate (steps above).
 
 **Before the first copy leaves:**
 - **The repo is public** (decided 12 December: it will be by the time anyone else uses the app). The app

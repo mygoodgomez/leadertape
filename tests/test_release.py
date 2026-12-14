@@ -157,3 +157,24 @@ def test_a_notarisation_profile_without_an_identity_is_refused(checkout, tmp_pat
     assert ("Refused: LEADERTAPE_NOTARY_PROFILE is set but LEADERTAPE_SIGN_IDENTITY isn't: Apple notarises only "
             "what's signed with a Developer ID.") in refused.stderr
     assert not (tmp_path / "out").exists() and not (checkout / "dist").exists()
+
+
+def test_a_build_number_not_higher_than_the_last_release_s_is_refused(checkout, tmp_path):
+    """Released as a later version (the tag v99.0.0), this one's build number is lower: refused before anything is
+    built (issue #136). And with a published feed whose newest entry is higher, the same."""
+    env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"))
+    run("git", "-C", checkout, "tag", "v99.0.0")
+    refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+    assert refused.returncode == 1
+    assert "isn't higher than 990000" in refused.stderr
+    assert not (checkout / "dist").exists()
+
+    run("git", "-C", checkout, "tag", "-d", "v99.0.0")
+    feed = tmp_path / "appcast.xml"
+    feed.write_text('<?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+                    "<channel><item><title>Leadertape 99.0.0</title><sparkle:version>990000</sparkle:version></item>"
+                    "</channel></rss>")
+    refused = run(checkout / "mac" / "release.sh", env={**env, "LEADERTAPE_APPCAST": str(feed)}, check=False)
+    assert refused.returncode == 1
+    assert "isn't higher than 990000, the newest in" in refused.stderr
+    assert not (checkout / "dist").exists()
