@@ -1,0 +1,37 @@
+{
+ "clean": "standard",
+ "derumble": true,
+ "mono_bass": 120.0,
+ "loud": true,
+ "loud_target": -11.0,
+ "loud_max_gr_db": 5.0,
+ "output": {
+  "formats": [
+   "aiff",
+   "mp3"
+  ],
+  "mp3": "320",
+  "bits": 24,
+  "rate": "source",
+  "level": "peak",
+  "name": "{number} {title}",
+  "folder": "{album_artist} - {album}",
+  "archive": false
+ },
+ "record_device": "TEST Interface",
+ "record_hostapi": "Core Audio",
+ "record_first": 3,
+ "record_rate": 96000,
+ "record_stop_at_end": true,
+ "record_stop_after_s": 90.0,
+ "notify": {
+  "on": true,
+  "review": true,
+  "made": false,
+  "failed": true,
+  "take_stopped": true,
+  "take_end": true
+ },
+ "recordings_folder": "/Users/TEST/Music/TEST Recordings",
+ "files_folder": "/Volumes/TEST Disk/Rips"
+}

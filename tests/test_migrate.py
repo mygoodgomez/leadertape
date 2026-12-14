@@ -1,15 +1,25 @@
-"""Saved rips keep opening: each saved format version has a frozen example in tests/fixtures/."""
+"""Saved rips and settings keep opening: each saved format version has a frozen example in tests/fixtures/. And
+an older Leadertape that meets what a newer one saved says so, and leaves it as it is."""
 
+import contextlib
+import dataclasses
 import json
+import re
+import shutil
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from leadertape import LeadertapeError, migrate, paths
+from leadertape import LeadertapeError, folders, migrate, paths
 from leadertape.plan import Plan
+from leadertape.server.app import create_app
 from leadertape.server.jobs import Job
 
+from conftest import offline, stop_jobs
+
 FIXTURES = Path(__file__).parent / "fixtures"
+TOKEN = "TEST-token"
 
 
 def fixture(name):
@@ -62,7 +72,8 @@ def test_upgrades_run_in_order(monkeypatch):
 
 
 def test_newer_and_broken_formats_are_refused():
-    with pytest.raises(LeadertapeError, match="newer Leadertape"):
+    with pytest.raises(migrate.Newer, match="^This plan was saved by a newer version of Leadertape. Update Leadertape "
+                                            "to open it.$"):
         migrate.upgrade({"version": 99}, 1, {}, "plan")
     with pytest.raises(LeadertapeError, match="No upgrade"):
         migrate.upgrade({"version": 1}, 2, {}, "plan")
@@ -74,8 +85,10 @@ def test_the_current_version_has_a_fixture():
     """Bumping a version means adding its upgrade and a fixture of the new format."""
     assert (FIXTURES / f"plan-v{migrate.PLAN_VERSION}.json").exists()
     assert (FIXTURES / f"job-v{migrate.JOB_VERSION}.json").exists()
+    assert (FIXTURES / f"settings-v{migrate.SETTINGS_VERSION}.json").exists()
     assert set(migrate.PLAN) == set(range(1, migrate.PLAN_VERSION))
     assert set(migrate.JOB) == set(range(1, migrate.JOB_VERSION))
+    assert set(migrate.SETTINGS) == set(range(1, migrate.SETTINGS_VERSION))
 
 
 def test_places_are_moved_for_tests(tmp_path):
@@ -154,3 +167,263 @@ def test_a_rip_from_before_its_checksum_was_kept_has_none():
     d = fixture("job-v7.json")
     job = Job.from_dict(dict(d))
     assert job.checksum == d["checksum"] and job.recording == d["recording"] and not job.ours
+
+
+# --- each direction, for rips and for settings ------------------------------------------------------------------
+#
+# A newer Leadertape opens what any older one saved; an older one that meets what a newer one saved says so and
+# leaves it as it is, rather than guessing at it (docs/mac-app-plan.md, C2 and section 8: "Old rips open in new
+# versions, always"). The words the person reads are written out here, so changing them is seen to.
+
+def fixtures(kind: str) -> list[Path]:
+    """Every saved example of `kind` (job, plan, settings), oldest first."""
+    return sorted(FIXTURES.glob(f"{kind}-v*.json"), key=lambda f: (int(re.match(r"[a-z]+-v(\d+)", f.stem)[1]), f.name))
+
+
+@pytest.mark.parametrize("name", [f.name for f in fixtures("job")])
+def test_every_saved_rip_loads_and_is_saved_as_this_version(name):
+    job = Job.from_dict(fixture(name))
+    saved = json.loads(json.dumps(dataclasses.asdict(job)))
+    assert saved["version"] == migrate.JOB_VERSION and Job.from_dict(saved) == job
+
+
+@pytest.mark.parametrize("name", [f.name for f in fixtures("plan")])
+def test_every_saved_plan_loads_and_is_saved_as_this_version(name):
+    plan = Plan.from_dict(fixture(name))
+    saved = json.loads(json.dumps(plan.to_dict()))
+    assert saved["version"] == migrate.PLAN_VERSION and Plan.from_dict(saved).to_dict() == saved
+
+
+# A rip's folder of each version, as that version left it: its job.json, and its plan once its tracks were ID'd
+# (with the plan its files were made from, once they were).
+OLD_RIPS = {"OLD-1": ("job-v1.json", "plan-v1.json"), "OLD-2": ("job-v2.json", "plan-v2.json"),
+            "OLD-3": ("job-v3.json", "plan-v2.json"), "OLD-4": ("job-v4.json", None),
+            "OLD-5": ("job-v5.json", "plan-v2.json"), "OLD-6": ("job-v6.json", "plan-v3.json"),
+            "OLD-7": ("job-v7.json", "plan-v3.json")}
+SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape to open it."
+
+
+def put_rip(home: Path, rip: str, job: dict, plan: dict | None = None, made: bool = False) -> Path:
+    folder = home / "jobs" / rip
+    folder.mkdir(parents=True)
+    (folder / "job.json").write_text(json.dumps({**job, "id": rip}, indent=1))
+    for name in ("plan.json", "plan-made.json") if made else ("plan.json",):
+        if plan:
+            (folder / name).write_text(json.dumps(plan, indent=1))
+    return folder
+
+
+def newer(d: dict) -> dict:
+    """`d` as the next version could save it: a version this Leadertape doesn't know, with something new in it."""
+    return {**d, "version": d["version"] + 1, "TEST_new_in_that_version": {"what": ["this one can't tell"]}}
+
+
+def contents(folder: Path) -> dict:
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@contextlib.contextmanager
+def server(tmp_path: Path, chosen: bool = False):
+    """A server of the rips and settings in tmp_path/home. `chosen`: its folders are the ones Settings chooses, rather
+    than given for the run (`leadertape serve --folder`, `--out`)."""
+    given = (None, None) if chosen else (tmp_path / "inbox", tmp_path / "out")
+    app = create_app(*given, home=tmp_path / "home", notify=False, token=TOKEN, services=lambda opts: offline())
+    try:
+        with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
+            yield c
+    finally:
+        stop_jobs(app.state.jobs)
+
+
+def test_a_rip_of_every_version_opens(tmp_path):
+    assert sorted(job for job, _ in OLD_RIPS.values()) == [f.name for f in fixtures("job")]   # (a new one goes here)
+    for rip, (job, plan) in OLD_RIPS.items():
+        put_rip(tmp_path / "home", rip, fixture(job), plan and fixture(plan), made=fixture(job)["status"] == "done")
+    with server(tmp_path) as c:
+        now = c.get("/api/activity").json()
+        assert now["rips"] == len(OLD_RIPS) and now["left_alone"] == []
+        assert {r["id"] for r in now["recent"]} | {r["id"] for r in c.get("/api/jobs").json()} == set(OLD_RIPS)
+        for rip, (job, plan) in OLD_RIPS.items():
+            r = c.get(f"/api/jobs/{rip}")
+            assert r.status_code == 200 and r.json()["version"] == migrate.JOB_VERSION, (rip, r.text)
+            r = c.get(f"/api/jobs/{rip}/plan")
+            assert r.status_code == (200 if plan else 404), (rip, r.text)
+            if plan:
+                assert [t["title"] for t in r.json()["tracks"]] == ["First", "Second"]
+
+
+def test_an_older_leadertape_leaves_a_newer_rip_as_it_is(tmp_path):
+    """A rip a newer Leadertape saved (its job.json): this one starts all the same, lists the others, says under the
+    title bar that it leaves it out, and won't open it or change it. Nothing in its folder changes, even for one
+    left running, which a rip of this one's own would be marked stopped for."""
+    home = tmp_path / "home"
+    put_rip(home, "NOW-1", fixture(f"job-v{migrate.JOB_VERSION}.json"), fixture(f"plan-v{migrate.PLAN_VERSION}.json"))
+    running = {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "status": "analysing"}
+    folder = put_rip(home, "NEWER-1", newer(running), newer(fixture(f"plan-v{migrate.PLAN_VERSION}.json")))
+    before = contents(folder)
+    with server(tmp_path) as c:
+        now = c.get("/api/activity?rip=NEWER-1").json()
+        assert now["rips"] == 1 and [r["id"] for r in now["recent"]] == ["NOW-1"] and now["open"] is None
+        assert now["left_alone"] == ["A rip was saved by a newer version of Leadertape, so this one leaves it out. "
+                                     "Update Leadertape to open it."]
+        assert [j["id"] for j in c.get("/api/jobs").json()] == ["NOW-1"]
+        for method, url, body in (("GET", "", None), ("GET", "/plan", None), ("GET", "/report", None),
+                                  ("GET", "/events", None), ("GET", "/tracklist", None), ("DELETE", "", None),
+                                  ("POST", "/render", None), ("POST", "/retry", None), ("POST", "/cancel", None),
+                                  ("POST", "/seen", None), ("POST", "/find", None), ("POST", "/again", None),
+                                  ("PUT", "/tracklist", {"text": "TEST"}), ("PATCH", "/plan", {"dismiss": ["TEST"]})):
+            r = c.request(method, f"/api/jobs/NEWER-1{url}", json=body)
+            assert (r.status_code, r.json()["detail"]) == (400, SAID), (method, url)
+        put_rip(home, "NEWER-2", newer(fixture(f"job-v{migrate.JOB_VERSION}.json")))
+        assert c.get("/api/activity").json()["left_alone"] == [
+            "2 rips were saved by a newer version of Leadertape, so this one leaves them out. Update Leadertape to "
+            "open them."]
+    assert contents(folder) == before
+
+
+def test_an_older_leadertape_leaves_a_rips_newer_plan_as_it_is(tmp_path):
+    """A rip whose tracks a newer Leadertape ID'd: its job.json is one this Leadertape reads, its plan isn't. It's
+    listed; its plan, and so its review, its edits and its make, say why they can't be had, and change nothing."""
+    recording = tmp_path / "TEST side A.wav"
+    recording.write_bytes(b"TEST")
+    job = {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "status": "review", "recording": str(recording)}
+    folder = put_rip(tmp_path / "home", "NOW-1", job, newer(fixture(f"plan-v{migrate.PLAN_VERSION}.json")), made=True)
+    before = contents(folder)
+    with server(tmp_path) as c:
+        assert c.get("/api/activity").json()["rips"] == 1
+        assert c.get("/api/jobs/NOW-1").json()["status"] == "review"
+        for method, url, body in (("GET", "/plan", None), ("GET", "/report", None), ("POST", "/render", None),
+                                  ("PATCH", "/plan", {"dismiss": ["TEST"]})):
+            r = c.request(method, f"/api/jobs/NOW-1{url}", json=body)
+            assert (r.status_code, r.json()["detail"]) == (400, SAID), (method, url)
+    assert contents(folder) == before
+
+
+def test_a_recording_a_newer_rip_may_use_stays_when_a_rip_of_it_is_deleted(tmp_path, monkeypatch):
+    """Deleting a rip puts the recording Leadertape wrote for it in the Trash, unless another rip uses it. A rip a
+    newer Leadertape saved might: this one can't tell, so the recording stays."""
+    trashed = []
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: trashed.append(p) or (
+        shutil.rmtree(p) if p.is_dir() else p.unlink()))
+    recording = tmp_path / "inbox" / "TEST take.wav"
+    recording.parent.mkdir()
+    recording.write_bytes(b"TEST")
+    job = {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "recording": str(recording), "ours": True}
+    home = tmp_path / "home"
+    put_rip(home, "NOW-1", job)
+    put_rip(home, "NOW-2", job)
+    put_rip(home, "NEWER-1", newer(job))
+    with server(tmp_path) as c:
+        assert c.delete("/api/jobs/NOW-1").status_code == 200
+        assert recording.is_file() and trashed == [home / "jobs" / "NOW-1"]
+        shutil.rmtree(home / "jobs" / "NEWER-1")
+        assert c.delete("/api/jobs/NOW-2").status_code == 200              # (the last rip of it: it goes)
+        assert not recording.exists() and trashed[1:] == [recording, home / "jobs" / "NOW-2"]
+
+
+def settings_file(tmp_path: Path, d: dict | str) -> Path:
+    path = tmp_path / "home" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(d if isinstance(d, str) else json.dumps(d, indent=1))
+    return path
+
+
+def in_tmp(tmp_path: Path, d: dict) -> dict:
+    """Settings `d`, their folders in the test's own."""
+    return {**d, **{k: str(tmp_path / Path(d[k]).name) for k in ("recordings_folder", "files_folder") if d.get(k)}}
+
+
+@pytest.mark.parametrize("name", [f.name for f in fixtures("settings")])
+def test_settings_from_before_they_had_a_version_read_as_they_did(tmp_path, name):
+    """Every settings.json Leadertape wrote before settings had a version (the first, with Claude's model; the
+    last, with every setting) reads as it always did, and is saved again as this version, with all it had."""
+    from leadertape.server import schemas
+    kept = in_tmp(tmp_path, fixture(name))
+    assert "version" not in kept
+    path = settings_file(tmp_path, kept)
+    with server(tmp_path, chosen=True) as c:
+        s = c.get("/api/settings").json()
+        read = schemas.Defaults(**kept).model_dump()                    # as it was read before it had a version
+        mine = {"output", "recordings_folder", "files_folder"}         # (the page is told more of these)
+        assert {k: s[k] for k in read if k not in mine} == {k: v for k, v in read.items() if k not in mine}
+        assert s["output"] == {**s["output"], **read["output"]}
+        assert s["recordings_folder"] == kept.get("recordings_folder", str(paths.recordings()))
+        assert s["files_folder"] == kept.get("files_folder", str(paths.files()))
+        assert c.get("/api/activity").json()["left_alone"] == []
+        assert c.put("/api/settings", json={"loud_target": -12}).status_code == 200
+    saved = json.loads(path.read_text())
+    assert saved == {**schemas.Defaults(**kept).model_dump(), "loud_target": -12, "version": migrate.SETTINGS_VERSION}
+
+
+NEWER_SETTINGS = ("Settings were saved by a newer version of Leadertape, so this one goes by its defaults and leaves "
+                  "them as they are. Update Leadertape to use them.")
+
+
+def test_an_older_leadertape_leaves_newer_settings_as_they_are(tmp_path):
+    """Settings a newer Leadertape saved: this one goes by its defaults, says so under the title bar, and won't
+    change them. (The Discogs token isn't in them: it can still be changed.)"""
+    kept = newer({**in_tmp(tmp_path, fixture(f"settings-v{migrate.SETTINGS_VERSION}.json")),
+                  "version": migrate.SETTINGS_VERSION})
+    path = settings_file(tmp_path, kept)
+    before = path.read_bytes()
+    with server(tmp_path, chosen=True) as c:
+        s = c.get("/api/settings").json()
+        assert s["clean"] == "none" and not s["loud"] and s["recordings_folder"] == str(paths.recordings())
+        assert s["output"]["formats"] == ["mp3"] and s["record_device"] is None
+        assert c.get("/api/activity").json()["left_alone"] == [NEWER_SETTINGS]
+        r = c.put("/api/settings", json={"clean": "light"})
+        assert (r.status_code, r.json()["detail"]) == (
+            400, "Settings were saved by a newer version of Leadertape, so this one can't change them. Update "
+                 "Leadertape to change them.")
+        assert c.put("/api/settings", json={"discogs_token": "TEST-token"}).json()["discogs_token_set"]
+    assert path.read_bytes() == before and not path.with_name("settings.json.tmp").exists()
+
+
+UNREADABLE = {"cut short": '{\n "clean": "light",\n "loud": tr', "not settings": "[1, 2]",
+              "a value that isn't one": '{"clean": "TEST no such cleanup", "loud": true}',
+              "a version that isn't one": '{"version": "TEST", "clean": "light"}', "not text": b"\xff\xfe\x00"}
+
+
+@pytest.mark.parametrize("kind", UNREADABLE)
+def test_settings_that_cant_be_read_are_kept_and_said_to_be(tmp_path, kind):
+    """Settings that can't be read aren't passed over without a word and then written over: Leadertape goes by its
+    defaults, says so under the title bar, and keeps the file. A change in Settings starts new ones, with the old
+    file kept beside them (and one kept before is kept too)."""
+    path = tmp_path / "home" / "settings.json"
+    path.parent.mkdir(parents=True)
+    broken = UNREADABLE[kind]
+    path.write_bytes(broken if isinstance(broken, bytes) else broken.encode())
+    before = path.read_bytes()
+    said = (f"Leadertape can't read its settings, so it goes by its defaults, and keeps the file "
+            f"({folders.shown(path)}) as it is. Changing a setting starts new ones, with the old file kept beside "
+            "them as “settings (unreadable).json”.")
+    with server(tmp_path) as c:
+        assert c.get("/api/settings").json()["clean"] == "none"
+        assert c.get("/api/activity").json()["left_alone"] == [said]
+        assert c.put("/api/settings", json={"discogs_token": "TEST-token"}).status_code == 200   # (not in them)
+        assert path.read_bytes() == before
+        assert c.put("/api/settings", json={"clean": "light"}).json()["clean"] == "light"
+        assert path.with_name("settings (unreadable).json").read_bytes() == before
+        assert json.loads(path.read_text())["clean"] == "light" and c.get("/api/activity").json()["left_alone"] == []
+        path.write_text("TEST")                                                 # broken again
+        s = c.put("/api/settings", json={"loud": True}).json()
+        assert s["loud"] and s["clean"] == "none"                               # (the defaults, and the change)
+    assert path.with_name("settings (unreadable).json").read_bytes() == before
+    assert path.with_name("settings (unreadable 2).json").read_text() == "TEST"
+
+
+def test_the_command_line_says_when_it_cant_go_by_the_settings(tmp_path, monkeypatch, capsys):
+    """The command line reads only the two folders from Settings: from settings a newer Leadertape saved, or that
+    can't be read, it reads neither (the default ones are used), and says so, once."""
+    monkeypatch.setattr(folders, "_told", set(), raising=False)
+    path = paths.settings_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"recordings_folder": str(tmp_path / "TEST Recordings")}))
+    assert folders.recordings().path == tmp_path / "TEST Recordings" and capsys.readouterr().err == ""
+    path.write_text(json.dumps({"recordings_folder": str(tmp_path / "TEST Recordings"), "version": 99}))
+    assert folders.recordings().path == paths.recordings() and folders.recordings().path == paths.recordings()
+    assert capsys.readouterr().err == f"Note: {NEWER_SETTINGS}\n"
+    path.write_text("TEST")
+    assert folders.files().path == paths.files()
+    assert capsys.readouterr().err == (f"Note: Leadertape can't read its settings ({folders.shown(path)}), so it goes "
+                                       "by the default folders.\n")

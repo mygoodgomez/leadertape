@@ -8,6 +8,7 @@ The browser is Chromium, or $LEADERTAPE_E2E_BROWSER: `webkit`, the engine of Saf
 """
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -3822,6 +3823,52 @@ def test_a_missing_recording_in_a_browser(server, offline_rip, tmp_path, page):
     expect(page.get_by_role("button", name="Locate…")).to_have_count(0)
     away.rename(side)                                                       # put back: seen as the page asks again
     expect(missing).to_have_count(0, timeout=15_000)
+
+
+def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):
+    """Settings and rips a newer Leadertape saved are said, under the title bar, on every page; a change in Settings
+    is refused, and a rip of them opened by its address says why it can't be (as does one whose plan is newer).
+    Settings that can't be read are said too, until a change starts new ones. (See test_migrate.py.)"""
+    from playwright.sync_api import expect
+    from leadertape import migrate
+    from test_migrate import NEWER_SETTINGS, SAID, fixture, newer, put_rip
+    home = tmp_path / "home"
+    current = fixture(f"job-v{migrate.JOB_VERSION}.json")
+    put_rip(home, "NEWER-1", newer(current))
+    recording = next((tmp_path / "inbox").iterdir())
+    put_rip(home, "NOW-1", {**current, "status": "review", "recording": str(recording), "title": "TEST Newer Plan"},
+            newer(fixture(f"plan-v{migrate.PLAN_VERSION}.json")))
+    settings = home / "settings.json"
+    settings.write_text(json.dumps(newer({"version": migrate.SETTINGS_VERSION, "clean": "light"})))
+    page.goto(server)
+    said = page.get_by_role("status").filter(has_text="newer version of Leadertape")
+    expect(said).to_contain_text(NEWER_SETTINGS)
+    expect(said).to_contain_text("A rip was saved by a newer version of Leadertape, so this one leaves it out. Update "
+                                 "Leadertape to open it.")
+    shoot(page, "newer-data")
+    page.goto(f"{server}#/settings/cleanup")
+    expect(said).to_be_visible()
+    cleanup = page.get_by_role("radiogroup", name="Default cleanup")
+    expect(cleanup.get_by_role("radio", name="Off")).to_be_checked()                    # (the defaults)
+    cleanup.get_by_role("radio", name="Gentle").click()
+    expect(page.get_by_text("Settings were saved by a newer version of Leadertape, so this one can't change them. "
+                            "Update Leadertape to change them.")).to_be_visible()
+    expect(cleanup.get_by_role("radio", name="Off")).to_be_checked()
+    page.goto(f"{server}#/rip/NEWER-1")
+    expect(page.get_by_role("main").get_by_text(SAID)).to_be_visible()
+    page.goto(f"{server}#/rip/NOW-1")
+    expect(page.get_by_role("main").get_by_text(SAID)).to_be_visible()
+    # Settings that can't be read: said, and kept, until a change starts new ones.
+    settings.write_text('{"clean": "lig')
+    expect(said).not_to_contain_text(NEWER_SETTINGS, timeout=10_000)
+    unreadable = page.get_by_role("status").filter(has_text="can't read its settings")
+    expect(unreadable).to_contain_text("Changing a setting starts new ones, with the old file kept beside them as "
+                                       "“settings (unreadable).json”.")
+    page.goto(f"{server}#/settings/cleanup")
+    cleanup.get_by_role("radio", name="Gentle").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+    expect(unreadable).to_have_count(0, timeout=10_000)
+    assert (home / "settings (unreadable).json").read_text() == '{"clean": "lig'
 
 
 def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monkeypatch):

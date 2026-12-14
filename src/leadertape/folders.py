@@ -4,9 +4,9 @@ the one chosen in Settings; else the default."""
 
 import contextlib
 import errno
-import json
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -189,13 +189,26 @@ class Folder:
         return None
 
 
+_told: set[str] = set()     # what the command line has said about the settings, so it's said once
+
+
 def in_settings(name: str) -> str | None:
     """A folder chosen in Settings (`recordings_folder`, `files_folder`), read from what the web app saved: for the
-    command line."""
+    command line. Settings saved by a newer Leadertape, or that can't be read, aren't used (the default folder is),
+    and it says so."""
+    from . import migrate, settings
+
+    path = paths.settings_file()
     try:
-        value = json.loads(paths.settings_file().read_text()).get(name)
-    except (OSError, ValueError, AttributeError):
+        kept = settings.read(path) or {}
+    except LeadertapeError as e:
+        said = (f"Note: {e}" if isinstance(e, migrate.Newer) else
+                f"Note: Leadertape can't read its settings ({shown(path)}), so it goes by the default folders.")
+        if said not in _told:
+            _told.add(said)
+            print(said, file=sys.stderr, flush=True)
         return None
+    value = kept.get(name)
     return value if isinstance(value, str) else None
 
 

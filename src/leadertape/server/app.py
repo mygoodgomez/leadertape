@@ -29,14 +29,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, metadata, output, paths, pipeline, reporting,
-                tracklist)
+from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, metadata, migrate, output, paths, pipeline,
+                reporting, settings, tracklist)
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
+from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url, newer_rips
 from .notices import Notifier, Show, rip_name
 from .shell import activity_now, busy as busy_words, progress as progress_of, quit_question
 from .recorder import Recorder
@@ -161,16 +161,31 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     home = home or paths.home()
     defaults_file = home / "settings.json"
 
-    def defaults() -> schemas.Defaults:
+    def saved() -> tuple[schemas.Defaults, Literal["newer", "unreadable"] | None]:
+        """The settings, and why they're the defaults rather than what's saved, if so: a newer Leadertape saved them,
+        or they can't be read. Either way they're left as they are (settings.py), and the page says so
+        (`left_alone`)."""
         try:
-            kept = json.loads(defaults_file.read_text())
+            kept = settings.read(defaults_file)
+            if kept is None:
+                return schemas.Defaults(), None
             # Auto-stop's wait could be as short as 10 s until it was made 30 s at least: kept shorter, it's 30 s
             # now, rather than the file not being read and every setting going back to how it starts.
             if isinstance(after := kept.get("record_stop_after_s"), (int, float)) and after < 30:
                 kept["record_stop_after_s"] = 30
-            return schemas.Defaults(**kept)
-        except (OSError, ValueError, TypeError, AttributeError):
-            return schemas.Defaults()
+            return schemas.Defaults(**kept), None
+        except migrate.Newer:
+            return schemas.Defaults(), "newer"
+        except (settings.Unreadable, ValueError, TypeError):      # (a value that isn't one: pydantic's ValueError)
+            return schemas.Defaults(), "unreadable"
+
+    def defaults() -> schemas.Defaults:
+        return saved()[0]
+
+    def left_alone() -> list[str]:
+        """What this Leadertape leaves as it is, in a sentence each, for the page to say under its title bar."""
+        said = {"newer": settings.NEWER, "unreadable": settings.unreadable(defaults_file), None: None}[saved()[1]]
+        return [said] if said else []
 
     def wants(kind: str) -> bool:
         n = defaults().notify
@@ -289,7 +304,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
         running = jobs.running
-        every = jobs.list()
+        every, newer = jobs.scan()
         by_id = {j.id: j for j in every}
 
         def job(job_id: str | None) -> dict | None:
@@ -301,7 +316,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip),
                 "busy": busy_words(phase, stage),
                 "progress": run and progress_of(stage, run.step, run.fraction, run.overall),
-                "quit": quit_question(phase, stage, run and rip_name(run.title, run.recorded or run.created))}
+                "quit": quit_question(phase, stage, run and rip_name(run.title, run.recorded or run.created)),
+                "left_alone": left_alone() + ([newer_rips(newer)] if newer else [])}
 
     def shell_activity() -> dict:
         """/api/activity's `busy` and `progress`, and whether a recording is being made, without listing the rips:
@@ -328,7 +344,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         kept. A folder is checked, and made if it isn't there; "" or null goes back to the default one. Nothing is
         moved: what's in the folder there was stays, and rips go on reading their recordings there."""
         given = body.model_dump(include=body.model_fields_set - {"discogs_token"})
-        now = defaults().model_dump()
+        d, left = saved()
+        if left == "newer" and given:
+            raise LeadertapeError(settings.NEWER_UNCHANGED)
+        now = d.model_dump()
         if "notify" in given:                    # a switch not given stays as it is
             given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
         for folder, name, flag in ((recordings_folder, "recordings_folder", "--folder"),
@@ -347,8 +366,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         if not 0 <= d.loud_max_gr_db <= 12:
             raise LeadertapeError("The most limiting must be between 0 and 12 dB.")
         d.output = schemas.OutputEdit(**dataclasses.asdict(d.output.spec()))
-        home.mkdir(parents=True, exist_ok=True)
-        defaults_file.write_text(json.dumps(d.model_dump(), indent=1))
+        if given and left == "unreadable":        # new settings, the old file kept beside them
+            settings.keep_aside(defaults_file)
+        if given or not left:
+            settings.write(defaults_file, d.model_dump())
         if "discogs_token" in body.model_fields_set:
             discogs.save_token(body.discogs_token)
         return get_settings()
@@ -991,14 +1012,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         listens); auto-stop, left out, is as Settings says."""
         if body.job:
             job_or_404(body.job)
-        d = defaults().model_dump()
+        kept, left = saved()
+        d = kept.model_dump()
         stop_at_end = d["record_stop_at_end"] if body.stop_at_end is None else body.stop_at_end
         stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
-        if body.mode == "record":                # (a check, listening, saves nothing)
+        # (A check, listening, saves nothing; nor does a recording, while the settings are left alone: `saved`.)
+        if body.mode == "record" and not left:
             d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first,
                      record_rate=body.rate)
-            home.mkdir(parents=True, exist_ok=True)
-            defaults_file.write_text(json.dumps(schemas.Defaults(**d).model_dump(), indent=1))
+            settings.write(defaults_file, schemas.Defaults(**d).model_dump())
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first, rate=body.rate,
                               stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
                               job=body.job)

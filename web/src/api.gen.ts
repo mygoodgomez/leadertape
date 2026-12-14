@@ -27,6 +27,7 @@ export interface Activity {
   busy: string | null;
   progress: number | null;
   quit: QuitQuestion | null;
+  left_alone: string[];
 }
 
 export interface Answer {

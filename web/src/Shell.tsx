@@ -174,17 +174,25 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
   );
 }
 
-/** Says so under the title bar when Leadertape is missing something it needs to rip; nothing when all is well. */
+/** Says so under the title bar when Leadertape is missing something it needs to rip, or leaves something saved as
+ * it is (settings or rips a newer Leadertape saved, settings it can't read: the activity's `left_alone`); nothing
+ * when all is well. */
 function Health() {
   const [system, setSystem] = useState<System | null>(null);
+  const left = useActivity()?.left_alone ?? [];
   useEffect(() => {
     api.system().then(setSystem).catch(() => {});
   }, []);
-  if (!system || system.ffmpeg) return null;
+  const said = [...(system && !system.ffmpeg ? ["ffmpeg isn't installed (brew install ffmpeg)"] : []), ...left];
+  if (!said.length) return null;
   return (
-    <div role="status" className="flex shrink-0 items-center gap-2 border-b border-ink bg-panel px-4 py-1.5 text-xs text-accent-ink">
-      <span aria-hidden className="size-2 shrink-0 bg-accent" />
-      ffmpeg isn't installed (brew install ffmpeg)
+    <div role="status" className="flex shrink-0 flex-col gap-1 border-b border-ink bg-panel px-4 py-1.5 text-xs text-accent-ink">
+      {said.map((line) => (
+        <p key={line} className="flex items-start gap-2">
+          <span aria-hidden className="mt-1 size-2 shrink-0 bg-accent" />
+          {line}
+        </p>
+      ))}
     </div>
   );
 }

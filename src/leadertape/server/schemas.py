@@ -534,6 +534,9 @@ class Activity(Out):
     progress: float | None           # how far an ID or a make has got, 0–1 (shell.progress): the app's Dock icon
                                      # shows it as a bar; null while no rip is running
     quit: QuitQuestion | None        # what the app asks before quitting now; null: it quits without asking
+    # What's saved that this Leadertape leaves as it is, a sentence each, said under the title bar: settings or rips
+    # a newer Leadertape saved, or settings that can't be read (settings.py, JobManager.scan). Empty: none.
+    left_alone: list[str]
 
 
 class ProgressEvent(Out):

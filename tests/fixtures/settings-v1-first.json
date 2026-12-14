@@ -1,0 +1,6 @@
+{
+ "model": "sonnet",
+ "clean": "light",
+ "loud": true,
+ "loud_target": -10.0
+}
