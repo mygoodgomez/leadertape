@@ -70,6 +70,7 @@ extension AppDelegate {
     func followTheEngine() {
         engine.onActivity = { [weak self] busy in
             awake.hold(busy)
+            self?.updates.engine(busy)                     // an update waits meanwhile (Updates.swift)
             self?.writeInfo()
         }
         guard quitting.closeWindow else { return }

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var panelOpen = false
     lazy var notices = Notices(app: self)     // Notifications.swift
     lazy var menuBar = MenuBar(app: self)     // MenuBar.swift
+    lazy var updates = Updates(app: self)     // Updates.swift
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let otherCopy { return handOver(to: otherCopy) }     // (OneCopy.swift)
@@ -61,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         askToBeMoved { [self] in
             askForMicrophone()
             engine.start()
+            updates.start()
             writeInfo()
         }
     }
@@ -334,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "notified": notices.notified, "held": notices.held, "clicked": notices.clicked ?? NSNull(),
             "switches": switchesInfo(), "menu_bar": menuBar.info(), "finder": finderInfo(), "placement": placementAsk.info,
             "settings_opened": settingsOpened,
+            "version": appVersion, "build": appBuild, "updates": updates.info(),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: info) else { return }
         FileManager.default.createFile(atPath: infoFile, contents: data, attributes: [.posixPermissions: 0o600])

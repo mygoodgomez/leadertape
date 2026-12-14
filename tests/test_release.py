@@ -1,5 +1,7 @@
 """mac/release.sh and mac/install.sh (docs/mac-app-plan.md, C1), as far as they go without a Developer ID: the disk
-image signed ad hoc, and Leadertape installed into a folder that isn't Applications.
+image signed ad hoc, and Leadertape installed into a folder that isn't Applications. And the update feed's entry
+(C2, mac/appcast.py), which release.sh adds only for a notarised release: made here from a disk image that's only
+bytes, signed with a throwaway key.
 
 Each runs in a copy of this checkout as it is (its history, and its changes not committed), in a temporary folder:
 building writes the page, dist/ and mac/build, and the real checkout's may be in use (a Leadertape running from its
@@ -11,6 +13,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -76,8 +79,9 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     made = run(checkout / "mac" / "release.sh", env=env, check=False)
     assert made.returncode == 0, said(made)[-3000:]
     assert "NOT FOR HANDING OUT. This disk image is signed ad hoc and not notarised" in made.stdout
+    assert "== No entry in the update feed: this disk image isn't for handing out" in made.stdout
     image = out / f"Leadertape-{VERSION}-ad-hoc.dmg"
-    assert sorted(p.name for p in out.iterdir()) == [image.name]
+    assert sorted(p.name for p in out.iterdir()) == [image.name]          # no appcast.xml
     assert not run("git", "-C", checkout, "tag", "-l").stdout, "an image that isn't released is tagged"
 
     # Compressed, so read-only by itself: mounted without asking for read-only, nothing can be written to it.
@@ -178,3 +182,149 @@ def test_a_build_number_not_higher_than_the_last_release_s_is_refused(checkout, 
     assert refused.returncode == 1
     assert "isn't higher than 990000, the newest in" in refused.stderr
     assert not (checkout / "dist").exists()
+
+
+# --- The update feed's entry (mac/appcast.py)
+
+SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+APPCAST = ROOT / "mac" / "appcast.py"
+CHANGELOG = """# What's new in Leadertape
+
+## 0.3.0
+
+Faster.
+
+## 0.2.0
+
+- Records & plays.
+- A second line, with <b>no HTML</b> and ]]> in it.
+
+## 0.1.0
+
+First release.
+"""
+
+
+@pytest.fixture(scope="module")
+def sparkle() -> Path:
+    """Sparkle's tools (mac/sparkle.sh fetches them, pinned, into mac/.cache)."""
+    return Path(run(ROOT / "mac" / "sparkle.sh").stdout.strip())
+
+
+@pytest.fixture
+def key(tmp_path) -> tuple[Path, str]:
+    """A throwaway key, as a file, and its public half."""
+    file = tmp_path / "key"
+    file.write_text(run("sh", "-c", "head -c 32 /dev/urandom | base64").stdout)
+    return file, run(ROOT / "mac" / "sparkle.sh", "public-key", file).stdout.strip()
+
+
+def appcast(tmp_path, key, version, build, out, feed=None, public=None, changelog=CHANGELOG, dmg=None):
+    if dmg is None:
+        dmg = tmp_path / f"Leadertape-{version}.dmg"
+        dmg.write_bytes(os.urandom(4096 + build))
+    (tmp_path / "CHANGELOG.md").write_text(changelog)
+    return run("/usr/bin/python3", "-I", APPCAST, "--dmg", dmg, "--version", version, "--build", build,
+               "--url", f"https://github.com/someone/leadertape/releases/download/v{version}/{dmg.name}",
+               "--public-key", public or key[1], "--out", out, "--key-file", key[0],
+               "--changelog", tmp_path / "CHANGELOG.md", "--date", "Mon, 14 Dec 2026 10:00:00 +0000",
+               *(["--feed", feed] if feed else []), check=False)
+
+
+def sp(name: str) -> str:
+    return f"{{{SPARKLE_NS}}}{name}"
+
+
+def verified(sparkle, key, *args) -> bool:
+    return run(sparkle / "bin" / "sign_update", "--verify", "--ed-key-file", key[0], *args, check=False).returncode == 0
+
+
+def test_the_feed_s_entry_from_the_changelog(sparkle, key, tmp_path):
+    out = tmp_path / "out" / "appcast.xml"
+    made = appcast(tmp_path, key, "0.2.0", 200, out)
+    assert made.returncode == 0, said(made)
+    root = ET.parse(out).getroot()
+    channel = root.find("channel")
+    assert channel.findtext(sp("bundleIdentifier")) == "app.leadertape"     # SURequireFeedBundleIdentifier
+    (item,) = channel.findall("item")
+    assert item.findtext("title") == "Leadertape 0.2.0"
+    assert item.findtext("pubDate") == "Mon, 14 Dec 2026 10:00:00 +0000"
+    assert item.findtext(sp("version")) == "200"                     # CFBundleVersion, which Sparkle compares
+    assert item.findtext(sp("shortVersionString")) == "0.2.0"
+    assert item.findtext(sp("minimumSystemVersion")) == "14.0"
+    description = item.find("description")
+    assert description.get(sp("format")) == "markdown"
+    assert description.text == "- Records & plays.\n- A second line, with <b>no HTML</b> and ]]> in it."
+    dmg = tmp_path / "Leadertape-0.2.0.dmg"
+    enclosure = item.find("enclosure")
+    assert enclosure.get("url") == "https://github.com/someone/leadertape/releases/download/v0.2.0/Leadertape-0.2.0.dmg"
+    assert enclosure.get("length") == str(dmg.stat().st_size)
+    assert enclosure.get("type") == "application/x-apple-diskimage"
+    assert verified(sparkle, key, dmg, enclosure.get(sp("edSignature")))
+    assert verified(sparkle, key, out)                               # the feed itself (SURequireSignedFeed)
+    assert "<!-- sparkle-signatures:" in out.read_text()
+    # What mac/build-number.sh reads of it, as release.sh's LEADERTAPE_APPCAST.
+    assert "the newest in" in run(ROOT / "mac" / "build-number.sh", "check", out, check=False).stderr
+
+    # The next release's entry: first, in a copy of the feed published, which is left as it was; the one before kept.
+    published = out.read_text()
+    newer = tmp_path / "out" / "appcast-0.3.0.xml"
+    made = appcast(tmp_path, key, "0.3.0", 300, newer, feed=out)
+    assert made.returncode == 0, said(made)
+    assert out.read_text() == published
+    items = ET.parse(newer).getroot().find("channel").findall("item")
+    assert [(i.findtext("title"), i.findtext(sp("version"))) for i in items] == [("Leadertape 0.3.0", "300"),
+                                                                                 ("Leadertape 0.2.0", "200")]
+    assert items[0].find("description").text == "Faster."
+    assert verified(sparkle, key, newer)
+    assert newer.read_text().count("<!-- sparkle-signatures:") == 1
+
+
+def test_a_build_not_higher_than_the_feed_s_newest_is_refused(sparkle, key, tmp_path):
+    feed = tmp_path / "appcast.xml"
+    assert appcast(tmp_path, key, "0.2.0", 200, feed).returncode == 0
+    for build in (200, 199, 100):
+        out = tmp_path / f"appcast-{build}.xml"
+        refused = appcast(tmp_path, key, "0.2.0", build, out, feed=feed)
+        assert refused.returncode == 1
+        assert refused.stderr == (f"mac/appcast.py: build {build} (0.2.0) isn't higher than 200, the newest in {feed} "
+                                  "(Leadertape 0.2.0): raise the version in pyproject.toml.\n")
+        assert not out.exists()
+
+
+def test_what_the_feed_s_entry_refuses(sparkle, key, tmp_path):
+    out = tmp_path / "appcast.xml"
+    # No entry in CHANGELOG.md for this version.
+    refused = appcast(tmp_path, key, "0.4.0", 400, out)
+    assert refused.returncode == 1 and not out.exists()
+    assert "CHANGELOG.md has no entry for 0.4.0 (a heading “## 0.4.0”): write what's new first." in refused.stderr
+    # A key that isn't the one the app was built with: every copy would refuse the update.
+    other = run(ROOT / "mac" / "sparkle.sh", "public-key", ROOT / "mac" / ".cache" / "sparkle-test-key").stdout.strip() \
+        if (ROOT / "mac" / ".cache" / "sparkle-test-key").exists() else "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    refused = appcast(tmp_path, key, "0.2.0", 200, out, public=other)
+    assert refused.returncode == 1 and not out.exists()
+    assert f"isn't the one the app was built with ({other}): every copy would refuse it." in refused.stderr
+    # A published feed changed since it was signed (or signed with another key).
+    assert appcast(tmp_path, key, "0.2.0", 200, out).returncode == 0
+    out.write_text(out.read_text().replace("Records &amp; plays", "Records &amp; plays!").replace(
+        "Records & plays", "Records & plays!"))
+    refused = appcast(tmp_path, key, "0.3.0", 300, tmp_path / "next.xml", feed=out)
+    assert refused.returncode == 1 and not (tmp_path / "next.xml").exists()
+    assert f"{out} isn't signed with the key updates are signed with, or was changed after" in refused.stderr
+
+
+def test_a_release_without_nik_s_key_or_what_s_new_is_refused_before_anything(checkout, tmp_path):
+    """Not with a real Developer ID: the names are only named, and refused before the keychain is asked anything."""
+    env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"),
+                      LEADERTAPE_SIGN_IDENTITY="Developer ID Application: Nobody (ABCDE12345)",
+                      LEADERTAPE_NOTARY_PROFILE="nobody")
+    (checkout / "mac" / "sparkle-public-key.txt").write_text("# none yet\n")
+    refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+    assert refused.returncode == 1
+    assert "Refused: there's no key for updates in mac/sparkle-public-key.txt yet" in refused.stderr
+    (checkout / "mac" / "sparkle-public-key.txt").write_text("# Nik's\nVLiijaB0gFA06MKyJD/0yCRQ5k5sIw1a7Brv6tJRhM0=\n")
+    (checkout / "CHANGELOG.md").write_text("# What's new\n\n## 0.0.1\n\nOlder.\n")
+    refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+    assert refused.returncode == 1
+    assert f"Refused: CHANGELOG.md has no entry for {VERSION} (a heading “## {VERSION}”)" in refused.stderr
+    assert not (tmp_path / "out").exists() and not (checkout / "dist").exists()

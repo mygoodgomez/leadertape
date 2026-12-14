@@ -1314,6 +1314,41 @@ downloaded" when it doesn't say), then "Quit, drag Leadertape into Applications 
 
 Needs C1, and B0's tenth answer.
 
+**Needs from Nik first: the key updates are signed with.** Made once, on this Mac, and never again: every copy
+handed out trusts only this key's signature, for good.
+
+1. **Make it.** In Terminal, from the checkout:
+
+   ```
+   "$(mac/sparkle.sh)/bin/generate_keys" --account leadertape
+   ```
+
+   (`mac/sparkle.sh` fetches Sparkle's tools, pinned by their hash, into `mac/.cache`, and prints where.) It makes an
+   EdDSA key, keeps its private half in the login keychain under the name "leadertape" (macOS may ask whether
+   `generate_keys` may save it: allow it), and prints the public half, a line of base64 inside an `<string>`. Run
+   again, it makes nothing new: it prints the same public half.
+2. **Commit the public half.** Put that line of base64, alone, at the end of `mac/sparkle-public-key.txt`, under its
+   comments, and commit it. It isn't a secret: every copy carries it, in Info.plist (`SUPublicEDKey`). From then on
+   every build has it (`mac/build.sh` says "updates signed with Nik's key"), and `mac/release.sh` can make a release.
+3. **Back up the private half**, today, before anything is released:
+
+   ```
+   "$(mac/sparkle.sh)/bin/generate_keys" --account leadertape -x ~/Desktop/leadertape-updates-key.txt
+   ```
+
+   That file holds the private key itself (one line of base64). Copy its line into the password manager, as a secure
+   note named "Leadertape updates key (Sparkle EdDSA, account leadertape)", then delete the file and empty the Trash.
+   On a new Mac, `generate_keys --account leadertape -f <a file with that line>` puts it back in the keychain.
+4. **What losing it means:** no copy already handed out could be updated again. Each trusts only an update signed
+   with this key, in a feed signed with it too; a new key would only reach people who download Leadertape again by
+   hand, and nothing in their copy would tell them to. (Sparkle has a way round for apps signed with a Developer ID,
+   "key rotation", but the signed feed Leadertape asks for needs the old key too: don't count on it.) What leaking it
+   means: someone who also had Nik's Developer ID, or the feed, could offer an update every copy takes. So it's never
+   in the repo, never in a file left on disk, and never on GitHub.
+
+Until it's there, builds use a throwaway key made in `mac/.cache` (as the tests do), and `mac/release.sh` refuses to
+make a release: "there's no key for updates in mac/sparkle-public-key.txt yet, …".
+
 **What a person sees:** Leadertape checks once a day and at launch. When there's a newer version: a window with
 what's new and "Install Update"; it downloads, checks the download, replaces the app and reopens it. "Check for
 Updates…" in the Leadertape menu, and in Settings › General › The app a switch, "Check for updates
@@ -1329,10 +1364,11 @@ automatically" (on). It asks once, early on, whether to check automatically, as 
   one in it (`mac/build-number.sh check appcast.xml`, C1). Each entry's `sparkle:version` is the app's
   `CFBundleVersion` (`mac/build-number.sh`), and `sparkle:shortVersionString` its version: Sparkle compares the
   first, and shows the second.
-- **Where they're published** (decided 12 December): the disk images as the public repo's GitHub
-  releases, the feed on its GitHub Pages. Only the feed's address is written into every copy (each entry in
-  the feed carries its own download address), and it must stay the same for good:
-  `https://leadertape.app/appcast.xml`, the domain pointed at Pages (section 7).
+- **Where they're published** (decided 12 December; the feed's place on 14 December): the disk images as the
+  public repo's GitHub releases; the feed served at `https://leadertape.app/appcast.xml` by a Cloudflare Worker
+  (leadertape.app is on Cloudflare), which also counts each day's checks for each version, by the version in
+  Sparkle's request (issue #166). Only the feed's address is written into every copy (each entry in the feed carries
+  its own download address), and it must stay the same for good.
 - What's new comes from a `CHANGELOG.md` kept in the repo, the newest entry shown in the update window.
 
 **Never update in the middle of something.** While a record is being recorded, tracks are being ID'd or files
@@ -1385,6 +1421,102 @@ with the feed's address overridden, let it update, see N+1 running with N's rips
 bad signature is refused. An update offered during a pretend recording waits. By eye: the update window's
 words and looks.
 
+**Built (14 December),** in `mac/Sources/Leadertape/Updates.swift`, with a few lines in `AppDelegate.swift`,
+`Menus.swift`, `Quitting.swift`, `Switches.swift` and `main.swift`; `mac/sparkle.sh`, `mac/appcast.py` and
+`CHANGELOG.md` are new; `mac/build.sh`, `mac/release.sh` and `mac/check.sh` grew. As planned, and:
+- **Sparkle 2.11.0** (13 December: signed feeds, and other fixes to its security, over the spike's 2.10.1), from its
+  release archive, pinned by its SHA-256 and fetched by curl into `mac/.cache/sparkle` (`mac/sparkle.sh`, as dmgbuild
+  and Python are fetched), never by swift-package: so nothing asks for the keychain, as the spike's GitHub login did
+  (section 10, "Also found"). The Swift package's binary target is that folder (`.binaryTarget(path:)`): run
+  `mac/sparkle.sh` once before `swift build` or `swift test` by hand (`build.sh` and `check.sh` do). The archive has
+  `Sparkle.framework`; `sparkle.sh` writes the `.xcframework` around it, as Sparkle's own SwiftPM package has it.
+- **In the bundle:** `Contents/Frameworks/Sparkle.framework`, without its XPC services (they're for sandboxed apps:
+  Sparkle's documentation, "Removing XPC Services"), signed inside out with the hardened runtime as its documentation
+  says: `Autoupdate`, `Updater.app`, the framework, then the app. Signed ad hoc, the app also has
+  `disable-library-validation`, to load it (B0's third answer); with a Developer ID they share a team. Its licence is
+  in the bundle's licences (`Sparkle-LICENSE.txt`, MIT).
+- **Info.plist:** the feed (`SUFeedURL`), the key (`SUPublicEDKey`: `mac/sparkle-public-key.txt`'s, or the throwaway
+  one), a check a day (`SUScheduledCheckInterval` 86400), nothing installed without "Install Update"
+  (`SUAllowsAutomaticUpdates` and `SUAutomaticallyUpdate` off, so Sparkle's question offers only "Check
+  Automatically"), no system profile (`SUEnableSystemProfiling` off: the only thing sent is the request for the feed,
+  whose User-Agent names the version, which is what the Worker counts). And, as Sparkle 2.11 offers: the download's
+  signature checked before it's unpacked (`SUVerifyUpdateBeforeExtraction`), the feed itself signed
+  (`SURequireSignedFeed`) and naming the app (`SURequireFeedBundleIdentifier`: `<sparkle:bundleIdentifier>`), and no
+  installer packages (`SUAllowsPackageUpdates` off).
+- **"At launch" is Sparkle's:** a check by itself when a day has gone by since the last, at launch or later, not one
+  at every launch. Each copy then asks for the feed about once a day, so the Worker's daily count is close to the
+  number of copies in use; a check at every launch would count launches.
+- **The switch and Sparkle are one** (`UpdateSwitch`): once "Check for updates automatically" has been switched
+  (`appSwitches.chosen`), Sparkle's `automaticallyChecksForUpdates` follows it, from launch and as it's switched, so
+  Sparkle never asks. Until then, Sparkle asks once, at the second launch, as its default is ("Check for updates
+  automatically?" "Should Leadertape automatically check for updates? You can always check for updates manually from
+  the Leadertape menu." “Don’t Check”, “Check Automatically”), and the answer sets the switch, kept and given to the
+  page. Before the answer, the switch shows on and Sparkle doesn't check.
+- **Never in the middle of something** (`UpdateWait`), from what the engine's `activity` lines say is running (as
+  /api/activity's `busy`): an update a check by itself finds meanwhile shows nothing (Sparkle's gentle reminders:
+  `standardUserDriverShouldHandleShowingScheduledUpdate`), and its window comes once nothing runs. A check the
+  person asks for is shown at once. "Install Update", then "Install and Relaunch", while something runs: it's
+  downloaded and checked, then Sparkle's relaunch is postponed (`shouldPostponeRelaunchForUpdate`), its window goes,
+  and a sheet on the window says why, the heading the engine's own for quitting (/api/activity's `quit`):
+  "A record is being recorded." "The update to Leadertape 0.2.0 waits until that's finished. Then it's installed, and
+  Leadertape opens again." (or "ID'ing tracks: Artist – Album", "Making files: …"), with "OK". Check for Updates…
+  meanwhile shows it again. Once the engine says nothing runs, it's installed and Leadertape opened again; quitting
+  meanwhile asks as it always does (what Sparkle then does with the update waiting isn't tried yet). Sparkle's own windows follow the
+  Mac's appearance, light or dark.
+- **What's new** is `CHANGELOG.md`'s entry for the version (`## 0.1.0`), put into the feed as Markdown
+  (`<description sparkle:format="markdown">`), which Sparkle shows as text, with its bullets, readable light and dark.
+  The first entry is a draft for Nik: "First release." and five lines of what Leadertape does.
+- **`mac/release.sh`'s step 7, the feed** (`mac/appcast.py`), for a notarised release only: the disk image signed
+  for Sparkle (`sign_update`, with the keychain's key, account "leadertape", or `LEADERTAPE_SPARKLE_KEY_FILE`), the
+  key checked to be the one the app was built with; the entry (title, date, `sparkle:version` = the build number,
+  `sparkle:shortVersionString`, `sparkle:minimumSystemVersion` 14.0, what's new, the download at
+  `https://github.com/<repo>/releases/download/v<version>/Leadertape-<version>.dmg` with its length and signature) put
+  first in a copy of the feed as published (`LEADERTAPE_APPCAST`, a file or its https address; none before the first
+  release); the feed signed (`sign_update` embeds the signature at its end: an edit by hand breaks it) and both
+  signatures checked; written as `appcast.xml` beside the disk image. A feed that isn't signed with the key, or an
+  entry whose build isn't lower, is refused. Before anything is built, a release is refused without the key in
+  `mac/sparkle-public-key.txt` or without an entry for its version in `CHANGELOG.md`. Nothing is published: it ends
+  saying what to upload where (the disk image as the GitHub release, then the feed to the Worker). Ad hoc and
+  not-notarised disk images get no entry ("No entry in the update feed: this disk image isn't for handing out"). The
+  repo in the download's address (and in the licences' README) comes from one file, `mac/github-repo`, for when it
+  becomes `leadertape`.
+- **A feed elsewhere, for the tests:** `LEADERTAPE_UPDATE_FEED`, obeyed only in a launch for a check
+  (`LEADERTAPE_SHELL_INFO`). It's harmless anyway: an update is installed only with the EdDSA signature of the key in
+  Info.plist, from a feed signed with it, and, once signed with a Developer ID, Apple's signature of the same team.
+- **A launch for a check has no updater** (so Sparkle never writes into the person's own preferences, and never asks
+  the real feed), unless it's one of check.sh's copies to be updated: those keep Sparkle's settings in a domain of
+  their own (`SUDefaultsDomain` `app.leadertape.check`, deleted after), and are marked (`LeadertapeCheckCopy`) so they
+  quit at once if opened other than for a check. Under `LEADERTAPE_UNSEEN` Sparkle shows nothing: its user driver is
+  `CheckDriver`, which writes what would have been shown into the info file (`updates.said`), presses Install, and
+  says "no" to Sparkle's question.
+- **Tests:** `swift test` holds `UpdateWait` and `UpdateSwitch` to the above. `mac/check.sh`, last: two copies of the
+  app in a temporary folder, N and N+1 (the next patch version and build), each changed only in its Info.plist (the
+  throwaway key, the defaults domain, the mark, and the check's environment in `LSEnvironment`, so the N+1 Sparkle
+  opens after installing is a launch for the check too); N+1's disk image and feed (made by `mac/appcast.py`) served
+  on 127.0.0.1. A download whose signature isn't the key's is refused ("The update is improperly signed and could not
+  be validated. …"), so is a feed changed after it was signed ("The update feed is improperly signed …"), and N stays
+  N. While a record is recorded, a check by itself finds N+1 and nothing happens; Install meanwhile downloads it and
+  says why it waits, in the words above, and the recording carries on; once it's stopped and saved, N+1 is installed
+  and opened by Sparkle, with N's rip and its recording. N+1's second launch has Sparkle's question, answered "no":
+  the switch is off, in Settings too; switched on there, Sparkle checks by itself. About 40 s; nothing seen.
+  `tests/test_release.py`: the feed's entry from a CHANGELOG (each field, both signatures, the next release's entry
+  first and the one before kept), a build not higher than the feed's newest refused, a feed changed after signing or
+  the wrong key refused, a release without the key or without what's new refused before anything; the ad-hoc disk
+  image gets no entry.
+- **By eye** (screenshots, 14 December): the update window, Sparkle's question, and the sheet while recording, light
+  and dark.
+- Sparkle downloads into its own folder, `~/Library/Caches/app.leadertape/org.sparkle-project.Sparkle`, and empties it
+  after; a check's update goes through there too.
+
+**Not done:**
+- **The real key** (above, "Needs from Nik first"): until it's committed, no release can be made.
+- **C1's Developer ID and notarisation**: an update has been tried only signed ad hoc. With the certificate, try one
+  real update on this Mac: the version before, installed from its disk image, updated to the next.
+- **Publishing:** the repo public (#86) for its GitHub releases, and the Cloudflare Worker serving the feed at
+  `https://leadertape.app/appcast.xml` and counting checks (#166). Until the feed is there, a copy's check by itself
+  finds nothing and says nothing; Check for Updates… says Sparkle couldn't check.
+- The page isn't told at once when Sparkle's question sets the switch: Settings shows it the next time it's opened.
+
 
 ### Q2. The whole journey, in the app
 
@@ -1429,7 +1561,7 @@ them.
 | Macs | Decided: Apple silicon only | B1 |
 | Who it's for | Decided: other people too, so Developer ID and notarised | C1 |
 | The repo | Decided: public by the time anyone else uses the app | C1 |
-| Updates | Decided: built in, checked daily, installed from inside the app, never mid-rip; published as GitHub releases, the feed on GitHub Pages | C2 |
+| Updates | Decided: built in (Sparkle 2), checked daily, installed only with "Install Update", never mid-rip, no system profile; published as GitHub releases, the feed served at leadertape.app by a Cloudflare Worker that counts each day's checks per version (14 December, issue #166); signed with Nik's EdDSA key, kept in his keychain and his password manager | C2 |
 | The build number | Made from the version: 0.1.0 is 100, MAJOR × 10000 + MINOR × 100 + PATCH; never from git (issue #136) | B1, C1, C2 |
 | How Python is bundled | A whole relocatable Python, not a frozen one; `.pyc` compiled at build time, nothing written at run time | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
@@ -1448,8 +1580,8 @@ them.
 
 - **The domain, leadertape.app:** bought on 13 December, with auto-renew on. It's written into every copy, as the
   feed's address (`https://leadertape.app/appcast.xml`) and, reversed, the bundle identifier (`app.leadertape`);
-  both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS only. Still to do:
-  point it at GitHub Pages, for the feed (C2).
+  both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS only. It's on
+  Cloudflare: the feed is to be served there by a Cloudflare Worker (decided 14 December, issue #166; C2).
 - **The rest of the name's checks:** the USPTO's search shows nothing for it (Nik, 12 December). Not looked at yet: the
   UK's and the EU's trademark registers, and the handles (`leadertape`, `leadertapeapp`). leadertape.com belongs to a
   maker of foam tape. Before selling it, a trademark lawyer's search.
@@ -1491,8 +1623,8 @@ them.
 
 | | Why it can't change | Proposed |
 |---|---|---|
-| The address updates come from | Written into every copy | `leadertape.app`, pointed at GitHub Pages (section 7) |
-| The update signing key | Lost, no installed copy can be updated again | In the keychain, with a copy kept somewhere other than this Mac |
+| The address updates come from | Written into every copy | `https://leadertape.app/appcast.xml`, served by a Cloudflare Worker (section 7, issue #166) |
+| The update signing key | Lost, no installed copy can be updated again | In Nik's keychain (account "leadertape"), with a copy in his password manager (C2) |
 | The bundle identifier | Permissions and settings hang off it | `app.leadertape`: that domain, reversed |
 | The build number's scheme | Sparkle offers only a higher number than the copy's: a scheme giving lower numbers would strand every copy out there | From the version, 0.1.0 is 100 (`mac/build-number.sh`, B1); a new scheme can only start above the last number |
 | The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart): `LICENSE` |

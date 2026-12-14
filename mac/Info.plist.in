@@ -33,4 +33,18 @@
     </array>
   </dict></array>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <!-- Updates, by Sparkle (C2, Updates.swift). The feed's address is in every copy for good. Checked once a day while
+       "Check for updates automatically" is on (asked once, at the second launch, until it's switched). Never
+       installed without "Install Update"; nothing sent but the request for the feed. Trusted only with the EdDSA
+       signature of the key below, on the download and on the feed itself, which names this app. -->
+  <key>SUFeedURL</key><string>https://leadertape.app/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>@SPARKLE_KEY@</string>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
+  <key>SUAllowsAutomaticUpdates</key><false/>
+  <key>SUAutomaticallyUpdate</key><false/>
+  <key>SUEnableSystemProfiling</key><false/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SURequireFeedBundleIdentifier</key><true/>
+  <key>SUAllowsPackageUpdates</key><false/>
 </dict></plist>

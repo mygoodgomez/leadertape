@@ -39,6 +39,7 @@ extension AppDelegate {
 
         menu("Leadertape", [
             item("About Leadertape", #selector(showAbout), mine: true),
+            item("Check for Updates…", #selector(checkForUpdates), mine: true),
             .separator(),
             go("Settings…", "#/settings", ","),
             .separator(),
@@ -105,6 +106,8 @@ extension AppDelegate {
 
     @objc func showWindow() { window.makeKeyAndOrderFront(nil) }
 
+    @objc func checkForUpdates() { updates.check() }          // (Updates.swift)
+
     @objc func actualSize() { zoom(to: 1) }
     @objc func zoomIn() { zoom(to: zooms.first { $0 > web.pageZoom + 0.001 } ?? web.pageZoom) }
     @objc func zoomOut() { zoom(to: zooms.last { $0 < web.pageZoom - 0.001 } ?? web.pageZoom) }
@@ -122,6 +125,7 @@ extension AppDelegate {
             return screen == "page" && (event.name != "showInFinder" || menuState["showInFinder"] == true)
         }
         switch item.action {
+        case #selector(checkForUpdates): return updates.canCheck
         case #selector(actualSize): return screen == "page" && web.pageZoom != 1
         case #selector(zoomIn): return screen == "page" && web.pageZoom < zooms.last!
         case #selector(zoomOut): return screen == "page" && web.pageZoom > zooms.first!
