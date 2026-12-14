@@ -3024,7 +3024,7 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     recordings.fill("~/Library/Mobile Documents/com~apple~CloudDocs/Vinyl")
     recordings.press("Enter")
     expect(recordings).to_have_value("Library › Mobile Documents › com~apple~CloudDocs › Vinyl")
-    synced = main.get_by_text("It's in iCloud Drive, which uploads each recording as it's made", exact=False)
+    synced = main.get_by_text("This is an iCloud Drive, which uploads each recording as it's made", exact=False)
     expect(synced).to_be_visible()
     expect(main.get_by_role("alert")).to_have_count(0)
     shoot(page, "f3-2b-folder-synced")

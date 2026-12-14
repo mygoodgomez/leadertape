@@ -328,10 +328,14 @@ def test_a_folder_a_cloud_service_syncs_is_said(tmp_path, monkeypatch):
     assert folders.synced_by(tmp_path / "Music" / "Rec") == "iCloud Drive"
     # What's said, for each folder.
     rec = folders.recordings(chosen=lambda: str(documents / "Vinyl"))
-    assert rec.synced().startswith("It's in iCloud Drive, which uploads each recording as it's made")
-    assert "a folder that isn't synced is better" in rec.synced()
+    assert rec.synced() == ("This is an iCloud Drive, which uploads each recording as it's made and may keep it "
+                            "online-only. Recordings are large (about 700 MB a side at 96 kHz), so a folder that isn't "
+                            "synced is better.")
+    dropbox = folders.recordings(chosen=lambda: str(tmp_path / "Library/CloudStorage/Dropbox/Vinyl"))
+    assert dropbox.synced().startswith("This is a Dropbox, which uploads")
+    assert folders.recordings(chosen=lambda: str(tmp_path / "Odd" / "Rips")).synced().startswith("This is a cloud service,")
     made = folders.files(chosen=lambda: str(documents / "Made"))
-    assert made.synced().startswith("It's in iCloud Drive, which uploads the files as they're made")
+    assert made.synced() == "This is an iCloud Drive, which uploads the files as they're made and may keep them online-only."
     assert folders.files(chosen=lambda: str(tmp_path / "Music" / "Made")).synced() is None
 
 

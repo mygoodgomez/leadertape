@@ -182,12 +182,17 @@ def synced_by(folder: Path) -> str | None:
     return None
 
 
+def _a(service: str) -> str:
+    """"an iCloud Drive", "a Dropbox"; "a cloud service" as it is."""
+    if service.startswith("a "):
+        return service
+    return ("an " if service[0].lower() in "aeiu" else "a ") + service
+
+
 # What's said under each folder, if a cloud service syncs it.
-SYNCED = {RECORDINGS: "It's in {service}, which uploads each recording as it's made and may keep it only online, to "
-                      "be downloaded again when a rip reads it: slowly, or not at all without the internet. Recordings "
-                      "are large (about 700 MB a side at 96 kHz), so a folder that isn't synced is better.",
-          FILES: "It's in {service}, which uploads the files as they're made and may keep them only online, to be "
-                 "downloaded again when they're played."}
+SYNCED = {RECORDINGS: "This is {service}, which uploads each recording as it's made and may keep it online-only. "
+                      "Recordings are large (about 700 MB a side at 96 kHz), so a folder that isn't synced is better.",
+          FILES: "This is {service}, which uploads the files as they're made and may keep them online-only."}
 
 
 @dataclass
@@ -232,7 +237,7 @@ class Folder:
     def synced(self) -> str | None:
         """What Settings › Files & Output says under it if a cloud service syncs it, or None."""
         service = synced_by(self.path)
-        return SYNCED[self.what].format(service=service) if service else None
+        return SYNCED[self.what].format(service=_a(service)) if service else None
 
     def problem(self) -> LeadertapeError | None:
         """Why it can't be used now, as Settings › Files & Output says it, or None. Nothing is made: one that isn't
