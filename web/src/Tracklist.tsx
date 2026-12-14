@@ -3,6 +3,7 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type Job, type ReleaseRead, type TracklistCheck } from "./api";
+import { everyWhileShown } from "./activity";
 import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
 
 /** "How to type it": the release info's forms, in a modal, for anyone who'd rather read than guess. */
@@ -239,8 +240,8 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
       saved.current = server;
     }).catch(() => {});
     load();
-    const t = setInterval(load, 5000);
-    return () => { live = false; clearInterval(t); };
+    const stop = everyWhileShown(load, 5000);
+    return () => { live = false; stop(); };
   }, [id]);
 
   const waiting = text !== null && text.trim() !== (saved.current ?? "").trim() && sendable(text, check) ? text : null;

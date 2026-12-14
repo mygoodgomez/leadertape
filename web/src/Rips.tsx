@@ -3,7 +3,7 @@
 // one panel that says what Leadertape does.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { refreshActivity, ripName, useTurning } from "./activity";
+import { everyWhileShown, refreshActivity, ripName, useTurning } from "./activity";
 import { ACTIVE, api, problem, type Job } from "./api";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
@@ -17,8 +17,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
   const refresh = useCallback(() => api.jobs().then(setJobs).catch((e) => setError(problem(e))), []);
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 3000);
-    return () => clearInterval(t);
+    return everyWhileShown(refresh, 3000);
   }, [refresh]);
 
   const confirmDelete = useConfirmDelete();
