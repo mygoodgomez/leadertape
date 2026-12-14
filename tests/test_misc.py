@@ -86,8 +86,9 @@ def test_webbuild_reinstalls_when_the_lockfile_changes(tmp_path):
     assert webbuild.needs_install(tmp_path)                      # a dependency changed since
 
 
-@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token. Check it in Settings")])
-def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
+@pytest.mark.parametrize("token,says", [(None, "needs a token"), ("abc", "rejected the token. Check it in Settings"),
+                                        ("app", "turned Leadertape's key away. Make a free one")])
+def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, tmp_path, token, says):
     import urllib.error
     import urllib.request
 
@@ -95,7 +96,11 @@ def test_discogs_401_says_whether_a_token_was_sent(monkeypatch, token, says):
         raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
 
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
-    if token:
+    if token == "app":                      # no token, but Leadertape's own key, turned away
+        (tmp_path / "app.json").write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
+        monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(tmp_path / "app.json"))
+        monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
+    elif token:
         monkeypatch.setenv("DISCOGS_TOKEN", token)
     else:
         monkeypatch.delenv("DISCOGS_TOKEN", raising=False)

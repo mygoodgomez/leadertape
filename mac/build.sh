@@ -138,6 +138,16 @@ rm -rf "$P"/bin/{idle3*,pip*,pydoc3*,python3*-config} "$P"/include "$P"/share "$
        "$P"/lib/python3.13/{config-3.13-darwin,ensurepip,idlelib,tkinter,turtledemo,turtle.py} \
        "$P"/lib/python3.13/lib-dynload/_tkinter.*
 find "$SITE" -type d -name tests -prune -exec rm -rf {} +
+
+# Leadertape's own Discogs key and secret (issue #83), beside discogs.py, which reads them: never in the repo or the
+# wheel, but from src/leadertape/discogs-app.json, which git ignores (or the file LEADERTAPE_DISCOGS_APP names). An app
+# built without them works, with Discogs needing a token; mac/release.sh refuses to make a release without them.
+DISCOGS_APP=${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}
+if [ -f "$DISCOGS_APP" ]; then
+  install -m 644 "$DISCOGS_APP" "$SITE/leadertape/discogs-app.json"
+else
+  echo "   (no Discogs key at $DISCOGS_APP: this app's Discogs needs a token)"
+fi
 rm -f "$SITE"/_sounddevice_data/portaudio-binaries/*.dll           # PortAudio for Windows
 find "$P" -name __pycache__ -type d -prune -exec rm -rf {} +
 "$PY" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$P/lib/python3.13" >/dev/null

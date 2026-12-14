@@ -93,6 +93,9 @@ if [ $KIND = release ]; then
   [ -n "$SPARKLE_KEY" ] || refuse "there's no key for updates in mac/sparkle-public-key.txt yet, so the app would be built with a
 throwaway one, and no update Nik signs could ever reach it. Make the key first (docs/mac-app-plan.md, C2's “Needs
 from Nik first”)."
+  [ -f "${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}" ] || refuse "there's no Discogs key in
+src/leadertape/discogs-app.json (or the file LEADERTAPE_DISCOGS_APP names), so Discogs links wouldn't work for
+anyone without a token of their own (issue #83). Nik has the key and secret from discogs.com/settings/developers."
   grep -Eq "^##[[:space:]]+v?${VERSION//./\\.}([[:space:]]|\$)" "$ROOT/CHANGELOG.md" 2>/dev/null ||
     refuse "CHANGELOG.md has no entry for $VERSION (a heading “## ${VERSION}”): write what's new first. It's what the update window shows."
 fi

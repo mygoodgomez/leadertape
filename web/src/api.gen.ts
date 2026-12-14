@@ -53,6 +53,7 @@ export interface AppSettings {
   notify_off_by_flag: boolean;
   discogs_token_set: boolean;
   discogs_from_env: boolean;
+  discogs_app_key: boolean;
   recordings_folder: string;
   files_folder: string;
   recordings_folder_by_flag: boolean;
@@ -684,6 +685,7 @@ export interface Spot {
 export interface SystemInfo {
   ffmpeg: boolean;
   discogs_token: boolean;
+  discogs: boolean;
   free_gb: number;
   recordings_folder: string;
   files_folder: string;

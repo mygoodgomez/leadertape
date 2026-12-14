@@ -313,16 +313,22 @@ def test_what_the_feed_s_entry_refuses(sparkle, key, tmp_path):
     assert f"{out} isn't signed with the key updates are signed with, or was changed after" in refused.stderr
 
 
-def test_a_release_without_nik_s_key_or_what_s_new_is_refused_before_anything(checkout, tmp_path):
-    """Not with a real Developer ID: the names are only named, and refused before the keychain is asked anything."""
+def test_a_release_without_nik_s_keys_or_what_s_new_is_refused_before_anything(checkout, tmp_path):
+    """Not with a real Developer ID: the names are only named, and refused before the keychain is asked anything.
+    Refused without the key for updates, without Leadertape's Discogs key (issue #83), and without what's new."""
+    discogs_app = tmp_path / "discogs-app.json"
     env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"),
                       LEADERTAPE_SIGN_IDENTITY="Developer ID Application: Nobody (ABCDE12345)",
-                      LEADERTAPE_NOTARY_PROFILE="nobody")
+                      LEADERTAPE_NOTARY_PROFILE="nobody", LEADERTAPE_DISCOGS_APP=str(discogs_app))
     (checkout / "mac" / "sparkle-public-key.txt").write_text("# none yet\n")
     refused = run(checkout / "mac" / "release.sh", env=env, check=False)
     assert refused.returncode == 1
     assert "Refused: there's no key for updates in mac/sparkle-public-key.txt yet" in refused.stderr
     (checkout / "mac" / "sparkle-public-key.txt").write_text("# Nik's\nVLiijaB0gFA06MKyJD/0yCRQ5k5sIw1a7Brv6tJRhM0=\n")
+    refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+    assert refused.returncode == 1
+    assert "Refused: there's no Discogs key in" in refused.stderr
+    discogs_app.write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
     (checkout / "CHANGELOG.md").write_text("# What's new\n\n## 0.0.1\n\nOlder.\n")
     refused = run(checkout / "mac" / "release.sh", env=env, check=False)
     assert refused.returncode == 1

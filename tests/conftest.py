@@ -49,13 +49,15 @@ REAL_WORK = paths._work      # what it really is, for the test of the places the
 @pytest.fixture(autouse=True)
 def private_places(tmp_path_factory, monkeypatch):
     """Every place Leadertape keeps things (paths.py) is a fresh temporary folder in every test, so no test
-    can read or change your rips, cache, Discogs token, recordings or made files."""
+    can read or change your rips, cache, Discogs token, recordings or made files. Nor does any use Leadertape's own
+    Discogs key (discogs-app.json), so none asks Discogs."""
     root = tmp_path_factory.mktemp("places")
     monkeypatch.setattr(paths, "_work", lambda: root / "work")
     for name in ("HOME", "CACHE"):
         monkeypatch.setenv(f"LEADERTAPE_{name}", str(root / name.lower()))
     monkeypatch.setenv("LEADERTAPE_ENV", str(root / ".env"))
     monkeypatch.delenv("DISCOGS_TOKEN", raising=False)
+    monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(root / "no-discogs-app.json"))    # no app key: tests give one
 
 
 # The macOS every test goes by (macos.py), whatever this Mac's is, so System Settings' words don't change with it. A
@@ -152,6 +154,7 @@ def recording_scanned_once(recording_made_once, tmp_path_factory):
             mp.setenv(f"LEADERTAPE_{name}", str(root / name.lower()))
         mp.setenv("LEADERTAPE_ENV", str(root / ".env"))
         mp.delenv("DISCOGS_TOKEN", raising=False)
+        mp.setenv("LEADERTAPE_DISCOGS_APP", str(root / "no-discogs-app.json"))
         with events.listening(lambda e: None):
             pipeline.analyse(pipeline.Options(audio=recording_made_once, tracklist_file=tl, notify=False,
                                               out_root=root / "out"), offline())

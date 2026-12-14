@@ -1055,6 +1055,11 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, 
           <div className="truncate text-sm font-medium">{release.artist} – {release.album}</div>
           <div className="text-xs text-mute">
             {facts.map((f, i) => <Fragment key={i}>{i > 0 && <span className="text-faint"> // </span>}{f}</Fragment>)}
+            {/* As Discogs' API terms ask, by what came from it: a link to the release there. */}
+            {release.source === "discogs" && release.source_url && (
+              <>{facts.length > 0 && <span className="text-faint"> // </span>}
+                <a href={release.source_url} target="_blank" rel="noreferrer noopener" className="underline decoration-dotted underline-offset-2 hover:text-ink">Data provided by Discogs</a>.</>
+            )}
           </div>
         </div>
         <button type="button" className={cx(BRACKETED, "shrink-0 px-1.5 text-sm")} aria-expanded={open} onClick={onToggle}>

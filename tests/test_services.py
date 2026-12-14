@@ -66,7 +66,8 @@ def test_a_catalog_can_keep_its_own_album_name():
 def test_not_found_is_tagged_from_the_tracklist():
     (g,), report = groups(TYPED, offline(catalogs=[Catalog("apple")]))
     assert g.release.source == "tracklist" and "wasn't found on TEST apple" in report.warnings[0]
-    assert "Bandcamp, Apple Music or Discogs link" in report.warnings[0]
+    # Discogs can't be asked (no key, no token), so its links aren't suggested, and a token is.
+    assert "Add its Bandcamp or Apple Music link" in report.warnings[0]
     assert any("Discogs token" in n for n in report.notes)
 
 
@@ -128,13 +129,12 @@ def test_default_catalogs_and_the_discogs_token(monkeypatch):
     assert cats[1].searchable
 
 
-def test_discogs_links_need_no_token(monkeypatch):
-    """A release link is read without a token; a master link is read as its earliest vinyl pressing."""
+def test_discogs_links_are_read_with_the_apps_key(monkeypatch, discogs_app):
+    """Leadertape's own key reads a link with no token; a master link is read as its earliest vinyl pressing."""
     asked = []
 
-    def get(path, params=None, *, need_token=True):
+    def get(path, params=None):
         asked.append(path)
-        assert not need_token
         if path.endswith("/versions"):
             return {"versions": [{"id": 3, "released": "2001", "major_formats": ["Vinyl"]},
                                  {"id": 2, "released": "1999", "major_formats": ["Vinyl"]},
@@ -203,3 +203,65 @@ def test_no_preview_is_said_once_for_a_release_with_none():
     ]
     # One track on its own is about that track.
     assert pipeline.no_preview_checks(items[:1], {"v": vinyl})[0][1] == 0
+
+
+@pytest.fixture
+def discogs_app(tmp_path, monkeypatch):
+    """This copy has Leadertape's own Discogs key (a made-up one)."""
+    path = tmp_path / "discogs-app.json"
+    path.write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
+    monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(path))
+    return path
+
+
+def test_discogs_is_asked_with_a_token_else_the_apps_key(monkeypatch, discogs_app):
+    """A saved token wins; without one, the app's key and secret sign each call (issue #83)."""
+    import urllib.request
+    sent = []
+
+    def answer(req, **kw):
+        sent.append(req.get_header("Authorization"))
+        raise OSError("TEST: no network")
+
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    monkeypatch.setattr(discogs.time, "sleep", lambda s: None)
+    with pytest.raises(OSError):
+        discogs.get_release(1)
+    assert sent[0] == "Discogs key=TEST-key, secret=TEST-secret"
+    monkeypatch.setenv("DISCOGS_TOKEN", "TEST-token")
+    sent.clear()
+    with pytest.raises(OSError):
+        discogs.get_release(1)
+    assert sent[0] == "Discogs token=TEST-token"
+
+
+def test_without_a_key_or_a_token_discogs_isnt_asked_or_suggested(monkeypatch, tmp_path):
+    """Run from source with no app key and no token: nothing is sent to Discogs, the messages that suggest a link
+    leave Discogs out, and it isn't searched. With the key, or a token, Discogs is back in each."""
+    import urllib.request
+    from leadertape import links
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("Discogs was asked"))
+    assert not discogs.usable() and not services.Discogs().searchable
+    with pytest.raises(LeadertapeError, match="Discogs needs a token to read a link"):
+        services.Discogs().read("https://www.discogs.com/release/1")
+    assert discogs.find_release("TEST Artist", "TEST EP", ["First"]) is None
+    assert links.sources() == "Bandcamp or Apple Music"
+    assert "Discogs" not in links.unknown() and "Discogs" not in tracklist.nothing()
+    for given in ("token", "key"):
+        with monkeypatch.context() as m:
+            if given == "token":
+                m.setenv("DISCOGS_TOKEN", "TEST-token")
+            else:
+                (tmp_path / "app.json").write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
+                m.setenv("LEADERTAPE_DISCOGS_APP", str(tmp_path / "app.json"))
+            assert discogs.usable() and services.Discogs().searchable, given
+            assert links.sources() == "Bandcamp, Apple Music or Discogs"
+            assert "Discogs releases" in links.unknown() and "Apple Music or Discogs link" in tracklist.nothing()
+
+
+@pytest.mark.parametrize("kept", ["", "{}", '{"key": "TEST-key"}', "not json", '["TEST"]'])
+def test_an_app_key_file_that_cant_be_used_is_no_key(tmp_path, monkeypatch, kept):
+    (tmp_path / "app.json").write_text(kept)
+    monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(tmp_path / "app.json"))
+    assert discogs.app_key() is None and not discogs.usable()

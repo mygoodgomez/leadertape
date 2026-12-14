@@ -2939,6 +2939,39 @@ def test_settings_panes_in_the_browser(server, page):
     shoot(page, "5-settings-discogs")
 
 
+def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path, monkeypatch):
+    """Run from source, with no app key and no token, the release info box suggests no Discogs link (it couldn't be
+    read), only a copied Discogs page; a token saved in Settings brings Discogs back without a reload, and removing it
+    takes it away. With Leadertape's own key, as the app has, a token is optional. The notice Discogs asks for is
+    under the token (issue #83)."""
+    from playwright.sync_api import expect
+    hint = lambda: page.get_by_text(re.compile(r"^Bandcamp.*: brings the tracks"))          # noqa: E731
+    page.goto(server)
+    expect(hint()).to_have_text("Bandcamp or Apple Music: brings the tracks, lengths, year, label and cover.")
+    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
+    page.goto(server + "#/settings/discogs")
+    expect(page.get_by_text("Without it, paste the release's Discogs page instead of its link.")).to_be_visible()
+    expect(page.get_by_text("isn't affiliated with, sponsored or endorsed by Discogs", exact=False)).to_be_visible()
+    page.get_by_label("Discogs token").fill("TEST-token")
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
+    expect(hint()).to_have_text("Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover.")
+    page.goto(server + "#/settings/discogs")
+    page.get_by_role("button", name="Remove").click()
+    expect(page.get_by_label("Discogs token")).to_be_visible()
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
+    expect(hint()).to_have_text("Bandcamp or Apple Music: brings the tracks, lengths, year, label and cover.")
+    # The app's own key: Discogs is there, and a token is optional.
+    (tmp_path / "discogs-app.json").write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
+    monkeypatch.setenv("LEADERTAPE_DISCOGS_APP", str(tmp_path / "discogs-app.json"))
+    page.goto(server + "#/settings/discogs")
+    expect(page.get_by_text("Optional. Leadertape reads Discogs links", exact=False)).to_be_visible()
+    page.reload()
+    page.goto(server)
+    expect(hint()).to_have_text("Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover.")
+
+
 @pytest.fixture
 def own_folders(page, tmp_path, monkeypatch):
     """A server that isn't told its folders, as installed: they're the ones chosen in Settings, in a home folder of

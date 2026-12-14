@@ -31,12 +31,14 @@ build-backend = "hatchling.build"
 packages = ["src/leadertape"]
 # The built page is gitignored, so it's listed here to be included anyway.
 artifacts = ["src/leadertape/server/static/**"]
+# Leadertape's Discogs key never goes in a wheel (git ignores it too): mac/build.sh puts it in the app (issue #83).
+exclude = ["src/leadertape/discogs-app.json"]
 
 [tool.hatch.build.targets.wheel.hooks.custom]
 path = "hatch_build.py"
 
 [tool.hatch.build.targets.sdist]
-exclude = ["web/node_modules", "output", "to-process", "*.aif", "*.aiff", "*.mp3"]
+exclude = ["web/node_modules", "output", "to-process", "*.aif", "*.aiff", "*.mp3", "src/leadertape/discogs-app.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

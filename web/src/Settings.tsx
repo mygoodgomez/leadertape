@@ -11,6 +11,7 @@ import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
 import { useSystemSettings } from "./systemSettings";
+import { discogsUsable } from "./discogs";
 import { setTheme, useTheme } from "./theme";
 import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help, homePath, pathText } from "./ui";
 
@@ -45,6 +46,10 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
     api.settings().then(setS).catch((e) => setError(problem(e)));
     return () => clearTimeout(shown.current);
   }, []);
+  // A token saved or removed: the release info box's suggestions follow, without a reload (discogs.ts).
+  useEffect(() => {
+    if (s) discogsUsable(s.discogs_token_set || s.discogs_app_key);
+  }, [s]);
 
   const done = (now: AppSettings) => {
     setS(now);
@@ -525,11 +530,19 @@ function useNotificationsAllowed(): [NotificationsAllowed | null, () => void] {
 
 // --- Discogs ------------------------------------------------------------------------------------------
 
+/** As Discogs' API terms ask, wherever Leadertape says what it is (here, About in the Mac app, the README). */
+const DISCOGS_NOTICE = "Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.";
+
+/** The token: optional where Leadertape has its own Discogs key (the Mac app), needed where it hasn't (run from
+ * source). The notice Discogs' API terms ask for, under it. */
 function Discogs({ s, save }: { s: AppSettings; save: Save }) {
   const [token, setToken] = useState("");
+  const hint = s.discogs_app_key
+    ? "Optional. Leadertape reads Discogs links and searches Discogs for vinyl-only releases with its own key. A token of your own is used instead if you save one: free, from discogs.com/settings/developers."
+    : "Lets Leadertape read Discogs links and search Discogs for vinyl-only releases that aren't on Apple Music, with their covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
   return (
     <Section title="Discogs">
-      <Row label="Token" hint="Lets Leadertape search Discogs for vinyl-only releases that aren't on Apple Music, and gives covers for Discogs links. Free, from discogs.com/settings/developers. Discogs links work without it.">
+      <Row label="Token" hint={hint}>
         {s.discogs_from_env ? (
           <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
         ) : s.discogs_token_set ? (
@@ -546,6 +559,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
           </form>
         )}
       </Row>
+      <p className="mt-5 text-xs text-mute">{DISCOGS_NOTICE}</p>
     </Section>
   );
 }
