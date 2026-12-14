@@ -163,16 +163,21 @@ class Scanner:
         framed = np.concatenate([self.rest, x]) if len(self.rest) else x
         n = len(framed) // hop
         if n:
-            a = np.abs(framed[: n * hop]).max(axis=1)
-            self.peaks.add(a.reshape(n, hop).max(axis=1))
-            sq = framed[: n * hop].astype(np.float64) ** 2
-            self.powers.add(sq.reshape(n, hop, self.channels).mean(axis=1).astype(np.float32))
+            whole = framed[: n * hop]
+            # Each frame's samples on every channel as one row, and each channel's on its own: numpy reduces a
+            # long row many times faster than it reduces across a short axis such as the channels.
+            self.peaks.add(np.abs(whole.reshape(n, hop * self.channels)).max(axis=1))
+            self.powers.add(np.stack([np.square(whole[:, c], dtype=np.float64).reshape(n, hop).mean(axis=1)
+                                      for c in range(self.channels)], axis=1).astype(np.float32))
         self.rest = framed[n * hop:]
         self.up.add(x, self.done)
         self.down.add(-x, self.done)
         if self.bass:
             self.bass.add(x[:, :2])
-        self.zeros.add(np.all(x == 0, axis=1), self.done)
+        silent = x[:, 0] == 0                                 # (as np.all(x == 0, axis=1), but quicker)
+        for c in range(1, self.channels):
+            silent &= x[:, c] == 0
+        self.zeros.add(silent, self.done)
         self.done += len(x)
 
     def overs(self) -> tuple[np.ndarray, float | None]:
@@ -260,7 +265,8 @@ class _Bass:
         self.rest = x[m * self.block:]
         if not m:
             return
-        y = x[: m * self.block].astype(np.float64).reshape(m, self.block, 2).mean(axis=1)
+        y = np.stack([x[: m * self.block, c].astype(np.float64).reshape(m, self.block).mean(axis=1)
+                      for c in range(2)], axis=1)                 # each channel on its own: see Scanner.add
         y, self.zi = sosfilt(self.sos, y, axis=0, zi=self.zi)
         bins = ((self.n + np.arange(m)) / self.rate / BASS_BIN).astype(np.int64)
         local = bins - bins[0]
