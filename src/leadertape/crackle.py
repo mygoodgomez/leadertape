@@ -24,6 +24,7 @@ Each channel is repaired on its own: crackle usually comes from one groove wall.
 repaired is left exactly as it was.
 """
 
+import functools
 from dataclasses import dataclass
 
 import numpy as np
@@ -48,10 +49,17 @@ class Result:
     samples: int        # samples rebuilt
 
 
+@functools.lru_cache
+def _window(n: int) -> np.ndarray:
+    return np.hanning(n)
+
+
 def _ar(seg: np.ndarray, order: int) -> np.ndarray | None:
     """[1, -a1, ..., -ap]: the prediction-error filter for seg (autocorrelation method)."""
-    w = seg * np.hanning(len(seg))
-    r = np.correlate(w, w, "full")[len(w) - 1:len(w) + order]
+    w = seg * _window(len(seg))
+    # The autocorrelation at lags 0..order only: what np.correlate(w, w, "full") has there, worked out the same
+    # way (a dot product per lag), without the other lags it would work out too.
+    r = np.array([np.dot(w[k:], w[:len(w) - k]) for k in range(min(order + 1, len(w)))])
     if r[0] <= 1e-18:
         return None
     r[0] *= 1 + 1e-6                     # a little white noise, so the model is always stable

@@ -1,6 +1,6 @@
 // What's happening anywhere (a recording, a rip ID'ing tracks or making files), the rips the sidebar lists and
-// counts, and the rip on screen, asked of the server every few seconds while anything on the page shows it: one
-// request for the whole page.
+// counts, and the rip on screen, asked of the server every few seconds while anything on the page shows it and the
+// page can be seen: one request for the whole page.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, type Activity, type Job } from "./api";
@@ -31,7 +31,25 @@ async function poll() {
   } catch {
     if (me !== asking) return;                    // (offline: the banner says so)
   }
-  if (listeners.size) timer = window.setTimeout(poll, EVERY_MS);
+  if (listeners.size && shown()) timer = window.setTimeout(poll, EVERY_MS);
+}
+
+/** Whether the page can be seen. Hidden (a closed window of the Mac app, a tab in the background), nothing would
+ * show what's asked for, so the asking every few seconds waits until it's shown again. */
+const shown = () => document.visibilityState === "visible";
+document.addEventListener("visibilitychange", () => {
+  if (shown() && listeners.size) poll();
+});
+
+/** `f` every `ms` while the page can be seen (`shown`), and at once when it's shown again. Returns the stop. */
+export function everyWhileShown(f: () => void, ms: number): () => void {
+  const tick = () => { if (shown()) f(); };
+  const t = window.setInterval(tick, ms);
+  document.addEventListener("visibilitychange", tick);
+  return () => {
+    window.clearInterval(t);
+    document.removeEventListener("visibilitychange", tick);
+  };
 }
 
 function subscribe(l: () => void) {
