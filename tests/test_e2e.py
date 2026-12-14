@@ -369,11 +369,13 @@ def until(page, server, job: str, status: str, timeout: float) -> None:
         page.wait_for_timeout(100)
 
 
-def found(page, server, **edit) -> tuple[str, dict]:
+def found(page, server, token=None, **edit) -> tuple[str, dict]:
     """A rip of the recording, with PAGE as its tracklist, started and taken as far as review by the API, its plan
-    then changed by `edit` (the body of PATCH /plan) if given. Returns the rip's id and the headers a change needs."""
-    html = page.request.get(server).text()
-    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+    then changed by `edit` (the body of PATCH /plan) if given. Returns the rip's id and the headers a change needs.
+    The token is the one written into the page, or `token` (the Mac app's, which isn't)."""
+    if token is None:
+        token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    headers = {"x-leadertape-token": token}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
     assert r.ok, r.text()
     job = r.json()["id"]
@@ -404,10 +406,10 @@ def analysed(page, server, **edit) -> str:
     return f"{server}api/jobs/{job}/plan"
 
 
-def made(page, server, **edit) -> str:
+def made(page, server, token=None, **edit) -> str:
     """The page open on a rip whose MP3s are made, got to by the API (see `found`). Returns its plan's address."""
     from playwright.sync_api import expect
-    job, headers = found(page, server, **edit)
+    job, headers = found(page, server, token, **edit)
     r = page.request.post(f"{server}api/jobs/{job}/render", headers=headers)
     assert r.ok, r.text()
     until(page, server, job, "done", timeout=120)
@@ -3061,6 +3063,92 @@ def test_settings_in_the_mac_app(server, new_context):
     dock.click()
     expect(dock).to_have_attribute("aria-checked", "false")
     shoot(page, "5-settings-general-in-the-app")
+
+
+SHELL_TOKEN = "TEST-token-the-shell-made"
+# What the Mac app's shell puts in the page before it loads (`pageScript`, mac/Sources/Leadertape/WebView.swift): its
+# token among the rest, and `post`, kept here where the app hands it to WebKit.
+SHELL_SCRIPT = """window.leadertapeHostCalls = [];
+window.leadertapeHost = {version: "TEST", switches: {}, microphone: "allowed", token: %s,
+  post: (message) => window.leadertapeHostCalls.push(message)};"""
+
+
+@pytest.fixture
+def shell_server(offline_rip, tmp_path):
+    """The engine as the Mac app starts it (`leadertape serve --app`), with the shell's token: `server`'s recording,
+    and a pretend interface playing it."""
+    rec, _ = offline_rip
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    shutil.copy(rec, inbox / RECORDING)
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=SHELL_TOKEN, app_shell=True,
+                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 1})
+    yield from serve(app)
+
+
+def test_the_page_in_the_app_is_given_the_token_by_the_shell_in_the_browser(shell_server, new_context, tmp_path):
+    """In the Mac app the engine asks every request for its token, and the page isn't written with it (issue #141).
+    The shell gives the page it (`window.leadertapeHost.token`), for the header of what the page sends itself, and puts
+    it in the web view's cookies before the page loads, for everything else: the page and its scripts, the event
+    streams, the recording played through the page's audio, a made file on an <audio> element, a cover, a download.
+    Here the browser is the app's window: the cookie added to it as the shell adds it, and the script before the page."""
+    import subprocess
+    from playwright.sync_api import expect
+    server = shell_server
+    # Anything else on the Mac that reaches the engine is refused, the page and all.
+    stranger = new_context().new_page()
+    r = stranger.goto(server)
+    assert r.status == 403 and SHELL_TOKEN not in r.text()
+    expect(stranger.locator("body")).to_have_text("Leadertape's engine answers only the Leadertape app.")
+
+    context = new_context(viewport={"width": 1200, "height": 900})
+    context.add_cookies([{"name": "leadertape_token", "value": SHELL_TOKEN, "url": server, "httpOnly": True,
+                          "sameSite": "Strict"}])
+    context.add_init_script(SHELL_SCRIPT % json.dumps(SHELL_TOKEN))
+    page = context.new_page()
+    seen: list[tuple[str, int, str]] = []
+    page.on("response", lambda r: seen.append((r.request.resource_type, r.status, r.url)))
+    with page.expect_response(lambda r: r.url.endswith("/api/record/events"), timeout=STARTS) as listening:
+        page.goto(server)                                       # New rip, which listens to the interface
+    assert listening.value.status == 200
+    assert SHELL_TOKEN not in page.content() and page.evaluate("document.cookie") == ""       # (HttpOnly)
+    # A change the page makes itself: a setting.
+    page.goto(server + "#/settings/cleanup")
+    page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+
+    # A rip, made, by the API with the shell's token; then a made file played, on its <audio> element.
+    made(page, server, token=SHELL_TOKEN)
+    files = files_box(page)
+    files.get_by_role("button", name="Play “First”").click()
+    page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
+    files.get_by_role("button", name="Pause “First”").click()
+    # The report, downloaded.
+    page.get_by_role("button", name="View report").first.click()
+    report = page.get_by_role("dialog", name="Report")
+    with page.expect_download() as download:
+        report.get_by_role("link", name="Download Markdown").click()
+    assert "| TEST Artist - First.mp3 |" in Path(download.value.path()).read_text()
+    page.keyboard.press("Escape")
+    # The recording, played through the page's audio, and a cover chosen and shown.
+    page.get_by_role("button", name="Back to review").click()
+    play = page.get_by_role("button", name="Play", exact=True)
+    play.click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
+    page.keyboard.press("Space")
+    cover = tmp_path / "TEST sleeve.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=300x200", "-frames:v", "1",
+                    str(cover)], check=True)
+    page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP").click()
+    page.get_by_label("Choose a cover image").set_input_files(cover)
+    thumb = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP").locator("img")
+    page.wait_for_function("(img) => img.complete && img.naturalWidth > 0", arg=thumb.element_handle(timeout=10_000))
+
+    assert [x for x in seen if x[1] == 403] == []
+    kinds = {kind for kind, _, _ in seen}
+    assert {"document", "script", "stylesheet", "fetch", "eventsource", "image"} <= kinds, kinds
+    # The made file's own request (WebKit calls it `other`, Chromium `media`): played above, so let through.
+    assert any(re.search(r"/files/[^/]+\.mp3$", url) and status < 300 for _, status, url in seen), seen
 
 
 @pytest.fixture

@@ -270,7 +270,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         loadTries = 0
         writeInfo()
         putPageScript()                     // the switches as they are now
-        web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+        loadEngine(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+    }
+
+    /// One of the engine's pages, loaded in the window once its token is in the web view's cookies (`tokenCookie`):
+    /// the engine refuses anything without it. Put there again before each load, in case WebKit has lost it (its
+    /// network process ended, say).
+    func loadEngine(_ request: URLRequest) {
+        guard let cookie = tokenCookie(engine.token) else {
+            note("the token's cookie couldn't be made: the page wasn't loaded")
+            return
+        }
+        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [self] in
+            if pageAsked { web.load(request) }       // (not if the engine has stopped meanwhile)
+        }
     }
 
     /// Whether `url` is the engine's own: only those stay in the window.
@@ -350,7 +363,7 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url {
-            if isEngine(url) { web.load(action.request) } else { openOutside(url) }
+            if isEngine(url) { loadEngine(action.request) } else { openOutside(url) }
         }
         return nil
     }
@@ -375,7 +388,7 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         guard pageAsked, let port = engine.port, loadTries < 5 else { return }
         loadTries += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-            if pageAsked, engine.port == port { web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!)) }
+            if pageAsked, engine.port == port { loadEngine(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!)) }
         }
     }
 

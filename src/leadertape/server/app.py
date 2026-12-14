@@ -4,6 +4,10 @@ It listens on 127.0.0.1 unless started with --lan. Two guards keep other website
 - the Host header must be localhost or 127.0.0.1, so a hostile site can't reach it by DNS rebinding;
 - every request that changes something must carry the token that's written into the page itself,
   which other sites can't read.
+Started by the Mac app (--app), the page isn't the token's way in: anything on this Mac that reaches the port could
+load it, another account's browser too. There every request, the page's own included, must carry the shell's token, in
+the header or in the cookie the shell puts in its web view before the page loads (TOKEN_COOKIE); the page is given it
+by the shell (`window.leadertapeHost.token`), and it's left out of the HTML.
 With --lan, a request from another device must also carry the LAN key: once in the link (or QR code)
 Leadertape prints, which swaps it for a cookie, then in that cookie. Any Host is allowed for those
 requests (an IP, a .local name, a Tailscale name), because a rebinding site can't send the cookie.
@@ -26,7 +30,8 @@ from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
 from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, metadata, migrate, output, paths, pipeline,
@@ -156,7 +161,9 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     `fake_host`: the page is given a pretend Mac app (`--fake-host`: web/src/fakehost.tsx).
     `app_shell`: started by the Mac app (`--app`). With it, or `fake_host`, a recording can be used where it is, by
     its path (`inbox/local`), and found again where it was moved (`locate`): only the app can hand over a path.
-    `show_in_finder`: how a file is shown in the Finder, instead of `open -R` (the Mac app's: server/shell.py)."""
+    `show_in_finder`: how a file is shown in the Finder, instead of `open -R` (the Mac app's: server/shell.py).
+    With `app_shell`, every request needs the token, in the header or the shell's cookie (TOKEN_COOKIE), and the
+    page doesn't have it written in (see the top of this file)."""
     native = app_shell or fake_host
     home = home or paths.home()
     defaults_file = home / "settings.json"
@@ -231,6 +238,9 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 return HTMLResponse(LAN_REFUSED, status_code=403)
         elif host not in hosts:
             return JSONResponse({"detail": "Not allowed from this address."}, status_code=403)
+        if app_shell and not secrets.compare_digest(
+                request.headers.get("x-leadertape-token") or request.cookies.get(TOKEN_COOKIE, ""), token):
+            return PlainTextResponse(APP_REFUSED, status_code=403)
         if request.method not in ("GET", "HEAD") and not secrets.compare_digest(
                 request.headers.get("x-leadertape-token", ""), token):
             return JSONResponse({"detail": "Missing or wrong token. Reload the page."}, status_code=403)
@@ -1093,9 +1103,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             return HTMLResponse("<p style='font:16px system-ui;margin:3rem'>The web page hasn't been built. "
                                 "Install Node.js (<code>brew install node</code>), then start <code>leadertape serve</code> "
                                 "again: it builds the page.</p>", status_code=503)
-        # The token; whether the page is on this Mac (only then can it show a file in the Finder); and the home
-        # folder, which a path the page shows is written from ("Music › Leadertape › …").
-        html = (page.read_text().replace("__LEADERTAPE_TOKEN__", token)
+        # The token (not in the app's page: the shell gives the page it); whether the page is on this Mac (only then
+        # can it show a file in the Finder); and the home folder, which a path the page shows is written from
+        # ("Music › Leadertape › …").
+        html = (page.read_text().replace("__LEADERTAPE_TOKEN__", "" if app_shell else token)
                 .replace("__LEADERTAPE_LOCAL__", "1" if is_loopback(request) else "0")
                 .replace("__LEADERTAPE_HOME__", html_escape(str(Path.home()), quote=True)))
         if fake_host:      # before the page's own script, so the pretend app is there when the page starts
@@ -1117,6 +1128,11 @@ PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is lik
 FAKE_HOST_SCRIPT = '<script type="module" src="/fakehost.js"></script>'
 
 LAN_COOKIE = "leadertape_lan"
+# The Mac app's token, as its shell puts it in the web view's cookies before the page loads, so what the page can't
+# add a header to (an <audio> element, an event stream, an image, a download) carries it too: mac/Sources/Leadertape,
+# `tokenCookie`.
+TOKEN_COOKIE = "leadertape_token"
+APP_REFUSED = "Leadertape's engine answers only the Leadertape app.\n"
 LAN_REFUSED = ("<p style='font:16px system-ui;margin:3rem'>Open Leadertape with the link or QR code it printed "
                "when it started.</p>")
 

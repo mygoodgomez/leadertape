@@ -194,12 +194,14 @@ def said(lines, timeout=30) -> dict:
 
 
 def ask(port, method, path, body=None, token=SHELL_TOKEN):
-    """A call to the engine, as the shell makes one, with its token: (status, the answer's JSON)."""
+    """A call to the engine, as the shell makes one, with its token: (status, the answer's JSON, or its text if it's
+    refused for the token)."""
     conn = HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request(method, path, body=None if body is None else json.dumps(body),
                  headers={"content-type": "application/json", "x-leadertape-token": token})
     r = conn.getresponse()
-    return r.status, json.loads(r.read())
+    answer = r.read()
+    return r.status, answer.decode() if r.getheader("content-type", "").startswith("text/plain") else json.loads(answer)
 
 
 def test_the_app_is_told_its_ready_and_uses_its_own_token(tmp_path):
@@ -208,9 +210,16 @@ def test_the_app_is_told_its_ready_and_uses_its_own_token(tmp_path):
         assert ready == {"t": "ready", "port": ready["port"], "version": importlib.metadata.version("leadertape")}
         port = ready["port"]
         assert port > 0                                                    # --port 0: a free one, and which
+        # Nothing without the token, the page included (issue #141); and with it, the page is without it.
+        for path, given in (("/", {}), ("/api/settings", {}), ("/", {"cookie": "leadertape_token=TEST-another-token"})):
+            conn = HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("GET", path, headers=given)
+            r = conn.getresponse()
+            assert (r.status, r.read()) == (403, b"Leadertape's engine answers only the Leadertape app.\n"), path
         conn = HTTPConnection("127.0.0.1", port, timeout=10)
-        conn.request("GET", "/")
-        assert f'name="leadertape-token" content="{SHELL_TOKEN}"' in conn.getresponse().read().decode()  # the page's
+        conn.request("GET", "/", headers={"cookie": f"leadertape_token={SHELL_TOKEN}"})
+        r = conn.getresponse()
+        assert r.status in (200, 503) and SHELL_TOKEN not in r.read().decode()      # (503: the page isn't built)
         assert ask(port, "PUT", "/api/settings", {"clean": "light"})[0] == 200
         status, answer = ask(port, "PUT", "/api/settings", {"clean": "heavy"}, token="TEST-another-token")
         assert status == 403, answer
@@ -369,6 +378,13 @@ def test_the_app_is_handed_the_notifications_and_osascript_isnt_run(tmp_path):
     with serving(tmp_path, "--fake-input", "none", notify=True, env=path) as call:    # where without --app it is
         assert call("POST", "/api/notify/test")[0] == 200
     assert ran.exists()
+
+
+def test_the_shells_token_isnt_passed_on(monkeypatch):
+    """Taken out of the environment once read, so what the engine starts (the record worker, ffmpeg) isn't given it."""
+    from leadertape.server import shell
+    monkeypatch.setenv("LEADERTAPE_TOKEN", SHELL_TOKEN)
+    assert shell.token() == SHELL_TOKEN and "LEADERTAPE_TOKEN" not in os.environ
 
 
 def test_the_app_and_lan_dont_go_together_and_it_needs_its_token(tmp_path):

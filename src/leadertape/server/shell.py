@@ -7,7 +7,9 @@
   Leadertape is in front (the test notification's kind is `test`, with no rip: shown even then). Everything for a person goes to stderr, which the shell writes to a
   log: anything else written to stdout, by Leadertape, a library or a child process, goes there too.
 - **The token is the shell's**, from LEADERTAPE_TOKEN, so that it can make calls of its own (Stop, a file opened
-  from Finder), as the page does.
+  from Finder), as the page does. Every request needs it, the page's own included (issue #141): in the header, or
+  in the cookie the shell puts in its web view (server/app.py, TOKEN_COOKIE). It isn't written into the page, it's
+  in no file or log, and it's taken out of the environment once read, so nothing the engine starts is given it.
 - **Closing stdin stops it**, as Ctrl-C does, so an app that crashes leaves nothing running. What's being recorded
   is kept, as the recorder keeps it on Ctrl-C.
 - **What's running, as it changes**: `{"t": "activity", "busy": "Recording", "recording": true, "progress": null}`
@@ -151,8 +153,9 @@ def quit_question(take: str | None, stage: str | None, rip: str | None) -> dict 
 
 
 def token() -> str | None:
-    """The shell's token, or None if it didn't give one long enough."""
-    t = os.environ.get(TOKEN_VAR, "")
+    """The shell's token, or None if it didn't give one long enough. Taken out of the environment, so the record
+    worker and ffmpeg aren't given it."""
+    t = os.environ.pop(TOKEN_VAR, "")
     return t if len(t) >= SHORTEST_TOKEN else None
 
 

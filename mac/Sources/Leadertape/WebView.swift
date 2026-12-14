@@ -53,10 +53,10 @@ final class WebView: WKWebView {
 }
 
 /// What the shell puts in the page before it loads: `window.leadertapeHost` (web/src/host.ts), so the page knows
-/// it's in the app, with the app's version, its switches and whether it may record as they are now, and `post` for the
-/// page's messages.
-func pageScript(switches: [String: Bool], microphone: String) -> String {
-    let host: [String: Any] = ["version": appVersion, "switches": switches, "microphone": microphone]
+/// it's in the app, with the app's version, its switches and whether it may record as they are now, the engine's token
+/// (which the engine leaves out of the page: issue #141), and `post` for the page's messages.
+func pageScript(switches: [String: Bool], microphone: String, token: String) -> String {
+    let host: [String: Any] = ["version": appVersion, "switches": switches, "microphone": microphone, "token": token]
     let json = String(decoding: try! JSONSerialization.data(withJSONObject: host, options: [.sortedKeys]), as: UTF8.self)
     return """
         window.leadertapeHost = Object.assign(\(json), {
@@ -64,3 +64,19 @@ func pageScript(switches: [String: Bool], microphone: String) -> String {
         });
         """
 }
+
+/// The engine's token as a cookie, put in the web view's cookies before the page loads (issue #141). The engine asks
+/// every request for the token, the page's own included; the page sends it as a header with what it sends itself
+/// (`window.leadertapeHost.token`), and this carries it with what it can't add a header to: <audio> elements, event
+/// streams, images, downloads, the page itself. For 127.0.0.1 alone (no Domain: an address has no other hosts), any
+/// port (a cookie has none: the engine's may change on "Try again"), every path. HttpOnly, so the page's scripts can't
+/// read it (the page has the token from the shell anyway). SameSite=Strict, so it goes only with the page's own
+/// requests, never with one from another site. Not Secure: the engine is plain http on the loopback. No Expires, so
+/// it's kept only while the app runs: the token is a new one each launch.
+func tokenCookie(_ token: String) -> HTTPCookie? {
+    HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "\(tokenCookieName)=\(token); Path=/; HttpOnly; SameSite=Strict"],
+                       for: URL(string: "http://127.0.0.1/")!).first
+}
+
+/// The cookie's name: the engine's TOKEN_COOKIE (src/leadertape/server/app.py).
+let tokenCookieName = "leadertape_token"

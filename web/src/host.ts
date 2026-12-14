@@ -15,6 +15,10 @@ export interface LeadertapeHost {
   switches?: Partial<Record<AppSwitch, boolean>>;
   /** Whether macOS lets Leadertape record, as it was when the page loaded (see `MicrophoneAllowed`). */
   microphone?: MicrophoneAllowed;
+  /** The engine's token, which every request that changes something sends. In the app it isn't written into the page
+   * (anything on the Mac could load the page and read it there): the shell gives it here, and puts it in the web
+   * view's cookies, for what can't send a header (an <audio> element, an event stream, an image, a download). */
+  token?: string;
   /** Takes a message to the app: in the app, on to `window.webkit.messageHandlers.leadertape`. Without it, the app
    * is told nothing. */
   post?(message: HostMessage): void;
@@ -155,6 +159,9 @@ export const host = {
   local: meta("leadertape-local") !== "0",
   /** The home folder of the Mac Leadertape runs on, which the page writes paths from (see `pathText`). */
   home: meta("leadertape-home"),
+  /** The token a change is sent with: the app's (`LeadertapeHost.token`), or in a browser the one written into the
+   * page. Looked at when asked, as `native` is. */
+  get token(): string { return shell()?.token ?? meta("leadertape-token") ?? ""; },
   /** The app's version; null in a browser. */
   get version(): string | null { return shell()?.version ?? null; },
   /** Whether one of the app's switches is on. (In a browser, never asked: its default.) */
