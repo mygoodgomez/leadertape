@@ -364,19 +364,27 @@ export function Waveform(props: Props) {
     }
   });
 
-  // The playhead, on its own canvases, redrawn every frame while playing.
+  // The playhead, on its own canvases, looked at every frame and redrawn when it's moved a pixel (or come or gone).
+  // A canvas is sized (which clears it and makes it again) only when it has to be: first, and on a screen with
+  // other pixels.
   useEffect(() => {
     if (!width) return;
     let raf = 0;
     const c = palette();
+    const heads = ([[overPlay.current, OVER_H, 0, duration], [detailPlay.current, DETAIL_H, view.t0, view.t1]] as const)
+      .flatMap(([canvas, h, a, b]) => canvas ? [{ canvas, h, a, b, dpr: 0, x: null as number | null }] : []);
     const draw = () => {
-      const pos = player.position();
-      for (const [canvas, h, a, b] of [[overPlay.current, OVER_H, 0, duration], [detailPlay.current, DETAIL_H, view.t0, view.t1]] as const) {
-        if (!canvas) continue;
-        const ctx = setup(canvas, width, h);
-        if (pos !== null && pos >= a && pos <= b) {
+      const pos = player.position(), dpr = window.devicePixelRatio || 1;
+      for (const head of heads) {
+        const { canvas, h, a, b } = head;
+        const x = pos !== null && pos >= a && pos <= b ? Math.round(((pos - a) / (b - a)) * width) : null;
+        if (head.dpr === dpr && head.x === x) continue;
+        const ctx = head.dpr === dpr ? canvas.getContext("2d")! : setup(canvas, width, h);
+        ctx.clearRect(0, 0, width, h);
+        head.dpr = dpr;
+        head.x = x;
+        if (x !== null) {
           ctx.fillStyle = c.play;
-          const x = Math.round(((pos - a) / (b - a)) * width);
           ctx.fillRect(x, 0, 2, h);
           ctx.fillRect(x - 2, 0, 6, 4);
         }

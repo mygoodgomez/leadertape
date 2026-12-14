@@ -14,6 +14,7 @@ const Q = [0.3, 4] as const;            // the bell's width, wide to narrow (as 
 const SHOWN = [5, -7] as const;         // the curve's scale (dB), top to bottom
 const PAD_TOP = 10, PAD_BOTTOM = 22;    // room above, and below for the frequencies
 const SPECTRUM = [-100, -10] as const;  // the spectrum's scale (dBFS), bottom to top
+const SPECTRUM_FALLS_MS = 1500;          // after playing stops, how long the spectrum takes to fall to the bottom (it's smoothed)
 const HEIGHT = 120;                      // as tall as the inspector has room for
 // What switching it on starts from: a high shelf cutting 4 dB above 11 kHz, the brightness two records
 // had on this turntable that their Bandcamp masters didn't.
@@ -163,7 +164,8 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
   const hear = (d: EqSettings) => player.setEq(live ? d : null);
   const save = (d: EqSettings | null) => onChange(d && { ...d });
 
-  // Drawn every frame: the spectrum moves while something plays.
+  // Drawn each frame something's changed: every frame while something plays (the spectrum moves), and for a little
+  // while after (it falls away); else only when the EQ, the pointer or the colours change.
   const state = useRef({ draft, on, active: dragging ?? hover });
   state.current = { draft, on, active: dragging ?? hover };
   const cursor = useRef<{ x: number; y: number } | null>(null);   // the pointer over the graph, for the readout
@@ -178,7 +180,16 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
     const ctx = el.getContext("2d")!;
     let bins: Float32Array<ArrayBuffer> | null = null;
     let raf = 0;
+    let drawn: unknown[] = [], sounded = -Infinity;
     const draw = () => {
+      const now = performance.now();
+      if (player.state.playing) sounded = now;
+      const changes = [state.current, cursor.current, document.documentElement.dataset.theme];
+      if (now - sounded > SPECTRUM_FALLS_MS && changes.every((v, i) => v === drawn[i])) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      drawn = changes;
       const { draft: d, on: isOn, active } = state.current;
       const c = colours();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
