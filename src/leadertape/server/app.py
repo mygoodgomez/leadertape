@@ -398,10 +398,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         """Whether each of the two folders can be used now, as Settings › Files & Output says it: asked as the pane
         opens and each time the page comes back to the front, so a folder allowed in System Settings meanwhile (or its
         disk plugged in) stops saying it can't. Trying it is what has macOS ask, in a folder it guards. Nothing is
-        made."""
+        made. A folder a cloud service syncs is said too (`synced`), though it can be used."""
         def now(folder: folders.Folder) -> dict:
             e = folder.problem()
-            return {"problem": e and str(e), "refused": isinstance(e, folders.NotAllowed)}
+            return {"problem": e and str(e), "refused": isinstance(e, folders.NotAllowed), "synced": folder.synced()}
         return {"recordings_folder": now(recordings_folder), "files_folder": now(files_folder)}
 
     @app.post("/api/notify/test")

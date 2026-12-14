@@ -129,6 +129,7 @@ export interface FilesThere {
 export interface FolderNow {
   problem: string | null;
   refused: boolean;
+  synced: string | null;
 }
 
 export interface FoldersNow {
