@@ -6,7 +6,9 @@
 #   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
 #
 # First, what the bundle holds for the Dock and About: the icon Info.plist names, with its sizes (and with Liquid
-# Glass, in Assets.car), the licences About's "Acknowledgements" opens, and the build number mac/build-number.sh makes.
+# Glass, in Assets.car), the licences About's "Acknowledgements" opens, and the build number mac/build-number.sh makes;
+# and that Info.plist doesn't set LSMultipleInstancesProhibited, so another user account can open Leadertape while this
+# one has it open.
 #
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
@@ -49,7 +51,8 @@
 # Then files from the Finder, the Dock and the window (B6), each a recording in a folder of the person's own: one opened
 # as the Finder and the Dock open it (asked of a launch for a check on SIGUSR2, then again from outside the app with
 # `open -a`, an Apple event to the app already running), a rip of it where it is, and its rip again the second time; a
-# file the engine can't read, refused in its words; and one dropped on New rip, where the page asks the shell where it
+# file the engine can't read, refused in its words; the first again in a second Leadertape (`open -n`), which hands
+# it to the one running and quits (one for each person: issue #140); and one dropped on New rip, where the page asks the shell where it
 # came from. Nothing is copied. Then the bar on the Dock icon (written into the info file: a launch for a check has no
 # Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after. While
 # they're ID'd, the app pretends to be in front (the `.do` file's `front`): the test notification shows all the same,
@@ -118,9 +121,9 @@ on_exit() {
   [ -n "${finished:-}" ] || [ "$status" -ne 0 ] || { echo "FAILED  check.sh stopped before its end (see above)"; exit 1; }
 }
 trap on_exit EXIT
-# Any Leadertape, found by its process's name: a command line that only names the app's path (a script waiting for
-# it to quit, say) isn't one.
-running=$(for pid in $(pgrep -x Leadertape); do ps -o pid=,command= -p "$pid"; done)
+# Any Leadertape of this user's, found by its process's name: a command line that only names the app's path (a script
+# waiting for it to quit, say) isn't one. Another user account's doesn't count: each account runs its own (issue #140).
+running=$(for pid in $(pgrep -x -U "$(id -u)" Leadertape); do ps -o pid=,command= -p "$pid"; done)
 [ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
 
 # A field of a JSON file: field FILE a.b.0.c (empty for null, or when there's no such field).
@@ -183,6 +186,11 @@ VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/C
 BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
 [ "$BUILD" = "$(./build-number.sh)" ] || fail "Info.plist's build number is $BUILD, not $(./build-number.sh) (mac/build-number.sh)"
 ok "the version: $VERSION, build $BUILD, as About shows them"
+# No LSMultipleInstancesProhibited (issue #140): it would keep another user account on this Mac from opening
+# Leadertape while it's open in this one. One for each account is the shell's, checked below.
+! /usr/libexec/PlistBuddy -c 'Print :LSMultipleInstancesProhibited' "$APP/Contents/Info.plist" >/dev/null 2>&1 ||
+  fail "Info.plist sets LSMultipleInstancesProhibited, which keeps other user accounts from opening Leadertape"
+ok "Info.plist doesn't set LSMultipleInstancesProhibited: another user account can open Leadertape meanwhile"
 
 mkdir -p "$T/home"
 printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T/Processed Rips" > "$T/home/settings.json"
@@ -687,11 +695,30 @@ until_set "$I" finder.opened.1.path 15
 [ "$(field "$I" finder.opened.1.rip)" = "$RIP" ] || fail "opened again: $(field "$I" finder.opened.1)"
 api GET /api/activity
 [ "$(field "$T/answer.json" rips)" = $(( RIPS + 1 )) ] || fail "there are $(field "$T/answer.json" rips) rips, not $(( RIPS + 1 ))"
-[ "$(pgrep -x Leadertape | wc -l | tr -d ' ')" = 1 ] || fail "more than one Leadertape running: $(pgrep -x Leadertape)"
+[ "$(pgrep -x -U "$(id -u)" Leadertape | wc -l | tr -d ' ')" = 1 ] ||
+  fail "more than one Leadertape running: $(pgrep -x -U "$(id -u)" Leadertape)"
 ok "opened again from outside the app (open -a, as “Open With” does): its rip, not a second one, in the same app"
 for_check "$I" open "$THEIRS/broken.wav"
 until_said "$I" finder.opened.2.refused "“broken.wav” can't be read as a recording." 15
 ok "a file the engine can't read, in its words: $(field "$I" finder.opened.2.refused) (on the window; a check only notes it)"
+# A second Leadertape for the same person, which Launch Services doesn't stop (`open -n`, as for a copy somewhere
+# else): it starts nothing of its own, hands its file to the one running, and quits (OneCopy.swift). Launched for a
+# check with an info file of its own, which it never writes.
+check_env "$T/shell-second.json" "$T/side.wav"
+open -n -g "${ENV[@]}" -a "$APP" "$THEIRS/side B.wav" || fail "open -n didn't launch a second Leadertape"
+until_set "$I" finder.opened.3.path 15
+[ "$(field "$I" finder.opened.3.rip)" = "$RIP" ] || fail "opened in a second Leadertape: $(field "$I" finder.opened.3)"
+for _ in $(seq 100); do [ "$(pgrep -x -U "$(id -u)" Leadertape | wc -l | tr -d ' ')" = 1 ] && break; sleep 0.1; done
+[ "$(pgrep -x -U "$(id -u)" Leadertape | wc -l | tr -d ' ')" = 1 ] ||
+  fail "a second Leadertape is still running after 10 s: $(pgrep -x -U "$(id -u)" Leadertape)"
+kill -0 "$SHELL_PID" 2>/dev/null || fail "the Leadertape that was running quit, not the second"
+[ ! -e "$T/shell-second.json" ] || fail "the second Leadertape wrote its info file: $(cat "$T/shell-second.json")"
+grep -q "Leadertape is running already (pid $SHELL_PID, .*), so this one hands it .*/Their Music/side B.wav and quits" \
+  "$T/logs/shell.log" || fail "shell.log doesn't say the second Leadertape handed its file over"
+grep -q "handed over to pid $SHELL_PID" "$T/logs/shell.log" || fail "shell.log doesn't say it was handed over"
+api GET /api/activity
+[ "$(field "$T/answer.json" rips)" = $(( RIPS + 1 )) ] || fail "there are $(field "$T/answer.json" rips) rips, not $(( RIPS + 1 ))"
+ok "a second Leadertape for the same person (open -n): its file handed to the one running, its rip, and it quit"
 # Dropped on New rip: the page takes the drop, and asks the shell where the file came from (here, kept for it as if
 # just dropped on the window: the drag itself is for the eyes).
 in_page "$I" 'location.hash = "#/"; ""'

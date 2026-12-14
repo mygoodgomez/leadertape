@@ -526,7 +526,7 @@ Needs B0's answers.
 4. Compile the shell (`swift build -c release`) and lay out the bundle of section 1, with `Info.plist` made
    from a template: the version from `pyproject.toml`, the build number made from it (`mac/build-number.sh`,
    below), the bundle identifier, `NSMicrophoneUsageDescription` ("Leadertape records from your audio
-   interface."), `LSMultipleInstancesProhibited`, macOS 14 as the oldest.
+   interface."), macOS 14 as the oldest. Not `LSMultipleInstancesProhibited` (taken out on 13 December: below).
 5. Gather the licences of everything bundled into `Resources/licences/` (Python, numpy, scipy and what its
    wheel carries, mutagen, FastAPI and its dependencies, sounddevice and PortAudio, ffmpeg, LAME, soxr, the
    font). The app is GPL-3.0-or-later (`LICENSE`, issue #104), so whoever has a copy can ask for the exact
@@ -612,6 +612,35 @@ what differs from the plan:
   a side, then ended the engine. The timer is a daemon now (`server/recorder.py`), and a test says so.
 - **Not checked:** the app recording from a real interface (the microphone question comes with each ad hoc build);
   B0's sixth question, a side with the window closed.
+- **Other user accounts can open it too** (Nik's decision, 13 December, issue #140). `Info.plist` set
+  `LSMultipleInstancesProhibited`, read here as "one copy at a time". It's wider than that: Launch Services then
+  refuses Leadertape to every other user account on the Mac while one has it open, and as closing the window doesn't
+  quit (B3), one usually has. It's taken out, and `check.sh` sees it isn't in the built `Info.plist`. Without it:
+  - **One for each account, still.** Launch Services sends a second launch in the same account to the Leadertape
+    running (`check.sh`'s `open -a`: "was already running"), but not a copy somewhere else (one in Applications and a
+    newer one in Downloads: tried on this Mac with a small test app, and both ran) nor `open -n`. Those would start a second engine on the same
+    rips and settings, which the key had stopped. So the shell does it (`OneCopy.swift`): a launch that finds another
+    Leadertape running for this user (`NSRunningApplication`, which sees only this user's) starts no window, no
+    engine and no Dock icon, hands what it was asked to open to that one, as Launch Services would (it comes forward,
+    and the file becomes its rip), and quits. `check.sh` launches a second with `open -n` and a file, and sees the file
+    go to the first's rip and the second gone, having written nothing.
+  - **Each account has its own of everything.** Rips, settings, the cache and the Discogs token (`~/Library/Application
+    Support`, `~/Library/Caches`), the logs (`~/Library/Logs`), the shell's switches and window (its own defaults), the
+    page's storage (WebKit's, per user), temporary files (`TMPDIR`, which macOS gives each user), and the token, made
+    each launch. Nothing of Leadertape's is in `/tmp`, `/Users/Shared` or a fixed socket or lock, it sends no
+    distributed notifications, and the engine has no single-instance check of its own. `check.sh`'s info and `.do`
+    files are in its own temporary folder (`mktemp` in `TMPDIR`), and it looks only for this user's Leadertape.
+  - **Ports.** Each account's engine listens on 127.0.0.1 on a port of its own: the shell starts from one of its own in
+    8766 to 8775 (the first account made, uid 501, at 8766, as before; the next at 8767, and so on), so one account's
+    Leadertape being open or not doesn't move another's address (and with it the page's theme and sidebar). A port
+    another account's engine is listening on can't be taken: macOS refuses a bind to it, so the shell's check finds it
+    busy and goes on to the next, and the shell only ever talks to the port its own engine said it's listening on.
+    Only two accounts starting at the very same moment, with every port before theirs taken, could ask for the same
+    one: the second's engine then can't listen, and its window says it couldn't start, with "Try again".
+  - **The audio interface** can be opened by both: Core Audio lets two programs record from one input at once. Nothing
+    to do.
+  - **Goes with issue #141**, the engine asking for its token on every request: on one Mac, another account's browser
+    can reach this one's engine on 127.0.0.1, and until #141 it could read its rips. The two go together.
 
 
 ### B2. The shell
@@ -673,8 +702,10 @@ comments), `main.swift` saying which is which. As planned, and:
   screen: `theme.ts`), or need a second way of keeping them for the app alone; the theme has to be known before the
   first paint, which the engine's settings aren't; and a rip's EQ, kept while it's switched off, is in the page's
   storage too, so the port would still matter. Instead the port changes less: 8766, else the first free one of
-  8767 to 8775, and only with all of those taken any free port. Only one Leadertape can run, so 8766 is taken only by
-  something else, and then usually by the same thing each time: the next port is then the same each launch too.
+  8767 to 8775, and only with all of those taken any free port. Only one Leadertape can run for each person, so 8766 is
+  taken only by something else, and then usually by the same thing each time: the next port is then the same each
+  launch too. Another user account on the Mac starts at a port of its own instead (8767 for the second account made:
+  B1, issue #140), so the two don't move each other.
 - **Starting.** The launch screen (the dotted paper and the mark, drawn natively in the page's colours) is there from
   the first moment and goes at the page's `ready`. The microphone is asked for (`AVCaptureDevice.requestAccess`) at
   launch, while the engine starts, and the page waits for the answer, so Record can't be pressed while macOS's
@@ -1149,7 +1180,7 @@ Once Apple has approved the membership, on this Mac:
 **What:** `mac/release.sh`: build (B1), sign inside out with the Developer ID and the hardened runtime, make a
 disk image with the app and a shortcut to Applications, send it to Apple to be notarised, staple the answer
 on, and check the result the way a downloaded copy is checked (`spctl`, and opening it on a second user
-account). The version comes from `pyproject.toml`; the script refuses a version that has been released before.
+account, with the first account's Leadertape open and with it quit). The version comes from `pyproject.toml`; the script refuses a version that has been released before.
 
 **The build number** (B1: made from the version, 0.1.0 is 100) must be higher than every one already in the feed,
 or Sparkle never offers the update (C2). Before it builds anything, `release.sh` runs
@@ -1211,7 +1242,13 @@ signed with a certificate or notarised yet.
 
 **Tests:** on a second user account on the Mac (a clean one, no Homebrew, no Python): download the disk image
 through a browser, install, first launch with no warning from macOS beyond "downloaded from the internet", the
-microphone question, one whole rip. And, with a real signed copy downloaded through a browser (so it's quarantined),
+microphone question, one whole rip. Twice: with the first account's Leadertape quit, and with it open (switched to
+the second account with fast user switching, the first's window still open; issue #140). With it open, the second
+account's opens all the same, on a port of its own (`engine ready on port 8767` in its `shell.log`, 8766 in the
+first's); recording from the same interface works in both, each rip only in its own account's Rips; quitting one
+leaves the other running. And in either account, a second copy (the app dragged to the Desktop as well, and that one
+opened with a recording) brings the Leadertape already open forward with the recording as its rip, and leaves no
+second Leadertape in the Dock. And, with a real signed copy downloaded through a browser (so it's quarantined),
 the two places it can't be updated from (issue #135, built before C1: below):
 - **Opened straight from the disk image**, without dragging it out: the sheet "Move Leadertape into Applications",
   "It's running from the disk image, where it can't be updated. …", before the microphone's question.
@@ -1374,7 +1411,8 @@ them.
 | The build number | Made from the version: 0.1.0 is 100, MAJOR × 10000 + MINOR × 100 + PATCH; never from git (issue #136) | B1, C1, C2 |
 | How Python is bundled | A whole relocatable Python, not a frozen one; `.pyc` compiled at build time, nothing written at run time | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
-| The engine's address | `127.0.0.1:8766`, with a token made each launch | A2, B2 |
+| The engine's address | `127.0.0.1:8766`, with a token made each launch; another user account on the Mac starts at a port of its own (8767 for the second) | A2, B1, B2 |
+| Other user accounts | Decided (13 December): each can open Leadertape while another has it open, so no `LSMultipleInstancesProhibited`; one for each account, which the shell sees to. Goes with issue #141 | B1 |
 | Quitting while busy | Asks first | B3 |
 | The menu bar item | Only while recording | B5 |
 | Dock | Progress only, no badge | B6 |

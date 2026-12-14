@@ -17,6 +17,7 @@
 //   Finder.swift       files from the Finder, the Dock and the window, made rips where they are; Show in Finder
 //   Dock.swift         progress on the Dock icon
 //   Applications.swift where it's running from: asked to be moved into Applications from the disk image or Downloads
+//   OneCopy.swift      one Leadertape for each person: a second launch hands what it opens to the first, and quits
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.
@@ -87,5 +88,6 @@ freshen(logs.appendingPathComponent("shell.log"))
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(unseen ? .accessory : .regular)
+// A launch handing over to the Leadertape already running (OneCopy.swift) never shows a Dock icon.
+app.setActivationPolicy(otherCopy != nil ? .prohibited : unseen ? .accessory : .regular)
 app.run()
