@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     lazy var menuBar = MenuBar(app: self)     // MenuBar.swift
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let otherCopy { return handOver(to: otherCopy) }     // (OneCopy.swift)
         note("--- launched, \(Bundle.main.bundlePath), \(appVersion)")
         // SIGTERM (mac/check.sh, or the system) quits as Quit does, so the engine is stopped properly: asking first
         // if something's running (Quitting.swift). From the run loop, not this handler, so the main queue isn't held
@@ -72,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
+        window?.makeKeyAndOrderFront(nil)          // (none, when handing over to another copy: OneCopy.swift)
         return true
     }
 

@@ -7,7 +7,20 @@ import Foundation
 /// The page keeps its theme and sidebar per address (localStorage), so the engine is asked for the same port each
 /// launch: 8766, or if something else has that, the first free one of the next few, so the address stays the same
 /// from one launch to the next even then. Only with all of those taken is it any free port.
-let ports = Array(8766...8775)
+///
+/// Each user account on the Mac runs a Leadertape of its own (issue #140), so each starts at a port of its own in
+/// those ten (`portsToTry`): the first account made (uid 501) at 8766, the next at 8767, and so on. Whether another
+/// account's Leadertape is open then doesn't move this one's address. A port another account's engine has can't be
+/// taken (macOS refuses a bind to a port another user is listening on), and the shell only ever talks to the port
+/// its own engine says it's listening on, with its own token.
+let ports = portsToTry(uid: getuid())
+
+/// 8766 to 8775, starting at this user's own (`uid`: 501 is the first account made on a Mac) and going round.
+func portsToTry(uid: uid_t) -> [Int] {
+    let all = Array(8766...8775)
+    let first = ((Int(uid) - 501) % all.count + all.count) % all.count
+    return Array(all[first...] + all[..<first])
+}
 let python = resources.appendingPathComponent("python/bin/python3")
 let engineLog = logs.appendingPathComponent("engine.log")
 

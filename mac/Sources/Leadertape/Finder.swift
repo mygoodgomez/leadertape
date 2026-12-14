@@ -60,6 +60,7 @@ extension AppDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         let files = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
         for url in urls where !files.contains(url) { note("opened, but not a file there: \(url.absoluteString)") }
+        if otherCopy != nil { return handingOver += files }    // for the Leadertape already running (OneCopy.swift)
         rip(files)
     }
 
