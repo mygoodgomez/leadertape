@@ -84,11 +84,11 @@ def steady(secs, peak=0.35, seed=6):
     return np.stack([x + r.normal(0, GROOVE, n), x + r.normal(0, GROOVE, n)], axis=1)
 
 
-def fade(x, out=True, db=50.0):
-    """Music faded out (or in) over its length, by `db`."""
+def fade(x, out=True, db=50.0, noise=None):
+    """Music faded out (or in) over its length, by `db`, into groove noise (`noise`, if given)."""
     g = 10 ** (-np.linspace(0, db, len(x)) / 20)
     g = (g if out else g[::-1])[:, None]
-    return x * g + rng(7).normal(0, GROOVE, x.shape) * (1 - g)
+    return x * g + (rng(7).normal(0, GROOVE, x.shape) if noise is None else noise) * (1 - g)
 
 
 def clipped_music(secs, over=2.0, **kw):
@@ -108,3 +108,35 @@ def side(music_secs=60.0, lead=4.0, gap=4.0, tracks=2, peak=0.35, **kw):
             out.append(groove(gap, seed=20 + k))
         out.append(music(music_secs, peak=peak, seed=30 + k, **kw))
     return out
+
+
+def wavering(secs, seed=8, level=GROOVE, spread_db=2.5, crackle=0.0):
+    """Groove noise whose level wavers, as a real record's surface noise often does: each 100 ms louder or quieter
+    at random (by `spread_db`, its standard deviation), with random clicks (`crackle` a second) if given. No second
+    of it stays within 3 dB, though the middle half of most seconds does."""
+    n = int(secs * SR)
+    r = rng(seed)
+    gain = 10 ** (r.normal(0, spread_db, n // (SR // 10) + 1) / 20)
+    x = r.normal(0, level, (n, 2)) * np.repeat(gain, SR // 10)[:n, None]
+    for at in r.integers(0, n - 20, int(crackle * secs)):
+        x[at:at + 8] += r.choice([-1, 1]) * 0.05 * np.hanning(8)[:, None]
+    return x
+
+
+def hits(x, every, first=0.5, times=None, level=0.1):
+    """`x` with a sharp hit (a locked groove's click, a clap, a hi-hat) every `every` seconds from `first`, or only
+    `times` of them."""
+    x = x.copy()
+    k = 0
+    while (at := int((first + k * every) * SR)) + 10 <= len(x) and (times is None or k < times):
+        x[at:at + 10] += level * np.hanning(10)[:, None]
+        k += 1
+    return x
+
+
+def quiet(secs, seed=9, peak=0.001, level=GROOVE, spread_db=2.5):
+    """A quiet passage: soft music under the groove's wavering noise, not loud enough to count as music."""
+    n = int(secs * SR)
+    t = np.arange(n) / SR
+    x = peak * (0.7 * np.sin(2 * np.pi * 220 * t) + 0.3 * np.sin(2 * np.pi * 330 * t))
+    return wavering(secs, seed=seed, level=level, spread_db=spread_db) + x[:, None]

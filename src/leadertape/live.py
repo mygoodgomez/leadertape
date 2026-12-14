@@ -9,7 +9,10 @@ check** afterwards (`levels`, `rig`): the two can't disagree.
 turntable's rumble, on a mono copy at about 8 kHz, so a click doesn't count. The take starts with the needle up,
 so its first second is the audio interface's own noise (`floor`: the quietest second so far). The needle is
 down while the level is well above that; the quietest steady second with it down is the groove's noise
-(`groove`: hiss is steady, music mostly isn't), and music is well above that. Some music is steady too (a held
+(`groove`: hiss is steady, music mostly isn't), and music is well above that. A record's surface noise often
+wavers by more than 3 dB within a second, with crackle and dips, so a second is steady when the middle half of
+its 100 ms levels is within `STEADY_DB`. Each side has its own noise: after a needle drop the first steady second
+is the groove's, louder or not than the last side's, which is kept until then. Some music is steady too (a held
 chord, compressed dance music), so once there's been music, a steady second is only the groove's noise if it's
 far under the loudest second so far (`GROOVE_UNDER_DB`). Neither noise is ever as loud as music (`FLOOR_MAX_DB`,
 `GROOVE_MAX_DB`): a take that starts in the music, or with digital silence (a digital source, such as another
@@ -18,6 +21,8 @@ the needle up and the groove sound alike: then gaps read as the needle up, but m
 settling or the needle lift (`audio.TURNTABLE_MAX`) is shorter. The silence before the needle drops, the lead-in
 groove and the gap while the record is flipped are never music, so they never make the recording "too quiet".
 **Playing** holds a moment after the music dips (`BETWEEN_HOLD_S`), so a fade doesn't flicker to Between tracks.
+After the music, 20 s of nothing but the groove's noise is the **Run-out** (`RUN_OUT_S`), and so is a locked
+groove, whenever it's heard (`_locked_groove`).
 
 Advice only comes once the take so far shows the problem clearly (see `Take.check`), and is one line that's
 updated in place. It stays until it's dismissed, except what's about the recording overall (too quiet, no
@@ -33,7 +38,7 @@ from collections import deque
 from dataclasses import asdict, dataclass
 
 import numpy as np
-from scipy.ndimage import median_filter
+from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, sosfilt
 
 from . import audio, levels, rig
@@ -46,7 +51,8 @@ UP_GAP_DB = 10.0            # the needle is down when the level is this far abov
 FLOOR_MAX_DB = -50.0        # the interface's own noise is never louder than this: until it's heard, louder is the needle down
 GROOVE_MAX_DB = -40.0       # nor the groove's
 MUSIC_DB = 12.0             # music is this far above the groove's quietest second
-STEADY_DB = 3.0             # a second whose 100 ms levels stay within this is steady: groove noise can be, music mostly isn't
+STEADY_DB = 3.0             # a second whose 100 ms levels' middle half is within this is steady: groove noise can be,
+                            # music mostly isn't (the top and bottom quarters, left out, are its crackle and dips)
 GROOVE_UNDER_DB = 2 * MUSIC_DB    # once there's been music, the groove's noise is at least this under its loudest second
 LEAD_IN_MAX_S = 60.0        # (s) a "lead-in" longer than this, never far under anything, was steady music taken for it
 CONFIRM_S = audio.TURNTABLE_MAX   # (s) a sound that lasts this long is music, not the turntable
@@ -73,12 +79,23 @@ RUN_OUT_S = 20.0            # (s) of only groove noise after music: the side has
 NEEDLE_UP_SAY_S = 120.0     # (s) of only the interface's noise after music: said, in case the record's done
 STOP_AFTER_S = 60.0         # (s) auto-stop's wait after the music, unless it's given (Settings: 30 s to 5 minutes)
 REVOLUTIONS = {"33⅓": 60 / (100 / 3), "45": 60 / 45}   # (s) a revolution: a locked groove clicks once a turn
-LOCKED_TURNS = 4            # a click repeating this many turns is a locked groove...
+LOCKED_TURNS = 6            # a click at the same point of this many turns in a row is a locked groove...
 LOCKED_CORRELATION = 0.5    # ...when the clicks' envelope correlates this well a turn apart
-LOCKED_SPIKE = 4.0          # and has spikes this many times its median
+LOCKED_SPIKE = 8.0          # each turn's click is this many times the envelope's median
+LOCKED_CAP = 50.0           # the envelope's taken no higher than this many times it, so one loud pop can't carry or
+                            # spoil the correlation (a locked groove's clicks were 10–70 times it on the records tried)
+LOCKED_JITTER_S = 0.02      # (s) and comes within this of the same point each turn
+LOCKED_BEAT = 0.5           # a half, third or quarter turn apart, less than this much as well: once a turn, not a beat
 LOW_DISK_S = 30 * 60        # (s) less recording time than this left on the disk is said
 
 RESTART, FIX, INFO = "restart", "fix", "info"     # start the side again; fix before the next record; just so
+
+
+def _correlation(x: np.ndarray, lag: int) -> float:
+    """How alike `x` is to itself `lag` samples on (Pearson's r)."""
+    a, b = x[:-lag] - x[:-lag].mean(), x[lag:] - x[lag:].mean()
+    d = np.sqrt((a * a).sum() * (b * b).sum())
+    return float((a * b).sum() / d) if d > 0 else 0.0
 
 
 def db(x: float, digits: int = 0) -> str:
@@ -137,6 +154,8 @@ class Take:
         self.groove: float | None = None
         self.loudest: float | None = None     # the loudest second with the needle down
         self.groove_doubted = False           # a groove level was steady music: from then on, it must be far under
+        self.side_groove = False              # `groove` was heard since the needle last dropped: until it is, the
+                                              # last side's is kept, and the first steady second replaces it
         self.needle_up = True
         self.dropped = False                  # the needle's been down
         self.down_since = 0.0
@@ -147,7 +166,7 @@ class Take:
         self.open_confirmed = False
         self.side_music = False               # music since the needle last dropped
         self.music_ended: float | None = None
-        self.locked = False                   # the run-out is told by a locked groove, before RUN_OUT_S has passed
+        self.locked = False                   # a locked groove's been heard since the music ended
         self.up_since = 0.0
         self.bass_power = 0.0                 # in the music: 40–200 Hz, and 2–3.5 kHz
         self.treble_power = 0.0
@@ -274,10 +293,10 @@ class Take:
                     self.loudest = med
                 # Before any music it's the lead-in's; after, a steady second near the music's level is the music.
                 far_under = self.loudest is not None and self.loudest - med >= GROOVE_UNDER_DB
-                if down and med < GROOVE_MAX_DB and np.ptp(window) <= STEADY_DB and \
-                        (self.groove is None or med < self.groove) and \
+                if down and med < GROOVE_MAX_DB and self._steady(window) and \
+                        (self.groove is None or med < self.groove or not self.side_groove) and \
                         (far_under or not (self.spans or self.groove_doubted)):
-                    self.groove = med
+                    self.groove, self.side_groove = med, True
                     if not self.open_confirmed:          # what was taken for music by the old level is judged again
                         self.music_open = None
         if self.groove is not None and not self.spans and not self.needle_up and \
@@ -292,7 +311,8 @@ class Take:
             self.run += 1
             if self.needle_up and self.run * self.dt >= DOWN_S:
                 self.needle_up, self.run = False, 0
-                self.dropped, self.side_music, self.music_ended = True, False, None
+                self.dropped, self.side_music, self.music_ended, self.locked = True, False, None, False
+                self.side_groove = False          # another side (or record) has its own noise
                 self.down_since = t - DOWN_S
             elif not self.needle_up and self.run * self.dt >= UP_S:
                 self.needle_up, self.run = True, 0
@@ -334,6 +354,12 @@ class Take:
             if ended is not None and t + self.dt - ended >= self.stop_after_s:
                 self.should_stop = True
 
+    @staticmethod
+    def _steady(window: np.ndarray) -> bool:
+        """A second of 100 ms levels is steady (see STEADY_DB)."""
+        q1, q3 = np.percentile(window, [25, 75])
+        return q3 - q1 <= STEADY_DB
+
     def _up_threshold(self) -> float:
         if self.floor is None:
             return FLOOR_MAX_DB
@@ -352,6 +378,7 @@ class Take:
     def _end_music(self) -> None:
         if self.open_confirmed:
             self.music_ended = (self.music_last + 1) * self.dt
+            self.locked = False
         self.music_open, self.open_confirmed = None, False
 
     def _keep_run(self) -> None:
@@ -373,11 +400,10 @@ class Take:
             return "playing"
         if not self.side_music or self.music_ended is None:
             return "lead_in"
-        if t - self.music_ended >= RUN_OUT_S:
-            self.locked = False
-            return "run_out"
-        if self._locked_groove():
+        # A locked groove tells it before RUN_OUT_S, and is listened for after it too, as it can start late.
+        if not self.locked and self._locked_groove():
             self.locked = True
+        if self.locked or t - self.music_ended >= RUN_OUT_S:
             return "run_out"
         return "between"
 
@@ -393,14 +419,13 @@ class Take:
         return self.up_since if self.state == "needle_up" else None
 
     def _set_state(self, state: str) -> None:
-        if state == self.state:
-            return
-        self.state = state
-        self.changed = True
-        for mid in ("run_out", "needle_up"):          # what's only about now goes once it's over
-            if mid != state:
-                self.messages.pop(mid, None)
-                self.dismissed.discard(mid)
+        if state != self.state:
+            self.state = state
+            self.changed = True
+            for mid in ("run_out", "needle_up"):          # what's only about now goes once it's over
+                if mid != state:
+                    self.messages.pop(mid, None)
+                    self.dismissed.discard(mid)
         # Said only when there's something to do: the needle going round a locked groove, with auto-stop off. Groove
         # noise alone says nothing (a quiet passage can be taken for it), nor does anything with auto-stop on: it's
         # only waiting to stop by itself.
@@ -409,25 +434,35 @@ class Take:
                                        "and the recording carries on, or press “Stop”.")
 
     def _locked_groove(self) -> bool:
-        """A click repeating once a revolution, at either speed, in the groove noise since the music ended."""
+        """A click at the same point of each of the last LOCKED_TURNS turns, at either speed, in what's been heard
+        since the music ended, and only once a turn. Two loud sounds that happen to fall a turn apart aren't
+        enough (every turn needs its click), nor is a quiet passage's beat (it repeats within the turn too). A
+        quiet passage with a sound once a bar, and a bar as long as a turn, could still be taken for one: that's
+        why it takes LOCKED_TURNS turns, longer than any passage under the music's level lasted on the records
+        tried."""
         fps = 1 / (self.dt / 10)
         since = int((self.blocks * self.dt - self.music_ended) * fps)
-        longest = max(REVOLUTIONS.values())
-        n = min(since, int(longest * (LOCKED_TURNS + 1) * fps))
+        n = min(since, len(self.envelope))
         if n < min(REVOLUTIONS.values()) * LOCKED_TURNS * fps:
             return False
         e = np.array(self.envelope)[-n:]
         med = float(np.median(e))
-        if med <= 0 or e.max() < LOCKED_SPIKE * med:
+        if med <= 0:
             return False
-        e = e - e.mean()
+        capped = np.minimum(e, LOCKED_CAP * med)
+        jitter = int(round(LOCKED_JITTER_S * fps))
         for turn in REVOLUTIONS.values():
             for lag in range(int(turn * 0.98 * fps), int(turn * 1.02 * fps) + 1):
-                if lag * LOCKED_TURNS > len(e):
+                if lag * LOCKED_TURNS > n:
                     continue
-                a, b = e[:-lag], e[lag:]
-                d = np.sqrt((a * a).sum() * (b * b).sum())
-                if d > 0 and (a * b).sum() / d >= LOCKED_CORRELATION:
+                c = _correlation(capped, lag)
+                if c < LOCKED_CORRELATION:
+                    continue
+                turns = e[n - lag * LOCKED_TURNS:].reshape(LOCKED_TURNS, lag)
+                if maximum_filter1d(turns, 2 * jitter + 1, axis=1, mode="wrap").min(axis=0).max() < LOCKED_SPIKE * med:
+                    continue
+                beat = max(_correlation(capped, round(lag / m) + k) for m in (2, 3, 4) for k in (-1, 0, 1))
+                if beat < LOCKED_BEAT * c:
                     return True
         return False
 
