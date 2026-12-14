@@ -498,8 +498,9 @@ Needs B0's answers.
    ffplay, no docs. Not a cut-down build: people drop all kinds of files. Then prove it's enough: the whole
    test suite with the bundle's `bin` first on `PATH`.
 4. Compile the shell (`swift build -c release`) and lay out the bundle of section 1, with `Info.plist` made
-   from a template: the version from `pyproject.toml`, the bundle identifier, `NSMicrophoneUsageDescription`
-   ("Leadertape records from your audio interface."), `LSMultipleInstancesProhibited`, macOS 14 as the oldest.
+   from a template: the version from `pyproject.toml`, the build number made from it (`mac/build-number.sh`,
+   below), the bundle identifier, `NSMicrophoneUsageDescription` ("Leadertape records from your audio
+   interface."), `LSMultipleInstancesProhibited`, macOS 14 as the oldest.
 5. Gather the licences of everything bundled into `Resources/licences/` (Python, numpy, scipy and what its
    wheel carries, mutagen, FastAPI and its dependencies, sounddevice and PortAudio, ffmpeg, LAME, soxr, the
    font). The app is GPL-3.0-or-later (`LICENSE`, issue #104), so whoever has a copy can ask for the exact
@@ -558,6 +559,28 @@ what differs from the plan:
   --env`, ten seconds recorded, Stop, the rip seen with its recording, SIGTERM, then no process running anything from
   inside the app (found by the file it runs, so ffmpeg too) and the rip still there. The screenshot is
   `--screenshot`, as it needs Screen Recording for the app the script runs in, and macOS asks.
+- **The build number** (`CFBundleVersion`, issue #136, 13 December) is made from the version alone by
+  `mac/build-number.sh`: MAJOR × 10000 + MINOR × 100 + PATCH, so 0.1.0 is 100, 0.1.1 is 101, 0.2.0 is 200 and 1.0.0
+  is 10000. Sparkle (C2) offers an update only when its number is higher than the copy's, so a number that ever went
+  down would leave every copy already out there without updates, and nothing would say so. It was `git rev-list
+  --count HEAD`, which goes down when history is rewritten (#86), when the public repo starts with fresh history, in
+  a shallow clone (GitHub Actions fetches one commit: 1) and on a branch. The version is the one thing a release
+  has to raise anyway, so the number can't be forgotten, needs no commit of its own, and is the same in any copy of
+  the tagged source. Unique per release, as C1 refuses a version released before. Weighed: a number kept in the
+  repo that `release.sh` raises, which would be a second thing to raise and commit, and could be raised on two
+  branches at once.
+  - **Between releases** a build has the last release's number, since the version is raised in the release's own
+    commit, not ahead of it: never newer than the next release. (Raised ahead, a build would have the next
+    release's number: still not newer, but a copy of it wouldn't be offered that release.)
+  - **The version must be MAJOR.MINOR.PATCH**, with MINOR and PATCH under 100, or the numbers would stop rising in
+    the versions' order; anything else (`0.1`, `0.100.0`, `0.2.0b1`) is refused, and the build stops before it
+    starts. Apple asks the same of `CFBundleShortVersionString`. A broken release is followed by a new patch
+    version, never published again under its own.
+  - About shows it: "Version 0.1.0 (100)". Builds before had git's count there (429 at 12116bf), higher, but none
+    had Sparkle to compare it.
+  - `check.sh` sees the number in `Info.plist` is `build-number.sh`'s; `tests/test_build_number.py` holds the
+    script to it, the same in a shallow clone, after history is squashed, on a longer branch and with no git at all,
+    and to the check C1 runs.
 - **Found on the way:** Leadertape took 20 s to stop after any recording or level check. Stopping one sets a timer
   that would stop a recorder that hung, and Python waited for it on the way out. So the app took 8 s to quit after
   a side, then ended the engine. The timer is a daemon now (`server/recorder.py`), and a test says so.
@@ -1016,9 +1039,9 @@ what it is, and "Acknowledgements", which opens the bundled licences.
 - **Made on each build**, not committed: it takes about a second, and the SVG stays the one thing to redraw, with no
   `.icns` to forget to make again. `build.sh` puts it in `Contents/Resources`; `CFBundleIconFile` names it. The
   PNGs are left in `mac/build/icon/Leadertape.iconset` to look at.
-- **About Leadertape** is AppKit's own panel: the icon, "Version 0.1.0 (n)", the copyright, then "Rip vinyl into
-  tagged tracks." and "Acknowledgements", a link that opens `Contents/Resources/licences` (with its `README.txt`)
-  in Finder (`About.swift`).
+- **About Leadertape** is AppKit's own panel: the icon, "Version 0.1.0 (100)" (the build number, B1), the
+  copyright, then "Rip vinyl into tagged tracks." and "Acknowledgements", a link that opens
+  `Contents/Resources/licences` (with its `README.txt`) in Finder (`About.swift`).
 - **`check.sh`** also sees the icon Info.plist names in the bundle, with all ten sizes, and the licences there.
 - **By eye only:** the Dock, ⌘-Tab, Finder, the About panel and its link.
 
@@ -1060,6 +1083,19 @@ but C1 can't finish without it.
 disk image with the app and a shortcut to Applications, send it to Apple to be notarised, staple the answer
 on, and check the result the way a downloaded copy is checked (`spctl`, and opening it on a second user
 account). The version comes from `pyproject.toml`; the script refuses a version that has been released before.
+
+**The build number** (B1: made from the version, 0.1.0 is 100) must be higher than every one already in the feed,
+or Sparkle never offers the update (C2). Before it builds anything, `release.sh` runs
+
+    mac/build-number.sh check appcast.xml    # the feed as published; or a number: mac/build-number.sh check 100
+
+which says "Build 200 (0.2.0) is higher than 100, the newest in appcast.xml." and exits 0, or exits 1 saying why
+not ("build 100 (0.1.0) isn't higher than 100, the newest in appcast.xml: raise the version in pyproject.toml"),
+and `release.sh` stops. The feed's builds are each entry's `sparkle:version` (an element, as Sparkle 2 writes it, or
+an attribute of the enclosure); a feed it can't read, or an entry without a whole number there, is refused too. A
+missing file is refused, so a wrong path can't pass: before the first release, there's no feed, and the check is
+`mac/build-number.sh check 0`. The same check stands in for "a version released before", as the number is made from
+the version.
 
 **While developing:** `mac/install.sh` builds, signs with the same identity and copies to `/Applications`. Not
 ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the microphone permission.
@@ -1132,7 +1168,10 @@ automatically" (on). It asks once, early on, whether to check automatically, as 
   `Info.plist`). Losing the private key means no installed copy can be updated again: back it up.
 - `mac/release.sh` grows: after notarising, sign the disk image for Sparkle, add an entry to the feed (the
   "appcast": version, date, the oldest macOS, what's new, the download's address and signature), and publish
-  both.
+  both. Before any of it, it fetches the published feed and refuses a build number that isn't higher than every
+  one in it (`mac/build-number.sh check appcast.xml`, C1). Each entry's `sparkle:version` is the app's
+  `CFBundleVersion` (`mac/build-number.sh`), and `sparkle:shortVersionString` its version: Sparkle compares the
+  first, and shows the second.
 - **Where they're published** (decided 12 December): the disk images as the public repo's GitHub
   releases, the feed on its GitHub Pages. Only the feed's address is written into every copy (each entry in
   the feed carries its own download address), and it must stay the same for good:
@@ -1216,6 +1255,7 @@ them.
 | Who it's for | Decided: other people too, so Developer ID and notarised | C1 |
 | The repo | Decided: public by the time anyone else uses the app | C1 |
 | Updates | Decided: built in, checked daily, installed from inside the app, never mid-rip; published as GitHub releases, the feed on GitHub Pages | C2 |
+| The build number | Made from the version: 0.1.0 is 100, MAJOR × 10000 + MINOR × 100 + PATCH; never from git (issue #136) | B1, C1, C2 |
 | How Python is bundled | A whole relocatable Python, not a frozen one; `.pyc` compiled at build time, nothing written at run time | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
 | The engine's address | `127.0.0.1:8766`, with a token made each launch | A2, B2 |
@@ -1277,6 +1317,7 @@ them.
 | The address updates come from | Written into every copy | `leadertape.app`, pointed at GitHub Pages (section 7) |
 | The update signing key | Lost, no installed copy can be updated again | In the keychain, with a copy kept somewhere other than this Mac |
 | The bundle identifier | Permissions and settings hang off it | `app.leadertape`: that domain, reversed |
+| The build number's scheme | Sparkle offers only a higher number than the copy's: a scheme giving lower numbers would strand every copy out there | From the version, 0.1.0 is 100 (`mac/build-number.sh`, B1); a new scheme can only start above the last number |
 | The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart): `LICENSE` |
 
 ### What comes round every year

@@ -6,7 +6,7 @@
 #   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
 #
 # First, what the bundle holds for the Dock and About: the icon Info.plist names, with its sizes (and with Liquid
-# Glass, in Assets.car), and the licences About's "Acknowledgements" opens.
+# Glass, in Assets.car), the licences About's "Acknowledgements" opens, and the build number mac/build-number.sh makes.
 #
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
@@ -174,6 +174,11 @@ done
 ok "the icon: $(basename "$ICON"), named by Info.plist, $(set -- $sizes; echo "$1") to $(( ${sizes##* } * 2 )) px$glass"
 [ -s "$APP/Contents/Resources/licences/README.txt" ] || fail "no licences, with their README.txt, for About's Acknowledgements"
 ok "the licences, for About's Acknowledgements: $(ls "$APP/Contents/Resources/licences" | wc -l | tr -d ' ') in Contents/Resources/licences"
+# The version, and the build number Sparkle compares: the one build-number.sh makes from it, never one from git.
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
+[ "$BUILD" = "$(./build-number.sh)" ] || fail "Info.plist's build number is $BUILD, not $(./build-number.sh) (mac/build-number.sh)"
+ok "the version: $VERSION, build $BUILD, as About shows them"
 
 mkdir -p "$T/home"
 printf '{"recordings_folder": "%s", "files_folder": "%s"}\n' "$T/Recordings" "$T/Processed Rips" > "$T/home/settings.json"
