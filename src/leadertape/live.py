@@ -41,7 +41,7 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, sosfilt
 
-from . import audio, levels, rig
+from . import audio, levels, macos, rig
 from .inputs import format_length
 
 METER_S = 0.05              # (s) the meters' frames
@@ -102,6 +102,16 @@ def db(x: float, digits: int = 0) -> str:
     """A level as the page writes it, with a true minus sign."""
     t = f"{x:.{digits}f}"
     return t.replace("-", "−") if float(t) != 0 else t.lstrip("-")
+
+
+def no_signal(microphone: "macos.Place | None") -> str:
+    """What's said when every sample is silent. On a Mac, with where macOS lets the app that started Leadertape record
+    (`microphone`: System Settings' Microphone, in its words for this Mac's macOS); elsewhere, without."""
+    said = "No signal: every sample is silent. The wrong interface or inputs may be chosen, or muted"
+    if microphone is None:
+        return said + "."
+    return (said + ", or macOS hasn't let Leadertape record audio: allow the app that started leadertape serve "
+            f"(Terminal, say) under {microphone.words}, then start Leadertape again.")
 
 
 @dataclass
@@ -495,11 +505,7 @@ class Take:
         t = self.seconds
         playing = self.state == "playing"
         if t >= NO_SIGNAL_S and not self.signal:
-            self._say("no_signal", RESTART,
-                      "No signal: every sample is silent. The wrong interface or inputs may be chosen, or muted, or "
-                      "macOS hasn't let Leadertape record audio: allow the app that started leadertape serve (Terminal, "
-                      "say) under "
-                      "System Settings → Privacy & Security → Microphone, then start Leadertape again.")
+            self._say("no_signal", RESTART, no_signal(macos.place("microphone")))
         elif self.signal:
             self._unsay("no_signal")
         # Gone silent: a live input always has some noise, so a run of exact zeros is the interface unplugged,

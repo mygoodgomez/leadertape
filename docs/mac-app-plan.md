@@ -400,8 +400,8 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | `menus(state)` | What the menus can do now: `{showInFinder: true}` only while the success screen is up | |
 | `themeChanged(theme)` | `light`, `dark` or `system`: the window's own parts follow | |
 | `notifications(ask?)` | Whether macOS lets Leadertape notify. With `"ask"` (B4: Show system notifications switched on), macOS asks the person first if it hasn't yet | `allowed`, `denied` or `unasked` |
-| `openNotificationSettings` | System Settings, at Leadertape's notifications | |
-| `openFilesAndFoldersSettings` | System Settings, at Privacy & Security › Files and Folders, where a folder macOS refused is allowed. Added in B8 | |
+| `openNotificationSettings` | System Settings, at Leadertape's notifications (where, for this Mac's macOS: see "System Settings, per macOS" below) | |
+| `openFilesAndFoldersSettings` | System Settings, at Files and Folders in Privacy & Security, where a folder macOS refused is allowed. Added in B8 | |
 | `dropped` | Where the files just dropped on the window came from: the shell keeps their paths as it lets the drop through to the page. Added in B6 | the paths, or `null` |
 | `microphone` | Whether macOS lets Leadertape record (its Microphone permission covers the interface). Added after B2 | `allowed`, `denied`, `unasked` or `restricted` |
 | `askForMicrophone` | "Ask for permission again": refused, macOS doesn't ask a second time, so the shell forgets the answer (`tccutil reset Microphone`, its own bundle id) and asks again; where it can't, System Settings at Microphone. Added after B2 | (the `microphone` event) |
@@ -462,6 +462,26 @@ allows. Where each is used:
 - **Keys:** in the app the page leaves ⌘, and ⌃⌘S alone (the menus have them). Review's ⌘Z stays the page's, with
   `preventDefault`, which should keep it from the menu; B2 checks that Edit › Undo doesn't undo twice there.
 - **The app's version** shows in Settings › General › The app.
+
+**System Settings, per macOS (issue #148, 14 December 2026).** Apple renames System Settings' panes between versions
+(macOS 14's "Files and Folders" is "Files & Folders" from 15 on), and the `x-apple.systempreferences:` addresses that
+open them aren't documented. So each place Leadertape sends the person (`microphone`, `files_and_folders`,
+`notifications`) has, per macOS, the words naming it and the address that opens it, in one table:
+`src/leadertape/system_settings.json`, read by `macos.py` in the engine. It's in the engine's package because all three
+sides can reach it there without a copy: the engine's own messages read it; the page gets the words from the engine
+(`/api/system`'s `macos`, `web/src/systemSettings.ts`), in a browser too; and the shell gets the addresses from the
+engine's ready line (`settings`), which it starts. A copy bundled for the shell, or sent through the page, would be a
+second place to keep in step. The shell gives the engine the Mac's macOS (`LEADERTAPE_MACOS`, from
+`ProcessInfo.operatingSystemVersion`); outside the app the engine reads its own (`platform.mac_ver()`), and on
+anything that isn't a Mac its messages leave System Settings out. The page goes by the engine's version rather than
+one of its own in `window.leadertapeHost`: one source, the same in the app, the pretend app and a browser.
+`LEADERTAPE_MACOS=14.6 leadertape serve --fake-host` pretends another macOS. A macOS newer than the table knows gets
+the newest entries; an entry with no address has its button open System Settings itself (`SystemSettings.swift`),
+with the words saying where to go. Paths are written with "›" everywhere. Each entry says where it came from
+(`source`) and whether it's been looked at (`checked`): the words for 14, 15 and 26 are from Apple's Mac User Guide
+for each, the addresses from common use; only 27.2 has been checked, from the system's own files (the System
+Settings extensions' Info.plist and strings), not by eye. Q2 checks each on 14, 15 and the current one, and writes
+it in `checked`.
 
 
 ### B0. The spike
@@ -1383,7 +1403,9 @@ closed mid-side; the interface unplugged mid-side; a file dropped on the Dock, a
 on the window; a recording moved in Finder, then "Locate…"; the success screen seen once, then Review with
 "Made · View report"; "Make files" over files already there;
 the folder changed to an external drive, then the drive unplugged; light and dark, following the system as it
-changes; full screen; a second launch while it's running.
+changes; full screen; a second launch while it's running. Each "Open System Settings", and each sentence naming a
+place in it, on macOS 14, 15 and the current one, against `src/leadertape/system_settings.json` (issue #148): the
+words as on the screen, the button landing on its pane; what's seen goes in the entry's `checked`.
 
 Each difference is fixed, or written down as intended.
 

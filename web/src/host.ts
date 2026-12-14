@@ -194,9 +194,10 @@ export const host = {
    * macOS asks the person first if it hasn't yet, and the answer is theirs. */
   notifications: (askFirst = false): Promise<NotificationsAllowed | null> =>
     askFirst ? ask<NotificationsAllowed>("notifications", "ask") : ask<NotificationsAllowed>("notifications"),
-  /** System Settings, at Leadertape's notifications. */
+  /** System Settings, at Leadertape's notifications. (Each "Open System Settings" opens where the engine's table says
+   * for this Mac's macOS, or System Settings itself where it knows no address: see systemSettings.ts.) */
   openNotificationSettings: (): void => post("openNotificationSettings"),
-  /** System Settings, at Privacy & Security › Files and Folders: where a folder macOS refused Leadertape is allowed. */
+  /** System Settings, at Files and Folders (in Privacy & Security): where a folder macOS refused Leadertape is allowed. */
   openFilesAndFoldersSettings: (): void => post("openFilesAndFoldersSettings"),
   /** Whether macOS lets Leadertape record, as the app said when the page loaded; null in a browser. */
   get microphoneAtLoad(): MicrophoneAllowed | null { return shell()?.microphone ?? null; },

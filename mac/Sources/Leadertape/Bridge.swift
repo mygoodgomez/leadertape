@@ -60,10 +60,9 @@ extension AppDelegate: WKScriptMessageHandler {
         case "notifications":
             notices.answer(id, ask: args.first as? String == "ask")
         case "openNotificationSettings":
-            let app = Bundle.main.bundleIdentifier ?? "app.leadertape"
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(app)")!)
+            openSystemSettings("notifications")            // (SystemSettings.swift)
         case "openFilesAndFoldersSettings":     // where a folder macOS refused Leadertape is allowed (B8)
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+            openSystemSettings("files_and_folders")
         default:
             note("the page sent \(name), which the shell doesn't know")
             answer(id, nil)          // a page asking something new isn't left waiting

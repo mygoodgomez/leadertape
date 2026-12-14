@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError, paths
+from . import LeadertapeError, macos, paths
 
 RECORDINGS = "Recordings folder"
 FILES = "Processed files folder"
@@ -36,7 +36,6 @@ def shown(path: Path) -> str:
 # 3.13's `Path.exists` and `is_file` raise rather than answer). A folder's own permissions refusing (EACCES,
 # "Permission denied") is said the same way: either way, Leadertape isn't allowed to use it.
 
-FILES_AND_FOLDERS = "System Settings › Privacy & Security › Files and Folders"
 # Where another folder can be chosen, from where the sentence is read: in Settings › Files & Output itself, or
 # elsewhere.
 CHOOSE = {"here": "choose another folder", "settings": "choose another in Settings › Files & Output"}
@@ -48,13 +47,15 @@ def refused(e: BaseException) -> bool:
 
 
 class NotAllowed(LeadertapeError):
-    """Leadertape isn't allowed to use `folder`, as a sentence: with, in the Mac app (`app`), where macOS lets it,
-    and where another can be chosen (`choose`, a key of CHOOSE), if one can be. The API's answer says `refused`
-    too, for the page to put "Open System Settings" beside it in the app."""
+    """Leadertape isn't allowed to use `folder`, as a sentence: with, in the Mac app (`app`), where macOS lets it (in
+    System Settings' words for this Mac's macOS: macos.py; none on a computer that isn't a Mac), and where another can
+    be chosen (`choose`, a key of CHOOSE), if one can be. The API's answer says `refused` too, for the page to put
+    "Open System Settings" beside it in the app."""
 
     def __init__(self, folder: Path, app: bool = False, choose: str | None = None):
         self.folder = folder
-        fix = ", or ".join([f"allow it in {FILES_AND_FOLDERS}"] * app + ([CHOOSE[choose]] if choose else []))
+        where = macos.place("files_and_folders") if app else None
+        fix = ", or ".join(([f"allow it in {where.words}"] if where else []) + ([CHOOSE[choose]] if choose else []))
         super().__init__(f"Leadertape isn't allowed to use {shown(folder)}." + (f" {fix[0].upper()}{fix[1:]}." if fix else ""))
 
 

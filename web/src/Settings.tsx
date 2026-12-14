@@ -10,6 +10,7 @@ import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice }
 import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
+import { useSystemSettings } from "./systemSettings";
 import { setTheme, useTheme } from "./theme";
 import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help, homePath, pathText } from "./ui";
 
@@ -443,14 +444,16 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
   const on = s.notify.on;
   const [test, setTest] = useState<{ sending: boolean; said: string | null }>({ sending: false, said: null });
   const [allowed, askPerson] = useNotificationsAllowed();
+  // System Settings' Notifications, in the words of this Mac's macOS (systemSettings.ts); null on one that isn't a Mac.
+  const where = useSystemSettings()?.notifications.words;
 
   async function sendTest() {
     setTest({ sending: true, said: null });
     try {
       await api.testNotification();
-      setTest({ sending: false, said: host.native
-        ? "Sent. If nothing appeared, look in System Settings › Notifications › Leadertape."
-        : "Sent. If nothing appeared, look in System Settings › Notifications: Leadertape's are listed under Script Editor." });
+      setTest({ sending: false, said: !where ? "Sent."
+        : host.native ? `Sent. If nothing appeared, look in ${where} › Leadertape.`
+        : `Sent. If nothing appeared, look in ${where}: Leadertape's are listed under Script Editor.` });
     } catch (e) {
       setTest({ sending: false, said: problem(e) });
     }
@@ -465,7 +468,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
           {flag && <p className="mt-1.5 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
           {allowed === "denied" && on && !flag && (
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
-              Notifications are switched off for Leadertape in System Settings.
+              Notifications are switched off for Leadertape in {where ?? "System Settings"}.
               <Button variant="ghost" onClick={host.openNotificationSettings}>Open System Settings</Button>
             </p>
           )}

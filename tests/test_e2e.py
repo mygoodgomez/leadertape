@@ -3639,7 +3639,7 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     expect(page.get_by_text("None while Leadertape is in front, with its window on the screen")).to_be_visible()
     expect(page.get_by_text("even with Leadertape in front")).to_be_visible()
     host_told(page, "notifications")
-    off = page.get_by_text("Notifications are switched off for Leadertape in System Settings.")
+    off = page.get_by_text("Notifications are switched off for Leadertape in System Settings › Notifications.")
     expect(off).to_have_count(0)
     # Switched off in System Settings meanwhile: said when the window comes back to the front.
     page.evaluate("window.leadertapeHost.answers.notifications = 'denied'")
@@ -3741,7 +3741,7 @@ def test_notifications_are_asked_for_when_switched_on_in_the_browser(fake_host_f
     assert all(c["args"] == [] for c in host_calls(page, "notifications"))
     show.click()                                                 # on: macOS asks, and the person says no
     host_told(page, "notifications", ["ask"])
-    expect(page.get_by_text("Notifications are switched off for Leadertape in System Settings.")).to_be_visible()
+    expect(page.get_by_text("Notifications are switched off for Leadertape in System Settings › Notifications.")).to_be_visible()
     assert len(host_calls(page, "notifications")) == 3 and host_calls(page, "notifications")[-1]["args"] == ["ask"]
 
 
@@ -4026,7 +4026,7 @@ def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monke
 # macOS refusing a folder it guards can't be had here without its question on the screen: the folder's permissions
 # refuse instead (see test_refused.py), put back as each test ends.
 
-FILES_AND_FOLDERS = "Allow it in System Settings › Privacy & Security › Files and Folders"
+FILES_AND_FOLDERS = "Allow it in System Settings › Privacy & Security › Files & Folders"   # (macOS 27: conftest.MACOS)
 
 
 @contextlib.contextmanager
@@ -4109,6 +4109,56 @@ def test_a_folder_macos_refused_in_the_app_in_the_browser(fake_host_folders_serv
         assert page.request.get(server + "api/settings").json()["files_folder"] != str(chosen)
     page.evaluate("dispatchEvent(new Event('focus'))")                   # back from System Settings, allowed
     expect(refused).to_have_count(0)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
+def test_system_settings_in_the_words_of_the_macs_macos_in_the_browser(fake_host_folders_server, page, tmp_path,
+                                                                       monkeypatch):
+    """Apple renames System Settings' panes between versions (issue #148), so the page says them as the macOS of the
+    Mac Leadertape runs on does: the pretend app on macOS 14 has "Files and Folders", on 15 and later "Files & Folders"
+    (the engine's sentence), and its Microphone and Notifications. On a computer that isn't a Mac, nothing of System
+    Settings. (The pretend app goes by LEADERTAPE_MACOS, as the engine in the app goes by the Mac's, from the shell.)"""
+    from playwright.sync_api import expect
+    from leadertape import macos
+    from leadertape.folders import shown
+    monkeypatch.setattr("leadertape.pipeline.notify", lambda text: None)     # (the test notification)
+    server = fake_host_folders_server
+    vinyl = tmp_path / "Vinyl"
+    vinyl.mkdir()
+    r = page.request.put(server + "api/settings", headers=token_of(page, server), data={"recordings_folder": str(vinyl)})
+    assert r.ok, r.text()
+    refused = page.get_by_role("main").get_by_role("alert").filter(has_text=shown(vinyl))
+    sentence = ("Leadertape isn't allowed to use " + shown(vinyl) + ". Allow it in System Settings › Privacy & Security "
+                "› {}, or choose another folder.")
+    with refusing(vinyl):
+        page.goto(server + "#/settings/files-and-output")
+        expect(refused).to_have_text(sentence.format("Files & Folders"))          # (macOS 27: conftest.MACOS)
+        for version, row in [("14.6", "Files and Folders"), ("15.7.2", "Files & Folders"), ("14.0", "Files and Folders"),
+                             ("40.1", "Files & Folders")]:
+            monkeypatch.setenv("LEADERTAPE_MACOS", version)
+            page.reload()
+            expect(refused).to_have_text(sentence.format(row))
+    page.goto(server + "#/settings/notifications")
+    page.get_by_role("button", name="Send a test notification").click()
+    expect(page.get_by_text("Sent. If nothing appeared, look in System Settings › Notifications › Leadertape.")).to_be_visible()
+    page.goto(server + "#/")
+    page.evaluate("window.leadertapeHost.refuseMicrophone()")
+    expect(page.get_by_role("button", name="Ask for permission again")).to_have_attribute(
+        "aria-description", "macOS asks again whether Leadertape may record. Where it can't, System Settings opens at "
+                            "Privacy & Security › Microphone.")
+
+    # Not a Mac: no System Settings in what's said.
+    monkeypatch.delenv("LEADERTAPE_MACOS")
+    monkeypatch.setattr(macos, "_own", lambda: None)
+    assert page.request.get(server + "api/system").json()["macos"] is None
+    with refusing(vinyl):
+        page.goto(server + "#/settings/files-and-output")
+        expect(refused).to_have_text(f"Leadertape isn't allowed to use {shown(vinyl)}. Choose another folder.")
+    page.reload()                                         # (the page asks the engine once a load)
+    expect(page.get_by_role("textbox", name="Recordings folder")).to_be_visible()
+    page.goto(server + "#/settings/notifications")
+    page.get_by_role("button", name="Send a test notification").click()
+    expect(page.get_by_role("main").get_by_text("Sent.", exact=True)).to_be_visible()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")

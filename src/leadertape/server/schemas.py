@@ -315,6 +315,20 @@ class RecordMessages(Out):
     status_line: str | None
 
 
+class SettingsPlace(Out):
+    words: str                       # "System Settings › Privacy & Security › Microphone"
+    pane: str                        # from System Settings in: "Privacy & Security › Microphone"
+    opens: bool                      # whether the app's button opens System Settings there, not just System Settings
+
+
+class SettingsPlaces(Out):
+    """Where in System Settings Leadertape sends the person, for the macOS of the Mac it runs on (macos.py)."""
+    version: str                     # that macOS: "27.2.1"
+    microphone: SettingsPlace
+    files_and_folders: SettingsPlace
+    notifications: SettingsPlace
+
+
 class SystemInfo(Out):
     ffmpeg: bool
     discogs_token: bool
@@ -322,6 +336,7 @@ class SystemInfo(Out):
     recordings_folder: str
     files_folder: str
     running: str | None
+    macos: SettingsPlaces | None     # null on anything that isn't a Mac: the page then leaves System Settings out
 
 
 class NotifySettings(Out):
