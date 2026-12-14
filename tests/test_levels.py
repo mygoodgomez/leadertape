@@ -154,6 +154,20 @@ def test_the_scan_can_be_cancelled(tmp_path):
         levels.scan(path, SR, 2)
 
 
+def test_the_scan_read_meanwhile_is_stopped_with_the_rip(tmp_path):
+    # The rip reads the scan alongside the analysis copy (events.meanwhile): cancelling the rip stops it as well, and
+    # whatever stopped it is raised when the rip asks for the scan.
+    import threading
+    path = write(tmp_path / "long.aif", music(30, 0.5))
+    stop = threading.Event()
+    stop.set()
+    with events.listening(lambda e: None, stop):
+        scanning = events.meanwhile(levels.scan, path, SR, 2)
+    with pytest.raises(events.Cancelled):
+        scanning.result(timeout=60)
+    assert len(events.meanwhile(levels.scan, path, SR, 2).result(timeout=60).frame_peak) == 3000
+
+
 # --- in the pipeline ----------------------------------------------------------------------------------------
 
 def rip(tmp_path, x: np.ndarray, tracklist: str = "First | TEST Artist | TEST EP | 0:20\nSecond | TEST Artist | TEST EP | 0:20\n"):
@@ -211,3 +225,4 @@ def test_a_well_set_recording_has_neither(offline_rip, tmp_path):
         plan = pipeline.analyse(opts, offline())
     assert not checks(plan, "clipping") and not checks(plan, "quiet")
     assert (plan.cache / "levels.npz").exists()
+

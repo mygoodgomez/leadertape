@@ -94,6 +94,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     checksum = recording_checksum(src)
     cache = paths.cache() / checksum[:16]
     cache.mkdir(parents=True, exist_ok=True)
+    # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
+    scanning = events.meanwhile(recording_scan, src, info, cache, opts.refresh)
 
     # 2. Analysis copy and reference clips
     log("Analysing the recording…", step="analyse")
@@ -149,7 +151,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         if warning:
             report.warn(f"“{it.title}” {warning}.", "cut_off", i)
             report.cut_off[i] = report.warnings[-1]
-    recording_checks(src, info, cache, env_path, items, opts, report)
+    log("Checking the recording…", step="level")
+    recording_checks(scanning.result(), info, env_path, items, opts, report)
 
     # 5. Unrecorded tracks
     unrecorded = []
@@ -168,18 +171,23 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     return plan
 
 
-def recording_checks(src: Path, info: dict, cache: Path, analysis: Path, items: list[Item], opts: Options,
-                     report: Report) -> None:
-    """What the recording says about how it was made, to put right before ripping more: the level it was
-    recorded at (`levels`: clipped tracks, too quiet) and the turntable and what recorded it (`rig`: hum, the
-    wrong speed, the channels, dropouts). Only the tracks' music counts for most of it: a needle drop that clips,
-    or the silence of a side change, says nothing about the music."""
-    log("Checking the recording…", step="level")
+def recording_scan(src: Path, info: dict, cache: Path, refresh: bool = False) -> levels.Levels:
+    """The recording's level scan (`levels.scan`), kept in its `cache` (or kept there already, as the recorder
+    keeps a take's)."""
     path = cache / "levels.npz"
-    lv = levels.Levels.load(path) if path.exists() and not opts.refresh else None
+    lv = levels.Levels.load(path) if path.exists() and not refresh else None
     if lv is None:
         lv = levels.scan(src, info["sample_rate"], info["channels"])
         lv.save(path)
+    return lv
+
+
+def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,
+                     report: Report) -> None:
+    """What the recording says about how it was made, to put right before ripping more: the level it was
+    recorded at (`levels`: clipped tracks, too quiet) and the turntable and what recorded it (`rig`: hum, the
+    wrong speed, the channels, dropouts), from its level scan (`lv`) and analysis copy. Only the tracks' music
+    counts for most of it: a needle drop that clips, or the silence of a side change, says nothing about the music."""
     off = opts.start
     spans = [(off + it.segment.music_start, off + it.segment.music_end) for it in items]
     loudest = max((p for a, b in spans if (p := lv.music_peak_db(a, b)) is not None), default=None)

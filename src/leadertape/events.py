@@ -15,9 +15,11 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
+from typing import TypeVar
 
 from . import LeadertapeError
 
@@ -130,6 +132,27 @@ class Parts:
     def skip(self) -> None:
         self.done += 1
         progress(self.done / self.n)
+
+
+T = TypeVar("T")
+
+
+def meanwhile(work: Callable[..., T], *args) -> "Future[T]":
+    """`work(*args)` on a thread of its own, started now, as part of this run (a cancel stops it too, and what it
+    says goes where this run's events go). The Future's `result()` waits for it, and raises what it raised. If
+    nobody asks for it (the run failed first), it finishes by itself, or stops at the next checkpoint once the
+    run's cancelled."""
+    future: Future[T] = Future()
+    context = copy_context()
+
+    def go() -> None:
+        try:
+            future.set_result(context.run(work, *args))
+        except BaseException as e:
+            future.set_exception(e)
+
+    threading.Thread(target=go, name=f"leadertape-{getattr(work, '__name__', 'work')}", daemon=True).start()
+    return future
 
 
 def run(cmd: list[str], *, input=None, cwd=None, timeout: float | None = None, text: bool = False,
