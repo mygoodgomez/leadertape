@@ -83,7 +83,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 | The app's switches | `TheApp` in `Settings.tsx` (menu bar, Dock), shown when `host.native` | B7 makes them work |
 | ⌘, and ⌃⌘S | `useKeys` in `Shell.tsx` | B2's menus take them over inside the app |
 | Starting the engine | `serve()` in `cli.py`: uvicorn on `127.0.0.1`, a sentence printed when up, Ctrl-C stops it | A2 adds the app's way of starting it |
-| Keeping others out | `guard` in `server/app.py`: only answers to the hosts `localhost` and `127.0.0.1`, and anything that changes something needs the token written into the page. So another website can't use the engine | Enough for the app; A2 lets the shell choose the token, so it can make its own calls |
+| Keeping others out | `guard` in `server/app.py`: only answers to the hosts `localhost` and `127.0.0.1`, and anything that changes something needs the token written into the page. So another website can't use the engine | A2 lets the shell choose the token, so it can make its own calls. Not enough for the app after all: anything on the Mac could load the page and read the token there, so in the app every request needs it, and the page isn't written with it (A2, issue #141) |
 | Where Leadertape keeps its own things | `paths.py`: a copy that isn't a checkout keeps them in `~/Library/Application Support/Leadertape/` and `~/Library/Caches/Leadertape/`, and the bundled engine isn't a checkout | Nothing for the app to set |
 | The two folders: recordings, and the files made | `folders.py`, and Settings › Files, where each is typed as a path and checked. Installed, they're `~/Music/Leadertape/Raw Recordings` and `~/Music/Leadertape/Processed Rips` until changed | A3 and B8 add "Change…" |
 | A rip's recording | `Job.recording`, a whole path, and `Job.ours`: whether Leadertape wrote it. "Delete rip" trashes it only if so | A3 makes rips of files where they are |
@@ -235,7 +235,8 @@ playing after the Mac has slept.
    each launch) and is passed to `create_app`, which already takes one. The shell sends it as `X-Leadertape-Token`
    with its own calls (Stop, a file opened from Finder), as the page does. Nothing else about who may use the
    engine changes: see `guard` in section 2. (This plan first asked for a second key, on the belief that any
-   website could post to the engine. It can't.)
+   website could post to the engine. It can't.) Since issue #141 the engine asks every request for it, and the page
+   isn't written with it: "The token, every time", below.
 3. **It stops when the shell does.** stdin closing stops the server as Ctrl-C does (the record worker already
    works this way and keeps what's recorded). So an app that crashes leaves nothing running.
 4. **Notifications go to the shell.** `Notifier` writes `{"t": "notify", "kind": "review", "text": "…",
@@ -262,6 +263,31 @@ interface kept as a rip; a notification arrives as a line and `osascript` isn't 
   200 characters, as for `osascript`.
 - Stopped by stdin closing, it ends with status 0 (Ctrl-C's is 130). Anything written on stdin is ignored for now.
 - `create_app` takes `show_notification`, for a notification to be shown some other way than `osascript`.
+
+**The token, every time (issue #141, 13 December).** Under `--app` the engine asks every request for the token, GETs
+and the page itself included, and leaves it out of the page: anything on the Mac that reaches the port (another
+account's browser, say) could otherwise load the page, read the token there, and then read and change that person's
+rips and stream their recordings. `leadertape serve` in a browser is as it was.
+- **How it's carried.** In the `X-Leadertape-Token` header, as before, or in a cookie, `leadertape_token`
+  (`TOKEN_COOKIE`). The shell puts the cookie in the web view's cookies before it loads the page (`tokenCookie`,
+  `loadEngine`), and again before every load, so what the page can't add a header to carries it: the page and its
+  scripts, the event streams, the recording and a made file on an `<audio>` element, the covers, a download. The page
+  is given the token as `window.leadertapeHost.token`, and sends it in the header with what it sends itself (`host.token`
+  in `host.ts`; in a browser, still the one written into the page).
+- **The cookie:** host-only for `127.0.0.1` (no Domain), Path `/`, any port (a cookie has none, and the engine's may
+  change on "Try again"), HttpOnly (the page's scripts needn't read it), SameSite=Strict (sent only with the page's own
+  requests), not Secure (plain http on the loopback), and a session cookie: kept only while the app runs, as the token
+  is a new one each launch.
+- **A change still needs the header.** The cookie alone opens what changes nothing; a header with the wrong token is
+  refused even with the right cookie.
+- **Refused:** 403, as plain text: "Leadertape's engine answers only the Leadertape app."
+- **Where the token is.** Made by the shell each launch (`SecRandomCopyBytes`, 32 bytes) and handed to the engine in
+  its environment, which macOS shows only to the same user (and root). The engine takes it out of its environment once
+  read, so the record worker and ffmpeg aren't given it. It's in no file and no log: only a launch by `check.sh` writes
+  it, into its own info file, readable by its user alone.
+- **`--fake-host` is unchanged**: it's a browser without a shell to give it a cookie, so the token is written into its
+  page as in `leadertape serve`. The browser suite has a test that plays the shell instead: the cookie added to the
+  browser as the shell adds it, and `window.leadertapeHost.token` set before the page loads.
 
 
 ### A3. Files by path, and Locate…

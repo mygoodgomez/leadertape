@@ -24,6 +24,10 @@
 # app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the app's is left running, and
 # that the rip is still there.
 #
+# Without the token the app made, the engine refuses everything, the page itself, an event stream and the audio
+# included, and the page isn't written with it (issue #141): the shell gives the page it, and puts it in the web view's
+# cookies, with which the page fetches, streams, and plays the recording on an <audio> element (muted).
+#
 # It switches the app's switches in the page, as a person would in Settings (B7), and sees the shell keep them, tell
 # what obeys them, and give them to the page again as it loads again. To do this, a launch for a check runs what
 # check.sh asks in its page (Switches.swift). The next launch begins with the defaults.
@@ -484,6 +488,40 @@ ok "the recording saved: the menu bar item gone"
 until_said "$T/shell.json" awake "" 5
 let_go 3
 ok "the recording saved: the assertion let go"
+
+# The engine's token (issue #141): anything else on the Mac that reaches the engine is refused, the page and all, and
+# the page isn't written with it. The page is given it by the shell, and the web view carries it as a cookie, with
+# what the page can't add a header to: a sound on an <audio> element (played muted here), an event stream, a fetch.
+REFUSED="Leadertape's engine answers only the Leadertape app."
+for path in / /api/system "/api/jobs/$RIP" /api/record/events "/api/jobs/$RIP/audio?start=0&end=3"; do
+  for given in "" "Cookie: leadertape_token=TEST-wrong" "X-Leadertape-Token: TEST-wrong"; do
+    STATUS=$(curl -s -m 5 -o "$T/answer.txt" -w '%{http_code}' ${given:+-H "$given"} "http://127.0.0.1:$PORT$path" || true)
+    [ "$STATUS|$(cat "$T/answer.txt")" = "403|$REFUSED" ] || fail "GET $path${given:+, with “${given}”,} answered $STATUS: $(cat "$T/answer.txt")"
+  done
+done
+STATUS=$(curl -s -o "$T/answer.txt" -w '%{http_code}' -H "Cookie: leadertape_token=$TOKEN" "http://127.0.0.1:$PORT/")
+[ "$STATUS" = 200 ] || fail "the page, with the cookie, answered $STATUS"
+grep -qF "$TOKEN" "$T/answer.txt" && fail "the page is written with the token"
+ok "without the token, the engine refuses the page, the API, an event stream and the audio: “${REFUSED}”; the page isn't written with it"
+in_page "$I" 'String(document.cookie === "" && window.leadertapeHost.token === "'"$TOKEN"'" && !document.documentElement.outerHTML.includes("'"$TOKEN"'"))'
+[ "$SAID" = true ] || fail "the page has the token other than from the shell, or not at all"
+in_page "$I" '(() => {
+  const c = window.checked = {fetch: "none", stream: "none", played: "yes"};
+  fetch("/api/system").then((r) => { c.fetch = r.status; });
+  const es = new EventSource("/api/record/events");
+  es.addEventListener("snapshot", () => { c.stream = "snapshot"; es.close(); });
+  es.onerror = () => { if (c.stream === "none") c.stream = "error"; es.close(); };
+  const a = c.audio = new Audio();
+  a.muted = true;
+  a.volume = 0;
+  a.src = "/api/jobs/'"$RIP"'/audio?start=0&end=5";
+  a.play().catch((e) => { c.played = String(e); });
+  return "";
+})()'
+until_page "$I" '((c) => [c.fetch, c.stream, c.audio.muted, c.audio.currentTime > 0.5, c.played,
+  c.audio.error ? c.audio.error.code : "no error"].join(", "))(window.checked)' "200, snapshot, true, true, yes, no error" 15
+in_page "$I" 'window.checked.audio.pause(); ""'
+ok "in the window, by the cookie: a fetch, the recorder's event stream, and $(basename "$RECORDING") played on an <audio> element, muted"
 
 # A Recordings folder Leadertape isn't allowed to use (B8): its permissions refuse it, as macOS refuses a folder it
 # guards once the person has said no (a check mustn't put macOS's question on the screen). Settings › Files & Output

@@ -1,6 +1,7 @@
-// The server's JSON API. Every request that changes something carries the token from the page.
+// The server's JSON API. Every request that changes something carries the token: the one written into the page, or
+// in the Mac app the shell's (`host.token`).
 
-const token = document.querySelector<HTMLMetaElement>('meta[name="leadertape-token"]')?.content ?? "";
+import { host } from "./host";
 
 // The shapes come from the server (src/leadertape/server/schemas.py), generated into api.gen.ts.
 import type {
@@ -89,7 +90,7 @@ function send(method: string, path: string, body?: unknown) {
   const json = body !== undefined && !(body instanceof FormData);
   return fetch(path, {
     method,
-    headers: { "x-leadertape-token": token, ...(json ? { "content-type": "application/json" } : {}) },
+    headers: { "x-leadertape-token": host.token, ...(json ? { "content-type": "application/json" } : {}) },
     body: json ? JSON.stringify(body) : (body as FormData | undefined),
   });
 }
@@ -208,7 +209,7 @@ export const api = {
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
   /** Stop checking the level (New rip's live meter), and never a take being recorded. Sent even as the page
    * closes (`keepalive`), so the interface isn't left listening. */
-  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-leadertape-token": token } })
+  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-leadertape-token": host.token } })
     .then((res) => handle<RecordStatus>(res)),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
@@ -222,7 +223,7 @@ export const api = {
       files.forEach((f) => form.append("files", f, f.name));
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/inbox");
-      xhr.setRequestHeader("x-leadertape-token", token);
+      xhr.setRequestHeader("x-leadertape-token", host.token);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));

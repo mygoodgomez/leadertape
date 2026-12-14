@@ -118,7 +118,7 @@ extension AppDelegate {
         let scripts = web.configuration.userContentController
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(
-            source: pageScript(switches: appSwitches.all, microphone: microphoneNow()),
+            source: pageScript(switches: appSwitches.all, microphone: microphoneNow(), token: engine.token),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
