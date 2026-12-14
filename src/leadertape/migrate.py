@@ -7,6 +7,7 @@ and settings of each version as an older Leadertape left them."""
 
 import dataclasses
 from collections.abc import Callable
+from pathlib import Path
 
 from . import LeadertapeError, paths
 
@@ -111,3 +112,13 @@ def upgrade(d: dict, current: int, steps: Migrations, what: str) -> dict:
         d = steps[version](dict(d))
         version += 1
     return {**d, "version": current}
+
+
+def keep_aside(path: Path) -> Path:
+    """A saved file that can't be read, kept beside where it was as “<name> (unreadable).json” (or “(unreadable 2)”
+    and so on, so as not to replace one kept before), before a new one is written in its place. Never deleted."""
+    n = 1
+    while (aside := path.with_name(f"{path.stem} (unreadable{f' {n}' if n > 1 else ''}){path.suffix}")).exists():
+        n += 1
+    path.rename(aside)
+    return aside

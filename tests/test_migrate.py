@@ -427,3 +427,223 @@ def test_the_command_line_says_when_it_cant_go_by_the_settings(tmp_path, monkeyp
     assert folders.files().path == paths.files()
     assert capsys.readouterr().err == (f"Note: Leadertape can't read its settings ({folders.shown(path)}), so it goes "
                                        "by the default folders.\n")
+
+
+# --- a rip that can't be read ------------------------------------------------------------------------------------
+#
+# A rip's job.json, or its plan, cut short, emptied, or not a rip's at all: kept as it is (never written over), and
+# said to be, under the title bar, with where its recording is when that can be told, so it can be ripped again. A
+# folder that isn't a rip's is passed over without a word, as before.
+
+def recording_in(tmp_path: Path) -> Path:
+    recording = tmp_path / "TEST Recordings" / "TEST side A.wav"
+    recording.parent.mkdir(parents=True, exist_ok=True)
+    recording.write_bytes(b"TEST")
+    return recording
+
+
+def job_text(recording: Path, rip: str = "BROKEN-1") -> str:
+    """A job.json, as Leadertape writes one (a key to a line), of a rip of `recording`."""
+    return json.dumps({**fixture(f"job-v{migrate.JOB_VERSION}.json"), "id": rip, "status": "review",
+                       "recording": str(recording)}, indent=1)
+
+
+def cut_short(text: str) -> str:
+    """`text` as a write cut short might leave it: some way past the recording's line."""
+    return text[:text.index("\n", text.index('"recording"')) + 20]
+
+
+UNREADABLE_RIPS = {"empty": "", "cut short": None, "not JSON": "TEST not a rip", "not text": b"\xff\xfe\x00",
+                   "not a rip's": "[1, 2]", "a rip's, but not all of it": '{"status": "review", "tracks": 3}',
+                   "a version that isn't one": '{"version": "TEST", "id": "BROKEN-1", "created": "TEST"}',
+                   "an id that isn't one": '{"id": 7, "created": "2026-12-13T12:00:00"}'}
+
+
+def unreadable_rip_said(folder: Path, recording: Path | None, this: bool = False) -> str:
+    said = (f"Leadertape can't read {'this rip' if this else 'a rip, so it leaves it out'}, and keeps its file "
+            f"({folders.shown(folder / 'job.json')}) as it is.")
+    return said + (f" Its recording, “{recording.name}”, is in {folders.shown(recording.parent)}: drop it on New rip "
+                   "to rip it again." if recording else "")
+
+
+@pytest.mark.parametrize("kind", UNREADABLE_RIPS)
+def test_a_rip_that_cant_be_read_is_kept_and_said_to_be(tmp_path, kind):
+    """A rip whose job.json can't be read isn't passed over without a word: it's left out of the list, said under
+    the title bar, and kept as it is. Opened by its address, it says why it can't be; nothing done to it changes a
+    byte in its folder. Where its recording is, if what's left of the file says, so it can be ripped again."""
+    home = tmp_path / "home"
+    recording = recording_in(tmp_path)
+    put_rip(home, "NOW-1", fixture(f"job-v{migrate.JOB_VERSION}.json"))
+    folder = home / "jobs" / "BROKEN-1"
+    folder.mkdir()
+    broken = UNREADABLE_RIPS[kind] if UNREADABLE_RIPS[kind] is not None else cut_short(job_text(recording))
+    (folder / "job.json").write_bytes(broken if isinstance(broken, bytes) else broken.encode())
+    before = contents(folder)
+    told = recording if kind == "cut short" else None
+    with server(tmp_path) as c:
+        now = c.get("/api/activity?rip=BROKEN-1").json()
+        assert now["rips"] == 1 and [r["id"] for r in now["recent"]] == ["NOW-1"] and now["open"] is None
+        assert now["left_alone"] == [unreadable_rip_said(folder, told)]
+        assert [j["id"] for j in c.get("/api/jobs").json()] == ["NOW-1"]
+        for method, url, body in (("GET", "", None), ("GET", "/plan", None), ("GET", "/report", None),
+                                  ("GET", "/events", None), ("GET", "/tracklist", None), ("DELETE", "", None),
+                                  ("POST", "/render", None), ("POST", "/retry", None), ("POST", "/cancel", None),
+                                  ("POST", "/seen", None), ("POST", "/find", None), ("POST", "/again", None),
+                                  ("PUT", "/tracklist", {"text": "TEST"}), ("PATCH", "/plan", {"dismiss": ["TEST"]})):
+            r = c.request(method, f"/api/jobs/BROKEN-1{url}", json=body)
+            assert (r.status_code, r.json()["detail"]) == (400, unreadable_rip_said(folder, told, this=True)), (
+                method, url)
+        # A new rip of its recording can be started: nothing says it's a rip already.
+        assert c.post("/api/jobs", json={"recording": str(recording)}).status_code == 200
+        assert c.get("/api/activity").json()["left_alone"] == [unreadable_rip_said(folder, told)]
+    assert contents(folder) == before
+
+
+def test_where_a_rip_that_cant_be_read_has_its_recording_is_said_if_it_can_be_told(tmp_path):
+    """Its recording, from its plan when job.json is empty, or from the line naming it in what's left of job.json.
+    Not said once it's gone from there, nor when nothing names it."""
+    home = tmp_path / "home"
+    recording = recording_in(tmp_path)
+    plan = {**fixture(f"plan-v{migrate.PLAN_VERSION}.json"), "recording": str(recording)}
+    empty = put_rip(home, "BROKEN-1", {}, plan)
+    (empty / "job.json").write_text("")
+    named = home / "jobs" / "BROKEN-2"
+    named.mkdir()
+    (named / "job.json").write_text(cut_short(job_text(recording.with_name("TEST side B.wav"), "BROKEN-2")))
+    recording.with_name("TEST side B.wav").write_bytes(b"TEST")
+    with server(tmp_path) as c:
+        assert c.get("/api/activity").json()["left_alone"] == [
+            unreadable_rip_said(empty, recording), unreadable_rip_said(named, recording.with_name("TEST side B.wav"))]
+        recording.unlink()
+        assert c.get("/api/activity").json()["left_alone"][0] == unreadable_rip_said(empty, None)
+
+
+def test_folders_that_arent_rips_are_passed_over_without_a_word(tmp_path, monkeypatch):
+    """Not every folder in the rips' folder is a rip's: one of the person's, one with no job.json (a rip whose first
+    save didn't finish: only job.json.tmp), a file, or a rip just put in the Trash, gone between being listed and
+    read. Nothing's said of those."""
+    from leadertape.server import jobs
+    home = tmp_path / "home"
+    put_rip(home, "NOW-1", fixture(f"job-v{migrate.JOB_VERSION}.json"))
+    (home / "jobs" / "TEST a folder of the person's" / "TEST inside").mkdir(parents=True)
+    (home / "jobs" / "TEST-2").mkdir()
+    (home / "jobs" / "TEST-2" / "job.json.tmp").write_text('{"id": "TEST-2", "crea')
+    (home / "jobs" / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    (home / "jobs" / "job.json").write_text("TEST")
+    listed = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda p: [*listed(p), p / "TEST-TRASHED"] if p.name == "jobs" else listed(p))
+    with server(tmp_path) as c:
+        now = c.get("/api/activity").json()
+        assert now["rips"] == 1 and now["left_alone"] == []
+        assert c.get("/api/jobs/TEST-2").status_code == 404
+    assert jobs.recording_of(home / "jobs" / "TEST-2") is None
+
+
+TRACKS_UNREADABLE = {"empty": "", "cut short": None, "not JSON": "TEST", "not a plan": '{"TEST": 1}',
+                     "a version that isn't one": '{"version": "TEST"}'}
+
+
+def tracks_said(path: Path, name: str | None = None) -> str:
+    return (f"Leadertape can't read the tracks of “{name}”, so it can't open them, and keeps their file "
+            f"({folders.shown(path)}) as it is." if name else
+            "Leadertape can't read this rip's tracks, so it can't open them, and keeps their file "
+            f"({folders.shown(path)}) as it is.")
+
+
+@pytest.mark.parametrize("kind", TRACKS_UNREADABLE)
+def test_a_rips_tracks_that_cant_be_read_are_kept_and_said_to_be(tmp_path, kind):
+    """A rip whose plan.json can't be read is listed (its job.json can be), and its page and the title bar say its
+    tracks can't be read, where asking for them met a server error before. Its review,
+    its edits and its make say so too, and change nothing. (The plan its files were made from, the same.)"""
+    recording = recording_in(tmp_path)
+    job = {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "status": "done", "recording": str(recording),
+           "title": "TEST Artist – TEST Album"}
+    folder = put_rip(tmp_path / "home", "NOW-1", job)
+    good = json.dumps(fixture(f"plan-v{migrate.PLAN_VERSION}.json"), indent=1)
+    broken = TRACKS_UNREADABLE[kind] if TRACKS_UNREADABLE[kind] is not None else good[:len(good) // 2]
+    (folder / "plan.json").write_text(broken)
+    (folder / "plan-made.json").write_text(good)
+    before = contents(folder)
+    with server(tmp_path) as c:
+        now = c.get("/api/activity").json()
+        assert now["rips"] == 1 and now["left_alone"] == [tracks_said(folder / "plan.json", "TEST Artist – TEST Album")]
+        assert c.get("/api/jobs/NOW-1").json()["status"] == "done"
+        for method, url, body in (("GET", "/plan", None), ("POST", "/render", None),
+                                  ("PATCH", "/plan", {"dismiss": ["TEST"]})):
+            r = c.request(method, f"/api/jobs/NOW-1{url}", json=body)
+            assert (r.status_code, r.json()["detail"]) == (400, tracks_said(folder / "plan.json")), (method, url)
+        assert contents(folder) == before
+        (folder / "plan.json").write_text(good)
+        (folder / "plan-made.json").write_text(broken)
+        assert c.get("/api/activity").json()["left_alone"] == []
+        r = c.get("/api/jobs/NOW-1/report")
+        assert (r.status_code, r.json()["detail"]) == (400, tracks_said(folder / "plan-made.json"))
+
+
+def test_a_plan_that_cant_be_read_is_kept_beside_a_new_one(tmp_path):
+    """A plan is written over only once it's been read: where one is written without (ID'ing tracks, and the plan the
+    files are made from), one there that can't be read is kept beside it first, as each one before it was."""
+    with server(tmp_path) as c:
+        jobs = c.app.state.jobs
+        folder = tmp_path / "TEST rip"
+        folder.mkdir()
+        plan = Plan.from_dict(fixture(f"plan-v{migrate.PLAN_VERSION}.json"))
+        jobs.write_plan(plan, folder / "plan-made.json")                         # (none there)
+        made = (folder / "plan-made.json").read_bytes()
+        jobs.write_plan(plan, folder / "plan-made.json")                         # (one there that's read: replaced)
+        assert sorted(p.name for p in folder.iterdir()) == ["plan-made.json"]
+        for broken in ('{"items": [', b"\xff"):
+            (folder / "plan-made.json").write_bytes(broken if isinstance(broken, bytes) else broken.encode())
+            jobs.write_plan(plan, folder / "plan-made.json")
+            assert (folder / "plan-made.json").read_bytes() == made
+    assert (folder / "plan-made (unreadable).json").read_text() == '{"items": ['
+    assert (folder / "plan-made (unreadable 2).json").read_bytes() == b"\xff"
+
+
+def test_a_rip_and_its_plan_are_written_all_at_once(tmp_path, monkeypatch):
+    """job.json and the plans are written to a file beside them, which then takes their place: a write cut short (the
+    engine stopped, the Mac's power gone) leaves them as they were, never half-written."""
+    from leadertape.server.jobs import MADE
+    recording = recording_in(tmp_path)
+    job = {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "status": "review", "recording": str(recording)}
+    folder = put_rip(tmp_path / "home", "NOW-1", job, fixture(f"plan-v{migrate.PLAN_VERSION}.json"), made=True)
+    with server(tmp_path) as c:
+        jobs = c.app.state.jobs
+        before = contents(folder)
+        write = Path.write_text
+
+        def cut_off(path, text, *args, **kwargs):              # half of it written, then the engine stops
+            write(path, text[:len(text) // 2], *args, **kwargs)
+            raise OSError("TEST stopped")
+
+        monkeypatch.setattr(Path, "write_text", cut_off)
+        for save in (lambda: jobs.save(jobs.get("NOW-1")), lambda: jobs.edit("NOW-1", lambda plan: None),
+                     lambda: jobs.write_plan(jobs.plan("NOW-1"), folder / MADE)):
+            with pytest.raises(OSError, match="TEST stopped"):
+                save()
+        monkeypatch.setattr(Path, "write_text", write)
+        assert {p: b for p, b in contents(folder).items() if p.suffix == ".json"} == {
+            p: b for p, b in before.items() if p.suffix == ".json"}
+        assert c.get("/api/activity").json()["left_alone"] == []
+
+
+def test_a_recording_a_rip_that_cant_be_read_may_use_stays_when_a_rip_of_it_is_deleted(tmp_path, monkeypatch):
+    """Deleting a rip puts the recording Leadertape wrote for it in the Trash, unless another rip uses it. One whose
+    job.json can't be read might: unless what's left of it names another recording, the recording stays."""
+    trashed = []
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: trashed.append(p) or (
+        shutil.rmtree(p) if p.is_dir() else p.unlink()))
+    first, second = recording_in(tmp_path), recording_in(tmp_path).with_name("TEST side B.wav")
+    second.write_bytes(b"TEST")
+    home = tmp_path / "home"
+    for rip, recording in (("NOW-1", first), ("NOW-2", second)):
+        put_rip(home, rip, {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "recording": str(recording), "ours": True})
+    broken = home / "jobs" / "BROKEN-1"
+    broken.mkdir()
+    (broken / "job.json").write_text("")                                   # (nothing says which it uses)
+    with server(tmp_path) as c:
+        assert c.delete("/api/jobs/NOW-1").status_code == 200
+        assert first.is_file() and trashed == [home / "jobs" / "NOW-1"]
+        (broken / "job.json").write_text(cut_short(job_text(first)))     # (it names the first: the second goes)
+        assert c.delete("/api/jobs/NOW-2").status_code == 200
+        assert first.is_file() and not second.exists() and trashed[1:] == [second, home / "jobs" / "NOW-2"]

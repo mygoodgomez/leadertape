@@ -60,8 +60,4 @@ def write(path: Path, d: dict) -> None:
 def keep_aside(path: Path) -> Path:
     """Settings that can't be read, kept beside where they were (ASIDE, or "settings (unreadable 2).json" and so
     on, so as not to replace one kept before), so new ones can be saved."""
-    n = 1
-    while (aside := path.with_name(ASIDE if n == 1 else ASIDE.replace(")", f" {n})"))).exists():
-        n += 1
-    path.rename(aside)
-    return aside
+    return migrate.keep_aside(path)              # (ASIDE)

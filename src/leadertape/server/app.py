@@ -36,7 +36,7 @@ from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url, newer_rips
+from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
 from .notices import Notifier, Show, rip_name
 from .shell import activity_now, busy as busy_words, progress as progress_of, quit_question
 from .recorder import Recorder
@@ -304,7 +304,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             take = ({"job": recorder.job, "phase": recorder.phase, "seconds": recorder.seconds}
                     if recorder.mode == "record" and recorder.busy else None)
         running = jobs.running
-        every, newer = jobs.scan()
+        rips = jobs.scan()
+        every = rips.jobs
         by_id = {j.id: j for j in every}
 
         def job(job_id: str | None) -> dict | None:
@@ -317,7 +318,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 "busy": busy_words(phase, stage),
                 "progress": run and progress_of(stage, run.step, run.fraction, run.overall),
                 "quit": quit_question(phase, stage, run and rip_name(run.title, run.recorded or run.created)),
-                "left_alone": left_alone() + ([newer_rips(newer)] if newer else [])}
+                "left_alone": left_alone() + rips.said()}
 
     def shell_activity() -> dict:
         """/api/activity's `busy` and `progress`, and whether a recording is being made, without listing the rips:

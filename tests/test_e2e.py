@@ -3871,6 +3871,34 @@ def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):
     assert (home / "settings (unreadable).json").read_text() == '{"clean": "lig'
 
 
+def test_a_rip_that_cant_be_read_in_the_browser(server, tmp_path, page):
+    """A rip whose job.json can't be read is said under the title bar, with where its recording is, rather than
+    passed over; opened by its address, it says why it can't be. One whose tracks can't be read is listed, and its
+    page says so in place of the rip. (See test_migrate.py.)"""
+    from playwright.sync_api import expect
+    from leadertape import folders, migrate
+    from test_migrate import cut_short, fixture, job_text, put_rip, tracks_said, unreadable_rip_said
+    home = tmp_path / "home"
+    recording = next((tmp_path / "inbox").iterdir())
+    broken = home / "jobs" / "BROKEN-1"
+    broken.mkdir(parents=True)
+    (broken / "job.json").write_text(cut_short(job_text(recording)))
+    folder = put_rip(home, "NOW-1", {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "status": "review",
+                                     "recording": str(recording), "title": "TEST Unreadable Tracks"})
+    (folder / "plan.json").write_text("")
+    page.goto(server)
+    said = page.get_by_role("status").filter(has_text="Leadertape can't read")
+    expect(said).to_contain_text(unreadable_rip_said(broken, recording))
+    expect(said).to_contain_text(f"“{recording.name}”, is in {folders.shown(recording.parent)}: drop it on New rip")
+    expect(said).to_contain_text(tracks_said(folder / "plan.json", "TEST Unreadable Tracks"))
+    shoot(page, "unreadable-rip")
+    page.goto(f"{server}#/rip/BROKEN-1")
+    expect(page.get_by_role("main").get_by_text(unreadable_rip_said(broken, recording, this=True))).to_be_visible()
+    page.goto(f"{server}#/rip/NOW-1")
+    expect(page.get_by_role("main").get_by_text(tracks_said(folder / "plan.json"))).to_be_visible()
+    expect(said).to_be_visible()                                       # (on every page)
+
+
 def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monkeypatch):
     """The success screen tells the app File › Show in Finder can be used while it's up, and does what the folder
     line does when it's chosen; gone, it tells the app so. Edit › Undo undoes the review's last edit, as ⌘Z
