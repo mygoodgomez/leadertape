@@ -1,3 +1,4 @@
 # The public half of the key Leadertape's updates are signed with (SUPublicEDKey, docs/mac-app-plan.md, C2): Nik's,
 # made with Sparkle's generate_keys, whose private half is in his login keychain. One line of base64, below these.
 # Until it's there, mac/build.sh uses a throwaway key and mac/release.sh refuses to make a release.
+9lU2SwRU36ALaI1rI4vQ6H910WKIoRNQIGmr97+L+Fw=

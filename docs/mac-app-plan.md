@@ -1317,6 +1317,9 @@ Needs C1, and B0's tenth answer.
 **Needs from Nik first: the key updates are signed with.** Made once, on this Mac, and never again: every copy
 handed out trusts only this key's signature, for good.
 
+**Made on 14 December 2026:** the public half is in `mac/sparkle-public-key.txt`, the private half in Nik's login
+keychain (account "leadertape"), backed up in Nik's Passwords as step 3 says.
+
 1. **Make it.** In Terminal, from the checkout:
 
    ```
@@ -1509,7 +1512,6 @@ words and looks.
   after; a check's update goes through there too.
 
 **Not done:**
-- **The real key** (above, "Needs from Nik first"): until it's committed, no release can be made.
 - **C1's Developer ID and notarisation**: an update has been tried only signed ad hoc. With the certificate, try one
   real update on this Mac: the version before, installed from its disk image, updated to the next.
 - **Publishing:** the repo public (#86) for its GitHub releases, and the Cloudflare Worker serving the feed at
