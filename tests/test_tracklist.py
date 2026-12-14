@@ -234,3 +234,20 @@ def test_describe():
         "(the whole release; the recording shows which are on it)"]
     assert tracklist.describe(tracklist.parse(DISCOGS)) == [
         "DJ Chupacabra* – Modem: 3 tracks (the whole release; the recording shows which are on it)"]
+
+
+@pytest.mark.parametrize("url,kind", [
+    ("https://label.bandcamp.com/album/y", "bandcamp"),
+    ("label.bandcamp.com/album/y", "bandcamp"),
+    ("https://LABEL.Bandcamp.com/track/y", "bandcamp"),
+    ("https://bandcamp.com/EOTW", "bandcamp"),
+    ("https://label.bandcamp.com:443/album/y", "bandcamp"),
+    ("https://records.example/album/y", "bandcamp"),                # a label's own domain: Bandcamp's page shape
+    ("https://example.com/?ref=bandcamp.com", None),                # "bandcamp.com" in it, not its host
+    ("https://notbandcamp.com/x", None),
+    ("https://bandcamp.com.example.net/x", None),
+    ("https://bandcamp.com@example.net/x", None),
+])
+def test_a_link_is_bandcamps_by_its_host(url, kind):
+    from leadertape import links
+    assert links.kind(url) == kind

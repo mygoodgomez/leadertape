@@ -48,12 +48,34 @@ class Release:
         return best_title_match(title, self.tracks)
 
 
+MAX_DOWNLOAD = 50 * 1024 * 1024     # bytes: far more than a page, a cover or a preview clip
+
+
+class TooBig(LeadertapeError):
+    """A download past MAX_DOWNLOAD."""
+
+
+def too_big(url: str) -> TooBig:
+    return TooBig(f"Didn't download {url}: it's more than {MAX_DOWNLOAD // (1024 * 1024)} MB, far more than a page, "
+                  "a cover or a preview clip should be.")
+
+
 def fetch(url: str, *, attempts: int = 3) -> bytes:
+    """What's at `url`, tried `attempts` times. Raises TooBig past MAX_DOWNLOAD, without reading the rest (or any of
+    it, when the server says its length first), and LeadertapeError when it can't be downloaded."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for i in range(attempts):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return r.read()
+                length = r.headers.get("Content-Length") if getattr(r, "headers", None) else None
+                if length and length.strip().isdigit() and int(length) > MAX_DOWNLOAD:
+                    raise too_big(url)
+                body = r.read(MAX_DOWNLOAD + 1)
+                if len(body) > MAX_DOWNLOAD:
+                    raise too_big(url)
+                return body
+        except TooBig:
+            raise
         except Exception as e:  # network hiccups and 403/429 from the iTunes API
             if i == attempts - 1:
                 raise LeadertapeError(f"Couldn't download {url}: {e}") from e

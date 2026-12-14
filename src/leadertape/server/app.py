@@ -186,6 +186,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def defaults() -> schemas.Defaults:
         return saved()[0]
 
+    # Held while the settings are read, changed and written back (Settings saved, Record remembering the input), so
+    # two at once don't lose one's change. Reading alone needs no lock: each write replaces the file whole.
+    settings_lock = threading.Lock()
+
     def left_alone() -> list[str]:
         """What this Leadertape leaves as it is, in a sentence each, for the page to say under its title bar."""
         said = {"newer": settings.NEWER, "unreadable": settings.unreadable(defaults_file), None: None}[saved()[1]]
@@ -352,12 +356,9 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         kept. A folder is checked, and made if it isn't there; "" or null goes back to the default one. Nothing is
         moved: what's in the folder there was stays, and rips go on reading their recordings there."""
         given = body.model_dump(include=body.model_fields_set - {"discogs_token"})
-        d, left = saved()
-        if left == "newer" and given:
+        if given and saved()[1] == "newer":       # (said before a folder is made, and again below)
             raise LeadertapeError(settings.NEWER_UNCHANGED)
-        now = d.model_dump()
-        if "notify" in given:                    # a switch not given stays as it is
-            given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
+        # The folders are checked first, outside the lock: macOS may be asking about one meanwhile.
         for folder, name, flag in ((recordings_folder, "recordings_folder", "--folder"),
                                    (files_folder, "files_folder", "--out")):
             if name in given:
@@ -365,19 +366,26 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                     raise LeadertapeError(f"The {folder.what} is set by `leadertape serve {flag}`, for as long as it runs.")
                 typed = (given[name] or "").strip()
                 given[name] = str(folders.check(typed, folder.what, native)) if typed else None
-        d = schemas.Defaults(**{**now, **given})
-        if d.clean not in ("none", *clean.PRESETS):
-            raise LeadertapeError("Unknown cleanup preset.")
-        clean.check_mono_bass(d.mono_bass)
-        if not -20 <= d.loud_target <= -5:
-            raise LeadertapeError("The loudness target must be between -20 and -5 LUFS.")
-        if not 0 <= d.loud_max_gr_db <= 12:
-            raise LeadertapeError("The most limiting must be between 0 and 12 dB.")
-        d.output = schemas.OutputEdit(**dataclasses.asdict(d.output.spec()))
-        if given and left == "unreadable":        # new settings, the old file kept beside them
-            settings.keep_aside(defaults_file)
-        if given or not left:
-            settings.write(defaults_file, d.model_dump())
+        with settings_lock:                       # read, changed and written back: one at a time
+            d, left = saved()
+            if left == "newer" and given:
+                raise LeadertapeError(settings.NEWER_UNCHANGED)
+            now = d.model_dump()
+            if "notify" in given:                # a switch not given stays as it is
+                given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
+            d = schemas.Defaults(**{**now, **given})
+            if d.clean not in ("none", *clean.PRESETS):
+                raise LeadertapeError("Unknown cleanup preset.")
+            clean.check_mono_bass(d.mono_bass)
+            if not -20 <= d.loud_target <= -5:
+                raise LeadertapeError("The loudness target must be between -20 and -5 LUFS.")
+            if not 0 <= d.loud_max_gr_db <= 12:
+                raise LeadertapeError("The most limiting must be between 0 and 12 dB.")
+            d.output = schemas.OutputEdit(**dataclasses.asdict(d.output.spec()))
+            if given and left == "unreadable":    # new settings, the old file kept beside them
+                settings.keep_aside(defaults_file)
+            if given or not left:
+                settings.write(defaults_file, d.model_dump())
         if "discogs_token" in body.model_fields_set:
             discogs.save_token(body.discogs_token)
         return get_settings()
@@ -1014,14 +1022,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         listens); auto-stop, left out, is as Settings says."""
         if body.job:
             job_or_404(body.job)
-        kept, left = saved()
-        d = kept.model_dump()
+        with settings_lock:
+            kept, left = saved()
+            d = kept.model_dump()
+            # (A check, listening, saves nothing; nor does a recording, while the settings are left alone: `saved`.)
+            if body.mode == "record" and not left:
+                d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first)
+                settings.write(defaults_file, schemas.Defaults(**d).model_dump())
         stop_at_end = d["record_stop_at_end"] if body.stop_at_end is None else body.stop_at_end
         stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
-        # (A check, listening, saves nothing; nor does a recording, while the settings are left alone: `saved`.)
-        if body.mode == "record" and not left:
-            d.update(record_device=body.device, record_hostapi=body.hostapi, record_first=body.first)
-            settings.write(defaults_file, schemas.Defaults(**d).model_dump())
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first,
                               stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
                               job=body.job)

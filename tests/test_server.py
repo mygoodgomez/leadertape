@@ -815,6 +815,36 @@ def test_settings(client, tmp_path, monkeypatch):
         assert client.post(f"/api/open/{which}").status_code == 404
 
 
+
+def test_settings_changed_at_once_keep_every_change(client, tmp_path, monkeypatch):
+    """Two changes at once (Settings saved in one tab as Record is pressed in another) each read the settings, change
+    them and write them back: one at a time, so neither is lost, and each write has a temporary file of its own."""
+    from leadertape import settings
+    read = settings.read
+
+    def slow_read(path):                 # every change reads the settings before any writes them back
+        d = read(path)
+        time.sleep(0.05)
+        return d
+    monkeypatch.setattr(settings, "read", slow_read)
+    changes = [{"clean": "light"}, {"loud": True}, {"loud_target": -10}, {"loud_max_gr_db": 5},
+               {"record_stop_after_s": 45}, {"record_stop_at_end": False}]
+    with ThreadPoolExecutor(len(changes)) as pool:
+        codes = list(pool.map(lambda change: client.put("/api/settings", json=change).status_code, changes))
+    assert codes == [200] * len(changes)
+    s = client.get("/api/settings").json()
+    assert {k: s[k] for change in changes for k in change} == {k: v for change in changes for k, v in change.items()}
+    home = tmp_path / "home"
+    assert [p.name for p in home.iterdir() if p.name.startswith(".settings.json")] == []
+
+
+def test_settings_written_at_once_each_have_their_own_temporary_file(tmp_path):
+    from leadertape import settings
+    path = tmp_path / "settings.json"
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: settings.write(path, {"clean": "light", "n": n}), range(64)))
+    assert settings.read(path)["clean"] == "light" and [p.name for p in tmp_path.iterdir()] == ["settings.json"]
+
 def cleanup_of(client, job_id):
     """A rip's cleanup once its tracks are found: the settings, and the steps in words."""
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"

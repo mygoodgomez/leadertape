@@ -7,6 +7,7 @@ over and later written over: a change in Settings starts new ones, with the old 
 
 import json
 import os
+import secrets
 from pathlib import Path
 
 from . import LeadertapeError, migrate
@@ -50,11 +51,18 @@ def read(path: Path) -> dict | None:
 
 
 def write(path: Path, d: dict) -> None:
-    """Save the settings `d`, with this version, all at once: a write cut short leaves the settings that were there."""
+    """Save the settings `d`, with this version, all at once: a write cut short leaves the settings that were there.
+    Each write has a temporary file of its own, so two at once can't trip over each other's. (Reading, changing and
+    writing them back, as the web app does, is one at a time there: server/app.py's `settings_lock`.)"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp")
-    tmp.write_text(json.dumps({**d, "version": migrate.SETTINGS_VERSION}, indent=1))
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with tmp.open("x") as f:
+            f.write(json.dumps({**d, "version": migrate.SETTINGS_VERSION}, indent=1))
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def keep_aside(path: Path) -> Path:

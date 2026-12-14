@@ -376,7 +376,7 @@ def test_an_older_leadertape_leaves_newer_settings_as_they_are(tmp_path):
             400, "Settings were saved by a newer version of Leadertape, so this one can't change them. Update "
                  "Leadertape to change them.")
         assert c.put("/api/settings", json={"discogs_token": "TEST-token"}).json()["discogs_token_set"]
-    assert path.read_bytes() == before and not path.with_name("settings.json.tmp").exists()
+    assert path.read_bytes() == before and not list(path.parent.glob(".settings.json.*.tmp"))
 
 
 UNREADABLE = {"cut short": '{\n "clean": "light",\n "loud": tr', "not settings": "[1, 2]",

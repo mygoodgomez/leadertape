@@ -15,13 +15,27 @@ APPLE = re.compile(r"(?:music|itunes|geo\.music)\.apple\.com/(?:([a-z]{2})/)?alb
 BANDCAMP = re.compile(r"^https?://[^/]+/(?:album|track)/[^/?#]+", re.I)
 
 
+def host(url: str) -> str:
+    """The link's host, lower case, with or without "https://" before it: "label.bandcamp.com"."""
+    rest = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip(), flags=re.I)
+    where = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return where.rsplit("@", 1)[-1].split(":")[0].rstrip(".").lower()
+
+
+def on_bandcamp(url: str) -> bool:
+    """Whether the link is to bandcamp.com or one of its subdomains, by its host: not a link elsewhere that only has
+    "bandcamp.com" in it (`https://example.com/?ref=bandcamp.com`)."""
+    h = host(url)
+    return h == "bandcamp.com" or h.endswith(".bandcamp.com")
+
+
 def kind(url: str) -> str | None:
     """'discogs', 'apple' or 'bandcamp' (by the link's shape), else None."""
     if DISCOGS_RELEASE.search(url) or DISCOGS_MASTER.search(url):
         return "discogs"
     if APPLE.search(url):
         return "apple"
-    if "bandcamp.com" in url.lower() or BANDCAMP.match(url):
+    if on_bandcamp(url) or BANDCAMP.match(url):      # (an album or track page on a label's own domain too)
         return "bandcamp"
     return None
 
@@ -41,8 +55,7 @@ def describe(url: str) -> str:
     if APPLE.search(url):
         return "Apple Music"
     if kind(url) == "bandcamp":
-        host = re.sub(r"^https?://", "", url).split("/")[0]
-        return f"Bandcamp ({host})"
+        return f"Bandcamp ({host(url)})"
     return url
 
 
