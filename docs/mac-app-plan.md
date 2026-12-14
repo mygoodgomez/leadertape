@@ -1234,7 +1234,7 @@ signed with a certificate or notarised yet.
   no profile), checked the same way but for Gatekeeper's verdict, which is only said, and not tagged. It ends:
   "NOT FOR HANDING OUT. This disk image is signed ad hoc and not notarised, so macOS on any other Mac refuses to open
   what's in it."
-- **The disk image** opens in a plain window, 560 × 320 points: Leadertape on the left and Applications on the right,
+- **The disk image** opens in a plain window, 560 × 360 points (tall enough that a Finder set to show its path bar and status bar doesn't cover the names): Leadertape on the left and Applications on the right,
   large icons (128 points), no background picture (the Finder's own, light or dark), no toolbar, sidebar or status
   bar. Volume name "Leadertape", the disk's usual icon. Compressed with LZMA (`ULMO`, macOS 10.15 on): 54 MB, where
   the usual LZFSE is 71; it's read-only by being compressed. Made by dmgbuild, pinned by hash and kept in
