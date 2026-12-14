@@ -1547,6 +1547,21 @@ changes; full screen; a second launch while it's running. Each "Open System Sett
 place in it, on macOS 14, 15 and the current one, against `src/leadertape/system_settings.json` (issue #148): the
 words as on the screen, the button landing on its pane; what's seen goes in the entry's `checked`.
 
+Two more, from the review of overlooked issues on 13 December (issue #142):
+- **macOS 14.** The window uses the Mac's own WebKit, and the tests run on Playwright's newest. On paper the page is
+  fine on 14 (the Popover API came in Safari 17.0, Tailwind 4 needs 16.4, `tsconfig` stops at ES2022), but nobody
+  has opened the app on 14 or 15, and the icon there is the 16 to 256 px `.icns`. So in a macOS 14 virtual machine
+  (Apple's Virtualization framework, through UTM say): launch, record from the pretend interface, review, make, and
+  look at the icon in the Dock and Finder. The same VM is the clean account the first launch asks for: no Homebrew,
+  no Python.
+- **The firewall.** The engine is a `python3.13` listening on 127.0.0.1, and whether macOS's firewall asks about a
+  listener on loopback only isn't known. Signed software is let through by default (System Settings › Network ›
+  Firewall › Options: "Automatically allow built-in software" and "…downloaded signed software"), so a release
+  signed with the Developer ID should be; an ad hoc build isn't remembered from one build to the next. With the
+  firewall on, launch a release-signed build. If a question comes up, it must name Leadertape: one naming
+  "python3.13" needs fixing. Then once more with "Block all incoming connections" on, which the defaults don't
+  cover: the window must still reach the engine.
+
 Each difference is fixed, or written down as intended.
 
 
