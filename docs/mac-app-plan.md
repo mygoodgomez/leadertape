@@ -245,7 +245,7 @@ playing after the Mac has slept.
 5. **Nothing else is printed on stdout.** Everything for a person goes to stderr, which the shell writes to a
    log.
 
-`--app` with `--lan` is refused for now (section 9).
+`--app` with `--lan` was refused (section 9); `--lan` has since gone altogether.
 
 **Tests:** pytest, started as a subprocess: the ready line; a change with the token from the environment is
 accepted, and refused with another; closing stdin stops it within a few seconds, with a recording on the pretend
@@ -718,7 +718,7 @@ point above, launch with the engine made to fail (a wrong `PATH`).
 **Built (13 December).** The shell is seven short files in `mac/Sources/Leadertape/` (about 1,200 lines with their
 comments), `main.swift` saying which is which. As planned, and:
 - **The port: 8766, and the theme and sidebar stay in the page.** Moving them into the engine's settings would change
-  `leadertape serve` in a browser (with `--lan` the phone and the Mac share settings, and the theme is about the
+  `leadertape serve` in a browser (the theme is about the
   screen: `theme.ts`), or need a second way of keeping them for the app alone; the theme has to be known before the
   first paint, which the engine's settings aren't; and a rip's EQ, kept while it's switched off, is in the page's
   storage too, so the port would still matter. Instead the port changes less: 8766, else the first free one of
@@ -1702,7 +1702,7 @@ them.
 ## 9. Not part of this
 
 - Beta or early-access update channels; updates that install without asking.
-- The phone link (`--lan`) from the app. The command line keeps it.
+- The phone link (`--lan`) from the app. Since removed from the command line too: nobody uses Leadertape on a phone.
 - Moving recordings already made when the Recordings folder changes.
 - The Discogs token in the Keychain.
 - Intel Macs (decided 12 December).

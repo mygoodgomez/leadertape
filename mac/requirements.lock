@@ -16,7 +16,6 @@ pydantic==2.14.4 --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246
 pydantic_core==2.50.5 --hash=sha256:639a51931869c0594d8723b2f529c547db1aa33dc9571d001dc205d896170c08    # pydantic_core-2.50.5-cp313-cp313-macosx_11_0_arm64.whl
 python-multipart==0.0.34 --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91    # python_multipart-0.0.34-py3-none-any.whl
 scipy==1.18.1 --hash=sha256:ea324d9dd34c38bfb9bec8ca4d1b407db97dbb74029f566b8e322b1b6fe56fe6    # scipy-1.18.1-cp313-cp313-macosx_14_0_arm64.whl
-segno==1.6.6 --hash=sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7    # segno-1.6.6-py3-none-any.whl
 sounddevice==0.5.6 --hash=sha256:e3aef00ad8b1d1740eb66d9a7671eab88a4d2b8fa4ab33498d742e63b65c309c    # sounddevice-0.5.6-py3-none-macosx_10_6_x86_64.macosx_10_6_universal2.whl
 starlette==1.10.0 --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4    # starlette-1.10.0-py3-none-any.whl
 typing-inspection==0.4.5 --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39    # typing_inspection-0.4.5-py3-none-any.whl

@@ -7,7 +7,7 @@ again in Caches (which macOS may empty; everything in it is made again when it's
 
 | What                      | In a checkout          | Installed                                      | Override           |
 |---------------------------|------------------------|------------------------------------------------|--------------------|
-| rips, settings, LAN key   | <checkout>/data        | ~/Library/Application Support/Leadertape       | LEADERTAPE_HOME    |
+| rips, settings           | <checkout>/data        | ~/Library/Application Support/Leadertape       | LEADERTAPE_HOME    |
 | Discogs token             | <checkout>/.env        | ~/Library/Application Support/Leadertape/.env  | LEADERTAPE_ENV     |
 | analysis and lookup cache | <checkout>/data/cache  | ~/Library/Caches/Leadertape                    | LEADERTAPE_CACHE   |
 | listening slices          | the cache's previews/<rip id>/, wherever the cache is                    | (the cache's)      |
@@ -41,10 +41,6 @@ def jobs() -> Path:
 
 def settings_file() -> Path:
     return home() / "settings.json"
-
-
-def lan_key_file() -> Path:
-    return home() / "lan_key"
 
 
 def cache() -> Path:

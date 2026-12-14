@@ -1,6 +1,6 @@
 """The web app's server: a JSON API over the job manager, plus the built page.
 
-It listens on 127.0.0.1 unless started with --lan. Two guards keep other websites out:
+It listens on 127.0.0.1 only, so nothing but this Mac reaches it. Two guards keep other websites out:
 - the Host header must be localhost or 127.0.0.1, so a hostile site can't reach it by DNS rebinding;
 - every request that changes something must carry the token that's written into the page itself,
   which other sites can't read.
@@ -8,9 +8,6 @@ Started by the Mac app (--app), the page isn't the token's way in: anything on t
 load it, another account's browser too. There every request, the page's own included, must carry the shell's token, in
 the header or in the cookie the shell puts in its web view before the page loads (TOKEN_COOKIE); the page is given it
 by the shell (`window.leadertapeHost.token`), and it's left out of the HTML.
-With --lan, a request from another device must also carry the LAN key: once in the link (or QR code)
-Leadertape prints, which swaps it for a cookie, then in that cookie. Any Host is allowed for those
-requests (an IP, a .local name, a Tailscale name), because a rebinding site can't send the cookie.
 """
 
 import asyncio
@@ -30,7 +27,7 @@ from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response,
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
@@ -148,7 +145,7 @@ class PreviewCache:
 
 
 def create_app(recordings: Path | None = None, files: Path | None = None, *, home: Path | None = None, notify: bool = True,
-               token: str | None = None, port: int | None = None, lan_key: str | None = None,
+               token: str | None = None, port: int | None = None,
                services: Callable[[pipeline.Options], Services] | None = None,
                fake_input: dict | None = None, show_notification: Show | None = None,
                fake_host: bool = False, app_shell: bool = False,
@@ -226,17 +223,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     @app.middleware("http")
     async def guard(request: Request, call_next):
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
-        if lan_key and not is_loopback(request):
-            key = request.query_params.get("key")
-            if request.url.path == "/" and key is not None:
-                if not secrets.compare_digest(key, lan_key):
-                    return HTMLResponse(LAN_REFUSED, status_code=403)
-                done = RedirectResponse("/", status_code=303)
-                done.set_cookie(LAN_COOKIE, lan_key, max_age=365 * 86400, httponly=True, samesite="strict")
-                return done
-            if not secrets.compare_digest(request.cookies.get(LAN_COOKIE, ""), lan_key):
-                return HTMLResponse(LAN_REFUSED, status_code=403)
-        elif host not in hosts:
+        if host not in hosts:
             return JSONResponse({"detail": "Not allowed from this address."}, status_code=403)
         if app_shell and not secrets.compare_digest(
                 request.headers.get("x-leadertape-token") or request.cookies.get(TOKEN_COOKIE, ""), token):
@@ -539,14 +526,11 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return [out(j) for j in jobs.list()]
 
     @app.post("/api/jobs")
-    def new_job(body: schemas.NewJob, request: Request) -> schemas.Job:
+    def new_job(body: schemas.NewJob) -> schemas.Job:
         """A rip of a recording: the one of this name in the Recordings folder (as `upload` gives it), or any on this
-        Mac by its whole path, read where it is (not for another device: --lan). The cleanup, level and output not
-        given are Settings'."""
+        Mac by its whole path, read where it is. The cleanup, level and output not given are Settings'."""
         recording = Path(body.recording)
         if recording.is_absolute():
-            if not is_loopback(request):
-                raise HTTPException(403, "A file can be opened where it is only from the Mac Leadertape runs on.")
             recording_name(recording.name)
         else:
             recording = recordings_folder.path / recording_name(body.recording)
@@ -837,13 +821,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return {"name": made.report_file.name, **data}
 
     @app.post("/api/jobs/{job_id}/reveal")
-    def reveal(job_id: str, request: Request, body: schemas.Reveal | None = None) -> schemas.Opened:
+    def reveal(job_id: str, body: schemas.Reveal | None = None) -> schemas.Opened:
         """Show a made file in the Finder, selected: the one named (as the plan lists it), or the first. With
         `there`, a file that making the files would replace, before they're made (it may be from an earlier make, or
-        anything else of that name). The Finder is the one on the Mac Leadertape runs on, so it's refused to another
-        device (--lan)."""
-        if not is_loopback(request):
-            raise HTTPException(403, "Show in Finder works only on the Mac Leadertape runs on.")
+        anything else of that name)."""
         job_or_404(job_id)
         there = bool(body and body.there)
         plan = jobs.plan_to_make(job_id) if there else jobs.plan(job_id)
@@ -1107,17 +1088,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     # --- the page ---------------------------------------------------------------------------------
 
-    def index(request: Request) -> Response:
+    def index() -> Response:
         page = STATIC / "index.html"
         if not page.exists():
             return HTMLResponse("<p style='font:16px system-ui;margin:3rem'>The web page hasn't been built. "
                                 "Install Node.js (<code>brew install node</code>), then start <code>leadertape serve</code> "
                                 "again: it builds the page.</p>", status_code=503)
-        # The token (not in the app's page: the shell gives the page it); whether the page is on this Mac (only then
-        # can it show a file in the Finder); and the home folder, which a path the page shows is written from
-        # ("Music › Leadertape › …").
+        # The token (not in the app's page: the shell gives the page it), and the home folder, which a path the page
+        # shows is written from ("Music › Leadertape › …").
         html = (page.read_text().replace("__LEADERTAPE_TOKEN__", "" if app_shell else token)
-                .replace("__LEADERTAPE_LOCAL__", "1" if is_loopback(request) else "0")
                 .replace("__LEADERTAPE_HOME__", html_escape(str(Path.home()), quote=True)))
         if fake_host:      # before the page's own script, so the pretend app is there when the page starts
             html = html.replace('<script type="module"', f'{FAKE_HOST_SCRIPT}\n    <script type="module"', 1)
@@ -1137,18 +1116,11 @@ PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is lik
 
 FAKE_HOST_SCRIPT = '<script type="module" src="/fakehost.js"></script>'
 
-LAN_COOKIE = "leadertape_lan"
 # The Mac app's token, as its shell puts it in the web view's cookies before the page loads, so what the page can't
 # add a header to (an <audio> element, an event stream, an image, a download) carries it too: mac/Sources/Leadertape,
 # `tokenCookie`.
 TOKEN_COOKIE = "leadertape_token"
 APP_REFUSED = "Leadertape's engine answers only the Leadertape app.\n"
-LAN_REFUSED = ("<p style='font:16px system-ui;margin:3rem'>Open Leadertape with the link or QR code it printed "
-               "when it started.</p>")
-
-
-def is_loopback(request: Request) -> bool:
-    return request.client is not None and request.client.host in ("127.0.0.1", "::1", "testclient")
 
 
 def first_file(plan: Plan, root: Path) -> str | None:

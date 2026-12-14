@@ -295,11 +295,10 @@ const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".
  * was kept beside them; then what the report has to say, if anything. Playing a file opens its row on the
  * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one.
  * `onReveal`: show a file in the Finder (the one named, or the first): pressing the folder line, or "Show in
- * Finder" in a row's menu (its "More" button, or a right-click on it). Only on the Mac Leadertape runs on. */
+ * Finder" in a row's menu (its "More" button, or a right-click on it). */
 export function FilesBox({ job, plan, onReport, onReveal }: {
   job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void;
 }) {
-  const reveal = host.local ? onReveal : undefined;
   // In the Mac app, File › Show in Finder is there while this is: it does what the folder line does.
   useEffect(() => {
     host.menus({ showInFinder: true });
@@ -340,7 +339,7 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
             const names = formats.length === 1 && t.file ? t.file : `${stem} ${formats.map((f) => EXTENSIONS[f] ?? f).join(" ")}`;
             const opened = t === open;
             return (
-              <FileRow key={i} title={t.title} file={t.file} onReveal={reveal} className={cx(opened && "pb-3")}
+              <FileRow key={i} title={t.title} file={t.file} onReveal={onReveal} className={cx(opened && "pb-3")}
                 lineClassName={cx(opened && "font-bold")} line={<>
                   {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} bands={player.bands} />
                     : <span aria-hidden className="size-7 shrink-0" />}
@@ -361,11 +360,11 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
         {/* A folder for each release, with several: each shows the first of its files. */}
         {plan.folders.slice(0, -1).map((f) => (
           <p key={f.path} className="mt-3 -mb-1.5 flex min-w-0 text-sm">
-            <PathButton path={f.path} onShow={reveal && (() => reveal(f.file ?? undefined))} className="max-w-full shrink" />
+            <PathButton path={f.path} onShow={() => onReveal(f.file ?? undefined)} className="max-w-full shrink" />
           </p>
         ))}
         <p className="mt-3 flex min-w-0 items-center gap-2 text-sm">
-          <PathButton path={last.path} onShow={reveal && (() => reveal(last.file ?? undefined))} className="max-w-full shrink" />
+          <PathButton path={last.path} onShow={() => onReveal(last.file ?? undefined)} className="max-w-full shrink" />
           {plan.settings.output.archive && job.recording && (
             <span className="min-w-0 shrink-[2] truncate text-mute" {...help(folderOf(job.recording))}>
               // cue sheet in {pathText(folderOf(job.recording))}
@@ -379,15 +378,15 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
   );
 }
 
-/** One of Done's files: its line, and under it (`below`) its waveform while it's open. With `onReveal`, a "More"
+/** One of Done's files: its line, and under it (`below`) its waveform while it's open. With a file, a "More"
  * button (⋯) at the line's end, shown under the pointer or with the keyboard in the row, as Delete is on Rips,
  * opens its menu; so does a right-click anywhere on the row. */
 function FileRow({ title, file, onReveal, line, below, className, lineClassName }: {
-  title: string; file: string | null; onReveal?: (file?: string) => void; line: React.ReactNode; below?: React.ReactNode;
+  title: string; file: string | null; onReveal: (file?: string) => void; line: React.ReactNode; below?: React.ReactNode;
   className?: string; lineClassName?: string;
 }) {
-  const menu = useMenu(`“${title}”`, onReveal && file ? [{ label: "Show in Finder", run: () => onReveal(file) }] : []);
-  const has = !!(onReveal && file);
+  const menu = useMenu(`“${title}”`, file ? [{ label: "Show in Finder", run: () => onReveal(file) }] : []);
+  const has = !!file;
   return (
     <li className={cx("group/row border-b border-dashed border-line-strong text-sm", className)}
       onContextMenu={has ? menu.onContextMenu : undefined}>

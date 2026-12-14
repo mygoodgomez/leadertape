@@ -4,8 +4,7 @@
 // module keeps it right after that: when the choice changes, when the system's scheme changes under System, and
 // when another tab changes the choice. The CSS's tokens hang off data-theme, and the canvases redraw on useTheme().
 //
-// Kept in the browser, not in the server's settings: with --lan, a phone at the turntable and the Mac share those,
-// and the theme is about the screen.
+// Kept in the browser, not in the server's settings: the theme is about the screen, and each browser follows its own.
 
 import { useSyncExternalStore } from "react";
 

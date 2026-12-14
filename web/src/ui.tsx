@@ -1196,16 +1196,14 @@ export function fileName(path: string): string {
 
 /** A path that shows its file or folder in the Finder when pressed: written as `pathText` does, the folder icon
  * before it. It reads as a path, not a button (no brackets or border; underlined under the pointer), and its help
- * balloon says what pressing it does, then the whole path. Where there's no Finder to show it in (`onShow`
- * missing: a page open on another device), the same line, as text. */
+ * balloon says what pressing it does, then the whole path. */
 export function PathButton({ path, onShow, className }: {
-  path: string; onShow?: () => void; className?: string;
+  path: string; onShow: () => void; className?: string;
 }) {
   const inner = <>
     <Icon name="folder" className="size-4 shrink-0" />
     <span className="min-w-0 truncate">{pathText(path)}</span>
   </>;
-  if (!onShow) return <span className={cx("flex min-w-0 items-center gap-2", className)} {...help(path)}>{inner}</span>;
   return (
     <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
       className={cx("flex min-w-0 cursor-pointer items-center gap-2 text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>

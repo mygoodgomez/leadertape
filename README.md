@@ -327,15 +327,14 @@ The Mac running `leadertape serve` shows a notification when something happens t
 - **A recording stopped by itself**: the interface went away, the disk is almost full, or the recorder stopped, while the record is still playing.
 - **A recording reached the end of the record**: with **Auto-stop recording when the record ends**, the run-out groove has played, or the needle's been up, for the time chosen after the music.
 
-Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`), so with `--lan` the phone and the Mac share it. **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings › Notifications they're listed under Script Editor. `--no-notify` turns them all off until Leadertape starts again, whatever Settings says.
+Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`). **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings › Notifications they're listed under Script Editor. `--no-notify` turns them all off until Leadertape starts again, whatever Settings says.
 
 Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify` (no notifications), and:
 
-- `--lan` also listens on the home network, for a phone or another computer (the page isn't laid out for a phone's screen). It prints a link and a QR code that sign the phone in. The key in it is kept in `data/lan_key` (delete it to sign every device out). The connection isn't encrypted, so use it at home or over [Tailscale](https://tailscale.com).
 - `--fake-input FILE`, for trying recording without a turntable, records a recording you already have, played in real time, from a pretend interface (`--fake-input none`: no interface at all). It isn't listed in `--help`.
 - `--fake-host` shows the page as the Mac app will (`docs/mac-app-plan.md`), with a pretend app in place of the real one, so what only the app shows can be seen in a browser: room for the window's buttons, the app's switches and version in **Settings**, **Change…** beside each folder under **Files**, **Choose a file** on New rip asking the app (the path typed in is a rip of that file, where it is), and **Locate…** on a rip whose recording has moved. Every message the page sends the app is kept in `window.leadertapeHostCalls`; a folder or file the app would ask for with the Mac's panel is typed into a box instead; `window.leadertapeHost.answers.notifications = "denied"` pretends macOS doesn't let Leadertape notify; and `window.leadertapeHost.send(name, detail)`, from the browser's console, sends the page what the app would (`navigate`, `toggleSidebar`, `undo`, `window`, `showInFinder`). It isn't listed in `--help` either.
 
-Without `--lan` it listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. With `--lan`, another device also needs the key, as a cookie. Rips are kept in `data/jobs/` in the repo.
+It listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. Rips are kept in `data/jobs/` in the repo.
 
 ## Cleaning up dirty vinyl
 
@@ -458,7 +457,6 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records.
   - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
   - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
-  - `launch.py`: `--lan`.
   - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line, the notifications and what's running as JSON on stdout, the app's own token, and stopping when stdin closes; and what the app asks before quitting.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/leadertape/server/static/` (git-ignored).
@@ -510,7 +508,6 @@ To run the tests nearest what you changed:
 | `server/app.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
 | `server/notices.py` | `test_notifications.py` |
 | `server/schemas.py` | `test_openapi.py`, `test_server.py` |
-| `server/launch.py` | `test_launch.py` |
 | `cli.py` (`serve`), `server/shell.py` | `test_serve.py` |
 | `web/` | `test_e2e.py` |
 

@@ -154,9 +154,6 @@ export const host = {
   /** True inside the Mac app. Looked at when asked, not when this file loads: the stand-in of `--fake-host` is
    * set by a script of its own, which may load this file first. */
   get native(): boolean { return !!shell(); },
-  /** True when the page is open on the Mac Leadertape runs on, not on another device (`leadertape serve --lan`): only
-   * then can it show a file in the Finder. */
-  local: meta("leadertape-local") !== "0",
   /** The home folder of the Mac Leadertape runs on, which the page writes paths from (see `pathText`). */
   home: meta("leadertape-home"),
   /** The token a change is sent with: the app's (`LeadertapeHost.token`), or in a browser the one written into the
