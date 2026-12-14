@@ -30,14 +30,22 @@ type Save = (change: Partial<AppSettings> & { discogs_token?: string }) => Promi
 /** Panes there were, and the one each is part of now: Files and Output became Files & Output. */
 const MOVED: Record<string, Pane> = { files: "files-and-output", output: "files-and-output" };
 
+/** Whether Settings has a Discogs pane: not while Leadertape's own key works and no token is saved, as there's nothing
+ * there to set (issue #83). Until the settings have come, only if it was asked for by its address. */
+function hasDiscogsPane(s: AppSettings | null, asked: string | null): boolean {
+  return s ? s.discogs_key !== "yes" || s.discogs_token_set : asked === "discogs";
+}
+
 /** `pane`: from the address (#/settings/recording); none, or one there isn't, is General. One that moved (MOVED) is
- * the pane it's part of now, at its own address. */
+ * the pane it's part of now, at its own address; so is Discogs, where there's no Discogs pane. */
 export function SettingsPage({ pane: asked }: { pane: string | null }) {
-  const pane: Pane = PANES.find((p) => p.id === (MOVED[asked ?? ""] ?? asked))?.id ?? "general";
+  const [s, setS] = useState<AppSettings | null>(null);
+  const panes = PANES.filter((p) => p.id !== "discogs" || hasDiscogsPane(s, asked));
+  const pane: Pane = panes.find((p) => p.id === (MOVED[asked ?? ""] ?? asked))?.id ?? "general";
   useEffect(() => {
     if (asked && MOVED[asked]) location.replace(`#/settings/${MOVED[asked]}`);
-  }, [asked]);
-  const [s, setS] = useState<AppSettings | null>(null);
+    else if (asked === "discogs" && s && !hasDiscogsPane(s, asked)) location.replace("#/settings/general");
+  }, [asked, s]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const shown = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -72,7 +80,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
     <>
       <div className="flex items-center gap-5">
         <h1 className="text-lg font-bold tracking-tight">Settings</h1>
-        <Tabs label="Settings" current={pane} tabs={PANES.map((p) => ({ ...p, href: `#/settings/${p.id}` }))} />
+        <Tabs label="Settings" current={pane} tabs={panes.map((p) => ({ ...p, href: `#/settings/${p.id}` }))} />
         <span className="ml-auto text-xs" aria-live="polite">
           {saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}
         </span>
@@ -533,12 +541,12 @@ function useNotificationsAllowed(): [NotificationsAllowed | null, () => void] {
 /** As Discogs' API terms ask, wherever Leadertape says what it is (here, About in the Mac app, the README). */
 const DISCOGS_NOTICE = "Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.";
 
-/** Leadertape's own Discogs key works (the Mac app): nothing to set up, and no token asked for; one saved before is
- * shown, to be removed. A token is asked for only when it's needed: Discogs has turned the key away (until an update
- * brings a new one), or there's no key (run from source). The notice Discogs' API terms ask for, under it. */
+/** Only where there's something to set (hasDiscogsPane): a token saved before, shown to be removed, while
+ * Leadertape's own key works; or a token asked for because it's needed: Discogs has turned the key away (until an
+ * update brings a new one), or there's no key (run from source). The notice Discogs' API terms ask for, under it
+ * (it's in About and the README too). */
 function Discogs({ s, save }: { s: AppSettings; save: Save }) {
   const [token, setToken] = useState("");
-  const ask = s.discogs_key !== "yes";
   const saved = s.discogs_from_env ? (
     <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
   ) : (
@@ -554,20 +562,16 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
       : "Lets Leadertape read Discogs links and search Discogs for vinyl-only releases that aren't on Apple Music, with their covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
   return (
     <Section title="Discogs">
-      {!ask && !s.discogs_token_set ? (
-        <p className="text-sm text-ink-2">Leadertape reads Discogs links and searches Discogs for vinyl-only releases with its own key: there's nothing to set up.</p>
-      ) : (
-        <Row label="Token" hint={hint}>
-          {s.discogs_token_set ? saved : (
-            <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
-              <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
-                aria-label="Discogs token"
-                className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-faint focus:bg-paper focus:outline-none" />
-              <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
-            </form>
-          )}
-        </Row>
-      )}
+      <Row label="Token" hint={hint}>
+        {s.discogs_token_set ? saved : (
+          <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
+            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
+              aria-label="Discogs token"
+              className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-faint focus:bg-paper focus:outline-none" />
+            <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
+          </form>
+        )}
+      </Row>
       <p className="mt-5 text-xs text-mute">{DISCOGS_NOTICE}</p>
     </Section>
   );
