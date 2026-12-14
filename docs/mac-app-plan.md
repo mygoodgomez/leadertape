@@ -1469,9 +1469,12 @@ words and looks.
   and a sheet on the window says why, the heading the engine's own for quitting (/api/activity's `quit`):
   "A record is being recorded." "The update to Leadertape 0.2.0 waits until that's finished. Then it's installed, and
   Leadertape opens again." (or "ID'ing tracks: Artist – Album", "Making files: …"), with "OK". Check for Updates…
-  meanwhile shows it again. Once the engine says nothing runs, it's installed and Leadertape opened again; quitting
-  meanwhile asks as it always does (what Sparkle then does with the update waiting isn't tried yet). Sparkle's own windows follow the
-  Mac's appearance, light or dark.
+  meanwhile shows it again. Once the engine says nothing runs, it's installed and Leadertape opened again. Quitting
+  meanwhile asks as it always does (B3); "Keep recording" leaves the update waiting, and once Leadertape has quit,
+  Sparkle's installer, which was waiting for that, installs it without opening Leadertape again (the person quit):
+  the next launch is the new version, with what was recorded kept. Tried with ⌘Q and SIGTERM; a real logout isn't,
+  where macOS may end the installer with the session, and the update would then be found again at the next check.
+  Sparkle's own windows follow the Mac's appearance, light or dark.
 - **What's new** is `CHANGELOG.md`'s entry for the version (`## 0.1.0`), put into the feed as Markdown
   (`<description sparkle:format="markdown">`), which Sparkle shows as text, with its bullets, readable light and dark.
   The first entry is a draft for Nik: "First release." and five lines of what Leadertape does.
@@ -1507,7 +1510,10 @@ words and looks.
   N. While a record is recorded, a check by itself finds N+1 and nothing happens; Install meanwhile downloads it and
   says why it waits, in the words above, and the recording carries on; once it's stopped and saved, N+1 is installed
   and opened by Sparkle, with N's rip and its recording. N+1's second launch has Sparkle's question, answered "no":
-  the switch is off, in Settings too; switched on there, Sparkle checks by itself. About 40 s; nothing seen.
+  the switch is off, in Settings too; switched on there, Sparkle checks by itself. Then N again, the update waiting
+  while it records: ⌘Q asks, "Keep recording" carries on with the update still waiting; SIGTERM asks again, "Stop and
+  quit" quits, and Sparkle installs N+1 in N's place without opening it, nothing left running (its installer
+  included); opened, it's N+1, with that rip and its recording. About a minute; nothing seen.
   `tests/test_release.py`: the feed's entry from a CHANGELOG (each field, both signatures, the next release's entry
   first and the one before kept), a build not higher than the feed's newest refused, a feed changed after signing or
   the wrong key refused, a release without the key or without what's new refused before anything; the ad-hoc disk

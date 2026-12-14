@@ -77,7 +77,9 @@
 # disk image served on 127.0.0.1, made as a release's are and signed with a throwaway key. A download whose signature
 # isn't the key's is refused, and a feed changed after it was signed. While a record is being recorded, a check by
 # itself finds N+1 and shows nothing; Install Update meanwhile downloads it and says why it waits, in the engine's
-# words; once the recording's saved, N+1 is installed and opened by Sparkle, with N's rip as it was.
+# words; once the recording's saved, N+1 is installed and opened by Sparkle, with N's rip as it was. And N again, the
+# update waiting while it records: ⌘Q asks as ever, and so does SIGTERM; quit, N+1 is installed in its place but not
+# opened, with what was recorded kept.
 #
 # Nothing of the app is seen while it's checked (LEADERTAPE_UNSEEN, in main.swift): it takes no focus, and its window,
 # though on the screen as the page needs, is transparent and lets clicks through. With --screenshot it's seen.
@@ -104,9 +106,12 @@ ok() { printf '  ok  %s\n' "$*"; }
 fail() { printf 'FAILED  %s\n' "$*"; quit; detach; [ -n "${T:-}" ] && { echo "--- engine.log"; tail -20 "$T/logs/engine.log" 2>/dev/null; echo "--- shell.log"; tail -20 "$T/logs/shell.log" 2>/dev/null; echo "(all in $T)"; }; exit 1; }
 
 # The processes running a program from inside this app: the shell, its Python (the engine, the recorder) and
-# ffmpeg, which is started by name and so is found by the file it runs.
+# ffmpeg, which is started by name and so is found by the file it runs. lsof names files by their real path, so the
+# app's is too: a copy in the temporary folder is in /private/var, which $TMPDIR calls /var.
 ours() {
-  lsof -d txt -Fpn 2>/dev/null | awk -v app="$APP/" '/^p/ { pid = substr($0, 2) } /^n/ { if (index(substr($0, 2), app) == 1) print pid }' | sort -u
+  local app
+  app=$(cd "$(dirname "$APP")" 2>/dev/null && pwd -P)/$(basename "$APP")
+  lsof -d txt -Fpn 2>/dev/null | awk -v app="$app/" '/^p/ { pid = substr($0, 2) } /^n/ { if (index(substr($0, 2), app) == 1) print pid }' | sort -u
 }
 # On the way out, however it ends: the app this launched, quit; and if it's still there 10 s later (asking whether
 # to quit, say), killed, which stops its engine too.
@@ -921,6 +926,8 @@ ok "“Quit and open Applications”: quit before the engine started, nothing le
 #   (Check for Updates… brings it forward, and the CheckDriver presses Install), it downloads it, then says why it
 #   waits, in the engine's words. Once the recording's stopped and saved, N+1 is installed and opened again by
 #   Sparkle, with N's rip, and its recording, as they were.
+# - Quitting while that update waits (N in the temporary folder again): asked as ever, and once Leadertape has quit,
+#   Sparkle installs N+1 without opening it. What was recorded is kept, and N+1 opened next has it.
 U=$T/update
 UAPP=$U/Apps/Leadertape.app
 SPARKLE_DIR=$(./sparkle.sh)
@@ -1091,6 +1098,76 @@ until_said "$I" updates.checks_by_itself True 5
 ok "switched on in Settings: Sparkle checks by itself"
 all_quit
 ok "quit: nothing of the app's left running"
+
+# Quitting while an update waits: N in the temporary folder again, launched with the answers to quitting's questions.
+# Recording, Check for Updates… finds N+1, and Install Update downloads it and says it waits. ⌘Q (the menu's Quit
+# Leadertape) asks as ever, answered “Keep recording”: still recording, the update still waiting. SIGTERM, as logging
+# out does, asks again, answered “Stop and quit”: what was recorded is kept, and Sparkle's installer, which waited for
+# Leadertape to quit, puts N+1 in N's place without opening it, as the person quit. The installer runs from inside the
+# app (Sparkle's Autoupdate), found by its command line: it's gone too. Opened again, it's N+1, with the rip and its
+# recording.
+rm -rf "$UAPP"
+ditto "$APP_BUILT" "$UAPP"
+for_update "$UAPP" "$VERSION" "$BUILD"
+rm -f "$I"
+open -n -g "$UAPP" --args --answer-quit "Keep recording" --answer-quit "Stop and quit" || fail "open couldn't launch N"
+for _ in $(seq 100); do [ -s "$I" ] && break; sleep 0.1; done
+[ -s "$I" ] || fail "N didn't start again within 10 s"
+SHELL_PID=$(field "$I" shell_pid)
+until_said "$I" screen page 60
+PORT=$(field "$I" port)
+TOKEN=$(field "$I" token)
+[ "$(field "$I" version)|$(field "$I" build)" = "$VERSION|$BUILD" ] ||
+  fail "N, launched again, is $(field "$I" version) ($(field "$I" build))"
+api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
+RIP=$(field "$T/answer.json" job)
+until_said "$I" updates.busy Recording 10
+update "$I" check
+until_said "$I" updates.waiting.heading "A record is being recorded." 120
+for_check "$I" menu "Quit Leadertape"                # ⌘Q: asked, and answered “Keep recording”
+[ "$(field "$I" finder.menu.chosen)" = True ] || fail "Quit Leadertape couldn't be chosen: $(field "$I" finder.menu)"
+[ "$(field "$I" asked.0.heading)|$(field "$I" asked.0.answer)" = "A record is being recorded.|Keep recording" ] ||
+  fail "⌘Q, while the update waits: asked $(field "$I" asked)"
+api GET /api/record
+[ "$(field "$T/answer.json" phase)" = recording ] && kill -0 "$SHELL_PID" 2>/dev/null ||
+  fail "after “Keep recording”, the recorder is $(field "$T/answer.json" phase)"
+[ "$(field "$I" updates.waiting.heading)" = "A record is being recorded." ] &&
+  ! grep -q "^nothing running: installing" <<<"$(said_by_sparkle "$I")" ||
+  fail "after “Keep recording”, the update didn't wait: $(said_by_sparkle "$I")"
+ok "⌘Q while $NEXT waits: asked “A record is being recorded.”, “Keep recording”; still recording, still waiting"
+kill -TERM "$SHELL_PID"                             # asked again, and answered “Stop and quit”
+all_gone
+[ "$(field "$I" asked.1.heading)|$(field "$I" asked.1.answer)" = "A record is being recorded.|Stop and quit" ] ||
+  fail "SIGTERM, while the update waits: asked $(field "$I" asked)"
+# Sparkle's installer, and anything else started from the app by its path, found by its command line.
+installer() { ps -axo pid=,command= | grep -F "$UAPP/" | grep -v grep || true; }
+build_there() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$UAPP/Contents/Info.plist" 2>/dev/null || true; }
+for _ in $(seq 300); do
+  [ "$(build_there)" = "$NEXT_BUILD" ] && [ -z "$(installer)" ] && break
+  sleep 0.1
+done
+[ "$(build_there)" = "$NEXT_BUILD" ] || fail "30 s after quitting, the app in the temporary folder is $(build_there)"
+[ -z "$(installer)" ] || fail "30 s after quitting, still running: $(installer)"
+codesign --verify --deep --strict "$UAPP" || fail "N+1, installed on quitting, doesn't verify"
+rm -f "$I"
+sleep 3
+[ ! -e "$I" ] && [ -z "$(ours)" ] || fail "N+1 was opened after quitting: $(ours)"
+ok "SIGTERM: “Stop and quit”; $NEXT installed by Sparkle once Leadertape had quit, not opened, nothing left running"
+open -n -g "$UAPP" || fail "open couldn't launch N+1"
+for _ in $(seq 100); do [ -s "$I" ] && break; sleep 0.1; done
+[ -s "$I" ] || fail "N+1 didn't start within 10 s"
+SHELL_PID=$(field "$I" shell_pid)
+until_said "$I" screen page 60
+PORT=$(field "$I" port)
+TOKEN=$(field "$I" token)
+[ "$(field "$I" version)|$(field "$I" build)" = "$NEXT|$NEXT_BUILD" ] ||
+  fail "opened after quitting, it's $(field "$I" version) ($(field "$I" build))"
+api GET "/api/jobs/$RIP"
+RECORDING=$(field "$T/answer.json" recording)
+[ "$(field "$T/answer.json" status)" = recorded ] && [ -s "$RECORDING" ] ||
+  fail "the rip recorded while the update waited, in N+1: $(field "$T/answer.json" status), its recording $RECORDING"
+all_quit
+ok "opened again: $NEXT, with the rip $RIP recorded while the update waited, and its recording; quit, nothing left"
 grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
 { kill "$SERVER_PID" && wait "$SERVER_PID"; } 2>/dev/null || true; SERVER_PID=
 defaults delete "$UDOMAIN" >/dev/null 2>&1 || true
