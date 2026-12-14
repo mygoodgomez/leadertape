@@ -12,7 +12,9 @@
 // with the object's `n`, as `in_page: {n, said}`. Or, with `press` instead of `eval`, the shell presses that item of
 // the menu bar item's menu (MenuBar.swift): `said` is what's wrong, or "" once it's pressed. With `front` (true or
 // false), the shell pretends Leadertape is, or isn't, the active app with its window on the screen, where it holds
-// notifications back (Notifications.swift). (The object can carry more for Finder.swift: it says.)
+// notifications back (Notifications.swift). With `answer`, the shell presses that button on the sheet asking to be
+// moved into Applications (Applications.swift): `said` as for `press`. (The object can carry more for Finder.swift:
+// it says.)
 
 import AppKit
 import WebKit
@@ -134,6 +136,10 @@ extension AppDelegate {
         let n = (what["n"] as? NSNumber)?.intValue ?? 0
         if let title = what["press"] as? String {
             inPage = ["n": n, "said": menuBar.press(title)]
+            return writeInfo()
+        }
+        if let button = what["answer"] as? String {     // the sheet asking to be moved (Applications.swift)
+            inPage = ["n": n, "said": answerPlacement(button)]
             return writeInfo()
         }
         if let front = what["front"] as? Bool { notices.pretendFront = front }
