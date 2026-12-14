@@ -290,7 +290,7 @@ until_page() {
     [ "$SAID" = "$3" ] && return
     sleep 0.25
   done
-  fail "in the page, $2 gave “$SAID”, not “$3”, after $4 s"
+  fail "in the page, $2 gave “${SAID}”, not “$3”, after $4 s"
 }
 # for_check INFO WHAT VALUE…: has the app (a launch for a check only) do WHAT, on SIGUSR2 (Finder.swift): `open` the
 # files named as if from the Finder or the Dock, keep them as if just dropped on the window (`drop`), or choose the
@@ -937,9 +937,15 @@ defaults delete "$UDOMAIN" >/dev/null 2>&1 || true
 FEED_PORT=$(/usr/bin/python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 FEED=http://127.0.0.1:$FEED_PORT
 codesign -d --entitlements - --xml "$APP" > "$U/app.entitlements" 2>/dev/null
-# (Signed ad hoc again, the app loads Sparkle, signed as it was, only without library validation.)
-/usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$U/app.entitlements" 2>/dev/null ||
-  /usr/libexec/PlistBuddy -c 'Set :com.apple.security.cs.disable-library-validation true' "$U/app.entitlements"
+# Each copy is signed again as the app was built: with the identity in LEADERTAPE_SIGN_IDENTITY, or ad hoc. Not ad hoc
+# over a Developer ID build: Sparkle, signed with the Developer ID inside it, then refuses to run its installer for an
+# app that isn't ("An error occurred while running the updater").
+COPY_IDENTITY=${LEADERTAPE_SIGN_IDENTITY:--}
+if [ "$COPY_IDENTITY" = - ]; then
+  # (Signed ad hoc again, the app loads Sparkle, signed as it was, only without library validation.)
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$U/app.entitlements" 2>/dev/null ||
+    /usr/libexec/PlistBuddy -c 'Set :com.apple.security.cs.disable-library-validation true' "$U/app.entitlements"
+fi
 # for_update COPY VERSION BUILD: the copy's Info.plist changed as said above, and the copy signed again.
 for_update() {
   local plist=$1/Contents/Info.plist b=/usr/libexec/PlistBuddy
@@ -951,7 +957,7 @@ for_update() {
             NO_PROXY=127.0.0.1,localhost; do
     $b -c "Add :LSEnvironment:${kv%%=*} string ${kv#*=}" "$plist"
   done
-  codesign --force --sign - --options runtime --timestamp=none --entitlements "$U/app.entitlements" "$1" 2>/dev/null
+  codesign --force --sign "$COPY_IDENTITY" --options runtime --timestamp=none --entitlements "$U/app.entitlements" "$1" 2>/dev/null
   codesign --verify --deep --strict "$1" || fail "the copy for updates, $2, doesn't verify"
 }
 ditto "$APP" "$U/next/Leadertape.app"
@@ -1015,7 +1021,7 @@ cp "$U/bad-download.xml" "$U/feed/appcast.xml"
 update "$I" check
 until_update "$I" "error: " 60
 REFUSED=$(said_by_sparkle "$I" | grep -m1 "^error: " | sed 's/^error: //')
-case $REFUSED in *"improperly signed"*) ;; *) fail "a download with a bad signature: “$REFUSED”" ;; esac
+case $REFUSED in *"improperly signed"*) ;; *) fail "a download with a bad signature: “${REFUSED}”" ;; esac
 said_by_sparkle "$I" | grep -qx "found $NEXT ($NEXT_BUILD), shown: Install Update" || fail "N+1 wasn't found: $(said_by_sparkle "$I")"
 ok "a feed entry whose download has a bad EdDSA signature: found, downloaded and refused, “${REFUSED}”"
 cp "$U/changed.xml" "$U/feed/appcast.xml"
@@ -1046,7 +1052,7 @@ update "$I" check                             # Check for Updates…: brought fo
 until_said "$I" updates.waiting.heading "A record is being recorded." 120
 WAITS=$(field "$I" updates.waiting.text)
 [ "$WAITS" = "The update to Leadertape $NEXT waits until that's finished. Then it's installed, and Leadertape opens again." ] ||
-  fail "it says it waits: “$WAITS”"
+  fail "it says it waits: “${WAITS}”"
 api GET /api/record
 [ "$(field "$T/answer.json" phase)" = recording ] && kill -0 "$SHELL_PID" 2>/dev/null ||
   fail "installing stopped the recording: the recorder is $(field "$T/answer.json" phase)"
