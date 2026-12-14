@@ -13,7 +13,10 @@
 // the menu bar item's menu (MenuBar.swift): `said` is what's wrong, or "" once it's pressed. With `front` (true or
 // false), the shell pretends Leadertape is, or isn't, the active app with its window on the screen, where it holds
 // notifications back (Notifications.swift). With `answer`, the shell presses that button on the sheet asking to be
-// moved into Applications (Applications.swift): `said` as for `press`. (The object can carry more for Finder.swift:
+// moved into Applications (Applications.swift): `said` as for `press`. With `update`, "check" or "background", the shell
+// checks for updates, as Check for Updates… or as a check by itself (Updates.swift); with "press:TITLE", it presses the
+// button of that title in Sparkle's windows, a launch that's seen (`said` as for `press`). With `appearance`, "light"
+// or "dark", the whole app is drawn so, as if the Mac were (for screenshots). (The object can carry more for Finder.swift:
 // it says.)
 
 import AppKit
@@ -112,6 +115,16 @@ extension AppDelegate {
         writeInfo()
     }
 
+    /// A switch set by the shell itself (Sparkle's question answered: Updates.swift), as if the person had: kept, told
+    /// to what follows it, and given to the page, as it is now (for Settings, next shown) and as it loads again.
+    func switchedFromHere(_ name: AppSwitch, _ on: Bool) {
+        setSwitch(name.rawValue, on)
+        if screen == "page" {
+            web.evaluateJavaScript("window.leadertapeHost && window.leadertapeHost.switches && "
+                                   + "(window.leadertapeHost.switches.\(name.rawValue) = \(on))")
+        }
+    }
+
     /// What the shell puts in the page as it loads (`pageScript`): the switches and the rest as they are now, so a page
     /// loaded again has them too.
     func putPageScript() {
@@ -143,6 +156,17 @@ extension AppDelegate {
             return writeInfo()
         }
         if let front = what["front"] as? Bool { notices.pretendFront = front }
+        if let look = what["appearance"] as? String {        // the whole app's, Sparkle's windows too, for a screenshot
+            NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
+        }
+        switch what["update"] as? String {              // (Updates.swift)
+        case "check": updates.check()
+        case "background": updates.checkInBackground()
+        case let press? where press.hasPrefix("press:"):
+            inPage = ["n": n, "said": updates.press(String(press.dropFirst(6)))]
+            return writeInfo()
+        default: break
+        }
         finderForCheck(what, n: n)                 // its `open`, `drop` and `menu` (Finder.swift)
         guard let script = what["eval"] as? String else {
             inPage = ["n": n, "said": NSNull()]

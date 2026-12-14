@@ -9,6 +9,11 @@
 #                               codesigning` names it (its name, or its SHA-1)
 #   LEADERTAPE_NOTARY_PROFILE   the name `xcrun notarytool store-credentials` saved the notarisation profile under
 #   LEADERTAPE_RELEASE_DIR      where the disk image goes: dist/ by itself
+#   LEADERTAPE_APPCAST          the update feed as published (a file, or its https address, fetched): the build number
+#                               is checked against it, and the new entry added to a copy of it. Unset before the
+#                               first release, when a new feed is started.
+#   LEADERTAPE_SPARKLE_KEY_FILE the key updates are signed with, from a file: for trying the feed step only. By
+#                               default it's the one in the keychain (Sparkle's generate_keys, account "leadertape")
 #
 # 1. The version comes from pyproject.toml. One released before is refused: a release is the tag v<version>, made by
 #    this script at its end, here or on origin.
@@ -22,12 +27,16 @@
 # 5. Sent to Apple to be notarised, and the answer stapled on.
 # 6. Checked as a downloaded copy is: a copy, quarantined as a browser does, opened by Gatekeeper (spctl), mounted,
 #    and the app in it assessed and verified.
-# 7. Tagged v<version>, to be pushed to origin.
+# 7. The update feed (C2, mac/appcast.py): the disk image signed for Sparkle, with the key in the keychain, which
+#    must be the one the app was built with (mac/sparkle-public-key.txt); its entry, with what's new from
+#    CHANGELOG.md, put first in a copy of the feed as published; and the feed signed. Written as appcast.xml beside the
+#    disk image. Nothing is published: it ends by saying what to upload where.
+# 8. Tagged v<version>, to be pushed to origin.
 #
 # Without an identity it makes an image signed ad hoc (Leadertape-<version>-ad-hoc.dmg); with an identity but no
 # notarisation profile, a signed one (…-not-notarised.dmg). Neither is notarised, so neither is for handing out:
 # another Mac refuses to open it. Both are made the same way otherwise, and checked as far as they can be. Neither is
-# tagged.
+# tagged, and neither gets an entry in the update feed.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -41,6 +50,7 @@ mac_alias==2.2.4 --hash=sha256:c20f95f75d7f966dd8ea2f84c317d4ff4abee0db9cc8a13b4
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml")
 TAG=v$VERSION
+REPO=$(tr -d ' \n' < "$MAC/github-repo")        # where the disk images are released: owner/name, in that one file
 IDENTITY=${LEADERTAPE_SIGN_IDENTITY:-}
 PROFILE=${LEADERTAPE_NOTARY_PROFILE:-}
 OUT=${LEADERTAPE_RELEASE_DIR:-$ROOT/dist}
@@ -76,6 +86,21 @@ case $KIND in
   not-notarised) say "Leadertape $VERSION, signed as $IDENTITY but not notarised (LEADERTAPE_NOTARY_PROFILE is unset): not for handing out" ;;
   ad-hoc) say "Leadertape $VERSION, signed ad hoc (LEADERTAPE_SIGN_IDENTITY is unset): not for handing out" ;;
 esac
+
+# A release is offered to every copy by the update feed (C2): with Nik's key for updates, and what's new in it.
+SPARKLE_KEY=$(sed -e 's/#.*//' "$MAC/sparkle-public-key.txt" 2>/dev/null | tr -d ' \n' || true)
+if [ $KIND = release ]; then
+  [ -n "$SPARKLE_KEY" ] || refuse "there's no key for updates in mac/sparkle-public-key.txt yet, so the app would be built with a
+throwaway one, and no update Nik signs could ever reach it. Make the key first (docs/mac-app-plan.md, C2's “Needs
+from Nik first”)."
+  grep -Eq "^##[[:space:]]+v?${VERSION//./\\.}([[:space:]]|\$)" "$ROOT/CHANGELOG.md" 2>/dev/null ||
+    refuse "CHANGELOG.md has no entry for $VERSION (a heading “## ${VERSION}”): write what's new first. It's what the update window shows."
+fi
+if [[ ${LEADERTAPE_APPCAST:-} == https://* ]]; then
+  curl -fsSL -o "$T/published-appcast.xml" "$LEADERTAPE_APPCAST" || refuse "the feed at $LEADERTAPE_APPCAST couldn't be fetched."
+  echo "the feed as published: $LEADERTAPE_APPCAST"
+  LEADERTAPE_APPCAST=$T/published-appcast.xml
+fi
 
 # ---- 1. A version released before is refused.
 # A release is the tag v<version>. Asked of origin too, where a release made on another checkout is.
@@ -260,14 +285,35 @@ hdiutil detach -quiet "$VOLUME"
 VOLUME=
 [ $problems = 0 ] || refuse "Gatekeeper would refuse this download."
 
-# ---- 7. Tagged.
+# ---- 7. The update feed.
+DOWNLOAD=https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")
+if [ $KIND = release ]; then
+  say "The update feed"
+  [ "$(plist SUPublicEDKey)" = "$SPARKLE_KEY" ] || refuse "the app was built with the key for updates $(plist SUPublicEDKey), not mac/sparkle-public-key.txt's."
+  /usr/bin/python3 -I "$MAC/appcast.py" --dmg "$DMG" --version "$VERSION" --build "$BUILD" --url "$DOWNLOAD" \
+    --public-key "$SPARKLE_KEY" --out "$OUT/appcast.xml" ${LEADERTAPE_APPCAST:+--feed "$LEADERTAPE_APPCAST"} \
+    ${LEADERTAPE_SPARKLE_KEY_FILE:+--key-file "$LEADERTAPE_SPARKLE_KEY_FILE"} ||
+    refuse "the update feed couldn't be made (above)."
+else
+  say "No entry in the update feed: this disk image isn't for handing out"
+fi
+
+# ---- 8. Tagged.
 say "Made in $(( $(date +%s) - started )) s"
 if [ $KIND = release ]; then
   git -C "$ROOT" tag -a "$TAG" -m "Leadertape $VERSION"
   echo "$DMG"
   echo "sha256 $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
+  echo "$OUT/appcast.xml"
   echo
   echo "Tagged $TAG: push it with \`git push origin $TAG\`. (Made by mistake? \`git tag -d $TAG\` undoes it, before it's pushed.)"
+  echo
+  echo "Nothing is published yet. In this order, once the tag is pushed:"
+  echo "1. The disk image, as the GitHub release $TAG of $REPO, named as it is, so it's at"
+  echo "   $DOWNLOAD"
+  echo "   (gh release create $TAG \"$DMG\" --repo $REPO --title \"Leadertape $VERSION\" --notes-file <what's new>)"
+  echo "2. Then appcast.xml, as it is (it's signed: an edit breaks it), to where https://leadertape.app/appcast.xml is"
+  echo "   served (the Cloudflare Worker, issue #166). Every copy that checks finds $VERSION from then on."
 else
   echo "$DMG"
   echo

@@ -18,6 +18,7 @@
 //   Dock.swift         progress on the Dock icon
 //   Applications.swift where it's running from: asked to be moved into Applications from the disk image or Downloads
 //   OneCopy.swift      one Leadertape for each person: a second launch hands what it opens to the first, and quits
+//   Updates.swift      updates, by Sparkle: Check for Updates…, the day's check, never in the middle of something
 //
 // What it does is noted in ~/Library/Logs/Leadertape/shell.log, and the engine's own output (stderr) goes to
 // engine.log beside it. Each is started afresh once it reaches 5 MB. LEADERTAPE_LOGS moves both.
@@ -29,6 +30,7 @@
 //   (its port and token, its pid and the shell's) and what the window shows. A launch with it keeps nothing of
 //   its own: not the window's place, the page's storage or the app's switches. It shows no notification and never
 //   asks macOS whether it may: what it would have shown goes in that file (Notifications.swift).
+// - LEADERTAPE_UPDATE_FEED, for mac/check.sh: the feed a launch for a check looks for updates in (Updates.swift).
 // - LEADERTAPE_UNSEEN=1, for mac/check.sh: nothing of the app is seen. Its window is on the screen, so WebKit runs
 //   the page as for one that's looked at, but wholly transparent, and clicks go through it; it takes no focus, and
 //   it has no Dock icon or menu bar of its own, and no menu bar item.
@@ -50,6 +52,7 @@ let infoFile = environment["LEADERTAPE_SHELL_INFO"].flatMap { $0.isEmpty ? nil :
 let keepsNothing = infoFile != nil
 let unseen = environment["LEADERTAPE_UNSEEN"] == "1"
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 
 /// A log that's started afresh, before it's written to, once it's reached 5 MB.
 func freshen(_ file: URL) {
@@ -61,14 +64,13 @@ func freshen(_ file: URL) {
 func note(_ text: String) {
     try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     let line = String(format: "%7.2f  %@\n", Date().timeIntervalSince(launchedAt), text)
-    let file = logs.appendingPathComponent("shell.log")
-    if let h = try? FileHandle(forWritingTo: file) {
-        h.seekToEndOfFile()
-        h.write(line.data(using: .utf8)!)
-        try? h.close()
-    } else {
-        try? line.write(to: file, atomically: true, encoding: .utf8)
-    }
+    // Appended by the system (O_APPEND), not by seeking to the end first: a second launch handing over to the first
+    // (OneCopy.swift) writes to the same log at the same moment, and a seek then a write lets one line overwrite the
+    // other's.
+    let fd = open(logs.appendingPathComponent("shell.log").path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+    guard fd >= 0 else { return }
+    _ = Array(line.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    close(fd)
 }
 
 /// What the shell keeps between launches (UserDefaults), or only in memory for a launch that keeps nothing.
@@ -84,6 +86,10 @@ enum Kept {
     }
 }
 
+// A copy mac/check.sh made to be updated (Updates.swift) runs only as a launch for a check: opened any other way (by
+// Sparkle opening it again without the check's environment, say), it would use the person's own folders. So it quits
+// at once, having touched nothing.
+if Bundle.main.object(forInfoDictionaryKey: "LeadertapeCheckCopy") != nil && !keepsNothing { exit(1) }
 freshen(logs.appendingPathComponent("shell.log"))
 let app = NSApplication.shared
 let delegate = AppDelegate()

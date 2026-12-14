@@ -11,7 +11,10 @@
 #    to its .pyc, never checked against the .py again (nothing may be written inside a signed app).
 # 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
 # 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in:
-#    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100).
+#    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100). Sparkle
+#    (C2), fetched pinned by mac/sparkle.sh, in Contents/Frameworks, and the public half of the key its updates are
+#    signed with in Info.plist (SUPublicEDKey): Nik's, from mac/sparkle-public-key.txt, or until it's there the
+#    throwaway key in mac/.cache (mac/sparkle.sh), which mac/release.sh refuses for a release.
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
 #    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
@@ -157,9 +160,17 @@ mkdir -p "$RES/bin"
 cp "$FFMPEG/bin/ffmpeg" "$FFMPEG/bin/ffprobe" "$RES/bin/"
 
 say "The shell"
+SPARKLE_DIR=$("$MAC/sparkle.sh")                 # (before swift build: its binary target)
+SPARKLE_KEY=$(sed -e 's/#.*//' "$MAC/sparkle-public-key.txt" 2>/dev/null | tr -d ' \n' || true)
+if [ -n "$SPARKLE_KEY" ]; then
+  echo "updates signed with Nik's key (mac/sparkle-public-key.txt)"
+else
+  SPARKLE_KEY=$("$MAC/sparkle.sh" public-key "$("$MAC/sparkle.sh" test-key)")
+  echo "updates signed with the THROWAWAY key in mac/.cache: there's none in mac/sparkle-public-key.txt yet (C2)"
+fi
 swift build -c release --arch arm64 2>&1 | grep -v "search path .* not found" | tail -1
 cp "$(swift build -c release --arch arm64 --show-bin-path)/Leadertape" "$APP/Contents/MacOS/Leadertape"
-sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" -e "s/@MACOS@/$MACOS/" \
+sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" -e "s/@MACOS@/$MACOS/" -e "s|@SPARKLE_KEY@|$SPARKLE_KEY|" \
     Info.plist.in > "$APP/Contents/Info.plist"
 plutil -lint -s "$APP/Contents/Info.plist"
 # The icon is made from its Icon Composer document on each build (a few seconds), never kept made: the document is
@@ -172,6 +183,12 @@ else
   echo "(The icon is flat, without Liquid Glass: that needs Xcode 26 or later, as xcode-select chooses it.)"
 fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+# Sparkle, without its XPC services: they're for sandboxed apps, and Leadertape isn't one (Sparkle's documentation,
+# "Removing XPC Services").
+mkdir -p "$APP/Contents/Frameworks"
+SPARKLE_FW=$APP/Contents/Frameworks/Sparkle.framework
+ditto "$SPARKLE_DIR/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$SPARKLE_FW"
+rm -rf "$SPARKLE_FW/Versions/B/XPCServices" "$SPARKLE_FW/XPCServices"
 
 say "The licences"
 L=$RES/licences
@@ -205,10 +222,11 @@ for info in sorted(site.glob("*.dist-info")):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(p, dest)
 PY
+cp "$SPARKLE_DIR/LICENSE" "$L/Sparkle-LICENSE.txt"
 cp licences/PortAudio-LICENSE.txt "$L/python-packages/sounddevice-"*/      # (sounddevice carries PortAudio, not its licence)
 cat > "$L/README.txt" <<EOF
 Leadertape $VERSION is free software, under the GNU General Public License, version 3 or (at your option) any later
-version: Leadertape-LICENSE.txt. Its source: https://github.com/mygoodgomez/vinylrip
+version: Leadertape-LICENSE.txt. Its source: https://github.com/$(tr -d ' \n' < "$MAC/github-repo")
 
 It's made with these, each under its own licence, in the folder named:
 
@@ -218,6 +236,8 @@ It's made with these, each under its own licence, in the folder named:
 - ffmpeg: ffmpeg and ffprobe, built under the LGPL, version 2.1 or later, with LAME (LGPL), soxr (LGPL) and dav1d
   (BSD).
 - JetBrains-Mono-OFL.txt: the page's font, under the SIL Open Font License 1.1.
+- Sparkle-LICENSE.txt: Sparkle, which updates the app, under the MIT License (with the licences of what it's made
+  with, in the same file).
 EOF
 
 say "Signed, inside out, with the hardened runtime"
@@ -233,6 +253,8 @@ if [ "$IDENTITY" = - ]; then
   # Signed ad hoc, a program has no team, and the hardened runtime then lets it load no library that isn't
   # macOS's own: Python's extension modules need this (B0's third answer). Not with a Developer ID.
   entitlements com.apple.security.cs.disable-library-validation > "$WORK/python.entitlements"
+  # And the app, for Sparkle.framework.
+  entitlements com.apple.security.device.audio-input com.apple.security.cs.disable-library-validation > "$WORK/app.entitlements"
   stamp=(--timestamp=none)
   echo "ad hoc (LEADERTAPE_SIGN_IDENTITY is unset)"
 else
@@ -253,9 +275,13 @@ sign --entitlements "$WORK/python.entitlements" "$P/bin/python3.13"
 leftover=$(find "$RES" -type f -perm +111 -print0 | xargs -0 file | grep 'Mach-O.*executable' | cut -d: -f1 |
            grep -v -x -e "$RES/bin/ffmpeg" -e "$RES/bin/ffprobe" -e "$P/bin/python3.13" || true)
 [ -z "$leftover" ] || { echo "programs signed by nothing here: $leftover"; exit 1; }
+# Sparkle's parts, inside out, as its documentation says (no --deep): its installer, its progress app, the framework.
+sign "$SPARKLE_FW/Versions/B/Autoupdate"
+sign "$SPARKLE_FW/Versions/B/Updater.app"
+sign "$SPARKLE_FW"
 sign --entitlements "$WORK/app.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
-echo "$n libraries signed, then ffmpeg, ffprobe, python3.13 and the app"
+echo "$n libraries signed, then ffmpeg, ffprobe, python3.13, Sparkle and the app"
 
 say "Built in $(( $(date +%s) - started )) s: $(du -sh "$APP" | cut -f1)"
 echo "open $APP"

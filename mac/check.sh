@@ -73,6 +73,12 @@
 # shown. “Quit and open Applications” quits, the engine never started, noting what it would have shown in the Finder
 # (Applications, and the Leadertape that was opened: a check opens no Finder window). Nothing is moved anywhere.
 #
+# Then updates (C2), by Sparkle: a copy of this app as version N, in a temporary folder, updated to N+1 from a feed and
+# disk image served on 127.0.0.1, made as a release's are and signed with a throwaway key. A download whose signature
+# isn't the key's is refused, and a feed changed after it was signed. While a record is being recorded, a check by
+# itself finds N+1 and shows nothing; Install Update meanwhile downloads it and says why it waits, in the engine's
+# words; once the recording's saved, N+1 is installed and opened by Sparkle, with N's rip as it was.
+#
 # Nothing of the app is seen while it's checked (LEADERTAPE_UNSEEN, in main.swift): it takes no focus, and its window,
 # though on the screen as the page needs, is transparent and lets clicks through. With --screenshot it's seen.
 # The screenshot is asked for, as it needs Screen Recording for the app this runs in (Terminal, say): without it,
@@ -121,8 +127,14 @@ on_exit() {
   local status=$?
   quit
   detach
+  [ -z "${SERVER_PID:-}" ] || kill "$SERVER_PID" 2>/dev/null || true
+  [ -z "${UDOMAIN:-}" ] || { defaults delete "$UDOMAIN" >/dev/null 2>&1 || true; rm -f "$HOME/Library/Preferences/$UDOMAIN.plist"; }
+  [ -z "${U:-}" ] || for copy in "$U/Apps/Leadertape.app" "$U/next/Leadertape.app"; do
+    [ ! -d "$copy" ] || "$LSREGISTER" -u "$copy" 2>/dev/null || true       # forgotten by Launch Services
+  done
   [ -n "${finished:-}" ] || [ "$status" -ne 0 ] || { echo "FAILED  check.sh stopped before its end (see above)"; exit 1; }
 }
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 trap on_exit EXIT
 # Any Leadertape of this user's, found by its process's name: a command line that only names the app's path (a script
 # waiting for it to quit, say) isn't one. Another user account's doesn't count: each account runs its own (issue #140).
@@ -148,6 +160,7 @@ echo "The app: $APP"
 echo "Its data and logs: $T"
 
 # What the shell works out by itself from what the engine sends (the menu bar item's time and levels): `swift test`.
+./sparkle.sh >/dev/null                      # (Sparkle, the shell's binary target, as build.sh fetches it)
 swift test > "$T/swift-test.log" 2>&1 || fail "swift test: $(grep -E 'error|✘|failed' "$T/swift-test.log" | tail -20)"
 ok "swift test: $(grep -Eo 'Test run with [0-9]+ tests?' "$T/swift-test.log" | tail -1 | sed 's/Test run with //'), passed"
 
@@ -891,5 +904,192 @@ grep -q "not shown in the Finder (a check): /Applications, $T/Downloads/Leaderta
   fail "the shell's log doesn't say it showed nothing"
 [ -z "$(field "$H" engine_pid)" ] && [ "$(field "$H" screens)" = launch ] || fail "the engine started: $(field "$H" engine_pid)"
 ok "“Quit and open Applications”: quit before the engine started, nothing left running, Applications and the Leadertape in Downloads noted, not shown"
+# Updates (C2), by Sparkle: version N, a copy of this app, updated to N+1, a copy of it with the next version and
+# build, served with its feed from a folder here, on 127.0.0.1. Both copies are in a temporary folder, never
+# Applications. Each is changed only in its Info.plist and signed again (ad hoc): the throwaway key for updates
+# (mac/sparkle.sh); Sparkle's settings in a defaults domain of their own (SUDefaultsDomain), never the person's
+# app.leadertape; marked as a check's copy (LeadertapeCheckCopy), which quits at once if it's opened other than for a
+# check; and the check's environment in LSEnvironment, so the N+1 Sparkle opens after installing is a launch for
+# the check too, in the same temporary folder. The feed is made as mac/release.sh makes one (mac/appcast.py), signed
+# with the throwaway key, from a CHANGELOG.md entry for N+1. Under LEADERTAPE_UNSEEN, Sparkle shows nothing: what it
+# would have shown is written into the info file (`updates`, Updates.swift's CheckDriver), which says yes to
+# installing. Sparkle downloads into its own folder (~/Library/Caches/app.leadertape/org.sparkle-project.Sparkle),
+# which it empties after.
+# - A feed entry whose download's EdDSA signature isn't the key's is refused, and so is a feed changed after it was
+#   signed: N stays N.
+# - While a record is being recorded, a check by itself finds N+1 and shows nothing. Asked to install meanwhile
+#   (Check for Updates… brings it forward, and the CheckDriver presses Install), it downloads it, then says why it
+#   waits, in the engine's words. Once the recording's stopped and saved, N+1 is installed and opened again by
+#   Sparkle, with N's rip, and its recording, as they were.
+U=$T/update
+UAPP=$U/Apps/Leadertape.app
+SPARKLE_DIR=$(./sparkle.sh)
+KEY=$(./sparkle.sh test-key)
+PUB=$(./sparkle.sh public-key "$KEY")
+UDOMAIN=app.leadertape.check
+IFS=. read -r MAJOR MINOR PATCH <<<"$VERSION"
+NEXT=$MAJOR.$MINOR.$(( PATCH + 1 ))
+NEXT_BUILD=$(( BUILD + 1 ))
+mkdir -p "$U/Apps" "$U/next" "$U/feed"
+defaults delete "$UDOMAIN" >/dev/null 2>&1 || true
+"$APP/Contents/Resources/bin/ffmpeg" -v error -f lavfi \
+  -i "aevalsrc=0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.5*t))|0.3*sin(2*PI*277*t):s=48000:d=120" -c:a pcm_s24le "$U/long side.wav"
+FEED_PORT=$(/usr/bin/python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+FEED=http://127.0.0.1:$FEED_PORT
+codesign -d --entitlements - --xml "$APP" > "$U/app.entitlements" 2>/dev/null
+# (Signed ad hoc again, the app loads Sparkle, signed as it was, only without library validation.)
+/usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$U/app.entitlements" 2>/dev/null ||
+  /usr/libexec/PlistBuddy -c 'Set :com.apple.security.cs.disable-library-validation true' "$U/app.entitlements"
+# for_update COPY VERSION BUILD: the copy's Info.plist changed as said above, and the copy signed again.
+for_update() {
+  local plist=$1/Contents/Info.plist b=/usr/libexec/PlistBuddy
+  $b -c "Set :CFBundleShortVersionString $2" -c "Set :CFBundleVersion $3" -c "Set :SUPublicEDKey $PUB" \
+     -c "Add :SUDefaultsDomain string $UDOMAIN" -c "Add :LeadertapeCheckCopy bool true" -c "Add :LSEnvironment dict" "$plist"
+  for kv in LEADERTAPE_UNSEEN=1 LEADERTAPE_HOME="$T/home" LEADERTAPE_CACHE="$T/cache" LEADERTAPE_ENV="$T/home/.env" \
+            LEADERTAPE_LOGS="$T/logs" LEADERTAPE_SHELL_INFO="$U/shell.json" LEADERTAPE_FAKE_INPUT="$U/long side.wav" \
+            LEADERTAPE_UPDATE_FEED="$FEED/appcast.xml" HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
+            NO_PROXY=127.0.0.1,localhost; do
+    $b -c "Add :LSEnvironment:${kv%%=*} string ${kv#*=}" "$plist"
+  done
+  codesign --force --sign - --options runtime --timestamp=none --entitlements "$U/app.entitlements" "$1" 2>/dev/null
+  codesign --verify --deep --strict "$1" || fail "the copy for updates, $2, doesn't verify"
+}
+ditto "$APP" "$U/next/Leadertape.app"
+for_update "$U/next/Leadertape.app" "$NEXT" "$NEXT_BUILD"
+hdiutil create -quiet -fs HFS+ -format ULFO -volname Leadertape -srcfolder "$U/next" "$U/feed/Leadertape-$NEXT.dmg" ||
+  fail "hdiutil couldn't make N+1's disk image"
+printf '# What'"'"'s new\n\n## %s\n\nThe check'"'"'s update: only its version and build are new.\n' "$NEXT" > "$U/CHANGELOG.md"
+/usr/bin/python3 -I appcast.py --dmg "$U/feed/Leadertape-$NEXT.dmg" --version "$NEXT" --build "$NEXT_BUILD" \
+  --url "$FEED/Leadertape-$NEXT.dmg" --public-key "$PUB" --key-file "$KEY" --changelog "$U/CHANGELOG.md" \
+  --out "$U/good.xml" > /dev/null || fail "mac/appcast.py couldn't make the feed"
+# The same entry, its download's signature another file's (the feed signed again, so only that's wrong); and the
+# feed changed after it was signed.
+printf 'TEST not the update' > "$U/other"
+OTHER=$("$SPARKLE_DIR/bin/sign_update" --ed-key-file "$KEY" -p "$U/other")
+GOOD=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$U/good.xml")
+sed "s|$GOOD|$OTHER|" "$U/good.xml" > "$U/bad-download.xml"
+"$SPARKLE_DIR/bin/sign_update" --ed-key-file "$KEY" "$U/bad-download.xml" >/dev/null
+sed "s|only its version and build are new|TEST changed after it was signed|" "$U/good.xml" > "$U/changed.xml"
+ditto "$APP" "$UAPP"
+for_update "$UAPP" "$VERSION" "$BUILD"
+ok "N and N+1 for updates: $VERSION (build $BUILD) and $NEXT (build $NEXT_BUILD), its disk image $(du -h "$U/feed/Leadertape-$NEXT.dmg" | cut -f1 | tr -d ' ') and feed served at $FEED"
+/usr/bin/python3 -m http.server --bind 127.0.0.1 --directory "$U/feed" "$FEED_PORT" > "$U/server.log" 2>&1 &
+SERVER_PID=$!
+# The app's processes are found by the copy's path from here on.
+APP_BUILT=$APP
+APP=$UAPP
+I=$U/shell.json
+# update INFO check|background: has the app check for updates, as Check for Updates… or as a check by itself.
+update() {
+  local info=$1
+  DONE=$(( DONE + 1 ))
+  /usr/bin/python3 -c 'import json, sys; print(json.dumps({"n": int(sys.argv[1]), "update": sys.argv[2]}))' \
+    "$DONE" "$2" > "$info.do"
+  kill -USR2 "$SHELL_PID"
+  until_said "$info" switches.in_page.n "$DONE" 10
+}
+# said_by_sparkle INFO: what Sparkle did, as the app says it (`updates.said`), a line each.
+said_by_sparkle() {
+  /usr/bin/python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["updates"]["said"]))' "$1"
+}
+# until_update INFO TEXT SECONDS: waits until what Sparkle did, as the app says it (`updates.said`), has TEXT.
+until_update() {
+  for _ in $(seq $(( $3 * 10 ))); do
+    grep -qF -- "$2" <<<"$(said_by_sparkle "$1")" && return
+    sleep 0.1
+  done
+  fail "Sparkle didn't say “$2” in $3 s: $(field "$1" updates.said)"
+}
+open -n -g "$UAPP" || fail "open couldn't launch N"
+for _ in $(seq 100); do [ -s "$I" ] && break; sleep 0.1; done
+[ -s "$I" ] || fail "N didn't start within 10 s"
+SHELL_PID=$(field "$I" shell_pid)
+until_said "$I" screen page 60
+PORT=$(field "$I" port)
+TOKEN=$(field "$I" token)
+[ "$(field "$I" version)|$(field "$I" build)|$(field "$I" updates.started)" = "$VERSION|$BUILD|True" ] ||
+  fail "N is $(field "$I" version) ($(field "$I" build)), its updates $(field "$I" updates)"
+ok "N launched from its temporary folder, with the check's environment from its Info.plist, and Sparkle started"
+
+cp "$U/bad-download.xml" "$U/feed/appcast.xml"
+update "$I" check
+until_update "$I" "error: " 60
+REFUSED=$(said_by_sparkle "$I" | grep -m1 "^error: " | sed 's/^error: //')
+case $REFUSED in *"improperly signed"*) ;; *) fail "a download with a bad signature: “$REFUSED”" ;; esac
+said_by_sparkle "$I" | grep -qx "found $NEXT ($NEXT_BUILD), shown: Install Update" || fail "N+1 wasn't found: $(said_by_sparkle "$I")"
+ok "a feed entry whose download has a bad EdDSA signature: found, downloaded and refused, “${REFUSED}”"
+cp "$U/changed.xml" "$U/feed/appcast.xml"
+SAID_BEFORE=$(said_by_sparkle "$I" | wc -l)
+update "$I" check
+for _ in $(seq 300); do
+  said_by_sparkle "$I" | tail -n +$(( SAID_BEFORE + 1 )) | grep -q "^error: " && break
+  sleep 0.1
+done
+CHANGED=$(said_by_sparkle "$I" | tail -n +$(( SAID_BEFORE + 1 )) | grep -m1 "^error: " | sed 's/^error: //')
+[ -n "$CHANGED" ] || fail "a feed changed after it was signed: $(said_by_sparkle "$I" | tail -n +$(( SAID_BEFORE + 1 )))"
+said_by_sparkle "$I" | tail -n +$(( SAID_BEFORE + 1 )) | grep -q "^found " && fail "a feed changed after it was signed: its update was found"
+kill -0 "$SHELL_PID" 2>/dev/null && [ "$(field "$I" version)" = "$VERSION" ] || fail "N didn't stay N"
+ok "a feed changed after it was signed: refused, “${CHANGED}”; N is still N"
+
+cp "$U/good.xml" "$U/feed/appcast.xml"
+api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
+RIP=$(field "$T/answer.json" job)
+until_said "$I" updates.busy Recording 10
+update "$I" background
+until_update "$I" "found $NEXT ($NEXT_BUILD) by itself, while Recording: it waits" 30
+HELD_AT=$(said_by_sparkle "$I" | wc -l)
+sleep 2
+[ "$(said_by_sparkle "$I" | wc -l)" = "$HELD_AT" ] ||
+  fail "the update went ahead while recording: $(said_by_sparkle "$I" | tail -n +"$HELD_AT")"
+ok "recording, a check by itself found $NEXT and showed nothing: “found $NEXT ($NEXT_BUILD) by itself, while Recording: it waits”"
+update "$I" check                             # Check for Updates…: brought forward, and Install Update pressed
+until_said "$I" updates.waiting.heading "A record is being recorded." 120
+WAITS=$(field "$I" updates.waiting.text)
+[ "$WAITS" = "The update to Leadertape $NEXT waits until that's finished. Then it's installed, and Leadertape opens again." ] ||
+  fail "it says it waits: “$WAITS”"
+api GET /api/record
+[ "$(field "$T/answer.json" phase)" = recording ] && kill -0 "$SHELL_PID" 2>/dev/null ||
+  fail "installing stopped the recording: the recorder is $(field "$T/answer.json" phase)"
+ok "Install Update, while recording: downloaded, then “A record is being recorded.” “${WAITS}”; still recording"
+N_PID=$SHELL_PID
+api POST /api/record/stop
+until_update "$I" "nothing running: installing $NEXT, and opening again" 30
+for _ in $(seq 600); do
+  [ "$(field "$I" version)" = "$NEXT" ] && [ "$(field "$I" screen)" = page ] && break
+  sleep 0.1
+done
+[ "$(field "$I" version)|$(field "$I" build)|$(field "$I" screen)" = "$NEXT|$NEXT_BUILD|page" ] ||
+  fail "after the recording, $(field "$I" version) ($(field "$I" build)) is running, showing $(field "$I" screen)"
+SHELL_PID=$(field "$I" shell_pid)
+[ "$SHELL_PID" != "$N_PID" ] && ! kill -0 "$N_PID" 2>/dev/null || fail "N is still running (pid $N_PID)"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$UAPP/Contents/Info.plist")" = "$NEXT_BUILD" ] ||
+  fail "the app in the temporary folder isn't N+1"
+codesign --verify --deep --strict "$UAPP" || fail "N+1, installed, doesn't verify"
+PORT=$(field "$I" port)
+TOKEN=$(field "$I" token)
+api GET "/api/jobs/$RIP"
+RECORDING=$(field "$T/answer.json" recording)
+[ "$(field "$T/answer.json" status)" = recorded ] && [ -s "$RECORDING" ] ||
+  fail "N's rip, in N+1: $(field "$T/answer.json" status), its recording $RECORDING"
+ok "the recording saved: $NEXT installed in N's place and opened again by Sparkle (pid $SHELL_PID), with N's rip $RIP and its recording"
+# Its second launch, so Sparkle asks once whether to check by itself (answered "no" by the CheckDriver): the answer
+# is the switch's, given to the page; switched on in Settings, Sparkle checks by itself.
+until_update "$I" "asked whether to check by itself: no" 10
+until_said "$I" switches.values.check_for_updates False 10
+until_page "$I" 'String(window.leadertapeHost.switches.check_for_updates)' false 5
+in_page "$I" 'location.hash = "#/settings"; ""'
+until_page "$I" "$SWITCHES" "true true false" 10
+ok "Sparkle's question, asked at the second launch, answered “Don't check”: “Check for updates automatically” off, in Settings too"
+click "$I" "Check for updates automatically"
+until_said "$I" updates.checks_by_itself True 5
+ok "switched on in Settings: Sparkle checks by itself"
+all_quit
+ok "quit: nothing of the app's left running"
+grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
+{ kill "$SERVER_PID" && wait "$SERVER_PID"; } 2>/dev/null || true; SERVER_PID=
+defaults delete "$UDOMAIN" >/dev/null 2>&1 || true
+rm -f "$HOME/Library/Preferences/$UDOMAIN.plist"; UDOMAIN=
+APP=$APP_BUILT
+
 finished=1
 echo "All good, in $(( $(date +%s) - started )) s."
