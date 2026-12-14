@@ -3,6 +3,8 @@ Recordings folder) and where the files made go. Each is the one `--folder` or `-
 the one chosen in Settings; else the default."""
 
 import contextlib
+import ctypes
+import ctypes.util
 import errno
 import os
 import shutil
@@ -133,6 +135,61 @@ def _make(folder: Path, what: str, parents: bool = False, app: bool = False, cho
         raise LeadertapeError(f"The {what}, {shown(folder)}, isn't there and can't be made: {e.strerror or e}.") from e
 
 
+# --- a folder a cloud service syncs -------------------------------------------------------------------------------
+#
+# iCloud Drive (and Desktop and Documents with it, when "Desktop & Documents Folders" is on), Dropbox, Google Drive
+# and the like upload what's put in their folders as it's written, and can keep a file only online ("Optimize Mac
+# Storage"), downloading it again when it's read: slowly, or not at all offline. Recordings are large, so it's said
+# under the folder in Settings › Files & Output (issue #144); the folder can be used all the same.
+
+PROVIDER = "com.apple.file-provider-domain-id"    # macOS's mark on a folder a cloud service keeps (File Provider)
+SERVICES = {"com.apple.CloudDocs": "iCloud Drive", "com.getdropbox.dropbox": "Dropbox",
+            "com.google.drivefs": "Google Drive", "com.microsoft.OneDrive": "OneDrive", "com.box": "Box"}
+CLOUD_STORAGE = {"Dropbox": "Dropbox", "GoogleDrive": "Google Drive", "OneDrive": "OneDrive", "Box": "Box"}
+
+
+def _mark(path: Path) -> str | None:
+    """The File Provider domain marked on `path`, or None (none, not a Mac, or it can't be read)."""
+    if sys.platform != "darwin":
+        return None
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    buf = ctypes.create_string_buffer(1024)
+    n = libc.getxattr(os.fsencode(path), PROVIDER.encode(), buf, len(buf), 0, 0)
+    return buf.raw[:n].decode(errors="replace") if n > 0 else None
+
+
+def synced_by(folder: Path) -> str | None:
+    """The cloud service that syncs `folder` ("iCloud Drive", "Dropbox"…; "a cloud service" for one it doesn't know),
+    or None. A folder that isn't there yet goes by the one it will be made in."""
+    try:
+        folder = folder.resolve()                  # (a link into one is in it)
+    except (OSError, RuntimeError):
+        pass
+    home = Path.home()
+    if folder.is_relative_to(home):
+        parts = folder.relative_to(home).parts
+        if parts[:2] == ("Library", "Mobile Documents"):
+            return "iCloud Drive"
+        if parts[:2] == ("Library", "CloudStorage") and len(parts) > 2:     # "GoogleDrive-name@example.com"
+            kind = parts[2].split("-")[0]
+            return CLOUD_STORAGE.get(kind, kind)
+    for p in (folder, *folder.parents):            # Desktop & Documents in iCloud Drive, and any other File Provider
+        mark = _mark(p)
+        if mark:
+            return next((name for prefix, name in SERVICES.items() if mark.startswith(prefix)), "a cloud service")
+        if p == home:
+            break
+    return None
+
+
+# What's said under each folder, if a cloud service syncs it.
+SYNCED = {RECORDINGS: "It's in {service}, which uploads each recording as it's made and may keep it only online, to "
+                      "be downloaded again when a rip reads it: slowly, or not at all without the internet. Recordings "
+                      "are large (about 700 MB a side at 96 kHz), so a folder that isn't synced is better.",
+          FILES: "It's in {service}, which uploads the files as they're made and may keep them only online, to be "
+                 "downloaded again when they're played."}
+
+
 @dataclass
 class Folder:
     what: str                                     # what messages call it
@@ -171,6 +228,11 @@ class Folder:
                     raise LeadertapeError(f"The {self.what}, {shown(folder)}, isn't there. If it's on another disk, connect it.")
                 _make(folder, self.what, parents=not chosen, app=self.app, choose=self._choose(choose))
         return folder
+
+    def synced(self) -> str | None:
+        """What Settings › Files & Output says under it if a cloud service syncs it, or None."""
+        service = synced_by(self.path)
+        return SYNCED[self.what].format(service=service) if service else None
 
     def problem(self) -> LeadertapeError | None:
         """Why it can't be used now, as Settings › Files & Output says it, or None. Nothing is made: one that isn't

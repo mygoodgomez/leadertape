@@ -351,6 +351,7 @@ class NotifySettings(Out):
 class FolderNow(Out):
     problem: str | None              # why it can't be used now, as Settings › Files & Output says it; null: it can
     refused: bool                    # because Leadertape isn't allowed to use it (folders.NotAllowed)
+    synced: str | None               # it's in iCloud Drive, Dropbox…, as said under it (folders.SYNCED); null: not
 
 
 class FoldersNow(Out):

@@ -3018,6 +3018,22 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     files.press("Enter")
     expect(files).to_have_value("Music › Leadertape › Processed Rips")
 
+    # One iCloud Drive syncs is said, more quietly, and used all the same (issue #144).
+    (home / "Library/Mobile Documents/com~apple~CloudDocs").mkdir(parents=True)
+    recordings.focus()
+    recordings.fill("~/Library/Mobile Documents/com~apple~CloudDocs/Vinyl")
+    recordings.press("Enter")
+    expect(recordings).to_have_value("Library › Mobile Documents › com~apple~CloudDocs › Vinyl")
+    synced = main.get_by_text("It's in iCloud Drive, which uploads each recording as it's made", exact=False)
+    expect(synced).to_be_visible()
+    expect(main.get_by_role("alert")).to_have_count(0)
+    shoot(page, "f3-2b-folder-synced")
+    recordings.focus()
+    recordings.fill("")
+    recordings.press("Enter")
+    expect(recordings).to_have_value("Music › Leadertape › Raw Recordings")
+    expect(synced).to_have_count(0)
+
     # New rip says where its recording and its files go.
     page.goto(server)
     expect(page.get_by_text("The file is copied into Music › Leadertape › Raw Recordings and opens as a rip.")).to_be_visible()

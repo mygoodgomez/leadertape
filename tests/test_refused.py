@@ -112,13 +112,13 @@ def test_settings_says_so_of_a_folder_it_cant_use_and_stops_once_it_can(server):
     """Settings › Files & Output asks whether each folder can be used as it opens (and as the page comes back to the
     front): one refused says so in the sentence, with `refused` for "Open System Settings"; allowed again, it doesn't."""
     recordings = server.vinyl / "Recordings"
-    fine = {"problem": None, "refused": False}
+    fine = {"problem": None, "refused": False, "synced": None}
     assert server.get("/api/settings/folders").json() == {"recordings_folder": fine, "files_folder": fine}
     for mode in (0o500, 0o000):
         with refusing(recordings, mode):
             now = server.get("/api/settings/folders").json()
             assert now["recordings_folder"] == {"problem": said(recordings, *allow(server.native)) + " another folder.",
-                                                "refused": True}
+                                                "refused": True, "synced": None}
             assert now["files_folder"] == fine
         assert server.get("/api/settings/folders").json()["recordings_folder"] == fine
     # The folder they're in refused (Documents, say, for Documents › Vinyl › Recordings): the folder's said.
@@ -301,3 +301,41 @@ def test_the_cue_sheet_beside_a_recording_in_a_folder_refused(job, tmp_path):
         pipeline.render(plan)
     assert (f"The cue sheet couldn't be written beside the recording: Leadertape isn't allowed to use "
             f"{folders.shown(locked)}.") in plan.result.warnings
+
+
+def test_a_folder_a_cloud_service_syncs_is_said(tmp_path, monkeypatch):
+    """iCloud Drive (with Desktop and Documents, when they're in it), Dropbox, Google Drive…: recordings are large,
+    so Settings says so under the folder (issue #144). It can be used all the same."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert folders.synced_by(tmp_path / "Library/Mobile Documents/com~apple~CloudDocs/Vinyl") == "iCloud Drive"
+    google = tmp_path / "Library/CloudStorage/GoogleDrive-me@example.com/My Drive/Rec"
+    assert folders.synced_by(google) == "Google Drive"
+    assert folders.synced_by(tmp_path / "Library/CloudStorage/Dropbox/Vinyl") == "Dropbox"
+    assert folders.synced_by(tmp_path / "Library/CloudStorage/pCloud-me/Vinyl") == "pCloud"
+    assert folders.synced_by(tmp_path / "Music/Leadertape") is None
+    # Elsewhere, by the mark macOS puts on a folder a File Provider keeps (only macOS can set it): on Documents,
+    # with "Desktop & Documents Folders" on, so on a folder in it, made yet or not.
+    documents = tmp_path / "Documents"
+    marks = {documents: "com.apple.CloudDocs.iCloudDriveFileProvider/884893E6", tmp_path / "Odd": "org.example.sync/1"}
+    monkeypatch.setattr(folders, "_mark", lambda p: marks.get(p))
+    assert folders.synced_by(documents / "Vinyl" / "Recordings") == "iCloud Drive"
+    assert folders.synced_by(tmp_path / "Odd" / "Rips") == "a cloud service"
+    assert folders.synced_by(tmp_path / "Music") is None
+    # A link into one is in it.
+    documents.mkdir()
+    (tmp_path / "Music").mkdir()
+    (tmp_path / "Music" / "Rec").symlink_to(documents)
+    assert folders.synced_by(tmp_path / "Music" / "Rec") == "iCloud Drive"
+    # What's said, for each folder.
+    rec = folders.recordings(chosen=lambda: str(documents / "Vinyl"))
+    assert rec.synced().startswith("It's in iCloud Drive, which uploads each recording as it's made")
+    assert "a folder that isn't synced is better" in rec.synced()
+    made = folders.files(chosen=lambda: str(documents / "Made"))
+    assert made.synced().startswith("It's in iCloud Drive, which uploads the files as they're made")
+    assert folders.files(chosen=lambda: str(tmp_path / "Music" / "Made")).synced() is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the mark is macOS's")
+def test_the_mark_is_read_and_a_folder_without_one_has_none(tmp_path):
+    assert folders._mark(tmp_path) is None
+    assert folders._mark(tmp_path / "not there") is None

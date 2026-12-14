@@ -336,7 +336,8 @@ function useFoldersNow(): [FoldersNow | null, () => Promise<void>] {
  * stays, with why under it and a button to check it again (once the folder's been made, or its disk plugged in).
  * Emptied, it goes back to the folder Leadertape started with; Esc, to the one that's set. The one that's set says
  * the same under it when it can't be used now (`now`): its disk unplugged, or Leadertape not allowed to use it. Not
- * allowed, the app offers System Settings, where macOS allows it. */
+ * allowed, the app offers System Settings, where macOS allows it. One a cloud service syncs (iCloud Drive, Dropbox…)
+ * says so, more quietly: it can be used, but recordings are large (issue #144). */
 function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
   label: string; name: "recordings_folder" | "files_folder"; path: string; flag: boolean; now: FolderNow | null;
   onSaved: (now: AppSettings) => void; onAsk: () => Promise<void>;
@@ -395,7 +396,7 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
         <Button variant="ghost" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
       )}
     </p>
-  );
+  ) || (now?.synced && <p className="mt-1.5 max-w-xl text-xs text-mute">{now.synced}</p>);
   if (flag) {
     return (
       <>
