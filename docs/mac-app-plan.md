@@ -95,7 +95,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 | The page's own build | `server/webbuild.py`: does nothing when there's no `web/` folder beside the package | Nothing to switch off in the bundle |
 | Fonts | `@fontsource-variable/jetbrains-mono`, built into the page | The page asks nothing of the network for itself |
 | What the page keeps in the browser | `localStorage`: the theme, the sidebar full or collapsed, each rip's EQ while it's switched off | Kept per address, so the app's port should stay the same between launches (B2) |
-| Data saved by a newer version | `migrate.py`: a rip's `job.json` and `plan.json`, and `settings.json`, each with a version. A newer Leadertape upgrades an older one's; an older one refuses a newer one's (`migrate.Newer`) and leaves it as it is, and the page says so under its title bar (`Activity.left_alone`). Settings that can't be read are kept and said too (`settings.py`). Tested both ways, on a fixture of each version (`test_migrate.py`) | Done in C2's first part (13 December): C2 has its updates left |
+| Data saved by a newer version | `migrate.py`: a rip's `job.json` and `plan.json`, and `settings.json`, each with a version. A newer Leadertape upgrades an older one's; an older one refuses a newer one's (`migrate.Newer`) and leaves it as it is, and the page says so under its title bar (`Activity.left_alone`). Settings that can't be read are kept and said too (`settings.py`), and so is a rip whose `job.json` or plan can't be read (`JobManager.scan`), never written over. Tested both ways, on a fixture of each version (`test_migrate.py`) | Done in C2's first part (13 December): C2 has its updates left |
 | Safari | The browser tests run in Chromium, and in WebKit when asked | The app's web view is Safari's engine: A1 |
 | Keeping the Mac awake | Nothing | B3 |
 
@@ -1204,6 +1204,22 @@ every version (`tests/fixtures/`):
   goes by its defaults, and keeps the file (Library › Application Support › Leadertape › settings.json) as it is.
   Changing a setting starts new ones, with the old file kept beside them as “settings (unreadable).json”." A change
   in Settings does just that.
+- **A rip that can't be read** (its `job.json` empty, cut short, not JSON, or not a rip's) was passed over without
+  a word, though its recording was still on disk. Now it's still left out of the list, and kept as it is, but under
+  the title bar: "Leadertape can't read a rip, so it leaves it out, and keeps its file (Library › Application
+  Support › Leadertape › jobs › … › job.json) as it is. Its recording, “…”, is in Music › Leadertape › Raw
+  Recordings: drop it on New rip to rip it again." (The recording's said when what's left of `job.json`, or the
+  rip's plan, names it and it's there.) Opened by its address, "Leadertape can't read this rip, …", and every action
+  on it is refused with those words. A folder with no `job.json` (the person's, or a rip just put in the Trash)
+  still says nothing. Deleting another rip of a recording Leadertape wrote leaves the recording if a rip that can't
+  be read might use it. Recovering one is a new rip of its recording, as said: nothing more is built for it.
+- **A rip whose tracks can't be read** (its `plan.json`) is listed, but its page, its review and its make met a
+  server error asking for its tracks. Now, under the title bar: "Leadertape can't read the
+  tracks of “Artist – Album”, so it can't open them, and keeps their file (… › plan.json) as it is."; on its page,
+  and from its review, edits, make and report, "Leadertape can't read this rip's tracks, …". The plan the files were
+  made from (`plan-made.json`) is said the same way. Where a plan is written without being read first (ID'ing
+  tracks; the made plan, now written all at once, as `job.json` and `plan.json` were), one that can't be read is
+  kept beside it first, as “plan (unreadable).json”.
 - **The command line** reads only the two folders from Settings: from newer settings, or ones it can't read, it uses
   the default folders and says so on a "Note:" line.
 

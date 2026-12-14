@@ -112,7 +112,7 @@ Nothing moves between computers with the repo:
 
 Installed rather than run from a clone, Leadertape keeps those where a Mac keeps an app's own things: the rips, settings and Discogs token in `~/Library/Application Support/Leadertape/`, and the cache in `~/Library/Caches/Leadertape/`. macOS may empty the Caches folder; whatever was in it is made again when it's needed. `LEADERTAPE_HOME`, `LEADERTAPE_ENV` and `LEADERTAPE_CACHE` move each of them.
 
-A newer Leadertape opens the rips and settings an older one saved. An older one that meets a newer one's says so under its title bar and leaves them as they are: it doesn't list those rips, and goes by its own defaults instead of those settings, without changing them. Settings it can't read are said and kept too; changing a setting then starts new ones, with the old file kept beside them as `settings (unreadable).json`.
+A newer Leadertape opens the rips and settings an older one saved. An older one that meets a newer one's says so under its title bar and leaves them as they are: it doesn't list those rips, and goes by its own defaults instead of those settings, without changing them. Settings it can't read are said and kept too; changing a setting then starts new ones, with the old file kept beside them as `settings (unreadable).json`. A rip it can't read is said and kept in the same way: it isn't listed, and the line under the title bar says where its recording is, to rip it again.
 
 Every cleanup step and the limiter are Leadertape's own or ffmpeg's: no plugins are needed.
 
