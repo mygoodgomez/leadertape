@@ -16,7 +16,8 @@
 # allowed. So without an identity this refuses, unless told `--ad-hoc`.
 #
 # The Leadertape already there is replaced, unless it's running: quit it first. The build is mac/build.sh's, in
-# dist/Leadertape.app, which stays there too.
+# dist/Leadertape.app, which stays there too: without mac/check.sh's hooks, and refused if it has them
+# (mac/check-hooks.sh, issue #181).
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -56,6 +57,9 @@ for pid in $(pgrep -x Leadertape || true); do
 done
 
 LEADERTAPE_SIGN_IDENTITY=$IDENTITY "$MAC/build.sh"
+if hooks=$("$MAC/check-hooks.sh" "$APP"); then
+  refuse "$hooks: a build for mac/check.sh, which isn't to be installed."
+fi
 
 printf '\n== Into %s\n' "$DEST"
 codesign --verify --deep --strict "$APP"

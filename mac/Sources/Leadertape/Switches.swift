@@ -7,7 +7,7 @@
 // There's no "Open Leadertape at login": Nik took it out on 13 December 2026, as there's no need for it and it could
 // only complicate things. Not to be added back. What an older build kept of it is dropped at launch.
 //
-// For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, which keeps nothing of its own), SIGUSR2 has the shell run
+// For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, of a build for checks: main.swift), SIGUSR2 has the shell run
 // JavaScript in the page: `eval` in `<info file>.do`, a JSON object, whose result (a string) goes into the info file
 // with the object's `n`, as `in_page: {n, said}`. Or, with `press` instead of `eval`, the shell presses that item of
 // the menu bar item's menu (MenuBar.swift): `said` is what's wrong, or "" once it's pressed. With `front` (true or
@@ -102,10 +102,12 @@ extension AppDelegate {
                 self?.writeInfo()
             }
         }
+        #if CHECK_HOOKS
         signal(SIGUSR2, SIG_IGN)
         checkSignal = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main)
         checkSignal?.setEventHandler { [weak self] in self?.doForCheck(infoFile + ".do") }
         checkSignal?.resume()
+        #endif
     }
 
     /// The page's `setAppSwitch`.
@@ -140,7 +142,8 @@ extension AppDelegate {
         ["values": appSwitches.all, "heard": checkHeard, "in_page": inPage]
     }
 
-    /// mac/check.sh's SIGUSR2: see the top of this file.
+    #if CHECK_HOOKS
+    /// mac/check.sh's SIGUSR2: see the top of this file. Only in a build for checks (main.swift).
     func doForCheck(_ file: String) {
         guard let data = FileManager.default.contents(atPath: file),
               let what = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
@@ -177,4 +180,5 @@ extension AppDelegate {
             self?.writeInfo()
         }
     }
+    #endif
 }

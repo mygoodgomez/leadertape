@@ -96,7 +96,9 @@ final class Engine {
         env["LEADERTAPE_TOKEN"] = token
         env["LEADERTAPE_MACOS"] = macOSVersion    // for System Settings' words and addresses (SystemSettings.swift)
         env.removeValue(forKey: "LEADERTAPE_FAKE_INPUT")
+        #if CHECK_HOOKS
         env.removeValue(forKey: "LEADERTAPE_SHELL_INFO")
+        #endif
         return env
     }
 

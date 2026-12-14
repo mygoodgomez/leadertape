@@ -1,8 +1,8 @@
 #!/bin/bash
 # The check every Mac package runs (docs/mac-app-plan.md, section 3), on the app mac/build.sh makes:
 #
-#   mac/check.sh                 # builds the app, then checks it
-#   mac/check.sh --no-build      # checks dist/Leadertape.app as it is
+#   mac/check.sh                 # builds the app for checks, then checks it
+#   mac/check.sh --no-build      # checks dist/Leadertape.app as it is (built for checks)
 #   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
 #
 # First, what the bundle holds for the Dock and About: the icon Info.plist names, with its sizes (and with Liquid
@@ -87,6 +87,11 @@
 # macOS puts a question about it on the screen.
 #
 # What a script can't see is for the eyes: the menus, the Dock, a notification, a permission prompt.
+#
+# What it checks is a build for checks (`mac/build.sh --check-hooks`, issue #181): the shell compiled with what only a
+# check needs (CHECK_HOOKS: the info file, SIGUSR1 and SIGUSR2, the launch arguments, LEADERTAPE_UNSEEN's driver for
+# Sparkle), which mac/install.sh and mac/release.sh leave out. So it checks a build that differs from the one
+# released by that alone, not the very same one. It sees that it has them, and that a build without them has none.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -99,8 +104,12 @@ for arg in "$@"; do
     *) echo "mac/check.sh [--no-build] [--screenshot]"; exit 2 ;;
   esac
 done
-[ -z "$build" ] || ./build.sh
-[ -d "$APP" ] || { echo "There's no app at $APP: mac/build.sh makes it."; exit 1; }
+[ -z "$build" ] || ./build.sh --check-hooks
+[ -d "$APP" ] || { echo "There's no app at $APP: mac/build.sh --check-hooks makes it."; exit 1; }
+./check-hooks.sh "$APP" >/dev/null || {
+  echo "$APP was built without mac/check.sh's hooks, so it can't be checked: mac/build.sh --check-hooks makes one."
+  exit 1
+}
 
 ok() { printf '  ok  %s\n' "$*"; }
 fail() { printf 'FAILED  %s\n' "$*"; quit; detach; [ -n "${T:-}" ] && { echo "--- engine.log"; tail -20 "$T/logs/engine.log" 2>/dev/null; echo "--- shell.log"; tail -20 "$T/logs/shell.log" 2>/dev/null; echo "(all in $T)"; }; exit 1; }
@@ -137,7 +146,18 @@ on_exit() {
   [ -z "${U:-}" ] || for copy in "$U/Apps/Leadertape.app" "$U/next/Leadertape.app"; do
     [ ! -d "$copy" ] || "$LSREGISTER" -u "$copy" 2>/dev/null || true       # forgotten by Launch Services
   done
+  forget_plain
   [ -n "${finished:-}" ] || [ "$status" -ne 0 ] || { echo "FAILED  check.sh stopped before its end (see above)"; exit 1; }
+}
+# The copy without the hooks (at the end), forgotten by Launch Services, and what it kept taken away.
+forget_plain() {
+  [ -n "${PLAIN_ID:-}" ] || return 0
+  "$LSREGISTER" -u "$T/plain/Leadertape.app" 2>/dev/null || true
+  defaults delete "$PLAIN_ID" >/dev/null 2>&1 || true
+  local lib=$HOME/Library
+  rm -rf "$lib/Preferences/$PLAIN_ID.plist" "$lib/WebKit/$PLAIN_ID" "$lib/Caches/$PLAIN_ID" "$lib/HTTPStorages/$PLAIN_ID" \
+         "$lib/HTTPStorages/$PLAIN_ID.binarycookies" "$lib/Saved Application State/$PLAIN_ID.savedState"
+  PLAIN_ID=
 }
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 trap on_exit EXIT
@@ -1172,6 +1192,49 @@ grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback
 { kill "$SERVER_PID" && wait "$SERVER_PID"; } 2>/dev/null || true; SERVER_PID=
 defaults delete "$UDOMAIN" >/dev/null 2>&1 || true
 rm -f "$HOME/Library/Preferences/$UDOMAIN.plist"; UDOMAIN=
+APP=$APP_BUILT
+
+# Without the hooks (issue #181): the shell built again without CHECK_HOOKS, as mac/install.sh and mac/release.sh
+# build it, put in a copy of this app (in the temporary folder, and signed again as the copies for updates are). Its
+# binary holds none of their names (mac/check-hooks.sh). Launched hidden, with a check's environment, it ignores it:
+# its engine gets ready (its log says so), and it writes no info file; quit, nothing's left running. It keeps what it
+# keeps as an installed Leadertape does, so it has an identifier of its own (PLAIN_ID): its preferences, Sparkle's and
+# WebKit's data are never the person's app.leadertape's, and are taken away after.
+P=$T/plain
+mkdir -p "$P"
+swift build -c release --arch arm64 2>&1 | grep -v "search path .* not found" | tail -1
+ditto "$APP_BUILT" "$P/Leadertape.app"
+cp "$(swift build -c release --arch arm64 --show-bin-path)/Leadertape" "$P/Leadertape.app/Contents/MacOS/Leadertape"
+PLAIN_ID=app.leadertape.check-plain
+/usr/libexec/PlistBuddy -c 'Delete :LeadertapeCheckHooks' -c "Set :CFBundleIdentifier $PLAIN_ID" \
+  "$P/Leadertape.app/Contents/Info.plist"
+codesign --force --sign "$COPY_IDENTITY" --options runtime --timestamp=none --entitlements "$U/app.entitlements" \
+  "$P/Leadertape.app" 2>/dev/null
+codesign --verify --deep --strict "$P/Leadertape.app" || fail "the copy without the hooks doesn't verify"
+! said=$(./check-hooks.sh "$P/Leadertape.app") || fail "the shell built without CHECK_HOOKS: $said"
+ok "the shell built without CHECK_HOOKS has none of their names: $said"
+APP=$P/Leadertape.app
+ready_before=$(grep -c "engine ready on port" "$T/logs/shell.log" || true)
+asked_before=$(grep -c "asked to be moved" "$T/logs/shell.log" || true)
+check_env "$P/shell.json" "$T/side.wav"
+open -n -g -j "${ENV[@]}" "$APP" --args --close-window --pretend-at /Volumes/Leadertape/Leadertape.app ||
+  fail "open couldn't launch the copy without the hooks"
+for _ in $(seq 600); do
+  [ "$(grep -c "engine ready on port" "$T/logs/shell.log" || true)" -gt "$ready_before" ] && break
+  sleep 0.1
+done
+[ "$(grep -c "engine ready on port" "$T/logs/shell.log" || true)" -gt "$ready_before" ] ||
+  fail "the copy without the hooks: its engine wasn't ready within 60 s"
+SHELL_PID=$(pgrep -n -x -U "$(id -u)" Leadertape || true)
+[ -n "$SHELL_PID" ] || fail "the copy without the hooks isn't running"
+sleep 2
+[ ! -e "$P/shell.json" ] || fail "the copy without the hooks wrote the info file: $(cat "$P/shell.json")"
+[ "$(grep -c "asked to be moved" "$T/logs/shell.log" || true)" = "$asked_before" ] ||
+  fail "the copy without the hooks obeyed --pretend-at: it asked to be moved"
+all_quit
+SHELL_PID=
+ok "a check's environment and launch arguments ignored by the copy without the hooks: its engine ready, no info file written; quit, nothing left"
+forget_plain
 APP=$APP_BUILT
 
 finished=1

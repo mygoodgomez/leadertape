@@ -10,7 +10,7 @@
 //   ProcessInfo activity, held while that lasts, named in the engine's words ("Recording"). Closing a laptop's lid
 //   still sleeps it.
 //
-// For mac/check.sh only (a launch with LEADERTAPE_SHELL_INFO), launch arguments:
+// For mac/check.sh only (a launch with LEADERTAPE_SHELL_INFO, of a build for checks: main.swift), launch arguments:
 // - `--answer-quit BUTTON`, given once for each question: the button pressed on it, a second after it's shown.
 // - `--close-window`: the window is closed once the page has drawn.
 // Under LEADERTAPE_UNSEEN the question is shown and answered as ever, on a window that can't be seen and takes no
@@ -44,12 +44,14 @@ final class Quitting {
     var closeWindow = false
 
     init() {
+        #if CHECK_HOOKS                         // (only in a build for checks: main.swift)
         guard keepsNothing else { return }
         var args = CommandLine.arguments.dropFirst()
         while let arg = args.popFirst() {
             if arg == "--answer-quit", let button = args.popFirst() { answers.append(button) }
             if arg == "--close-window" { closeWindow = true }
         }
+        #endif
     }
 }
 
