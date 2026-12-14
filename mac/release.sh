@@ -203,8 +203,11 @@ fi
 mkdir -p "$OUT"
 # The window it opens with, in points, from the top left of the window's inside: Leadertape on the left, Applications
 # on the right, so the drag is left to right, with nothing else to look at. No background picture: it's the Finder's
-# own, light or dark. The Finder shows "Leadertape" without ".app" by itself; hiding it on the image would mark the
-# app with Finder information, which a strict check of its signature refuses. Compressed with LZMA (ULMO, macOS 10.15
+# own, light or dark. No toolbar, sidebar, path bar or status bar, as the image asks; but a Finder set to show the path
+# bar and the status bar (View › Show Path Bar, Show Status Bar) shows them anyway, over the window's bottom 56 points,
+# so it's tall enough for the icons and their names to clear them. The Finder shows "Leadertape" without ".app", unless
+# it's set to show every file's extension; hiding it on the image would mark the app with Finder information, which a
+# strict check of its signature refuses. Compressed with LZMA (ULMO, macOS 10.15
 # or later): 54 MB where the usual LZFSE (ULFO) is 71, for 3 s more checking it when it's opened.
 cat > "$T/dmg-settings.py" <<EOF
 files = ["$APP"]
@@ -212,10 +215,14 @@ symlinks = {"Applications": "/Applications"}
 format = "ULMO"
 filesystem = "HFS+"
 default_view = "icon-view"
-window_rect = ((200, 200), (560, 320))
+window_rect = ((200, 200), (560, 360))
 icon_size = 128
 text_size = 13
-icon_locations = {"Leadertape.app": (150, 150), "Applications": (410, 150)}
+icon_locations = {"Leadertape.app": (150, 160), "Applications": (410, 160)}
+show_status_bar = False
+show_pathbar = False
+show_toolbar = False
+show_sidebar = False
 EOF
 rm -f "$DMG"
 "$TOOLS/bin/dmgbuild" -s "$T/dmg-settings.py" Leadertape "$DMG" >/dev/null

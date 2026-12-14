@@ -1218,8 +1218,13 @@ the version.
 **While developing:** `mac/install.sh` builds, signs with the same identity and copies to `/Applications`. Not
 ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the microphone permission.
 
-**Built so far (13 December), without a Developer ID.** Both scripts, tried signed ad hoc only; nothing has been
-signed with a certificate or notarised yet.
+**Built (13 December), and done with the Developer ID (14 December, issue #162).** Both scripts were made and tried
+signed ad hoc first. On 14 December, with Nik's certificate (G2) and notarisation profile: builds signed with it keep
+the microphone permission from one install to the next; the first `release.sh` was notarised (about 30 minutes, Apple's
+first for the account), stapled, and accepted by Gatekeeper as "Notarized Developer ID"; and on a second account the
+disk image, downloaded from the web, opened with only macOS's "downloaded from the Internet" question, asked for the
+microphone, made a whole rip, showed its "Move Leadertape into Applications" sheet, and ran alongside the first
+account's Leadertape. That test's tag was deleted: no release has been published.
 - **`mac/release.sh`** takes its names from `LEADERTAPE_SIGN_IDENTITY` and `LEADERTAPE_NOTARY_PROFILE`, and puts the
   disk image in `dist/` (or `LEADERTAPE_RELEASE_DIR`). A release is the tag `v<version>`, made by the script once
   the image is notarised and checked, for Nik to push; a version tagged here or on origin is refused before
@@ -1234,7 +1239,7 @@ signed with a certificate or notarised yet.
   no profile), checked the same way but for Gatekeeper's verdict, which is only said, and not tagged. It ends:
   "NOT FOR HANDING OUT. This disk image is signed ad hoc and not notarised, so macOS on any other Mac refuses to open
   what's in it."
-- **The disk image** opens in a plain window, 560 × 320 points: Leadertape on the left and Applications on the right,
+- **The disk image** opens in a plain window, 560 × 360 points (tall enough that a Finder set to show its path bar and status bar doesn't cover the names): Leadertape on the left and Applications on the right,
   large icons (128 points), no background picture (the Finder's own, light or dark), no toolbar, sidebar or status
   bar. Volume name "Leadertape", the disk's usual icon. Compressed with LZMA (`ULMO`, macOS 10.15 on): 54 MB, where
   the usual LZFSE is 71; it's read-only by being compressed. Made by dmgbuild, pinned by hash and kept in
@@ -1249,7 +1254,8 @@ signed with a certificate or notarised yet.
   ad-hoc image mounts read-only with Leadertape and the shortcut, the app verifies, nothing is tagged; a version
   tagged here, then only on origin, is refused before building; `install.sh` refuses without an identity, or with one
   that isn't in the keychain, and with `--ad-hoc` replaces what's in a temporary folder.
-- **Not done:** everything that needs the certificate (steps above).
+- **Found on the way:** check.sh's update test signed its copies ad hoc over a Developer ID build (#173), and the
+  disk image's window was too short for a Finder showing its path bar and status bar (#174).
 
 **Before the first copy leaves:**
 - **The repo is public** (decided 12 December: it will be by the time anyone else uses the app). The app
