@@ -13,6 +13,8 @@
 //   shown until it's over: then Sparkle's window comes. "Install Update" (then "Install and Relaunch") while something
 //   runs downloads it, then says why it waits, in the engine's words (/api/activity's `quit` heading, as quitting
 //   asks), and so does Check for Updates… meanwhile; it's installed, and Leadertape opened again, once that's over.
+//   Quitting meanwhile asks as ever (Quitting.swift); once Leadertape has quit, Sparkle's installer, which was waiting
+//   for that, installs it without opening Leadertape again (mac/check.sh sees both).
 // - **Nothing is sent** but Sparkle's request for the feed (no system profile: SUEnableSystemProfiling is off).
 //
 // A launch for mac/check.sh (LEADERTAPE_SHELL_INFO) has no updater, so it never writes Sparkle's settings into the
