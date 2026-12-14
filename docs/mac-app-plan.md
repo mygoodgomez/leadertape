@@ -1075,9 +1075,50 @@ Needs everything in B. The app is for other people too (decided 11 December), so
 road.
 
 **Needs from Nik first:** membership of the Apple Developer Program (99 US dollars a year, and Apple can take a
-day or two to approve it), a "Developer ID Application" certificate in the keychain, a notarisation profile
-stored with `notarytool store-credentials`, and the domain (section 7). Start this early: nothing else in the plan waits on it,
-but C1 can't finish without it.
+day or two to approve it), a "Developer ID Application" certificate in the keychain, made from the **G2 Sub-CA**
+(issue #137), a notarisation profile stored with `notarytool store-credentials`, and the domain (section 7). Applied
+for on 13 December; the domain is bought. The scripts work signed ad hoc until then, and with the certificate by
+setting two names (step 4).
+
+Once Apple has approved the membership, on this Mac:
+
+1. **Ask for the certificate.** In Keychain Access: Keychain Access › Certificate Assistant › Request a Certificate
+   From a Certificate Authority. Your email, a name (say "Leadertape Developer ID"), "Saved to disk". This makes the
+   certificate's private key in the login keychain, and a `.certSigningRequest` file.
+2. **Make it, from the G2 Sub-CA.** At developer.apple.com › Account › Certificates, IDs & Profiles › Certificates, the
+   "+": "Developer ID Application", Continue. The form asks which Developer ID Certificate Authority: choose **G2
+   Sub-CA** (Xcode 11.4.1 or later). The other one, the "Previous Sub-CA", expires on 1 February 2027, and may make a
+   certificate that expires with it. Give it the `.certSigningRequest`, and download the certificate (a `.cer`).
+3. **Put it in the keychain.** Double-click the `.cer`: it joins its private key in the login keychain. If the next
+   step doesn't list it, the G2 intermediate is missing: download "Developer ID - G2" from
+   apple.com/certificateauthority and double-click it too. Then, in Terminal, `security find-identity -v -p
+   codesigning` lists `Developer ID Application: <your name> (<team ID>)`. That's the identity's name.
+4. **Name it for the scripts.** In `~/.zshrc` (never in the repo):
+
+   ```
+   export LEADERTAPE_SIGN_IDENTITY="Developer ID Application: <your name> (<team ID>)"
+   export LEADERTAPE_NOTARY_PROFILE=leadertape-notary
+   ```
+
+   These are only names: the certificate and the password stay in the keychain. Open a new Terminal window.
+5. **A password for notarising.** At account.apple.com › Sign-In and Security › App-Specific Passwords, make one
+   called "notarytool", and copy it. (Changing the Apple Account's own password revokes it: then make a new one and do
+   step 6 again.)
+6. **Store the notarisation profile.** The team ID is the one in brackets in step 3 (also under Membership details at
+   developer.apple.com):
+
+   ```
+   xcrun notarytool store-credentials leadertape-notary --apple-id <your Apple Account email> --team-id <team ID>
+   ```
+
+   It asks for the app-specific password (typed there, it stays out of the shell's history), checks it with Apple,
+   and keeps it in the login keychain as `leadertape-notary`.
+7. **Try it.** `mac/check.sh`, which builds signed now, as the identity is set: the first signed build ever (B1's
+   "not tried yet"). The first time, macOS asks whether `codesign` may use the key: “Always Allow”, with the Mac's
+   password. Then `mac/install.sh` and open `/Applications/Leadertape.app`: macOS asks for the microphone; install
+   again, and it shouldn't. Then `mac/release.sh`, from a checkout of `main` with nothing uncommitted.
+8. **Keep a copy.** In Keychain Access, the certificate with its key, exported as a `.p12` with a password, kept
+   somewhere other than this Mac.
 
 **What:** `mac/release.sh`: build (B1), sign inside out with the Developer ID and the hardened runtime, make a
 disk image with the app and a shortcut to Applications, send it to Apple to be notarised, staple the answer
@@ -1099,6 +1140,39 @@ the version.
 
 **While developing:** `mac/install.sh` builds, signs with the same identity and copies to `/Applications`. Not
 ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the microphone permission.
+
+**Built so far (13 December), without a Developer ID.** Both scripts, tried signed ad hoc only; nothing has been
+signed with a certificate or notarised yet.
+- **`mac/release.sh`** takes its names from `LEADERTAPE_SIGN_IDENTITY` and `LEADERTAPE_NOTARY_PROFILE`, and puts the
+  disk image in `dist/` (or `LEADERTAPE_RELEASE_DIR`). A release is the tag `v<version>`, made by the script once
+  the image is notarised and checked, for Nik to push; a version tagged here or on origin is refused before
+  anything is built, and so is a release with changes not committed. `mac/build.sh` builds and signs, as B1 does;
+  then every program and library in the app is checked for the hardened runtime, and with an identity for a
+  secure timestamp and a Developer ID. The build number isn't checked yet: a marked function, `TO WIRE UP (issue
+  #136)`, is where it will be. Then the disk image, signed as the app is, notarised (`notarytool submit --wait`, and
+  Apple's log when it's refused), stapled, and checked as a download: a copy marked as a browser marks one, opened
+  by Gatekeeper (`spctl -a -t open --context context:primary-signature`), mounted, and the app on it assessed
+  (`spctl -a -vv`) and verified (`codesign --verify --deep --strict`).
+- **Without the names** it makes `Leadertape-<version>-ad-hoc.dmg` (or `…-not-notarised.dmg`, with an identity and
+  no profile), checked the same way but for Gatekeeper's verdict, which is only said, and not tagged. It ends:
+  "NOT FOR HANDING OUT. This disk image is signed ad hoc and not notarised, so macOS on any other Mac refuses to open
+  what's in it."
+- **The disk image** opens in a plain window, 560 × 320 points: Leadertape on the left and Applications on the right,
+  large icons (128 points), no background picture (the Finder's own, light or dark), no toolbar, sidebar or status
+  bar. Volume name "Leadertape", the disk's usual icon. Compressed with LZMA (`ULMO`, macOS 10.15 on): 54 MB, where
+  the usual LZFSE is 71; it's read-only by being compressed. Made by dmgbuild, pinned by hash and kept in
+  `mac/.cache`, which writes the window's `.DS_Store` itself: no Finder, no AppleScript. The app's ".app" isn't
+  hidden on it: the Finder hides it anyway, and hiding it marks the app in a way `codesign --strict` refuses. The
+  window's layout is checked in its `.DS_Store`, not yet by eye.
+- **`mac/install.sh`** builds signed with `LEADERTAPE_SIGN_IDENTITY` and replaces `/Applications/Leadertape.app` (or
+  the one in `LEADERTAPE_INSTALL_DIR`), copying beside it first so a copy cut short leaves the old one. Without the
+  identity it refuses ("Signed ad hoc, each build is a new app to macOS, which then asks for the microphone again."),
+  unless told `--ad-hoc`. It refuses too while that Leadertape is running.
+- **Tests:** `tests/test_release.py` (slow, about two minutes), in a copy of the checkout in a temporary folder: the
+  ad-hoc image mounts read-only with Leadertape and the shortcut, the app verifies, nothing is tagged; a version
+  tagged here, then only on origin, is refused before building; `install.sh` refuses without an identity, or with one
+  that isn't in the keychain, and with `--ad-hoc` replaces what's in a temporary folder.
+- **Not done:** everything that needs the certificate (steps above), and the build number (#136).
 
 **Before the first copy leaves:**
 - **The repo is public** (decided 12 December: it will be by the time anyone else uses the app). The app
@@ -1270,17 +1344,18 @@ them.
 
 ## 7. Still open
 
-- **Registering the domain, leadertape.app** (free on 12 December), with auto-renew on. It's written into every
-  copy, as the feed's address (`https://leadertape.app/appcast.xml`) and, reversed, the bundle identifier
-  (`app.leadertape`); both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS
-  only. Register it before B0, whose build is the first to carry the identifier.
+- **The domain, leadertape.app:** bought on 13 December, with auto-renew on. It's written into every copy, as the
+  feed's address (`https://leadertape.app/appcast.xml`) and, reversed, the bundle identifier (`app.leadertape`);
+  both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS only. Still to do:
+  point it at GitHub Pages, for the feed (C2).
 - **The rest of the name's checks:** the USPTO's search shows nothing for it (Nik, 12 December). Not looked at yet: the
   UK's and the EU's trademark registers, and the handles (`leadertape`, `leadertapeapp`). leadertape.com belongs to a
   maker of foam tape. Before selling it, a trademark lawyer's search.
 - **The repo's new name:** a public `leadertape` repo, made as issue #86 says. Until then this one is still
   `mygoodgomez/vinylrip`, and so is the README's clone line.
-- **The Apple Developer Program:** not joined yet. To join once B0 shows the app can record, so that C1 doesn't wait
-  on it. Until then builds are signed ad hoc, and macOS may ask for the microphone again after each one.
+- **The Apple Developer Program:** applied for on 13 December, waiting for Apple to approve it. Until then builds are
+  signed ad hoc, and macOS may ask for the microphone again after each one. Once it's approved: the certificate and
+  the notarisation profile, as C1's steps say.
 
 
 ## 8. Pros, cons and what lasts
@@ -1324,6 +1399,15 @@ them.
 
 - **The Apple Developer Program**, 99 US dollars. If it lapses, copies already notarised keep working, but
   nothing new can be signed or notarised until it's renewed.
+- **The Developer ID certificate.** Made from the G2 Sub-CA, it expires a year after it's made, and has to be
+  renewed (Apple, "Upcoming expiration of Developer ID Certification Authority"; issue #137). Copies already signed
+  keep working, as they carry a secure timestamp. Before it expires: make a new one as C1's steps 1 to 3 say (G2
+  Sub-CA again), and point `LEADERTAPE_SIGN_IDENTITY` at it. The new one has the old one's name, and with both in the
+  keychain `codesign` can't tell which is meant: use the new one's SHA-1, as `security find-identity -v -p
+  codesigning` shows it, or delete the old one once it has expired. Then step 8, a copy of the new one. Permissions
+  and Sparkle's signature check go by the team ID, which stays the same, so a renewed certificate shouldn't make
+  macOS ask for the microphone again: check that at the first renewal (`mac/install.sh`, then open it).
+- **The domain**, leadertape.app, renewed by itself (auto-renew is on): keep the card it's charged to up to date.
 - **A new macOS each autumn.** Signing, permissions and the web view tighten most years. Try the app on the
   beta in summer; run Q2's list on the release.
 - **Safari's engine arrives with macOS, not with the app.** A person's system update can change how the page
