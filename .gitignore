@@ -17,3 +17,6 @@ web/tsconfig.tsbuildinfo
 
 # The Mac app, as mac/build.sh makes it
 /dist/
+
+# Leadertape's Discogs app key and secret (#83): never committed; mac/build.sh puts them in the app
+src/leadertape/discogs-app.json

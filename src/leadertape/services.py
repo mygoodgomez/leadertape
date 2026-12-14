@@ -39,12 +39,12 @@ class AppleMusic:
 
 
 class Discogs:
-    """Searching needs a token; reading a release link doesn't."""
+    """Asked with Leadertape's key or a token (discogs.usable): without either, Discogs is neither searched nor read."""
     name, label, own_album = "discogs", "Discogs", False
 
     @property
     def searchable(self) -> bool:
-        return bool(discogs.token())
+        return discogs.usable()
 
     def find(self, artist, album, titles, catno):
         return discogs.find_release(artist, metadata.album_base(album), titles, catno=catno)

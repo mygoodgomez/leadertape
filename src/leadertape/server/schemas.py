@@ -330,7 +330,8 @@ class SettingsPlaces(Out):
 
 class SystemInfo(Out):
     ffmpeg: bool
-    discogs_token: bool
+    discogs_token: bool              # a Discogs token is saved (or set by DISCOGS_TOKEN)
+    discogs: bool                    # Discogs can be asked: with that token, or Leadertape's own key (issue #83)
     free_gb: float
     recordings_folder: str
     files_folder: str
@@ -376,6 +377,9 @@ class AppSettings(Out):
     notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
     discogs_token_set: bool
     discogs_from_env: bool
+    # Leadertape's own Discogs key: yes (a token isn't asked for), turned_away (Discogs refused it: a token is needed
+    # until an update), none (run from source: a token is needed). See discogs.key_state.
+    discogs_key: Literal["yes", "turned_away", "none"]
     recordings_folder: str                       # where recordings go
     files_folder: str                            # where the rips' folders of made files go
     recordings_folder_by_flag: bool              # set by `leadertape serve --folder`, so it can't be changed here

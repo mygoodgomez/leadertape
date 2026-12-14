@@ -4,6 +4,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { everyWhileShown } from "./activity";
+import { useDiscogs } from "./discogs";
 import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
 
 /** "How to type it": the release info's forms, in a modal, for anyone who'd rather read than guess. */
@@ -34,16 +35,18 @@ const OPTIONAL_LINES: [string, string][] = [
   ["# …", "A line starting with # is ignored."],
 ];
 
+/** Discogs links only where they can be read (useDiscogs): a copied Discogs page is read with or without. */
 function FormatGuide() {
+  const discogs = useDiscogs();
   const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed whitespace-pre";
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
       <Part title="A link">
-        <p>To the release on Bandcamp, Apple Music or Discogs. A link is the whole release: Leadertape works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
+        <p>To the release on {discogs ? "Bandcamp, Apple Music or Discogs" : "Bandcamp or Apple Music"}. A link is the whole release: Leadertape works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
         <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)
-https://music.apple.com/…/album/…
-https://www.discogs.com/release/…   (or /master/…)`}</div>
-        <p className="text-mute">A Discogs master is read as its earliest vinyl pressing. A link to another shop can't be read: paste its page instead.</p>
+https://music.apple.com/…/album/…` + (discogs ? `
+https://www.discogs.com/release/…   (or /master/…)` : "")}</div>
+        <p className="text-mute">{discogs && "A Discogs master is read as its earliest vinyl pressing. "}A link to another shop can't be read: paste its page instead.</p>
       </Part>
 
       <Part title="A copied page">
@@ -98,8 +101,8 @@ export function sendable(text: string, check: TracklistCheck | null): boolean {
 }
 
 /** The three ways to give it, side by side under the empty box, a link and a typed list each with an example. */
-const HINTS: [string, string, string?][] = [
-  ["A link", "Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover.",
+const hints = (discogs: boolean): [string, string, string?][] => [
+  ["A link", `${discogs ? "Bandcamp, Apple Music or Discogs" : "Bandcamp or Apple Music"}: brings the tracks, lengths, year, label and cover.`,
     "https://octoocta.bandcamp.com/album/resonant-body"],
   ["Copy & pasted page", "On Discogs, copy from the title to the end of the tracklist."],
   ["Typed out", "Artist – Album, then one track a line.",
@@ -116,6 +119,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
   text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
   cover?: string | null; disabled?: boolean;
 }) {
+  const discogs = useDiscogs();
   const link = /^\s*\S+:\/\/\S+\s*$/.test(text);
   const rows = link ? 1 : Math.min(Math.max(text.split("\n").length + 1, 3), 14);
   const now = text.trim() ? check : null;
@@ -135,7 +139,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
       <div className="mt-4 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
           <div className="grid gap-4 @xl:grid-cols-3 @xl:gap-6">
-            {HINTS.map(([title, what, example]) => (
+            {hints(discogs).map(([title, what, example]) => (
               <div key={title}>
                 <div className="mb-1 text-[0.68rem] font-medium tracking-[0.15em] uppercase">{title}</div>
                 <p className="leading-relaxed text-mute">{what}</p>

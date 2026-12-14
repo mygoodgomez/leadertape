@@ -41,7 +41,7 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
 1. **Tracklist.** The text is read by Leadertape itself, leniently (see [The tracklist](#the-tracklist)). If it can't be read, it says what's missing (which line has no artist, whether a lone line is the artist or the album) rather than guessing.
 2. **Release.** A link is read directly. Otherwise the artist and album are looked up, first match wins:
    1. **Apple Music.** The iTunes Search API gives each release's tracklist, numbering, year, genre, 1400×1400 artwork and 30 s previews. It tries several storefronts.
-   2. **Discogs**, for vinyl-only records, with a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
+   2. **Discogs**, for vinyl-only records, with Leadertape's key (the Mac app) or a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
 
    A release found nowhere is tagged from the tracklist alone, and the report says to paste its link. Anything given in the tracklist (album name, year, label, genre, cover) wins over what the catalog says.
 3. **Which tracks are on the recording.** A link or a pasted Discogs page is the whole release, and a recording often has only some of it. Leadertape works out which tracks were recorded from the audio:
@@ -118,9 +118,9 @@ Every cleanup step and the limiter are Leadertape's own or ffmpeg's: no plugins 
 
 Then run `.venv/bin/leadertape`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/leadertape" ~/.local/bin/leadertape`.
 
-### Discogs token (needed for Discogs links and lookups)
+### Discogs token (needed from source, for Discogs links and lookups)
 
-Discogs' API needs a personal access token for everything: reading a link, looking a release up by its artist and album, and getting its cover. It's free:
+Discogs' API answers only calls signed with a key: reading a link, looking a release up by its artist and album, and getting its cover. The Mac app carries Leadertape's own key, so it needs nothing more. Run from source, there's no such key (it's never in the repo), so Discogs needs a personal access token of your own. It's free:
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
@@ -128,6 +128,8 @@ Discogs' API needs a personal access token for everything: reading a link, looki
    - yourself, as a line `DISCOGS_TOKEN=your-token` in `.env`, or in the `DISCOGS_TOKEN` environment variable.
 
 Without a token, a Discogs link can't be read: paste the release's Discogs page instead (see [The tracklist](#the-tracklist)), and give a cover with `Art:` if you want one.
+
+Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.
 
 ## Usage
 
@@ -429,7 +431,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load; one from a newer version is refused (`migrate.Newer`) and left as it is.
 - `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
-- `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
+- `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with Leadertape's key or a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
 - `links.py`: which site a release link is for, and what Leadertape says about it.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg). How far a long piece of work has got goes the same way to a caller that follows it: the work says how far it is, 0–1 (ffmpeg's `-progress`, or the chunks of Leadertape's own cleanup steps), and each layer around it says what share of its own work that is (`portion`, `Parts`).
 - `tracklist.py`: reads the tracklist text (Leadertape's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.

@@ -1,7 +1,8 @@
 """Release links: which catalog a URL is for, and what it names.
 
-- Discogs: a release (`/release/123`) or a master (`/master/123`, read as its earliest vinyl pressing).
-  Reading one doesn't need a Discogs token (searching does); without one, Discogs leaves out the cover.
+- Discogs: a release (`/release/123`) or a master (`/master/123`, read as its earliest vinyl pressing). Reading
+  one needs Leadertape's Discogs key or a token (discogs.usable): without either, Discogs links aren't suggested
+  anywhere (`sources`), as they couldn't be read (issue #83).
 - Apple Music: an album (`music.apple.com/<country>/album/<name>/<id>`, or an older itunes.apple.com link).
 - Bandcamp: an album or track page, on bandcamp.com or a label's own domain.
 """
@@ -45,5 +46,18 @@ def describe(url: str) -> str:
     return url
 
 
-UNKNOWN = ("Leadertape can read links to Bandcamp pages, Apple Music albums and Discogs releases. "
-           "For a release elsewhere, copy the tracklist from its page and paste it instead.")
+def sources() -> str:
+    """The places a release link can be to, as messages name them: "Bandcamp, Apple Music or Discogs", or without
+    Discogs when it can't be asked (no key, no token). Asked as each message is made, so a token saved meanwhile
+    counts."""
+    from . import discogs
+    return "Bandcamp, Apple Music or Discogs" if discogs.usable() else "Bandcamp or Apple Music"
+
+
+def unknown() -> str:
+    """Said of a link to somewhere else."""
+    from . import discogs
+    pages = ("Bandcamp pages, Apple Music albums and Discogs releases" if discogs.usable() else
+             "Bandcamp pages and Apple Music albums")
+    return (f"Leadertape can read links to {pages}. For a release elsewhere, copy the tracklist from its page and "
+            "paste it instead.")

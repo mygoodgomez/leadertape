@@ -34,8 +34,8 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, macos, metadata, migrate, output, paths,
-                pipeline, reporting, settings, tracklist)
+from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, links, macos, metadata, migrate, output,
+                paths, pipeline, reporting, settings, tracklist)
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
@@ -305,6 +305,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return {
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "discogs_token": bool(discogs.token()),
+            "discogs": discogs.usable(),
             "free_gb": free_gb(files_folder.path),
             "recordings_folder": str(recordings_folder.path), "files_folder": str(files_folder.path),
             "running": jobs.running,
@@ -354,6 +355,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         d = defaults()
         return {**d.model_dump(), "making": d.output.spec().describe(), "notify_off_by_flag": not notify,
                 "discogs_token_set": bool(discogs.token()), "discogs_from_env": bool(os.environ.get("DISCOGS_TOKEN")),
+                "discogs_key": discogs.key_state(),
                 "recordings_folder": str(recordings_folder.path), "files_folder": str(files_folder.path),
                 "recordings_folder_by_flag": recordings is not None, "files_folder_by_flag": files is not None}
 
@@ -441,7 +443,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             name = Path(f.filename or "").name
             if Path(name).suffix.lower() in inputs.IMAGE_EXTS:
                 raise LeadertapeError(f"{name}: screenshots aren't read any more. Paste a link to the release on "
-                                    "Bandcamp, Apple Music or Discogs, or its tracklist.")
+                                    f"{links.sources()}, or its tracklist.")
             recording_name(name)
             part = inbox / f".{name}.{secrets.token_hex(4)}.part"
             size = 0

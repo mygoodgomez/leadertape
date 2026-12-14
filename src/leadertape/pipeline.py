@@ -809,7 +809,7 @@ def read_link(url: str, services: Services) -> metadata.Release:
     kind = links.kind(url)
     cat = next((c for c in services.catalogs if c.name == kind), None)
     if cat is None:
-        raise LeadertapeError(f"{url}: {links.UNKNOWN}")
+        raise LeadertapeError(f"{url}: {links.unknown()}")
     log(f"Reading {links.describe(url)}…", step="release")
     rel = cat.read(url)
     if rel is None or not rel.tracks:
@@ -821,7 +821,7 @@ def read_link(url: str, services: Services) -> metadata.Release:
 
 def find_release(artist: str, album: str, catno: str, members: list[Item], report: Report, services: Services
                  ) -> metadata.Release:
-    """Each searchable catalog in turn (Apple Music, then Discogs with a token). If none has it, the
+    """Each searchable catalog in turn (Apple Music, then Discogs with its key or a token). If none has it, the
     release is made from the tracklist itself."""
     titles = [it.title for it in members]
     first = members[0]
@@ -838,11 +838,11 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
         if rel:
             log(f"  Found on {cat.label}: {rel.source_url}")
             return rel if cat.own_album else keep_screen_album(rel, first)
-    hint = "Add its Bandcamp, Apple Music or Discogs link to the release info to fill in the rest."
+    hint = f"Add its {links.sources()} link to the release info to fill in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets Leadertape find "
-                            "vinyl-only releases by itself (see the README).")
+                            "vinyl-only releases by itself (see the README).")   # (only a copy without the app's key)
     where = " or ".join(c.label for c in searched if c.label not in unreached)
     why = f"wasn't found on {where}" if where else "wasn't looked up"
     if unreached:
@@ -868,7 +868,7 @@ def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, r
             rel.art_url = str(path)
     else:
         rel.art_url = block.art or rel.art_url
-    if rel.source == "discogs" and not rel.art_url and not discogs.token():
+    if rel.source == "discogs" and not rel.art_url and not discogs.usable():
         report.notes.append(f"{name}: no cover, as Discogs only gives covers with a token. Choose one under "
                             "Edit release info, or give an Art: line with an image link or file.")
     typed = block.genre and source != "discogs"          # a Discogs page's Genre: is only "Electronic" and the like

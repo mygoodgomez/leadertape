@@ -257,8 +257,11 @@ def split_header(text: str) -> tuple[str, str, str, str]:
     return "", text.strip(), catno, year
 
 
-NOTHING = ("No tracks or release link found. Paste a Bandcamp, Apple Music or Discogs link, or the tracklist: "
-           "an “Artist – Album” line, then one track per line.")
+def nothing() -> str:
+    """Said when the text has neither tracks nor a link."""
+    from . import links
+    return (f"No tracks or release link found. Paste a {links.sources()} link, or the tracklist: an “Artist – Album” "
+            "line, then one track per line.")
 
 
 # --- the parser -----------------------------------------------------------------------------------
@@ -454,20 +457,20 @@ class _Parser:
             last = self.blocks[-1]
             if last.artist or last.album:
                 raise Unreadable("The tracklist has no tracks under its Artist: and Album: lines.")
-            raise Unreadable(NOTHING)
+            raise Unreadable(nothing())
         from . import links
         for b in blocks:
             if b.link and links.kind(b.link) is None:
                 if not b.rows:
-                    raise Unreadable(f"{b.link}: {links.UNKNOWN}")
-                self.notes.append(f"Left out the link {b.link}: {links.UNKNOWN}")
+                    raise Unreadable(f"{b.link}: {links.unknown()}")
+                self.notes.append(f"Left out the link {b.link}: {links.unknown()}")
                 b.link = ""
             if b.link and not b.rows:
                 b.whole = not b.only
             elif page and not b.only:
                 b.whole = True
             if not (b.artist or b.album or b.link) and not any(r.artist or r.position or r.time for r in b.rows):
-                raise Unreadable(NOTHING)
+                raise Unreadable(nothing())
             for r in b.rows:
                 if not (r.artist or b.artist or b.link):
                     raise Unreadable(f"Line {r.line} has no artist: add an Artist: line, or write the first line "

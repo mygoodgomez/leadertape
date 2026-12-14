@@ -1,10 +1,17 @@
 """Release metadata from the Discogs API, for vinyl-only records.
 
-Every API call needs a personal access token (free: discogs.com/settings/developers → "Generate new token"):
-Discogs answers 401 without one, even for a single release.
-Save it in Settings, or put it in the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the .env file
-(paths.env_file() says where that is).
-Reading a release by its link works without one, at a lower rate and without its cover image.
+Discogs answers 401 to every call that isn't signed, even for a single release. A call is signed with a personal
+token, if one is saved (free: discogs.com/settings/developers → "Generate new token"; saved in Settings, or put in
+the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the .env file, paths.env_file()); otherwise with
+Leadertape's own app key (issue #83). The app's key and secret are never in the repo: they're kept in
+discogs-app.json beside this file, which git ignores, and mac/build.sh puts it in the app (LEADERTAPE_DISCOGS_APP
+names another file, or one that isn't there, for none). Run from source without it, Discogs needs a token.
+
+A person is asked for a token only when it's needed: run from source without the key, or once Discogs has turned the
+key away (revoked, say), which is remembered until Leadertape quits (`key_state`). Until then, Settings asks nothing.
+
+Both answer releases, masters and searches, with covers. Discogs limits each to 60 calls a minute, counted for each
+address calls come from: so everyone using the app's key has their own 60.
 """
 
 import json
@@ -14,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from . import LeadertapeError, paths
 from .metadata import Release, Track, best_title_match, norm
@@ -23,6 +31,7 @@ USER_AGENT = "Leadertape/0.1"
 
 
 KEY = "DISCOGS_TOKEN"
+APP_FILE = "LEADERTAPE_DISCOGS_APP"     # where the app's key is, if not beside this file
 
 
 def _env_lines() -> list[str]:
@@ -54,16 +63,52 @@ def token() -> str | None:
     return t or None
 
 
-def _get(path: str, params: dict | None = None, *, need_token: bool = True) -> dict:
-    tok = token()
-    if not tok and need_token:
-        raise LeadertapeError("No Discogs token.")
+def app_key() -> tuple[str, str] | None:
+    """Leadertape's own Discogs key and secret, if this copy has them (see above)."""
+    path = Path(os.environ.get(APP_FILE) or Path(__file__).with_name("discogs-app.json")).expanduser()
+    try:
+        d = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    key, secret = d.get("key"), d.get("secret")
+    return (key, secret) if isinstance(key, str) and isinstance(secret, str) and key and secret else None
+
+
+_turned_away = False        # Discogs has refused the app's key since Leadertape started
+
+
+def key_state() -> str:
+    """The app's key: "yes" (this copy has it, and Discogs hasn't refused it), "turned_away" (refused), "none"."""
+    if not app_key():
+        return "none"
+    return "turned_away" if _turned_away else "yes"
+
+
+def usable() -> bool:
+    """Whether Discogs can be asked: with a token, or the app's key while Discogs takes it."""
+    return bool(token()) or key_state() == "yes"
+
+
+NO_KEY = ("Discogs needs a token to read a link or look a release up. Make a free one at "
+          "https://www.discogs.com/settings/developers and save it in Settings, or paste the release's Discogs page "
+          "instead of its link.")
+
+
+TURNED_AWAY = "Discogs turned Leadertape's key away. " + NO_KEY.split(". ", 1)[1]
+
+
+def _get(path: str, params: dict | None = None) -> dict:
+    global _turned_away
+    tok, app = token(), app_key()
+    if not tok and (not app or _turned_away):
+        raise LeadertapeError(TURNED_AWAY if app else NO_KEY)
     url = f"{API}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
-    headers = {"User-Agent": USER_AGENT}
-    if tok:
-        headers["Authorization"] = f"Discogs token={tok}"
+    headers = {"User-Agent": USER_AGENT,
+               "Authorization": f"Discogs token={tok}" if tok else f"Discogs key={app[0]}, secret={app[1]}"}
     req = urllib.request.Request(url, headers=headers)
     for attempt in range(4):
         try:
@@ -75,10 +120,9 @@ def _get(path: str, params: dict | None = None, *, need_token: bool = True) -> d
             if e.code == 429 and attempt < 3:
                 time.sleep(20 * (attempt + 1))
                 continue
-            if e.code in (401, 403) and not tok:
-                raise LeadertapeError("Discogs needs a token to read a link. Make a free one at "
-                                    "https://www.discogs.com/settings/developers and save it in Settings, "
-                                    "or paste the release's Discogs page instead of its link.") from e
+            if e.code in (401, 403) and not tok:      # the app's key, no longer let in
+                _turned_away = True
+                raise LeadertapeError(TURNED_AWAY) from e
             if e.code in (401, 403):
                 raise LeadertapeError("Discogs rejected the token. Check it in Settings, or in the DISCOGS_TOKEN "
                                     "environment variable if you set one.") from e
@@ -130,16 +174,16 @@ def master_id_from_url(url: str) -> int | None:
 def earliest_vinyl(master_id: int) -> int:
     """A master's earliest vinyl pressing, else its main release."""
     versions = _get(f"/masters/{master_id}/versions", {"format": "Vinyl", "sort": "released", "sort_order": "asc",
-                                                       "per_page": 25}, need_token=False).get("versions", [])
+                                                       "per_page": 25}).get("versions", [])
     vinyl = [v for v in versions if "Vinyl" in (v.get("major_formats") or []) or "Vinyl" in (v.get("format") or "")]
     dated = sorted(vinyl, key=lambda v: str(v.get("released") or "9999"))
     if dated:
         return int(dated[0]["id"])
-    return int(_get(f"/masters/{master_id}", need_token=False)["main_release"])
+    return int(_get(f"/masters/{master_id}")["main_release"])
 
 
 def get_release(release_id: int) -> Release:
-    d = _get(f"/releases/{release_id}", need_token=False)
+    d = _get(f"/releases/{release_id}")
     main_artist = credited(d.get("artists", [])) or "Various"
     tracks = []
     for t in d.get("tracklist", []):
@@ -165,7 +209,7 @@ def get_release(release_id: int) -> Release:
 
 def find_release(artist: str, album: str, titles: list[str], catno: str = "") -> Release | None:
     """The vinyl release whose tracklist has every recorded title. The earliest pressing wins."""
-    if not token():
+    if not usable():
         return None
     queries = []
     if catno:

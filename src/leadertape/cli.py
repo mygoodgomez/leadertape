@@ -12,7 +12,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="leadertape",
         description="Rip vinyl into tagged tracks. Splits a recording into files (320 kbps MP3s unless asked for others), using its "
                     "tracklist: a text file, or a "
-                    "Bandcamp, Apple Music or Discogs link for the release. With no files given, it uses the newest "
+                    f"{links.sources()} link for the release. With no files given, it uses the newest "
                     "recording and the newest .txt tracklist in the Recordings folder.",
     )
     ap.add_argument("files", nargs="*", help="the recording (.aif, .wav, .flac or .mp3), and the tracklist as a .txt file "
@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
                 text_file = Path(f)
             elif Path(f).suffix.lower() in inputs.IMAGE_EXTS:
                 raise LeadertapeError(f"{f}: screenshots aren't read any more. Give the tracklist as text, "
-                                    "or a link to the release on Bandcamp, Apple Music or Discogs.")
+                                    f"or a link to the release on {links.sources()}.")
             else:
                 raise LeadertapeError(f"Don't know what to do with {f}.")
         if args.tracklist == "-":
@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
             text_file = inputs.newest(recordings.there(), inputs.TEXT_EXTS)
             if text_file is None:
                 raise LeadertapeError(f"No tracklist (.txt) in {recordings.path}. Put one there, or give a .txt file or a "
-                                    "Bandcamp, Apple Music or Discogs link.")
+                                    f"{links.sources()} link.")
             if not args.files:
                 gap_h = abs(text_file.stat().st_mtime - audio_file.stat().st_mtime) / 3600
                 if gap_h > 12:
