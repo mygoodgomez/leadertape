@@ -250,6 +250,8 @@ SLOW_WITHOUT_THEM = {
                      "test_unbalanced_channels_take_a_few_minutes", "test_the_input_going_silent_mid_take",
                      "test_music_first_isnt_taken_for_the_needle_up"},
     "test_record.py": {"test_the_take_is_saved_when_the_server_goes_away"},
+    "test_release.py": {"test_the_ad_hoc_disk_image_and_a_version_released_before",
+                        "test_installing_into_a_folder_of_the_tests_own"},
     "test_rig.py": {"test_wrong_speed_in_a_rip", "test_setup_checks_in_a_rip"},
     "test_serve.py": {"test_ctrl_c_stops_it_with_the_record_page_open",
                       "test_the_app_is_told_its_ready_and_uses_its_own_token",
