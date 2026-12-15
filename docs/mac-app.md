@@ -79,7 +79,7 @@ Decisions that shape the rest:
 | The oldest macOS | Decision: 14. numpy and scipy are built on Accelerate from 14, and are about 40 MB bigger for 13; 15 or later saves nothing more. `MACOS` at the top of `mac/build.sh` moves the wheels, ffmpeg's build and `LSMinimumSystemVersion` together |
 | Sandbox, Mac App Store | Decision: neither. The app starts Python and ffmpeg and writes where it's told |
 | Who it's for | Decision: other people too, so it's signed with a Developer ID and notarised (releasing.md) |
-| Where it's built | Decision: on the developer Mac, where releases are signed, so the update key never goes to GitHub. A Mac build in GitHub Actions once the repo is public (#17) |
+| Where it's built | Decision: on the developer Mac, where releases are signed, so the update key never goes to GitHub. |
 | A recording the person already has | Decision: used where it is, never copied, never trashed |
 | A recording that has moved | Decision: "Locate…", checked by its checksum; no bookmarks |
 | The files made | Decision: not followed after the success screen. File › Show in Finder only there; no dragging them out of the window |
