@@ -1,0 +1,122 @@
+# Working on Leadertape
+
+For coding agents, and anyone else changing Leadertape. What Leadertape does, and running it from source, are in the
+[README](README.md); how the Mac app is put together is in [docs/mac-app.md](docs/mac-app.md); releases and updates
+are in [docs/releasing.md](docs/releasing.md); the website and update feed are in [site/README.md](site/README.md).
+This file is the rest: setting up, checking a change, how work reaches `main`, and the rules the app keeps to.
+
+
+## The parts
+
+| Where | What |
+|---|---|
+| `src/leadertape/` | The engine, in Python: the command line (`cli.py`), the server the page talks to (`server/`), finding the tracks, cleanup, making the files |
+| `web/` | The page: React, TypeScript, Vite, Tailwind. Built into `src/leadertape/server/static/` (git-ignored) |
+| `mac/` | The Mac app: a Swift shell (`mac/Sources/Leadertape/`) around the engine and the page, and the scripts that build, check, install and release it |
+| `site/` | leadertape.app: a Cloudflare Worker serving the home page and the update feed |
+| `tests/` | The engine's tests, and the page's browser tests (Playwright), in pytest |
+| `docs/` | How the Mac app and its releases are set up |
+
+
+## Setting up
+
+- **Python 3.13 by name.** `"$(brew --prefix)/bin/python3.13" -m venv .venv`, then `.venv/bin/pip install -e '.[dev]'`
+  (installing builds the page too, with Node.js). Homebrew's plain `python3` may be newer than Leadertape is tested
+  on.
+- **The browsers for the tests:** `.venv/bin/playwright install chromium webkit`, once, and again whenever Playwright
+  is updated (every browser test then fails with "Executable doesn't exist").
+- **`site/`'s tools** come from `npm ci` in `site/`; its scripts run it if needed.
+- **The Mac app's build cache** is `mac/.cache` (Python, ffmpeg, Sparkle and the build tools, several hundred MB,
+  git-ignored). In a new worktree, clone it from the main checkout first, so the first build doesn't start from
+  nothing: `cp -cR <main checkout>/mac/.cache mac/.cache` (an APFS clone: instant, no extra space).
+- **Discogs.** Run from source, Leadertape has no Discogs key, so Discogs links need a personal token (README,
+  "Discogs token"); nothing else does, and the tests never ask Discogs. The Mac app's key is
+  `src/leadertape/discogs-app.json`, git-ignored and never committed; only a build that's handed out needs it.
+- **Never use real Leadertape data for a check.** Anything a script or an agent starts gets `LEADERTAPE_HOME`,
+  `LEADERTAPE_CACHE`, `LEADERTAPE_ENV` and its folders pointed at a temporary place. The tests and `mac/check.sh` do
+  this themselves.
+
+
+## Checking a change
+
+Run the whole suite before and after a change, and write the counts in the pull request. Then what the parts touched
+need:
+
+| A change to | Run | Takes about |
+|---|---|---|
+| anything | `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest` (the browser tests can't be skipped) | 4 minutes |
+| the page (`web/`) | `npm run typecheck` in `web/`, and the browser tests in Safari's engine: `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (four at a time: the recording tests need the cores) | 1¼ minutes |
+| `server/schemas.py` | `.venv/bin/python -m leadertape.server.openapi`, and commit `web/src/api.gen.ts` | |
+| the Mac app (`mac/`), or what it shows of the engine | `swift test` in `mac/` (run `mac/sparkle.sh` once first), then `mac/check.sh`, which builds the app for checks and runs it on a pretend interface | seconds, then 3 minutes |
+| `site/` | `site/check.sh` (the Worker on this Mac, nothing online) | 10 seconds |
+
+- **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
+  by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
+  pull request says which and why.
+- **After changing a test that waits on something**, run this three times:
+  `.venv/bin/pytest -q -n 12 tests/test_e2e.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py`
+- **What no script sees** (the menu bar, the Dock, notifications, macOS's questions, light and dark): the pull request
+  lists what was looked at by eye, and what wasn't. docs/mac-app.md, "Checking it", says what each check covers.
+- `mac/build.sh` alone makes `dist/Leadertape.app` (about a minute from its cache; ffmpeg's first build adds one or two). `mac/install.sh` puts a signed build in
+  Applications, and needs the maintainer's signing identity.
+
+
+## Branches, commits and pull requests
+
+- **A branch for each piece of work**, from `main`, named for what it's for, with a prefix for its kind: `feature/`,
+  `bugfix/`, `docs/`, `tests/`, `chore/` (`docs/how-the-mac-app-is-set-up`, `bugfix/run-out-missed-on-quiet-music`).
+  Never named after the tool or agent that made it.
+- **Commit on the branch that's checked out**, and commit, push or open a pull request only when asked. Don't switch to
+  `main` or make another branch unless asked.
+- **Never merge a pull request, or take one out of draft.** The maintainer merges to `main`. Get the branch ready (the
+  checks above, up to date with `main`), say what's done, and stop.
+- **A pull request says** what changed and why, what was run (with the counts), what was looked at by eye, and what
+  wasn't done. `Closes #N` for the issue it finishes.
+- **Issues from before this repo** are in `mygoodgomez/vinylrip`, which this repo's history was made from: write them
+  `vinylrip#N`, and this repo's `#N`.
+
+
+## Writing
+
+- **No people's names** in docs, comments, the changelog, commit messages or pull requests, and no "X decided": state
+  the decision itself, "Decision: …". The copyright and licence lines name the copyright holder, as they must.
+- **Don't name commercial audio-restoration or mastering products, or compare Leadertape with them,** anywhere in the
+  repo, in commits or in pull requests. Describe Leadertape's own declick, decrackle, dehiss and limiter on their own
+  terms. ffmpeg's filters can be named.
+- **The words the page uses** (a *recording*, *release info*, *ID tracks*, a track's *start* and *end*, folders written
+  "Music › Leadertape › …") are in docs/mac-app.md, "Rules for changing it". Use the page's own parts
+  (`web/src/ui.tsx`) and colours: no rounded corners, no new font.
+- **`CHANGELOG.md`** is what the update window shows as what's new: its header says how an entry is written. Each
+  release's entry is drafted from the pull requests merged since the last, and edited by the maintainer before release.
+
+
+## How Leadertape behaves
+
+Rules a change keeps to, beyond what the docs say about the Mac app:
+
+- **No confirmation dialogs.** Make a destructive action recoverable instead: a rip goes to the Trash, where the
+  Finder's Put Back restores it. The one exception is deleting a rip, which asks first in its "Delete rip" modal: keep
+  it, and don't add others. If something can't be made recoverable, say so and ask.
+- **A track is its start and end.** On Review the person sets each track's in and out points, and never thinks about
+  splits: splits are the engine's own business. No interface, notices or shortcuts about moving them; a check is
+  worded in terms of a track's start or end, and setting one deals with it.
+- **Leadertape never sets the interface's sample rate.** It records at the rate the interface is set to, shows it, and
+  says to change it in Audio MIDI Setup or the interface's own app: the rate is shared with every other app using the
+  device. No rate setting; a feature that needs another rate converts the file afterwards.
+- **Checks never switch a real interface's sample rate** (some click their relays on every change): use the pretend
+  interface (`--fake-input`). If a real one is needed, ask first.
+- **A Mac app, used on the Mac it runs on.** Nobody uses it from a phone or another computer: the server listens on
+  127.0.0.1 only, and nothing is traded away for those cases.
+- **Discogs works without asking.** The app carries Leadertape's own key; a personal token is asked for only when that
+  key can't be used, and Settings has no Discogs pane otherwise.
+- **The Mac shell knows nothing about rips**, and `leadertape serve` in a browser keeps working as it does:
+  docs/mac-app.md, "Rules for changing it".
+
+
+## Ask first
+
+- **What only the maintainer does:** signing and notarising, the update signing key, releasing (`mac/release.sh`, the
+  GitHub release, `site/publish-feed.sh`), and deploying `site/` (`npx wrangler deploy` changes leadertape.app for
+  everyone). Never read, export or change anything in the keychain.
+- **An outside service**, or a new way of counting or sending anything: Leadertape sends nothing about its users but
+  the update check (README, "Updates").
