@@ -1,0 +1,14 @@
+// leadertape.app: the home page (public/) and the update feed with its count (src/index.js). See README.md.
+{
+  "name": "leadertape",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "leadertape.app", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "public" },
+  // The feed, as release.sh made and signed it (publish-feed.sh puts it here).
+  "kv_namespaces": [{ "binding": "FEED", "id": "FEED_ID" }],
+  // The day's checks for each version (schema.sql; users.sh reads them).
+  "d1_databases": [{ "binding": "COUNTS", "database_name": "leadertape-counts", "database_id": "COUNTS_ID" }]
+}

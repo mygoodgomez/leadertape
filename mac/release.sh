@@ -327,8 +327,7 @@ if [ $KIND = release ]; then
   echo "1. The disk image, as the GitHub release $TAG of $REPO, named as it is, so it's at"
   echo "   $DOWNLOAD"
   echo "   (gh release create $TAG \"$DMG\" --repo $REPO --title \"Leadertape $VERSION\" --notes-file <what's new>)"
-  echo "2. Then appcast.xml, as it is (it's signed: an edit breaks it), to where https://leadertape.app/appcast.xml is"
-  echo "   served (the Cloudflare Worker, issue vinylrip#166). Every copy that checks finds $VERSION from then on."
+  echo "2. Then the feed: site/publish-feed.sh \"$OUT/appcast.xml\". Every copy that checks finds $VERSION from then on."
 else
   echo "$DMG"
   echo

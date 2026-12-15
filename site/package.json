@@ -1,0 +1,8 @@
+{
+  "name": "leadertape-site",
+  "private": true,
+  "description": "leadertape.app: the home page, and the update feed with its count of checks by version",
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}
