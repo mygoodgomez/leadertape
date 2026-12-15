@@ -143,3 +143,36 @@ def test_where_leadertape_keeps_its_own_things(monkeypatch, tmp_path):
         assert (paths.home(), paths.cache(), paths.previews(), paths.env_file()) == (
             tmp_path / "elsewhere/home", tmp_path / "elsewhere/cache", tmp_path / "elsewhere/cache/previews",
             tmp_path / "elsewhere/env")
+
+
+@pytest.mark.parametrize("says_its_length", [True, False])
+def test_a_download_past_the_cap_is_refused_and_not_tried_again(monkeypatch, says_its_length):
+    import io
+    import urllib.request
+
+    asked = []
+
+    class Answer(io.BytesIO):
+        def __init__(self):
+            super().__init__(b"x" * (metadata.MAX_DOWNLOAD + 10))
+            self.headers = {"Content-Length": str(metadata.MAX_DOWNLOAD + 10)} if says_its_length else {}
+
+        def read(self, n=-1):
+            asked.append(n)
+            return super().read(n)
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, **kw: Answer())
+    with pytest.raises(metadata.TooBig, match=r"more than 50 MB"):
+        metadata.fetch("https://img.test/huge.jpg")
+    # Told the length, nothing's read; otherwise no more than the cap and a byte; and never a second time.
+    assert asked == ([] if says_its_length else [metadata.MAX_DOWNLOAD + 1])
+
+
+def test_a_download_within_the_cap_is_read_whole(monkeypatch):
+    import io
+    import urllib.request
+
+    class Answer(io.BytesIO):
+        headers = {"Content-Length": "4"}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, **kw: Answer(b"TEST"))
+    assert metadata.fetch("https://img.test/a.jpg") == b"TEST"

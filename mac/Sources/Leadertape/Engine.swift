@@ -54,7 +54,8 @@ final class Engine {
     private(set) var port: Int?
     private var process: Process?
     private var stdin: Pipe?
-    private var pending = Data()
+    /// Counts the starts, so a line from an engine started before this one is passed over.
+    private var started = 0
     private var stopping = false
     private var readyBy: DispatchWorkItem?
     private var lastBusy: String?
@@ -106,7 +107,8 @@ final class Engine {
     func start() {
         stopping = false
         port = nil
-        pending = Data()
+        started += 1
+        let this = started
         let p = Process()
         do {
             try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -127,9 +129,18 @@ final class Engine {
             p.standardInput = input
             p.standardOutput = output
             p.standardError = log
+            // This start's output has a buffer of its own, which only its handler, on the pipe's queue, touches; each
+            // whole line goes to the main queue, where it's read (`received`), unless the engine was started again.
+            let lines = Lines()
             output.fileHandleForReading.readabilityHandler = { [weak self] h in
                 let data = h.availableData
-                if data.isEmpty { h.readabilityHandler = nil } else { self?.received(data) }
+                if data.isEmpty { h.readabilityHandler = nil; return }
+                let whole = lines.add(data)
+                guard !whole.isEmpty else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.started == this else { return }
+                    whole.forEach(self.received)
+                }
             }
             p.terminationHandler = { [weak self] p in
                 DispatchQueue.main.async { self?.ended(p) }
@@ -147,8 +158,12 @@ final class Engine {
         let late = DispatchWorkItem { [weak self] in
             guard let self, self.process === p, self.port == nil else { return }
             note("engine not ready after 60 s: stopped")
-            self.stop()
-            self.onFailed?(false, "Leadertape's engine didn't get ready within a minute.")
+            // Stopping can take some seconds (`stop`): waited for off the main queue, so the window doesn't freeze.
+            let stopping = self.beginStopping()
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let stopping { Engine.halt(stopping.process, stdin: stopping.stdin) }
+                DispatchQueue.main.async { self.onFailed?(false, "Leadertape's engine didn't get ready within a minute.") }
+            }
         }
         readyBy = late
         DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: late)
@@ -167,47 +182,38 @@ final class Engine {
         onFailed?(wasReady, wasReady ? "Leadertape's engine stopped." : "Leadertape's engine stopped before it was ready.")
     }
 
-    private func received(_ data: Data) {
-        pending.append(data)
-        while let nl = pending.firstIndex(of: 0x0A) {
-            let line = pending[pending.startIndex..<nl]
-            pending.removeSubrange(pending.startIndex...nl)
-            guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let t = obj["t"] as? String
-            else {
-                note("engine said something that isn't a line for the shell: \(String(decoding: line, as: UTF8.self))")
-                continue
-            }
-            switch t {
-            case "ready":
-                guard let port = (obj["port"] as? NSNumber)?.intValue else { continue }
-                note("engine ready on port \(port), version \(obj["version"] ?? "?")")
-                let places = obj["settings"] as? [String: Any]
-                DispatchQueue.main.async {
-                    self.readyBy?.cancel()
-                    self.settingsPlaces = places
-                    self.port = port
-                    self.onReady?(port)
-                }
-            case "notify":
-                note("notification (\(obj["kind"] ?? "?")): \(obj["text"] ?? "")")
-                DispatchQueue.main.async { self.onNotify?(obj) }
-            case "activity":
-                let busy = obj["busy"] as? String, recording = obj["recording"] as? Bool ?? false
-                let progress = (obj["progress"] as? NSNumber)?.doubleValue
-                if busy != lastBusy { note("engine busy: \(busy ?? "no")") }       // (not each step of its progress)
-                lastBusy = busy
-                DispatchQueue.main.async {
-                    self.onActivity?(busy)
-                    self.onRecording?(recording)
-                    self.onProgress?(progress)
-                }
-            case "reveal":
-                guard let path = obj["path"] as? String, path.hasPrefix("/") else { continue }
-                note("engine: show in the Finder, \(path)")
-                DispatchQueue.main.async { self.onReveal?(path) }
-            default:
-                note("engine sent \(t)")
-            }
+    /// A line the engine sent, on the main queue.
+    private func received(_ line: Data) {
+        guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let t = obj["t"] as? String
+        else {
+            note("engine said something that isn't a line for the shell: \(String(decoding: line, as: UTF8.self))")
+            return
+        }
+        switch t {
+        case "ready":
+            guard let port = (obj["port"] as? NSNumber)?.intValue else { return }
+            note("engine ready on port \(port), version \(obj["version"] ?? "?")")
+            readyBy?.cancel()
+            settingsPlaces = obj["settings"] as? [String: Any]
+            self.port = port
+            onReady?(port)
+        case "notify":
+            note("notification (\(obj["kind"] ?? "?")): \(obj["text"] ?? "")")
+            onNotify?(obj)
+        case "activity":
+            let busy = obj["busy"] as? String, recording = obj["recording"] as? Bool ?? false
+            let progress = (obj["progress"] as? NSNumber)?.doubleValue
+            if busy != lastBusy { note("engine busy: \(busy ?? "no")") }       // (not each step of its progress)
+            lastBusy = busy
+            onActivity?(busy)
+            onRecording?(recording)
+            onProgress?(progress)
+        case "reveal":
+            guard let path = obj["path"] as? String, path.hasPrefix("/") else { return }
+            note("engine: show in the Finder, \(path)")
+            onReveal?(path)
+        default:
+            note("engine sent \(t)")
         }
     }
 
@@ -224,11 +230,24 @@ final class Engine {
     }
 
     /// Stops the engine as it asks to be: its stdin closed. It gives itself a few seconds to finish (a recording is
-    /// kept); after 8 it's ended, and after 10 killed. Then anything it started and left running is ended too.
+    /// kept); after 8 it's ended, and after 10 killed. Then anything it started and left running is ended too. On the
+    /// main queue, which waits meanwhile: quitting needs that (the take is kept before the app exits).
     func stop() {
+        guard let stopping = beginStopping() else { return }
+        Engine.halt(stopping.process, stdin: stopping.stdin)
+    }
+
+    /// The engine is being stopped, by the shell (so its end isn't a failure, `ended`): what to wait for, if it's
+    /// running. On the main queue.
+    private func beginStopping() -> (process: Process, stdin: Pipe?)? {
         stopping = true
         readyBy?.cancel()
-        guard let p = process, p.isRunning else { return }
+        guard let p = process, p.isRunning else { return nil }
+        return (p, stdin)
+    }
+
+    /// `stop`'s waiting, on any queue: it touches nothing of the Engine's.
+    private static func halt(_ p: Process, stdin: Pipe?) {
         let group = p.processIdentifier       // (Process makes the engine the leader of a process group of its own)
         try? stdin?.fileHandleForWriting.close()
         let deadline = Date().addingTimeInterval(8)
@@ -246,7 +265,7 @@ final class Engine {
     /// making a file when the engine stopped would go on to the end of its track. Given 2 s to end by themselves,
     /// they're then ended, and after 1 more killed. (A group's number isn't given to another process while any of
     /// it is left, so this reaches nothing else.)
-    private func endLeftOvers(_ group: pid_t) {
+    private static func endLeftOvers(_ group: pid_t) {
         let alive = { kill(-group, 0) == 0 }
         let deadline = Date().addingTimeInterval(2)
         while alive() && Date() < deadline { usleep(50_000) }
@@ -256,5 +275,21 @@ final class Engine {
         let killBy = Date().addingTimeInterval(1)
         while alive() && Date() < killBy { usleep(50_000) }
         if alive() { kill(-group, SIGKILL) }
+    }
+}
+
+/// The engine's output, as it comes, made into whole lines: one for each start of it, used on its pipe's queue only.
+final class Lines {
+    private var pending = Data()
+
+    /// The lines `data` finishes, without their newlines; what's after the last newline waits for the rest.
+    func add(_ data: Data) -> [Data] {
+        pending.append(data)
+        var whole: [Data] = []
+        while let nl = pending.firstIndex(of: 0x0A) {
+            whole.append(Data(pending[pending.startIndex..<nl]))
+            pending.removeSubrange(pending.startIndex...nl)
+        }
+        return whole
     }
 }
