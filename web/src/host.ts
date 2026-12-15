@@ -56,6 +56,9 @@ export interface HostEvents {
   shortcuts: Record<string, never>;
   /** Whether macOS lets Leadertape record changed (the app checks each time it comes to the front). */
   microphone: { allowed: MicrophoneAllowed };
+  /** One of the app's switches, set by the app itself: "Check for updates automatically", by the answer to the
+   * question the updater asks at the second launch. */
+  appSwitch: { switch: AppSwitch; on: boolean };
 }
 export type HostEventName = keyof HostEvents;
 
@@ -148,8 +151,9 @@ export function useHostEvent<N extends HostEventName>(name: N, fn: (detail: Host
   useEffect(() => onHost(name, (d) => latest.current(d)), [name]);
 }
 
-/** The switches as this page last set them, over what the app said when the page loaded. */
+/** The switches as this page or the app last set them, over what the app said when the page loaded. */
 const switched: Partial<Record<AppSwitch, boolean>> = {};
+onHost("appSwitch", ({ switch: name, on }) => { switched[name] = on; });
 
 export const host = {
   /** True inside the Mac app. Looked at when asked, not when this file loads: the stand-in of `--fake-host` is

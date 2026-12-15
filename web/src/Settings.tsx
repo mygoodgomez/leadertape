@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Settings } from "./api";
-import { host, type AppSwitch, type NotificationsAllowed } from "./host";
+import { host, useHostEvent, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
@@ -138,6 +138,7 @@ function TheApp() {
 
 function AppSwitchRow({ name, label }: { name: AppSwitch; label: string }) {
   const [on, setOn] = useState(() => host.appSwitch(name));
+  useHostEvent("appSwitch", (d) => { if (d.switch === name) setOn(d.on); });     // set by the app itself
   return (
     <SwitchLine label={label} checked={on} onChange={(v) => {
       setOn(v);

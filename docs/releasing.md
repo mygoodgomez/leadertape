@@ -235,7 +235,8 @@ with a Developer ID of the same team as the copy.
 **The switch and Sparkle are one** (`UpdateSwitch`). Once "Check for updates automatically" has been switched in
 Settings, Sparkle's `automaticallyChecksForUpdates` follows it, from launch and as it's switched, so Sparkle never asks.
 Until then Sparkle asks once, at the second launch ("Check for updates automatically?", “Don't Check”, “Check
-Automatically”), and the answer sets the switch. Before the answer, the switch shows on and Sparkle doesn't check.
+Automatically”), and the answer sets the switch, in Settings at once if it's showing. Before the answer, the switch
+shows on and Sparkle doesn't check.
 
 **Never in the middle of something** (`UpdateWait`), from what the engine's `activity` lines say is running. An update a
 check by itself finds meanwhile shows nothing (Sparkle's gentle reminders), and its window comes once nothing runs. A

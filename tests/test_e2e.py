@@ -3766,6 +3766,17 @@ def test_the_app_switches_in_the_browser(fake_host_server, page):
     page.goto(fake_host_server + "#/")                    # Settings again: as it was left
     page.goto(fake_host_server + "#/settings")
     expect(updates).to_have_attribute("aria-checked", "false")
+    # Set by the app itself, as Sparkle's question answered does (issue #16): shown at once, Settings still open, and
+    # as it was left when Settings is shown again. Only the switch named.
+    host_send(page, "appSwitch", switch="check_for_updates", on=True)
+    expect(updates).to_have_attribute("aria-checked", "true")
+    host_send(page, "appSwitch", switch="check_for_updates", on=False)
+    expect(updates).to_have_attribute("aria-checked", "false")
+    expect(switches["Show the recording in the menu bar"]).to_have_attribute("aria-checked", "true")
+    page.goto(fake_host_server + "#/")
+    page.goto(fake_host_server + "#/settings")
+    expect(updates).to_have_attribute("aria-checked", "false")
+    assert host_calls(page, "setAppSwitch") == [{"name": "setAppSwitch", "args": ["check_for_updates", False]}]
 
 
 def test_notifications_are_asked_for_when_switched_on_in_the_browser(fake_host_folders_server, page):

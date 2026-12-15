@@ -1116,6 +1116,16 @@ ok "Sparkle's question, asked at the second launch, answered “Don't check”: 
 click "$I" "Check for updates automatically"
 until_said "$I" updates.checks_by_itself True 5
 ok "switched on in Settings: Sparkle checks by itself"
+# Set by the shell itself, as the answer to Sparkle's question does (issue #16), with Settings showing: the page's
+# switch follows at once, without Settings being opened again, and Sparkle with it.
+DONE=$(( DONE + 1 ))
+printf '{"n": %d, "fromHere": {"check_for_updates": false}}\n' "$DONE" > "$I.do"
+kill -USR2 "$SHELL_PID"
+until_said "$I" switches.in_page.n "$DONE" 10
+until_said "$I" switches.values.check_for_updates False 5
+until_page "$I" "$SWITCHES" "true true false" 5
+until_said "$I" updates.checks_by_itself False 5
+ok "set by the shell with Settings showing, as Sparkle's answer sets it: off in Settings at once, and Sparkle with it"
 all_quit
 ok "quit: nothing of the app's left running"
 

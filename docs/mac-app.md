@@ -291,6 +291,7 @@ Shell → page:
 | `showInFinder` | what the success screen's folder line does |
 | `shortcuts` | what `?` does |
 | `microphone`, with `allowed` | New rip's line about the microphone comes or goes |
+| `appSwitch`, with `switch` and `on` | a switch the shell set itself (Sparkle's question answered): Settings shows it at once |
 
 **The pretend app.** `leadertape serve --fake-host` (hidden) serves the page with `window.leadertapeHost` set to a
 stand-in, so everything behind `host.native` can be seen and tested in a browser. The stand-in is
@@ -486,7 +487,9 @@ in the menu bar", "Show progress on the Dock icon", and "Check for updates autom
 - `appSwitches[.menuBar]` (`.dockProgress`, `.checkForUpdates`) says whether one is on, and `appSwitches.observe(…)`
   hears it change: the menu bar item, the Dock's bar and updates each obey theirs at once.
 - "Check for updates automatically" is on until it's switched off, and isn't kept until it's switched
-  (`appSwitches.chosen` is nil until then), so Sparkle can still ask once, early on (releasing.md).
+  (`appSwitches.chosen` is nil until then), so Sparkle can still ask once, early on (releasing.md). The answer sets
+  the switch from the shell (`switchedFromHere`), which sends the page the `appSwitch` event: Settings, if it's
+  showing, shows the answer at once.
 - An `open_at_login` an older build kept is dropped at launch, and never given to the page.
 
 
