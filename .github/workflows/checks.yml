@@ -1,0 +1,105 @@
+# The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, for every pull request and every push to
+# main. The four jobs are required before a pull request merges (the ruleset on main). What no runner can do stays on
+# the developer Mac: what's looked at by eye, a real interface, mac/check.sh until it's reliable here, and everything
+# to do with signing and releasing. No secrets: nothing here signs, releases or asks Discogs.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main, feature/checks-on-github-actions]
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "Also run: mac/check.sh, or the waiting tests three times"
+        type: choice
+        options: [nothing, mac-check, waiting-tests]
+        default: nothing
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine-and-page:
+    name: Engine and page
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: The whole suite, the browser tests in Chromium, the release tests too
+        run: LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest
+
+  safari:
+    name: Safari's engine
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          browsers: webkit
+      - name: The page's types
+        working-directory: web
+        run: npm run typecheck
+      - name: The browser tests, in WebKit
+        run: LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest tests/test_e2e.py
+
+  swift:
+    name: Swift
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mac/.cache/sparkle
+          key: sparkle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/sparkle.sh') }}
+      - run: mac/sparkle.sh
+      - working-directory: mac
+        run: swift test
+
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: site/check.sh
+
+  # On demand only, and not required: mac/check.sh drives the real app in a window, on the pretend interface, which a
+  # runner's logged-in session may or may not allow; and the tests that wait on something, three times over (AGENTS.md,
+  # "After changing a test that waits on something").
+  mac-check:
+    name: mac/check.sh
+    if: github.event_name == 'workflow_dispatch' && inputs.what == 'mac-check'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: mac/sparkle.sh
+      - run: mac/check.sh
+
+  waiting-tests:
+    name: The waiting tests, three times
+    if: github.event_name == 'workflow_dispatch' && inputs.what == 'waiting-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Three times
+        run: |
+          for i in 1 2 3; do
+            echo "::group::Run $i"
+            LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q tests/test_e2e.py tests/test_record.py tests/test_notifications.py \
+              tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py
+            echo "::endgroup::"
+          done
