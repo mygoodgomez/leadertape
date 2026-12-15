@@ -6,7 +6,7 @@ can do now, or what works better. No dates or commit names: the feed has the dat
 
 ## 0.5.0
 
-First release.
+The first public beta of Leadertape. There are still bugs being worked out.
 
 - Record a side of a record from your audio interface, or open a recording you already have.
 - Paste a link to the release on Bandcamp, Apple Music or Discogs, or type the tracklist, and Leadertape finds where each track starts and ends.
