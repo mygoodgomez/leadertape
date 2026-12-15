@@ -139,7 +139,7 @@ def test_a_discogs_page_pasted():
                              ("B1", "Another One", "DJ Chupacabra*", "Modem", "4:30")]
 
 
-# A Discogs page as it copies now (Nik's, December 2026): the cover's caption and "More images" between the title
+# A Discogs page as it copies now (December 2026): the cover's caption and "More images" between the title
 # line and the label, and no "Tracklist" heading.
 COWGIRL = """Underworld – Cowgirl
 Underworld - Cowgirl album cover

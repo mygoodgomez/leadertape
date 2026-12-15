@@ -60,8 +60,8 @@ export type HostEventName = keyof HostEvents;
 
 /** What only the app can do, switched in Settings › General › The app: the recording in the menu bar, progress on
  * the Dock icon, checking for updates by itself. The app keeps them, and what each is until it's switched is here and
- * in the app's Switches.swift. (Open at login was one, until Nik took it out on 13 December 2026: there's no need
- * for it, and it could only complicate things. Not to be added back.) */
+ * in the app's Switches.swift. (Open at login was one until 13 December 2026. Decision: taken out, as there's no need
+ * for it and it could only complicate things. Not to be added back.) */
 export type AppSwitch = "menu_bar" | "dock_progress" | "check_for_updates";
 export const APP_SWITCHES: Record<AppSwitch, boolean> = { menu_bar: true, dock_progress: true, check_for_updates: true };
 

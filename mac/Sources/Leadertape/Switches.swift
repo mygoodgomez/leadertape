@@ -4,8 +4,8 @@
 // preferences (`Kept["Switches"]`), here, for the menu bar item (B5), the Dock's progress (B6) and updates (C2) to
 // obey: `appSwitches[.menuBar]` says whether one is on, and `appSwitches.observe(.menuBar) { on in … }` hears it change.
 //
-// There's no "Open Leadertape at login": Nik took it out on 13 December 2026, as there's no need for it and it could
-// only complicate things. Not to be added back. What an older build kept of it is dropped at launch.
+// There's no "Open Leadertape at login". Decision (13 December 2026): taken out, as there's no need for it and it
+// could only complicate things. Not to be added back. What an older build kept of it is dropped at launch.
 //
 // For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, of a build for checks: main.swift), SIGUSR2 has the shell run
 // JavaScript in the page: `eval` in `<info file>.do`, a JSON object, whose result (a string) goes into the info file
