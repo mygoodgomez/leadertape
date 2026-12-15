@@ -143,3 +143,12 @@ private final class Both {
         #expect(both.switchedBySparkle == [on])
     }
 }
+
+@Test func aSwitchSetByTheShellIsAnEventForThePage() {
+    // Sparkle's question answered sets the switch from the shell, which tells the page (web/src/host.ts, `appSwitch`).
+    for on in [true, false] {
+        let event = switchedEvent(.checkForUpdates, on)
+        #expect(event["switch"] as? String == "check_for_updates")
+        #expect(event["on"] as? Bool == on)
+    }
+}

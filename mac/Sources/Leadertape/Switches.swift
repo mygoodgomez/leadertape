@@ -16,8 +16,9 @@
 // moved into Applications (Applications.swift): `said` as for `press`. With `update`, "check" or "background", the shell
 // checks for updates, as Check for Updates… or as a check by itself (Updates.swift); with "press:TITLE", it presses the
 // button of that title in Sparkle's windows, a launch that's seen (`said` as for `press`). With `appearance`, "light"
-// or "dark", the whole app is drawn so, as if the Mac were (for screenshots). (The object can carry more for Finder.swift:
-// it says.)
+// or "dark", the whole app is drawn so, as if the Mac were (for screenshots). With `fromHere`, {name: true or false},
+// the shell sets those switches itself, as Sparkle's question answered does (`switchedFromHere`). (The object can
+// carry more for Finder.swift: it says.)
 
 import AppKit
 import WebKit
@@ -87,6 +88,9 @@ let appSwitches = Switches()
 
 /// What mac/check.sh has had run in the page, and what it gave back.
 private var inPage: [String: Any] = [:]
+/// The page's `appSwitch` event (web/src/host.ts): a switch the shell set itself.
+func switchedEvent(_ name: AppSwitch, _ on: Bool) -> [String: Any] { ["switch": name.rawValue, "on": on] }
+
 private var checkSignal: DispatchSourceSignal?
 /// The switches the menu bar item, the Dock and updates have heard change, in a launch for a check: that they would.
 private var checkHeard: [String] = []
@@ -118,13 +122,11 @@ extension AppDelegate {
     }
 
     /// A switch set by the shell itself (Sparkle's question answered: Updates.swift), as if the person had: kept, told
-    /// to what follows it, and given to the page, as it is now (for Settings, next shown) and as it loads again.
+    /// to what follows it, and given to the page, at once (Settings, if it's showing, shows it: issue #16) and as it
+    /// loads again.
     func switchedFromHere(_ name: AppSwitch, _ on: Bool) {
         setSwitch(name.rawValue, on)
-        if screen == "page" {
-            web.evaluateJavaScript("window.leadertapeHost && window.leadertapeHost.switches && "
-                                   + "(window.leadertapeHost.switches.\(name.rawValue) = \(on))")
-        }
+        send("appSwitch", switchedEvent(name, on))
     }
 
     /// What the shell puts in the page as it loads (`pageScript`): the switches and the rest as they are now, so a page
@@ -159,6 +161,9 @@ extension AppDelegate {
             return writeInfo()
         }
         if let front = what["front"] as? Bool { notices.pretendFront = front }
+        if let set = what["fromHere"] as? [String: Bool] {   // as Sparkle's question answered sets a switch
+            for (name, on) in set { if let name = AppSwitch(rawValue: name) { switchedFromHere(name, on) } }
+        }
         if let look = what["appearance"] as? String {        // the whole app's, Sparkle's windows too, for a screenshot
             NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
         }
