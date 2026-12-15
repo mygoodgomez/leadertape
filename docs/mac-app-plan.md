@@ -1624,8 +1624,8 @@ still change.
 - **The rest of the name's checks:** the USPTO's search shows nothing for it (12 December). Not looked at yet: the
   UK's and the EU's trademark registers, and the handles (`leadertape`, `leadertapeapp`). leadertape.com belongs to a
   maker of foam tape. Before selling it, a trademark lawyer's search.
-- **The repo's new name:** a public `leadertape` repo, made as issue vinylrip#86 says. Until then this one is still
-  `mygoodgomez/vinylrip`, and so is the README's clone line.
+- **The repo's new name:** `mygoodgomez/leadertape`, made from this one's history as issue vinylrip#86 says.
+  `mac/github-repo` (the release's address and the licence notice's source link) and the README's clone line name it.
 - **The Apple Developer Program:** applied for on 13 December, waiting for Apple to approve it. Until then builds are
   signed ad hoc, and macOS may ask for the microphone again after each one. Once it's approved: the certificate and
   the notarisation profile, as C1's steps say.
