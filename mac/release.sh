@@ -37,8 +37,9 @@
 # 8. The update feed (mac/appcast.py): the disk image signed for Sparkle, with the key in the keychain, which
 #    must be the one the app was built with (mac/sparkle-public-key.txt); its entry, with what's new from
 #    CHANGELOG.md, put first in a copy of the feed as published; and the feed signed. Written as appcast.xml beside the
-#    disk image. Nothing is published: it ends by saying what to upload where.
-# 9. Tagged v<version>, to be pushed to origin.
+#    disk image, with what's new as Leadertape-<version>-notes.md, for the GitHub release's notes.
+# 9. Tagged v<version>. Nothing is published: it ends with the commands that publish it (mac/publish-steps.sh), each a
+#    line to paste as it is: the tag pushed, the GitHub release, then the feed.
 #
 # Without an identity it makes an image signed ad hoc (Leadertape-<version>-ad-hoc.dmg); with an identity but no
 # notarisation profile, a signed one (…-not-notarised.dmg). Neither is notarised, so neither is for handing out:
@@ -360,12 +361,14 @@ for f in "${SOURCES[@]}"; do
 done
 
 # ---- 8. The update feed.
-DOWNLOAD=https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")
+NOTES=$OUT/Leadertape-$VERSION-notes.md
+rm -f "$NOTES"
 if [ $KIND = release ]; then
   say "The update feed"
   [ "$(plist SUPublicEDKey)" = "$SPARKLE_KEY" ] || refuse "the app was built with the key for updates $(plist SUPublicEDKey), not mac/sparkle-public-key.txt's."
-  /usr/bin/python3 -I "$MAC/appcast.py" --dmg "$DMG" --version "$VERSION" --build "$BUILD" --url "$DOWNLOAD" \
-    --public-key "$SPARKLE_KEY" --out "$OUT/appcast.xml" ${LEADERTAPE_APPCAST:+--feed "$LEADERTAPE_APPCAST"} \
+  /usr/bin/python3 -I "$MAC/appcast.py" --dmg "$DMG" --version "$VERSION" --build "$BUILD" \
+    --url "https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")" --public-key "$SPARKLE_KEY" \
+    --out "$OUT/appcast.xml" --notes "$NOTES" ${LEADERTAPE_APPCAST:+--feed "$LEADERTAPE_APPCAST"} \
     ${LEADERTAPE_SPARKLE_KEY_FILE:+--key-file "$LEADERTAPE_SPARKLE_KEY_FILE"} ||
     refuse "the update feed couldn't be made (above)."
 else
@@ -380,15 +383,10 @@ if [ $KIND = release ]; then
   echo "sha256 $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
   printf '%s\n' "${BESIDE[@]}"
   echo "$OUT/appcast.xml"
+  echo "$NOTES"
   echo
-  echo "Tagged $TAG: push it with \`git push origin $TAG\`. (Made by mistake? \`git tag -d $TAG\` undoes it, before it's pushed.)"
-  echo
-  echo "Nothing is published yet. In this order, once the tag is pushed:"
-  echo "1. The disk image, as the GitHub release $TAG of $REPO, named as it is, so it's at"
-  echo "   $DOWNLOAD"
-  echo "   and beside it the source archives, which the licences' README.txt in the app says are there:"
-  echo "   (gh release create $TAG$(printf ' "%s"' "$DMG" "${BESIDE[@]}") --repo $REPO --title \"Leadertape $VERSION\" --notes-file <what's new>)"
-  echo "2. Then the feed: site/publish-feed.sh \"$OUT/appcast.xml\". Every copy that checks finds $VERSION from then on."
+  echo "Tagged $TAG."
+  "$MAC/publish-steps.sh" "$VERSION" "$REPO" "$DMG" "$NOTES" "$OUT/appcast.xml" "${BESIDE[@]}"
 else
   echo "$DMG"
   printf '%s\n' "${BESIDE[@]}"

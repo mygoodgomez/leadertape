@@ -15,7 +15,7 @@ Cloudflare's free plan covers it: 100,000 requests, 100,000 database writes and 
 
 ```
 site/check.sh                                # the Worker on this Mac, with stores of its own: nothing online
-site/publish-feed.sh dist/release/appcast.xml  # a release's feed, after mac/release.sh: checks its signature,
+site/publish-feed.sh dist/appcast.xml        # a release's feed, after mac/release.sh: checks its signature,
                                              # publishes it, and waits until leadertape.app serves it
 site/users.sh [DAYS]                         # the checks counted each day, by version: about how many copies are in use
 npx wrangler deploy                          # (in site/) the Worker and the home page, after a change to either

@@ -122,7 +122,7 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
    (unset for the first, which starts a new feed). Its header says each step. Before building it refuses a version
    tagged before (here or on origin), a build number not higher than the feed's newest (or, without a feed, the newest
    tag's), changes not committed, and a release without the update key, the Discogs key or a `CHANGELOG.md` entry.
-   It also refuses source pinned for a mutagen or scipy other than `mac/requirements.lock`'s. Then:
+   It also refuses source pinned for a mutagen other than `mac/requirements.lock`'s. Then:
    - the source archives are fetched into `mac/.cache/src`, if they aren't there, and each is checked against its
      pinned hash (one that doesn't match is refused and deleted, so the next run fetches it again);
    - `mac/build.sh` builds and signs, without `check.sh`'s hooks (an app built with them is refused), and every program
@@ -139,14 +139,17 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
      download's address, length and signature) put first in a copy of the published feed; then the feed signed
      (`sign_update` embeds the signature at its end: an edit by hand breaks it) and both signatures checked. A
      published feed that isn't signed with the key, or whose newest build isn't lower, is refused, its signature
-     checked before any of it is read. Written as `appcast.xml` beside the disk image;
+     checked before any of it is read. Written as `appcast.xml` beside the disk image, with what's new as
+     `Leadertape-<version>-notes.md`, for the GitHub release's notes;
    - the tag `v<version>` is made.
 
-   Nothing is published: it ends by saying what to do, in this order.
-3. **Push the tag:** `git push origin v<version>`. (Made by mistake: `git tag -d v<version>`, before it's pushed.)
+   Nothing is published: it ends with the three commands that publish it (`mac/publish-steps.sh`), each a line that
+   can be pasted into a shell as it is, from any folder, with every file named in full. Run them in this order:
+3. **Push the tag:** `git -C <checkout> push origin v<version>`. (Made by mistake: `git tag -d v<version>`, before
+   it's pushed.)
 4. **The disk image, as the GitHub release, with the source archives:** `gh release create v<version> <dmg> <the
-   archives> --repo <repo> --title "Leadertape <version>" --notes-file <what's new>`, each file named as it is. The
-   line `release.sh` prints names them all.
+   archives> --repo <repo> --title "Leadertape <version>" --notes-file <the notes>`. Not as a pre-release, even for a
+   beta: the README's download link is `releases/latest`, which skips pre-releases.
 5. **Then the feed:** `site/publish-feed.sh <dir>/appcast.xml` checks its signature, publishes it, and waits until
    leadertape.app serves exactly those bytes. Every copy that checks finds the release from then on.
 6. **Afterwards**, `site/users.sh` shows the checks counted each day, by version: about how many copies are in use.
@@ -158,7 +161,7 @@ feed entry, and ends: "NOT FOR HANDING OUT." The source archives go beside it al
 
 `tests/test_release.py` (slow, about two minutes) runs both scripts in a copy of the checkout: the ad-hoc image mounts
 read-only with Leadertape and the shortcut, and the app verifies; the source archives are beside it, each the one
-pinned, and the app's licences say where; a tagged version is refused; source pinned for a mutagen or scipy that isn't
+pinned, and the app's licences say where; a tagged version is refused; source pinned for a mutagen that isn't
 the lock's, and an archive that isn't the one pinned; the feed's entry, both signatures, a build not higher, a changed feed or the wrong
 key; and `install.sh`'s refusals.
 
@@ -303,9 +306,9 @@ The domain is bought with auto-renew on. `.app` addresses are HTTPS only.
 - **What's inside the bundle ages.** Python 3.13 has security fixes until October 2029; numpy and scipy leave old
   Pythons behind after a few years; ffmpeg has security fixes of its own. Once a year: move the pins in
   `mac/build.sh`, `mac/requirements.lock` (`mac/build.sh lock`) and `mac/build-ffmpeg.sh`, run everything, release. A
-  new mutagen or scipy in the lock needs the source pinned for it in `mac/release.sh` moved with it (`release.sh` says
-  so): for scipy, find the gfortran its macOS wheel was built with (its `__config__.py`, and its wheels workflow at the
-  tag), as `release.sh`'s comment does. The pins are what make an old version buildable again.
+  new mutagen in the lock needs the source pinned for it in `mac/release.sh` moved with it (`release.sh` says so). A
+  new scipy is refused by `mac/build.sh` if anything but `scipy.odr` links GCC's runtime libraries (mac-app.md, "The
+  bundle"). The pins are what make an old version buildable again.
 
 
 ## When it breaks in someone else's hands
