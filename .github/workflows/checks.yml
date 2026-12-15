@@ -52,9 +52,19 @@ jobs:
       - name: The page's types
         working-directory: web
         run: npm run typecheck
+      # A runner has no sound output, and WebKit plays a file in fits with nowhere to send it: the tests that check
+      # playback plays on then see it stand still. BlackHole, a virtual output, is somewhere to send it.
+      - name: A sound output, for WebKit to play to
+        run: |
+          echo "Before:"; system_profiler SPAudioDataType | grep -E '^\s+[A-Za-z].*:$|Default Output' || true
+          brew install --cask blackhole-2ch
+          sudo killall coreaudiod || true
+          sleep 5
+          echo "After:"; system_profiler SPAudioDataType | grep -E '^\s+[A-Za-z].*:$|Default Output' || true
       - name: The browser tests, in WebKit, one at a time
         run: LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e.py
       - name: The Swift tests
+        if: success() || failure()
         run: mac/sparkle.sh && cd mac && swift test
 
   site:
