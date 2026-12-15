@@ -456,7 +456,7 @@ There's nothing else to install. Python (from python-build-standalone), Leaderta
 
 The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing identity, so macOS asks for the microphone again after each build. It keeps its rips where an installed Leadertape does (see [Where it keeps things](#where-it-keeps-things)), not in this checkout's `data/`, and writes what it does to `~/Library/Logs/Leadertape/` (`shell.log`, and the engine's own `engine.log`, each started afresh at 5 MB). If its engine doesn't start, or stops, the window says so, with the end of `engine.log`, "Try again" and "Show the log".
 
-`mac/install.sh` builds it signed with your certificate and puts it in Applications; `mac/release.sh` makes the disk image, notarised, and the update feed's entry. `docs/mac-app-plan.md` says how the app was built, and why.
+`mac/install.sh` builds it signed with your certificate and puts it in Applications; `mac/release.sh` makes the disk image, notarised, and the update feed's entry, which `site/publish-feed.sh` publishes at leadertape.app (see `site/README.md`). `docs/mac-app-plan.md` says how the app was built, and why.
 
 ## Code layout
 
@@ -495,6 +495,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
   - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line, the notifications and what's running as JSON on stdout, the app's own token, and stopping when stdin closes; and what the app asks before quitting.
   - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
+- `site/`: leadertape.app, on Cloudflare: the home page and the update feed, which counts the checks by version (`site/README.md`).
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/leadertape/server/static/` (git-ignored).
   - `JobPage.tsx`: a rip's page: its stage before the tracks are ID'd (`RipStages.tsx`: Record, the recording being made, its release info), its progress (while the files are made, the tracks as a checklist), the files once made (shown once: `made_seen`), then the review (which stays after the files are made, and asks before Make files replaces files of the same names).
   - `Home.tsx`: New rip. `Rips.tsx`: every rip. `nav.ts`: the routes; `activity.ts`: what's running and the rips, for the title bar and the sidebar; `Shell.tsx`: the frame (title bar, sidebar, action bar); `host.ts`: browser or Mac app, and every message between the page and the app (the contract is in `docs/mac-app-plan.md`, A5).

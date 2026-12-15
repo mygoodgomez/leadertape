@@ -20,3 +20,5 @@ web/tsconfig.tsbuildinfo
 
 # Leadertape's Discogs app key and secret (vinylrip#83): never committed; mac/build.sh puts them in the app
 src/leadertape/discogs-app.json
+site/node_modules/
+site/.wrangler/
