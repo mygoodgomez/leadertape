@@ -1,5 +1,5 @@
-# The public half of the key Leadertape's updates are signed with (SUPublicEDKey, docs/mac-app-plan.md, C2): the
-# release key, made with Sparkle's generate_keys, whose private half is in the login keychain. One line of base64,
-# below these.
-# Until it's there, mac/build.sh uses a throwaway key and mac/release.sh refuses to make a release.
+# The public half of the key Leadertape's updates are signed with (SUPublicEDKey, docs/releasing.md, “What the Mac
+# needs, once”): the release key, made with Sparkle's generate_keys, whose private half is in the login keychain. One
+# line of base64, below these. Until it's there, mac/build.sh uses a throwaway key and mac/release.sh refuses to make a
+# release.
 9lU2SwRU36ALaI1rI4vQ6H910WKIoRNQIGmr97+L+Fw=

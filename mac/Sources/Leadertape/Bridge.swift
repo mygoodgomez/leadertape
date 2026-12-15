@@ -1,4 +1,4 @@
-// The shell's side of the bridge (docs/mac-app-plan.md, A5; the page's side is web/src/host.ts). The page posts
+// The shell's side of the bridge (docs/mac-app.md, “The bridge”; the page's side is web/src/host.ts). The page posts
 // `{name, args, id}` to `window.webkit.messageHandlers.leadertape`; the shell sends the page a `leadertape:host`
 // event, `{name, …}`, for a menu command, and `{name: "answer", id, value}` for a message that's answered.
 
@@ -61,7 +61,7 @@ extension AppDelegate: WKScriptMessageHandler {
             notices.answer(id, ask: args.first as? String == "ask")
         case "openNotificationSettings":
             openSystemSettings("notifications")            // (SystemSettings.swift)
-        case "openFilesAndFoldersSettings":     // where a folder macOS refused Leadertape is allowed (B8)
+        case "openFilesAndFoldersSettings":     // where a folder macOS refused Leadertape is allowed
             openSystemSettings("files_and_folders")
         default:
             note("the page sent \(name), which the shell doesn't know")

@@ -1,14 +1,14 @@
-// The menu bar item (docs/mac-app-plan.md, B5): while a record is being recorded, and "Show the recording in the menu
-// bar" is on (Switches.swift), a dot and the time, `● 07:42`. Clicking it opens a menu: what's happening ("Playing",
-// "Needle up", …), the levels as bars moving at the meters' rate, "Stop Recording" and "Open Leadertape". It works
-// with the window closed: it never asks the page anything.
+// The menu bar item (docs/mac-app.md, “The menu bar item”): while a record is being recorded, and "Show the recording
+// in the menu bar" is on (Switches.swift), a dot and the time, `● 07:42`. Clicking it opens a menu: what's happening
+// ("Playing", "Needle up", …), the levels as bars moving at the meters' rate, "Stop Recording" and "Open Leadertape".
+// It works with the window closed: it never asks the page anything.
 //
 // The engine says when a recording starts and when it's saved (the `recording` of its `activity` lines, as followed
-// for B3). Meanwhile the item follows /api/record/events, the stream the page's Recording follows, and stops with
-// /api/record/stop, the call the page's “Stop” makes: so the two can't disagree. The words are the engine's (the
-// status line, `status_line`); the shell only formats the time and draws the levels, as the page's meters do.
-// The stream is followed only while there's an item to show: it's let go when the recording's saved or the switch
-// is switched off, so it never keeps a level check on New rip listening after the page has left it.
+// by Quitting.swift). Meanwhile the item follows /api/record/events, the stream the page's Recording follows, and stops
+// with /api/record/stop, the call the page's “Stop” makes: so the two can't disagree. The words are the engine's (the
+// status line, `status_line`); the shell only formats the time and draws the levels, as the page's meters do. The
+// stream is followed only while there's an item to show: it's let go when the recording's saved or the switch is
+// switched off, so it never keeps a level check on New rip listening after the page has left it.
 //
 // A launch by mac/check.sh (LEADERTAPE_SHELL_INFO) writes what the item shows into the info file (`menu_bar`), and
 // can have the shell press one of its menu's items (Switches.swift). Under LEADERTAPE_UNSEEN there is no item at all:

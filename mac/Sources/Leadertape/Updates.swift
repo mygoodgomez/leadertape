@@ -1,4 +1,4 @@
-// Updates (docs/mac-app-plan.md, C2), by Sparkle 2: Leadertape › Check for Updates…, and a check by itself once a
+// Updates (docs/releasing.md, “Updates”), by Sparkle 2: Leadertape › Check for Updates…, and a check by itself once a
 // day (Info.plist's SUScheduledCheckInterval: at launch when a day has gone by since the last, then a day after) while
 // "Check for updates automatically" is on. A newer version is shown in Sparkle's window, with what's new (the
 // newest entry of CHANGELOG.md, in the feed) and "Install Update"; nothing is installed without it (Info.plist's

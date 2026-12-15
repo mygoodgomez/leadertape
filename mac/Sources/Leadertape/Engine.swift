@@ -1,6 +1,7 @@
-// The engine: `python3 -m leadertape serve --app`, as a child of the app (docs/mac-app-plan.md, A2). It says it's
-// ready, sends notifications and says what's running, as JSON lines on its stdout; it stops when its stdin closes,
-// which happens by itself if the app crashes, so nothing is left running. Its stderr is its log, engine.log.
+// The engine: `python3 -m leadertape serve --app`, as a child of the app (docs/mac-app.md, “The engine, started by the
+// app”). It says it's ready, sends notifications and says what's running, as JSON lines on its stdout; it stops when
+// its stdin closes, which happens by itself if the app crashes, so nothing is left running. Its stderr is its log,
+// engine.log.
 
 import Foundation
 
@@ -66,18 +67,19 @@ final class Engine {
     var onReady: ((Int) -> Void)?
     /// It ended, or never started, without the shell asking: whether it had been ready, and what's known of why.
     var onFailed: ((_ wasReady: Bool, _ why: String) -> Void)?
-    /// A notification it sent, `{"t": "notify", "kind", "text", "rip"}`, on the main queue: B4 shows them.
+    /// A notification it sent, `{"t": "notify", "kind", "text", "rip"}`, on the main queue: Notifications.swift shows
+    /// them.
     var onNotify: (([String: Any]) -> Void)?
-    /// What's running, as it changes (`{"t": "activity", "busy"}`: B3), on the main queue: a few words, or nil for
-    /// nothing, as also once the engine has ended.
+    /// What's running, as it changes (`{"t": "activity", "busy"}`: Quitting.swift), on the main queue: a few words, or
+    /// nil for nothing, as also once the engine has ended.
     var onActivity: ((String?) -> Void)?
     /// Whether a recording is being made, from its start until it's saved, as it changes (the same line's
-    /// `recording`: B5), on the main queue; false once the engine has ended.
+    /// `recording`: MenuBar.swift), on the main queue; false once the engine has ended.
     var onRecording: ((Bool) -> Void)?
-    /// How far an ID or a make has got, 0 to 1, as it changes (the same lines' `progress`: B6), on the main queue; nil
-    /// while none is running, as also once the engine has ended.
+    /// How far an ID or a make has got, 0 to 1, as it changes (the same lines' `progress`: Dock.swift), on the main
+    /// queue; nil while none is running, as also once the engine has ended.
     var onProgress: ((Double?) -> Void)?
-    /// A file to show in the Finder (`{"t": "reveal", "path"}`: B6), on the main queue.
+    /// A file to show in the Finder (`{"t": "reveal", "path"}`: Finder.swift), on the main queue.
     var onReveal: ((String) -> Void)?
 
     /// System Settings' places for this Mac's macOS, from the ready line: each one's words and address, by name

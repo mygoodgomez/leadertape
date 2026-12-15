@@ -414,7 +414,8 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()
     assert now["take"]["job"] == rip and now["take"]["phase"] == "recording" and now["running"] is None
-    # What the Mac app keeps the Mac awake for, and asks before quitting, in the plan's words (B3).
+    # What the Mac app keeps the Mac awake for, and asks before quitting, in the engine's words (docs/mac-app.md,
+    # “Closing, quitting and sleeping”).
     assert now["busy"] == "Recording" and now["progress"] is None and now["quit"] == {
         "heading": "A record is being recorded.", "text": "Quitting stops the recording and keeps what's recorded.",
         "keep": "Keep recording", "quit": "Stop and quit"}
@@ -532,7 +533,7 @@ def test_events_say_what_happened_since_a_page_last_looked(server, tmp_path):
 
 
 def test_the_status_line_is_the_engines():
-    """The words the Recording page and the Mac app's menu bar both show (docs/mac-app-plan.md, B5)."""
+    """The words the Recording page and the Mac app's menu bar both show (docs/mac-app.md, “The menu bar item”)."""
     from leadertape.server.recorder import status_line
     assert [status_line("recording", s) for s in ("waiting", "lead_in", "playing", "between", "run_out", "needle_up")] \
         == ["Waiting for the needle", "Lead-in", "Playing", "Between tracks", "Run-out", "Needle up"]

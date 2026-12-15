@@ -1,5 +1,5 @@
 #!/bin/bash
-# ffmpeg and ffprobe for the app (docs/mac-app-plan.md, B1), built from source at pinned versions:
+# ffmpeg and ffprobe for the app (docs/mac-app.md, “The bundle”), built from source at pinned versions:
 #
 # - static: they load nothing but macOS's own libraries, so the app needs no others beside them;
 # - LGPL: never --enable-gpl, never --enable-nonfree (the app couldn't be given out at all with that);

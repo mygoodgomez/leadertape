@@ -1,4 +1,4 @@
-// The Mac app, pretended: `leadertape serve --fake-host` (docs/mac-app-plan.md, A4), as `--fake-input` pretends an
+// The Mac app, pretended: `leadertape serve --fake-host` (docs/mac-app.md, “The bridge”), as `--fake-input` pretends an
 // audio interface. Everything the page shows only in the app can then be seen and tested in a browser.
 //
 // A script of its own in the build (vite.config.ts), served only under the flag, before the page's own: so

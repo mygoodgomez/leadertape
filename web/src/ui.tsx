@@ -1166,7 +1166,7 @@ export const CANVAS_FONT = `10px "JetBrains Mono Variable", ui-monospace, Menlo,
 
 // --- formatting -----------------------------------------------------------------------------------
 
-/** A folder or file as a person reads it (section 3 of docs/mac-app-plan.md): from the home folder down, with
+/** A folder or file as a person reads it (docs/mac-app.md, “Rules for changing it”): from the home folder down, with
  * " › " between the parts, "Music › Leadertape › Processed Rips", never "/Users/…". `~/Music` reads the same. On
  * another disk, from the disk's name ("Records › Rips", not "/Volumes/Records/Rips"); anywhere else, from the top.
  * Show the whole path in a help balloon with it. `home`: the Mac's home folder, which the server writes into the

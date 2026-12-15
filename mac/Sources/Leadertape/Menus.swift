@@ -1,4 +1,4 @@
-// The menus (docs/mac-app-plan.md, B2). Each item is either one of AppKit's own or sends the page one of the
+// The menus (docs/mac-app.md, “The shell”). Each item is either one of AppKit's own or sends the page one of the
 // bridge's events (web/src/host.ts): none does anything to a rip itself. Those that go to the page wait for it.
 
 import AppKit

@@ -1,5 +1,5 @@
-// The menu bar item (MenuBar.swift, docs/mac-app-plan.md B5): what it shows, from the lines of /api/record/events
-// as the engine sends them. mac/check.sh sees the item follow a real recording.
+// The menu bar item (MenuBar.swift, docs/mac-app.md, “The menu bar item”): what it shows, from the lines of
+// /api/record/events as the engine sends them. mac/check.sh sees the item follow a real recording.
 
 import Foundation
 import Testing

@@ -172,8 +172,8 @@ def test_a_rip_from_before_its_checksum_was_kept_has_none():
 # --- each direction, for rips and for settings ------------------------------------------------------------------
 #
 # A newer Leadertape opens what any older one saved; an older one that meets what a newer one saved says so and
-# leaves it as it is, rather than guessing at it (docs/mac-app-plan.md, C2 and section 8: "Old rips open in new
-# versions, always"). The words the person reads are written out here, so changing them is seen to.
+# leaves it as it is, rather than guessing at it (docs/mac-app.md, “Rips and settings across versions”: "Old rips open
+# in new versions, always"). The words the person reads are written out here, so changing them is seen to.
 
 def fixtures(kind: str) -> list[Path]:
     """Every saved example of `kind` (job, plan, settings), oldest first."""

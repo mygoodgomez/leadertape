@@ -1,5 +1,5 @@
 #!/bin/bash
-# The check every Mac package runs (docs/mac-app-plan.md, section 3), on the app mac/build.sh makes:
+# The check for the Mac app (docs/mac-app.md, “Checking it”), on the app mac/build.sh makes:
 #
 #   mac/check.sh                 # builds the app for checks, then checks it
 #   mac/check.sh --no-build      # checks dist/Leadertape.app as it is (built for checks)
@@ -33,25 +33,25 @@
 # included, and the page isn't written with it (issue vinylrip#141): the shell gives the page it, and puts it in the web view's
 # cookies, with which the page fetches, streams, and plays the recording on an <audio> element (muted).
 #
-# It switches the app's switches in the page, as a person would in Settings (B7), and sees the shell keep them, tell
+# It switches the app's switches in the page, as a person would in Settings, and sees the shell keep them, tell
 # what obeys them, and give them to the page again as it loads again. To do this, a launch for a check runs what
 # check.sh asks in its page (Switches.swift). The next launch begins with the defaults.
 #
-# The menu bar item (B5), written into the shell's info file (a launch for a check puts nothing in the menu bar): none
+# The menu bar item, written into the shell's info file (a launch for a check puts nothing in the menu bar): none
 # while nothing records, nor while the first recording records with "Show the recording in the menu bar" switched off;
 # there at once when it's switched on, and gone and back as it's switched off and on; its time, status line and levels
 # those of the engine's recording; "Open Leadertape" taking the page to the rip; "Stop Recording" stopping it, and the
 # item gone once it's saved. And there, with the window closed, while the last launch records. Before any of it,
 # `swift test` checks what the item works out from the engine's lines.
 #
-# Then it quits while a record is being recorded, with the window closed (B3): the app is launched with launch
+# Then it quits while a record is being recorded, with the window closed: the app is launched with launch
 # arguments that close its window once the page has drawn, and press the buttons named on the questions it asks
 # before quitting. The recording carries on with the window closed, the Mac kept awake. SIGTERM: the window comes
 # back with the engine's question, answered “Keep recording”, and the app carries on recording; SIGTERM again,
 # answered “Stop and quit”: nothing of the app's is left running, the rip is kept with what was recorded, and the
 # assertion is gone.
 #
-# Then files from the Finder, the Dock and the window (B6), each a recording in a folder of the person's own: one opened
+# Then files from the Finder, the Dock and the window, each a recording in a folder of the person's own: one opened
 # as the Finder and the Dock open it (asked of a launch for a check on SIGUSR2, then again from outside the app with
 # `open -a`, an Apple event to the app already running), a rip of it where it is, and its rip again the second time; a
 # file the engine can't read, refused in its words; the first again in a second Leadertape (`open -n`), which hands
@@ -73,7 +73,7 @@
 # shown. “Quit and open Applications” quits, the engine never started, noting what it would have shown in the Finder
 # (Applications, and the Leadertape that was opened: a check opens no Finder window). Nothing is moved anywhere.
 #
-# Then updates (C2), by Sparkle: a copy of this app as version N, in a temporary folder, updated to N+1 from a feed and
+# Then updates, by Sparkle: a copy of this app as version N, in a temporary folder, updated to N+1 from a feed and
 # disk image served on 127.0.0.1, made as a release's are and signed with a throwaway key. A download whose signature
 # isn't the key's is refused, and a feed changed after it was signed. While a record is being recorded, a check by
 # itself finds N+1 and shows nothing; Install Update meanwhile downloads it and says why it waits, in the engine's
@@ -414,7 +414,7 @@ sys.exit(0 if holes and not any(inside(px, y + h / 2) for px in (x + 1, x + w / 
 PY
 ok "“Leadertape” in the title bar is in none of the places to click the page told the shell of: the window moves by it"
 
-# The app's switches (B7), switched in the page, as a person would in Settings › General › The app.
+# The app's switches, switched in the page, as a person would in Settings › General › The app.
 I=$T/shell.json
 DEFAULTS='{"check_for_updates":true,"dock_progress":true,"menu_bar":true}'
 in_page "$I" 'JSON.stringify(window.leadertapeHost.switches)'
@@ -428,7 +428,7 @@ until_page "$I" "$SWITCHES" "false true false" 5
 until_said "$I" switches.heard "menu_bar off,check_for_updates off" 5
 [ "$(field "$I" switches.values.menu_bar)|$(field "$I" switches.values.check_for_updates)" = "False|False" ] ||
   fail "the shell has the switches as $(field "$I" switches.values)"
-ok "the menu bar and updates switched off: kept by the shell, and heard by what obeys them (B5, C2)"
+ok "the menu bar and updates switched off: kept by the shell, and heard by what obeys them (the menu bar item, updates)"
 in_page "$I" 'location.reload(); ""'
 until_page "$I" 'JSON.stringify(window.leadertapeHost.switches) + " " + '"$SWITCHES" \
   '{"check_for_updates":false,"dock_progress":true,"menu_bar":false} false true false' 15
@@ -458,7 +458,7 @@ ok "nothing recording: no menu bar item"
 api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\": 48000}"
 RIP=$(field "$T/answer.json" job)
 
-# The menu bar item (B5), with the switch off (above) while the recording starts, then on.
+# The menu bar item, with the switch off (above) while the recording starts, then on.
 until_said "$I" menu_bar.recording True 5
 sleep 1
 [ "$(field "$I" menu_bar.shown)|$(field "$I" menu_bar.meters)" = "False|0" ] ||
@@ -577,7 +577,7 @@ until_page "$I" '((c) => [c.fetch, c.stream, c.audio.muted, c.audio.currentTime 
 in_page "$I" 'window.checked.audio.pause(); ""'
 ok "in the window, by the cookie: a fetch, the recorder's event stream, and $(basename "$RECORDING") played on an <audio> element, muted"
 
-# A Recordings folder Leadertape isn't allowed to use (B8): its permissions refuse it, as macOS refuses a folder it
+# A Recordings folder Leadertape isn't allowed to use: its permissions refuse it, as macOS refuses a folder it
 # guards once the person has said no (a check mustn't put macOS's question on the screen). Settings › Files & Output
 # and Record say so in the engine's sentence, with where macOS allows it, and nothing is recorded.
 chmod 500 "$T/Recordings"
@@ -709,7 +709,7 @@ ok "the rip kept, recorded: $(basename "$RECORDING"), $LENGTH s"
 grep -q Traceback "$T/logs/engine.log" && fail "the engine's log has a traceback"
 ok "no traceback in the engine's log"
 
-# Files from the Finder, the Dock and the window (B6): recordings of the person's own, in a folder of theirs, each made
+# Files from the Finder, the Dock and the window: recordings of the person's own, in a folder of theirs, each made
 # a rip where it is, nothing copied; the bar on the Dock icon while a rip is ID'ing tracks and making files, as its
 # switch says (written into the info file, as a launch for a check has no Dock icon); and File › Show in Finder, which a
 # launch for a check only notes.
@@ -929,7 +929,7 @@ grep -q "not shown in the Finder (a check): /Applications, $T/Downloads/Leaderta
   fail "the shell's log doesn't say it showed nothing"
 [ -z "$(field "$H" engine_pid)" ] && [ "$(field "$H" screens)" = launch ] || fail "the engine started: $(field "$H" engine_pid)"
 ok "“Quit and open Applications”: quit before the engine started, nothing left running, Applications and the Leadertape in Downloads noted, not shown"
-# Updates (C2), by Sparkle: version N, a copy of this app, updated to N+1, a copy of it with the next version and
+# Updates, by Sparkle: version N, a copy of this app, updated to N+1, a copy of it with the next version and
 # build, served with its feed from a folder here, on 127.0.0.1. Both copies are in a temporary folder, never
 # Applications. Each is changed only in its Info.plist and signed again (ad hoc): the throwaway key for updates
 # (mac/sparkle.sh); Sparkle's settings in a defaults domain of their own (SUDefaultsDomain), never the person's

@@ -1,6 +1,6 @@
-// Notifications (docs/mac-app-plan.md, B4): each the engine sends, `{"t": "notify", "kind", "text", "rip"}`, shown
-// by macOS in Leadertape's name, with its icon. The words are the engine's, as they are; the shell only knows where
-// clicking one goes: the rip it's about (`#/rip/<id>`, web/src/nav.ts), or Rips when it's about none (the test
+// Notifications (docs/mac-app.md, “Notifications”): each the engine sends, `{"t": "notify", "kind", "text", "rip"}`,
+// shown by macOS in Leadertape's name, with its icon. The words are the engine's, as they are; the shell only knows
+// where clicking one goes: the rip it's about (`#/rip/<id>`, web/src/nav.ts), or Rips when it's about none (the test
 // notification).
 //
 // None while Leadertape is in front: the active app, with its window open, on the screen and not in the Dock, where
@@ -8,7 +8,7 @@
 //
 // macOS asks the person once whether Leadertape may notify. Not at launch: the first time a notification would be
 // shown, or when the page asks (Settings › Notifications, as "Show system notifications" is switched on). Refused,
-// nothing is shown, and the page says so there (A5's `notifications`).
+// nothing is shown, and the page says so there (the bridge's `notifications`).
 //
 // A launch by mac/check.sh (LEADERTAPE_SHELL_INFO) never asks and never shows one: what it would have shown is
 // written into the info file (`notified`) instead, and SIGUSR1 acts as a click on the last of them (`clicked`). Those
@@ -193,7 +193,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: UNUserNotificationCenterDelegate
 
-    /// While Leadertape is in front, too: macOS shows one only if asked to here (B0's eighth answer).
+    /// While Leadertape is in front, too: macOS shows one only if asked to here.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .list])

@@ -8,7 +8,7 @@ final class WebView: WKWebView {
     /// whenever they may have moved (`titleBar`, web/src/host.ts).
     var titleBar: (height: CGFloat, holes: [NSRect]) = (0, [])
     /// The files of the last drop on the page, and when: a drop gives the page their bytes, not their paths, so the
-    /// page asks for these (`dropped`, Finder.swift) to use a recording where it is (B6).
+    /// page asks for these (`dropped`, Finder.swift) to use a recording where it is.
     var dropped: (at: Date, files: [URL]) = (.distantPast, [])
 
     /// A drop: let through to the page, as anything dropped is, its files' paths kept first.
@@ -20,7 +20,7 @@ final class WebView: WKWebView {
     }
 
     /// A press in the page's title bar, outside everything in it to click, moves the window, and a double-click there
-    /// zooms it as the Mac's setting says (B0's fifth answer): decided here, as the mouse goes down, since a message
+    /// zooms it as the Mac's setting says: decided here, as the mouse goes down, since a message
     /// from the page would come once the press is over.
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)

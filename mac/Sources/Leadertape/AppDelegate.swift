@@ -82,8 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: the microphone
 
     /// macOS asks once whether Leadertape may record, in its name; while that question is on screen, Record would fail
-    /// (B0's second answer). So it's asked before the page is shown, and the page waits for the answer. Not on the
-    /// pretend interface, which records from no microphone: so mac/check.sh never puts the question on screen.
+    /// (the interface doesn't start). So it's asked before the page is shown, and the page waits for the answer. Not on
+    /// the pretend interface, which records from no microphone: so mac/check.sh never puts the question on screen.
     func askForMicrophone() {
         // Allowed in System Settings meanwhile, or refused there: the page is told when the app comes back to the front.
         for (name, object) in [(NSApplication.didBecomeActiveNotification, nil), (NSWindow.didBecomeKeyNotification, window)] {
@@ -185,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // A launch for a check keeps nothing of the page's (its theme, the sidebar) where the person's app keeps it.
         config.websiteDataStore = keepsNothing ? .nonPersistent() : .default()
         config.mediaTypesRequiringUserActionForPlayback = []           // sound may play without a click first
-        config.preferences.tabFocusesLinks = true    // Tab goes to every button and link, as in Chrome (A1)
+        config.preferences.tabFocusesLinks = true    // Tab goes to every button and link, as in Chrome
         config.userContentController.add(self, name: "leadertape")
         web = WebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -407,7 +407,7 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         loadPage()
     }
 
-    // "Choose a cover image" in the page: the Mac's open panel (B0's fourth answer). A recording is chosen with
+    // "Choose a cover image" in the page: the Mac's open panel. A recording is chosen with
     // `chooseFile` instead (Bridge.swift), so it's used where it is.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {

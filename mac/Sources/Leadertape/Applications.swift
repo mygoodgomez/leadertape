@@ -1,6 +1,6 @@
 // Where the app is running from (issue vinylrip#135). Opened straight from its disk image, or where it was downloaded
 // (unzipped in Downloads, say), macOS runs it from a hidden, randomised, read-only copy (App Translocation), and does
-// so on every launch until it's moved in the Finder. A copy there, or on the disk image, can't be updated (C2). So at
+// so on every launch until it's moved in the Finder. A copy there, or on the disk image, can't be updated. So at
 // launch, before the engine starts and before the microphone is asked for, the shell looks: running from under
 // /AppTranslocation/, or from a read-only volume (a disk image), it asks on a sheet, in its own words, for Leadertape
 // to be dragged into Applications. “Quit and open Applications” opens Applications in the Finder, shows the Leadertape
@@ -11,7 +11,7 @@
 // Finder moved. Moved by the app, it still carries its quarantine, so it would be hidden again at the next launch,
 // unless the app took the quarantine off itself; an older Leadertape in Applications is replaced only with macOS's
 // "App Management" permission; an Applications that isn't this user's to write to needs an administrator. The Finder
-// does all of that already, asking where it has to, and the disk image shows Applications beside Leadertape (C1).
+// does all of that already, asking where it has to, and the disk image shows Applications beside Leadertape.
 // Doing it again here would be the most delicate code in the shell for a drag the person makes once.
 //
 // For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, of a build for checks: main.swift), launch arguments:

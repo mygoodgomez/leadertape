@@ -1,7 +1,7 @@
-// The app's switches (docs/mac-app-plan.md, B7), as Settings › General › The app shows them (`AppSwitch` in
-// web/src/host.ts): "Menu bar", "Dock progress" and "Check for updates automatically". The page switches them with
+// The app's switches (docs/mac-app.md, “The app's switches”), as Settings › General › The app shows them (`AppSwitch`
+// in web/src/host.ts): "Menu bar", "Dock progress" and "Check for updates automatically". The page switches them with
 // `setAppSwitch`, and finds them in `window.leadertapeHost.switches` as it loads. They're kept in the app's
-// preferences (`Kept["Switches"]`), here, for the menu bar item (B5), the Dock's progress (B6) and updates (C2) to
+// preferences (`Kept["Switches"]`), here, for the menu bar item, the Dock's progress and updates to
 // obey: `appSwitches[.menuBar]` says whether one is on, and `appSwitches.observe(.menuBar) { on in … }` hears it change.
 //
 // There's no "Open Leadertape at login". Decision (13 December 2026): taken out, as there's no need for it and it
@@ -32,8 +32,8 @@ enum AppSwitch: String, CaseIterable {
     var byDefault: Bool {
         switch self {
         case .menuBar, .dockProgress: return true
-        // On, as C2 plans it: updates carry the fixes, and a Mac app checks unless told not to. Not kept until it's
-        // switched, so C2 can still ask once, as Mac apps do (`chosen`).
+        // On: updates carry the fixes, and a Mac app checks unless told not to. Not kept until it's
+        // switched, so Sparkle can still ask once, as Mac apps do (`chosen`).
         case .checkForUpdates: return true
         }
     }
@@ -88,7 +88,7 @@ let appSwitches = Switches()
 /// What mac/check.sh has had run in the page, and what it gave back.
 private var inPage: [String: Any] = [:]
 private var checkSignal: DispatchSourceSignal?
-/// The switches B5, B6 and C2 have heard change, in a launch for a check: that they would.
+/// The switches the menu bar item, the Dock and updates have heard change, in a launch for a check: that they would.
 private var checkHeard: [String] = []
 
 extension AppDelegate {

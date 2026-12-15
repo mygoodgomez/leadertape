@@ -1,11 +1,12 @@
-// Files from the Finder, the Dock and the window (docs/mac-app-plan.md, B6), and showing files in the Finder.
+// Files from the Finder, the Dock and the window (docs/mac-app.md, “Files from the Finder, the Dock and the window”),
+// and showing files in the Finder.
 //
 // - A recording opened with Leadertape from the Finder ("Open With", or a double-click where Leadertape is that kind
 //   of file's app), dropped on its Dock icon, or chosen with File › Open Recording… becomes a rip of the file where
-//   it is: nothing is copied. The shell hands its path to the engine (`POST /api/inbox/local`, A3), with its own
+//   it is: nothing is copied. The shell hands its path to the engine (`POST /api/inbox/local`), with its own
 //   token, and sends the page to the rip. A file that's a rip already goes to that rip (`open_its_rip`), as a document
 //   opened again goes to its window. What the engine refuses (a file it can't read, say) is said in its words, on the
-//   window, with “Open System Settings” when macOS doesn't let Leadertape use the file's folder (B8). Opened before
+//   window, with “Open System Settings” when macOS doesn't let Leadertape use the file's folder. Opened before
 //   the page is there (Leadertape started by opening a file), it waits for the page.
 //   Info.plist says what Leadertape opens: WAV, AIFF, FLAC and MP3, as an alternate (`LSHandlerRank`), so those files
 //   stay with whatever opens them now (the Music app, say).
@@ -127,7 +128,7 @@ extension AppDelegate {
     }
 
     /// `POST /api/inbox/local`: the rip's id, or why not (the engine's words, when it said) and whether it's because
-    /// macOS doesn't let Leadertape use the file's folder (B8's `refused`).
+    /// macOS doesn't let Leadertape use the file's folder (the engine's `refused`).
     func ripWhereItIs(_ file: URL, port: Int, then: @escaping (String?, String, Bool) -> Void) {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/inbox/local")!, timeoutInterval: 60)
         request.httpMethod = "POST"
@@ -147,7 +148,7 @@ extension AppDelegate {
         }.resume()
     }
 
-    /// What the engine refused, in its words, on the window; with "Open System Settings" (as the page has it, B8)
+    /// What the engine refused, in its words, on the window; with "Open System Settings" (as the page has it)
     /// when it's a folder macOS doesn't let Leadertape use. A check shows nothing: it's in the info file.
     func say(_ refused: [String], notAllowed: Bool) {
         guard !keepsNothing else { return note("not said (a check): \(refused.joined(separator: " "))") }

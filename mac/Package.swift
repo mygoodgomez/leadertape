@@ -1,9 +1,9 @@
 // swift-tools-version:5.9
-// The Mac app's shell (docs/mac-app-plan.md), built by mac/build.sh, which makes the whole app around it.
+// The Mac app's shell (docs/mac-app.md), built by mac/build.sh, which makes the whole app around it.
 //
-// Sparkle (C2) is its release, pinned by its hash and unpacked into .cache/sparkle by mac/sparkle.sh, which build.sh
-// and check.sh run first: run it once before `swift build` or `swift test` by hand. Not fetched by swift-package,
-// which would ask the keychain for a saved GitHub login.
+// Sparkle (docs/releasing.md, “Updates”) is its release, pinned by its hash and unpacked into .cache/sparkle by
+// mac/sparkle.sh, which build.sh and check.sh run first: run it once before `swift build` or `swift test` by hand. Not
+// fetched by swift-package, which would ask the keychain for a saved GitHub login.
 import PackageDescription
 
 let package = Package(

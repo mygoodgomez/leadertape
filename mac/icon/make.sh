@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the app's icon from Leadertape.icon, an Icon Composer document (docs/mac-app-plan.md, B9):
+# Makes the app's icon from Leadertape.icon, an Icon Composer document (docs/mac-app.md, “The icon and About”):
 #
 #   mac/icon/make.sh             # into mac/build/icon (git-ignored)
 #   mac/icon/make.sh FOLDER      # into FOLDER
