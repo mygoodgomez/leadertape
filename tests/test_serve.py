@@ -262,9 +262,9 @@ def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
 
 
 def test_the_app_is_told_whats_running_as_it_changes(tmp_path):
-    """The shell keeps the Mac awake while a recording, an ID or a make runs (docs/mac-app-plan.md, B3): it's told
-    each time that changes, a line on stdout, in /api/activity's words. Nothing while nothing has started. And whether
-    a recording is being made, until it's saved: the menu bar item shows it meanwhile (B5)."""
+    """The shell keeps the Mac awake while a recording, an ID or a make runs (docs/mac-app.md, “Closing, quitting and
+    sleeping”): it's told each time that changes, a line on stdout, in /api/activity's words. Nothing while nothing has
+    started. And whether a recording is being made, until it's saved: the menu bar item shows it meanwhile."""
     take = pretend_take(tmp_path)
     with engine(tmp_path, "--fake-input", str(take)) as (proc, lines):
         port = said(lines)["port"]
@@ -281,9 +281,9 @@ def test_the_app_is_told_whats_running_as_it_changes(tmp_path):
 
 
 def test_the_app_is_told_how_far_an_id_or_a_make_has_got(capfd):
-    """For the bar on the Dock icon (docs/mac-app-plan.md, B6): a make by its tracks, as the page's bar; an ID by its
-    steps, each an equal part; nothing for a recording, which has no end to go by. Said as it changes, in hundredths,
-    on the activity line."""
+    """For the bar on the Dock icon (docs/mac-app.md, “Files from the Finder, the Dock and the window”): a make by its
+    tracks, as the page's bar; an ID by its steps, each an equal part; nothing for a recording, which has no end to go
+    by. Said as it changes, in hundredths, on the activity line."""
     from leadertape.server.shell import ANALYSE_STEPS, Shell, activity_now, progress
     assert progress(None, None, None, None) is None
     assert [progress("render", "encode", 0.9, o) for o in (None, 0, 0.333, 1)] == [0, 0, 0.33, 1]

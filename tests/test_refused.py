@@ -1,7 +1,7 @@
-"""A folder Leadertape isn't allowed to use (docs/mac-app-plan.md, B8): macOS refusing a folder it guards (Documents,
-Desktop, Downloads, a removable or network disk) once the person has said no, or a folder's own permissions. Wherever
-it's met (Settings' check of the two folders, a recording, the files made, the cue sheet beside a recording, a rip's
-recording), it's said in one sentence about the folder, not as an error and a traceback.
+"""A folder Leadertape isn't allowed to use (docs/mac-app.md, “What macOS has to allow”): macOS refusing a folder it
+guards (Documents, Desktop, Downloads, a removable or network disk) once the person has said no, or a folder's own
+permissions. Wherever it's met (Settings' check of the two folders, a recording, the files made, the cue sheet beside
+a recording, a rip's recording), it's said in one sentence about the folder, not as an error and a traceback.
 
 macOS can't be made to refuse here without putting its question on the screen, so a folder's permissions stand in for
 it: `chmod 000` (nothing can be looked at in it) or `chmod 500` (nothing written), which give the same PermissionError

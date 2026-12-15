@@ -1,7 +1,8 @@
-// Where the page is running: a browser, or the Mac app (docs/mac-app-plan.md), which shows this same page in a window
+// Where the page is running: a browser, or the Mac app (docs/mac-app.md), which shows this same page in a window
 // of its own and says so by setting `window.leadertapeHost` before the page loads. The one seam between the two:
 // anything that only makes sense in the app is shown only when `native`, and everything the page and the app say to
-// each other goes through here. The whole contract, both ways, is in the plan under A5.
+// each other goes through here. The whole contract, both ways, is here; docs/mac-app.md, “The bridge”, says what each
+// is for.
 //
 // `leadertape serve --fake-host` sets a stand-in for the app (fakehost.tsx), so all of this can be seen in a browser.
 

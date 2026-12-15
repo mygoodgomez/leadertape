@@ -155,7 +155,7 @@ def serve(argv: list[str]) -> int:
     # Started by the Mac app's shell, which reads stdout and holds stdin open: see server/shell.py.
     ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
     # For development: the page as the Mac app shows it, with a pretend app in place of the real one
-    # (docs/mac-app-plan.md, A4), so what only the app shows can be seen and tested in a browser.
+    # (docs/mac-app.md, “The bridge”), so what only the app shows can be seen and tested in a browser.
     ap.add_argument("--fake-host", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     shell = token = None

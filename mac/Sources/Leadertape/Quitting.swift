@@ -1,4 +1,4 @@
-// Closing, quitting, sleeping (docs/mac-app-plan.md, B3).
+// Closing, quitting, sleeping (docs/mac-app.md, “Closing, quitting and sleeping”).
 //
 // - Closing the window doesn't quit (AppDelegate): the app stays in the Dock, whatever is running carries on, and
 //   the Dock icon (or Window › Leadertape) brings the window back where it was.

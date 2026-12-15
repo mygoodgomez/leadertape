@@ -1,6 +1,7 @@
 #!/bin/bash
 # The app's build number (CFBundleVersion), which Sparkle compares to decide whether an update is newer
-# (docs/mac-app-plan.md, B1 and C2). It comes from the version in pyproject.toml, MAJOR.MINOR.PATCH, and nothing else:
+# (docs/releasing.md, “The version and the build number”). It comes from the version in pyproject.toml,
+# MAJOR.MINOR.PATCH, and nothing else:
 #
 #   0.1.0 → 100      0.1.1 → 101      0.2.0 → 200      1.0.0 → 10000      (MAJOR × 10000 + MINOR × 100 + PATCH)
 #

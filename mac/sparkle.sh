@@ -1,7 +1,7 @@
 #!/bin/bash
-# Sparkle 2, the library Leadertape updates itself with (docs/mac-app-plan.md, C2): its release, pinned and checked by
-# its hash, unpacked into mac/.cache/sparkle. Fetched over plain HTTPS by curl, never by git or swift-package, so
-# nothing asks for the keychain (B0's spike had swift-package ask for a saved GitHub login).
+# Sparkle 2, the library Leadertape updates itself with (docs/releasing.md, “Updates”): its release, pinned and checked
+# by its hash, unpacked into mac/.cache/sparkle. Fetched over plain HTTPS by curl, never by git or swift-package, so
+# nothing asks for the keychain (fetched by Swift Package Manager, it had swift-package ask for a saved GitHub login).
 #
 #   mac/sparkle.sh                    # fetches it if it isn't there yet, and prints that folder: Sparkle.xcframework
 #                                     # (the Swift package's binary target), bin/sign_update, bin/generate_keys
@@ -10,7 +10,7 @@
 #
 # Updates are signed with an EdDSA (Ed25519) key. The real one, the release key, was made once with Sparkle's generate_keys: its
 # private half kept in the login keychain (and a copy in the password manager), its public half committed in
-# mac/sparkle-public-key.txt (C2's "Needed first"). This script never touches the keychain.
+# mac/sparkle-public-key.txt (docs/releasing.md, “What the Mac needs, once”). This script never touches the keychain.
 #
 # The throwaway key, for builds before the real key exists and for the tests (mac/check.sh, tests/test_release.py), is
 # mac/.cache/sparkle-test-key: a random Ed25519 private key (its 32-byte seed, in base64, as Sparkle's tools read a key

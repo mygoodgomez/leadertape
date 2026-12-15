@@ -1,4 +1,4 @@
-// The Mac app's shell (docs/mac-app-plan.md, B2): a window showing the page of an engine it starts itself, the
+// The Mac app's shell (docs/mac-app.md, “The shell”): a window showing the page of an engine it starts itself, the
 // bundle's own Python running `leadertape serve --app` (server/shell.py says what that engine does). It knows
 // nothing about rips, and never will: it shows, starts, stops and relays.
 //

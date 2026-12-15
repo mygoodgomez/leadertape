@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes dist/Leadertape.app from this checkout (docs/mac-app-plan.md, B1), the same way every time:
+# Makes dist/Leadertape.app from this checkout (docs/mac-app.md, “The bundle”), the same way every time:
 #
 #   mac/build.sh               # then: open dist/Leadertape.app
 #   mac/build.sh --check-hooks # a build for mac/check.sh (see below)
@@ -13,9 +13,9 @@
 # 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
 # 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in:
 #    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100). Sparkle
-#    (C2), fetched pinned by mac/sparkle.sh, in Contents/Frameworks, and the public half of the key its updates are
-#    signed with in Info.plist (SUPublicEDKey): the real one, from mac/sparkle-public-key.txt, or until it's there the
-#    throwaway key in mac/.cache (mac/sparkle.sh), which mac/release.sh refuses for a release.
+#    (docs/releasing.md, “Updates”), fetched pinned by mac/sparkle.sh, in Contents/Frameworks, and the public half of
+#    the key its updates are signed with in Info.plist (SUPublicEDKey): the real one, from mac/sparkle-public-key.txt,
+#    or until it's there the throwaway key in mac/.cache (mac/sparkle.sh), which mac/release.sh refuses for a release.
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
 #    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
@@ -189,7 +189,7 @@ if [ -n "$SPARKLE_KEY" ]; then
   echo "updates signed with the release key (mac/sparkle-public-key.txt)"
 else
   SPARKLE_KEY=$("$MAC/sparkle.sh" public-key "$("$MAC/sparkle.sh" test-key)")
-  echo "updates signed with the THROWAWAY key in mac/.cache: there's none in mac/sparkle-public-key.txt yet (C2)"
+  echo "updates signed with the THROWAWAY key in mac/.cache: there's none in mac/sparkle-public-key.txt yet"
 fi
 SWIFT=(-c release --arch arm64)
 if [ -n "$CHECK_HOOKS" ]; then
@@ -282,11 +282,12 @@ entitlements() {
   for k in "$@"; do printf '  <key>%s</key><true/>\n' "$k"; done
   printf '</dict></plist>\n'
 }
-# Only the app asks for the microphone; the Python under it gets the audio all the same (B0's second answer).
+# Only the app asks for the microphone; the Python under it gets the audio all the same (docs/mac-app.md, “What macOS
+# has to allow”).
 entitlements com.apple.security.device.audio-input > "$WORK/app.entitlements"
 if [ "$IDENTITY" = - ]; then
   # Signed ad hoc, a program has no team, and the hardened runtime then lets it load no library that isn't
-  # macOS's own: Python's extension modules need this (B0's third answer). Not with a Developer ID.
+  # macOS's own: Python's extension modules need this (docs/mac-app.md, “The bundle”). Not with a Developer ID.
   entitlements com.apple.security.cs.disable-library-validation > "$WORK/python.entitlements"
   # And the app, for Sparkle.framework.
   entitlements com.apple.security.device.audio-input com.apple.security.cs.disable-library-validation > "$WORK/app.entitlements"

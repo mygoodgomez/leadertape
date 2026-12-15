@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the disk image of Leadertape that's handed out (docs/mac-app-plan.md, C1):
+# Makes the disk image of Leadertape that's handed out (docs/releasing.md, “Making a release”):
 #
 #   mac/release.sh             # then: dist/Leadertape-<version>.dmg
 #
@@ -17,7 +17,7 @@
 #
 # 1. The version comes from pyproject.toml. One released before is refused: a release is the tag v<version>, made by
 #    this script at its end, here or on origin.
-# 2. mac/build.sh builds the app (B1) and signs it inside out, with the identity and the hardened runtime, and a
+# 2. mac/build.sh builds the app and signs it inside out, with the identity and the hardened runtime, and a
 #    secure timestamp. Every program and library in it is checked for both. Built without mac/check.sh's hooks
 #    (issue vinylrip#181), and refused if it has them (mac/check-hooks.sh).
 # 3. The build number, made from the version (mac/build-number.sh), checked higher than the last release's.
@@ -28,7 +28,7 @@
 # 5. Sent to Apple to be notarised, and the answer stapled on.
 # 6. Checked as a downloaded copy is: a copy, quarantined as a browser does, opened by Gatekeeper (spctl), mounted,
 #    and the app in it assessed and verified.
-# 7. The update feed (C2, mac/appcast.py): the disk image signed for Sparkle, with the key in the keychain, which
+# 7. The update feed (mac/appcast.py): the disk image signed for Sparkle, with the key in the keychain, which
 #    must be the one the app was built with (mac/sparkle-public-key.txt); its entry, with what's new from
 #    CHANGELOG.md, put first in a copy of the feed as published; and the feed signed. Written as appcast.xml beside the
 #    disk image. Nothing is published: it ends by saying what to upload where.
@@ -88,12 +88,12 @@ case $KIND in
   ad-hoc) say "Leadertape $VERSION, signed ad hoc (LEADERTAPE_SIGN_IDENTITY is unset): not for handing out" ;;
 esac
 
-# A release is offered to every copy by the update feed (C2): with the release key for updates, and what's new in it.
+# A release is offered to every copy by the update feed: with the release key for updates, and what's new in it.
 SPARKLE_KEY=$(sed -e 's/#.*//' "$MAC/sparkle-public-key.txt" 2>/dev/null | tr -d ' \n' || true)
 if [ $KIND = release ]; then
   [ -n "$SPARKLE_KEY" ] || refuse "there's no key for updates in mac/sparkle-public-key.txt yet, so the app would be built with a
 throwaway one, and no update signed with the release key could ever reach it. Make the key first
-(docs/mac-app-plan.md, C2's “Needed first”)."
+(docs/releasing.md, “What the Mac needs, once”)."
   [ -f "${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}" ] || refuse "there's no Discogs key in
 src/leadertape/discogs-app.json (or the file LEADERTAPE_DISCOGS_APP names), so Discogs links wouldn't work for
 anyone without a token of their own (issue vinylrip#83). The key and secret are at discogs.com/settings/developers."
@@ -127,7 +127,7 @@ fi
 # The build number (issue vinylrip#136): higher than the last release's. Installed copies take an update only when its
 # build number (CFBundleVersion) is higher than their own, so a lower one would never reach them. It's made from the
 # version by mac/build-number.sh (0.1.0 is 100). The last release's is the newest in the appcast, when it's given
-# (LEADERTAPE_APPCAST: the feed as published, a file, from C2 on); until there's one, the newest tag v<version>'s,
+# (LEADERTAPE_APPCAST: the feed as published, a file); until there's one, the newest tag v<version>'s,
 # here or on origin (0 before the first release).
 build_number_is_higher_than_the_last_release() {
   local last=0 v n a b c
@@ -333,5 +333,5 @@ else
   echo
   echo "NOT FOR HANDING OUT. This disk image is $([ $KIND = ad-hoc ] && echo "signed ad hoc and ")not notarised, so macOS on"
   echo "any other Mac refuses to open what's in it. It's for trying the disk image on this Mac. A release needs"
-  echo "LEADERTAPE_SIGN_IDENTITY and LEADERTAPE_NOTARY_PROFILE (docs/mac-app-plan.md, C1)."
+  echo "LEADERTAPE_SIGN_IDENTITY and LEADERTAPE_NOTARY_PROFILE (docs/releasing.md, “What the Mac needs, once”)."
 fi

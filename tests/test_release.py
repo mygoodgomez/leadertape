@@ -1,6 +1,6 @@
-"""mac/release.sh and mac/install.sh (docs/mac-app-plan.md, C1), as far as they go without a Developer ID: the disk
+"""mac/release.sh and mac/install.sh (docs/releasing.md), as far as they go without a Developer ID: the disk
 image signed ad hoc, and Leadertape installed into a folder that isn't Applications. And the update feed's entry
-(C2, mac/appcast.py), which release.sh adds only for a notarised release: made here from a disk image that's only
+(mac/appcast.py), which release.sh adds only for a notarised release: made here from a disk image that's only
 bytes, signed with a throwaway key.
 
 Each runs in a copy of this checkout as it is (its history, and its changes not committed), in a temporary folder:

@@ -1,5 +1,5 @@
 """The engine's side of the Mac app: `leadertape serve --app`, started and stopped by the app's shell
-(docs/mac-app-plan.md, A2). Without --app, none of this is used.
+(docs/mac-app.md, “The engine, started by the app”). Without --app, none of this is used.
 
 - **stdout is the shell's**: one JSON object a line, and nothing else. `{"t": "ready", "port": 8766, "version":
   "0.1.0", "settings": {…}}` once the server is listening (with `--port 0`, on the free port it was given); `{"t": "notify", "kind":
@@ -15,16 +15,16 @@
 - **What's running, as it changes**: `{"t": "activity", "busy": "Recording", "recording": true, "progress": null}`
   when a recording, an ID or a make starts or ends, and as an ID or a make gets on (`busy` and `progress` as
   /api/activity has them: null once nothing is). While `busy` isn't null, the app keeps the Mac from falling asleep by
-  itself (docs/mac-app-plan.md, B3); while `progress` isn't, it shows it as a bar on its Dock icon (B6). What it asks
-  before quitting is /api/activity's `quit`, asked for when it quits: the words, like everything about rips, are the
-  engine's. `recording` is true from a recording's start until it's saved: the app's menu bar item (B5) shows it
-  meanwhile, from /api/record/events, as the page does.
+  itself (docs/mac-app.md, “Closing, quitting and sleeping”); while `progress` isn't, it shows it as a bar on its Dock
+  icon. What it asks before quitting is /api/activity's `quit`, asked for when it quits: the words, like everything
+  about rips, are the engine's. `recording` is true from a recording's start until it's saved: the app's menu bar item
+  shows it meanwhile, from /api/record/events, as the page does.
 - **System Settings' places come from here** (issue vinylrip#148): the shell gives the engine the Mac's macOS in
   LEADERTAPE_MACOS, and the ready line's `settings` are the places in System Settings for it, by name (macos.py:
   `microphone`, `files_and_folders`, `notifications`), each `{"words", "pane", "address"}`, for the shell's buttons
   to open. `{bundle_id}` in an address is the app's.
-- **Show in Finder is the shell's**: `{"t": "reveal", "path": "…"}`, for the shell to show the file in the Finder
-  (B6), so a launch of the app for a check can say what it would have shown instead of opening a Finder window.
+- **Show in Finder is the shell's**: `{"t": "reveal", "path": "…"}`, for the shell to show the file in the Finder,
+  so a launch of the app for a check can say what it would have shown instead of opening a Finder window.
 """
 
 import importlib.metadata

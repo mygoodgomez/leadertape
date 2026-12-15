@@ -1,5 +1,6 @@
-// Updates (Updates.swift, C2): an update waits while the engine says something runs, and the switch "Check for
-// updates automatically" and Sparkle's own setting stay the same. mac/check.sh sees both in a real update.
+// Updates (Updates.swift, docs/releasing.md “Updates”): an update waits while the engine says something runs, and the
+// switch "Check for updates automatically" and Sparkle's own setting stay the same. mac/check.sh sees both in a real
+// update.
 
 import Testing
 @testable import Leadertape

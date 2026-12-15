@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds Leadertape from this checkout, signed with your own certificate, and puts it in Applications: the copy to
-# use day to day while Leadertape is being worked on (docs/mac-app-plan.md, C1).
+# use day to day while Leadertape is being worked on (docs/releasing.md, “While developing”).
 #
 #   mac/install.sh             # then: open /Applications/Leadertape.app
 #   mac/install.sh --ad-hoc    # signed ad hoc all the same (see below)
@@ -45,8 +45,8 @@ if [ -n "$IDENTITY" ]; then
     refuse "no signing identity “${IDENTITY}” in the keychain. \`security find-identity -v -p codesigning\` lists them."
 elif [ -z "$ad_hoc" ]; then
   refuse "LEADERTAPE_SIGN_IDENTITY is unset. Signed ad hoc, each build is a new app to macOS, which then asks for the
-microphone again. Set it to your certificate (docs/mac-app-plan.md, C1), or say \`mac/install.sh --ad-hoc\` to
-install one signed ad hoc all the same."
+microphone again. Set it to your certificate (docs/releasing.md, “What the Mac needs, once”), or say
+\`mac/install.sh --ad-hoc\` to install one signed ad hoc all the same."
 fi
 [ -d "$DEST" ] || refuse "there's no folder $DEST to install into."
 # The Leadertape being replaced mustn't be running (another one, from elsewhere, may be).

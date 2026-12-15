@@ -1768,7 +1768,7 @@ def test_a_folder_is_checked_as_its_chosen(own_folders, tmp_path, monkeypatch):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
 def test_a_folder_that_cant_be_written_to_is_refused_and_said_before_starting(own_folders, tmp_path):
     """One that can't be written to isn't set; and one set that can't be any more is said by Record, an upload and
-    Make files before anything starts. In a sentence about the folder (B8): its permissions refuse Leadertape as
+    Make files before anything starts. In a sentence about the folder: its permissions refuse Leadertape as
     macOS does a folder it guards and the person said no to."""
     folder = tmp_path / "TEST locked"
     refused = f"Leadertape isn't allowed to use {folders.shown(folder)}."
@@ -1901,7 +1901,7 @@ def test_the_pretend_app_is_served_only_under_fake_host(tmp_path):
             assert "fakehost" not in page
 
 
-# --- the Mac app: recordings used where they are, and found again (docs/mac-app-plan.md, A3) ---------------------
+# --- the Mac app: recordings used where they are, and found again (docs/mac-app.md) ---------------------------------
 
 @pytest.fixture
 def app_client(tmp_path, catalogs, trash):
@@ -1946,7 +1946,7 @@ def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
         assert r.status_code == 400, r.text
         return r.json()["detail"]
     assert refused(side) == "“TEST side A.aif” is a rip already: “TEST Artist – TEST EP”."
-    # Opened from the Finder, the Dock or File › Open Recording… (B6): its rip, as a document opened again.
+    # Opened from the Finder, the Dock or File › Open Recording…: its rip, as a document opened again.
     r = app_client.post("/api/inbox/local", json={"path": str(side), "open_its_rip": True})
     assert r.status_code == 200 and r.json()["id"] == job["id"], r.text
     assert len(app_client.get("/api/jobs").json()) == 1
@@ -1962,7 +1962,7 @@ def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
 
 
 def test_the_app_shows_a_made_file_in_the_finder_itself(tmp_path, catalogs, monkeypatch):
-    """In the Mac app, Show in Finder is the shell's (B6): the engine hands it the file, and doesn't run `open -R`,
+    """In the Mac app, Show in Finder is the shell's: the engine hands it the file, and doesn't run `open -R`,
     so a launch for a check can say what it would have shown."""
     monkeypatch.setattr("leadertape.inputs.reveal", lambda p: pytest.fail(f"open -R {p}"))
     shown = []

@@ -3207,7 +3207,7 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     answers a folder or a file with a path typed into a box, and sends the page what the app would."""
     from playwright.sync_api import expect
     # (The page also tells the app things of its own accord: that it has drawn, the theme, where the title bar is.
-    # Those are A5's, tested below; here, only what this test makes it say.)
+    # Those are the bridge's, tested below; here, only what this test makes it say.)
     calls = lambda *names: [c for c in page.evaluate("window.leadertapeHostCalls") if c["name"] in names]
     page.goto(fake_host_server + "#/settings")
     expect(page.get_by_role("heading", name="The app")).to_be_visible()
@@ -3839,7 +3839,7 @@ def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_rip_server, 
 
 def test_a_recording_dropped_in_the_app_is_used_where_it_is_in_the_browser(fake_host_rip_server, offline_rip, tmp_path,
                                                                            page):
-    """In the app, a recording dropped on New rip is a rip where it is (B6): the page gets the file's bytes, and asks
+    """In the app, a recording dropped on New rip is a rip where it is: the page gets the file's bytes, and asks
     the app where it was dropped from. Nothing is uploaded or copied. If the app can't say, the page says so."""
     from playwright.sync_api import expect
     server = fake_host_rip_server
@@ -4066,7 +4066,7 @@ def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monke
     expect(shortcuts).to_be_visible()
 
 
-# --- a folder Leadertape isn't allowed to use (B8) -------------------------------------------------------------------
+# --- a folder Leadertape isn't allowed to use -------------------------------------------------------------------
 # macOS refusing a folder it guards can't be had here without its question on the screen: the folder's permissions
 # refuse instead (see test_refused.py), put back as each test ends.
 

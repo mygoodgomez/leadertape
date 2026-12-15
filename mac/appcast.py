@@ -1,4 +1,4 @@
-"""The update feed's new entry (docs/mac-app-plan.md, C2), for mac/release.sh once the disk image is notarised:
+"""The update feed's new entry (docs/releasing.md, “Updates”), for mac/release.sh once the disk image is notarised:
 
     /usr/bin/python3 -I mac/appcast.py --dmg dist/Leadertape-0.2.0.dmg --version 0.2.0 --build 200 \\
         --url https://github.com/<repo>/releases/download/v0.2.0/Leadertape-0.2.0.dmg --public-key <SUPublicEDKey> \\

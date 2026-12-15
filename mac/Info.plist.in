@@ -19,7 +19,7 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 Nikki Gomez. Free software: GPL-3.0-or-later.</string>
   <key>NSMicrophoneUsageDescription</key><string>Leadertape records from your audio interface.</string>
-  <!-- The recordings Leadertape opens from the Finder and the Dock (B6), as an alternate: it's in "Open With", and
+  <!-- The recordings Leadertape opens from the Finder and the Dock, as an alternate: it's in "Open With", and
        takes a file dropped on its icon, but doesn't become the app those files open in. -->
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Recording</string>
@@ -33,10 +33,10 @@
     </array>
   </dict></array>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <!-- Updates, by Sparkle (C2, Updates.swift). The feed's address is in every copy for good. Checked once a day while
-       "Check for updates automatically" is on (asked once, at the second launch, until it's switched). Never
-       installed without "Install Update"; nothing sent but the request for the feed. Trusted only with the EdDSA
-       signature of the key below, on the download and on the feed itself, which names this app. -->
+  <!-- Updates, by Sparkle (Updates.swift, docs/releasing.md). The feed's address is in every copy for good. Checked
+       once a day while "Check for updates automatically" is on (asked once, at the second launch, until it's
+       switched). Never installed without "Install Update"; nothing sent but the request for the feed. Trusted only
+       with the EdDSA signature of the key below, on the download and on the feed itself, which names this app. -->
   <key>SUFeedURL</key><string>https://leadertape.app/appcast.xml</string>
   <key>SUPublicEDKey</key><string>@SPARKLE_KEY@</string>
   <key>SUScheduledCheckInterval</key><integer>86400</integer>
