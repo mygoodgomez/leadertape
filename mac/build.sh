@@ -8,8 +8,9 @@
 # 1. The page (npm ci, npm run build) and Leadertape's wheel.
 # 2. A whole Python, from python-build-standalone (pinned, checked), with Leadertape and its dependencies installed in
 #    it: each dependency at the version and the very file mac/requirements.lock names, checked by its hash. What
-#    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests), and every .py is compiled
-#    to its .pyc, never checked against the .py again (nothing may be written inside a signed app).
+#    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests, scipy.odr and the GCC runtime
+#    libraries scipy carries for it), and every .py is compiled to its .pyc, never checked against the .py again
+#    (nothing may be written inside a signed app).
 # 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
 # 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in:
 #    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100). Sparkle
@@ -151,6 +152,19 @@ rm -rf "$P"/bin/{idle3*,pip*,pydoc3*,python3*-config} "$P"/include "$P"/share "$
        "$P"/lib/python3.13/{config-3.13-darwin,ensurepip,idlelib,tkinter,turtledemo,turtle.py} \
        "$P"/lib/python3.13/lib-dynload/_tkinter.*
 find "$SITE" -type d -name tests -prune -exec rm -rf {} +
+# GCC's runtime libraries, which scipy's wheel carries in scipy/.dylibs (libgfortran, libquadmath, libgcc_s), and
+# scipy.odr, the only part of scipy that links them (issue #22). Leadertape never imports scipy.odr, so they're never
+# loaded, and without them no source of GCC's is owed beside a release. Refused if anything else links them: a scipy
+# that needs them for more than scipy.odr has to be looked at again.
+gcc_runtime=$(find "$SITE" \( -name '*.so' -o -name '*.dylib' \) -not -path "$SITE/scipy/.dylibs/*" \
+                -not -path "$SITE/scipy/odr/*" -print0 | xargs -0 otool -L | awk '/:$/ { lib = $0 }
+                /lib(gfortran|quadmath|gcc_s)\./ { print lib }' | sort -u)
+if [ -n "$gcc_runtime" ]; then
+  echo "GCC's runtime libraries are linked by more than scipy.odr, so they can't be taken out:" >&2
+  echo "$gcc_runtime" >&2
+  exit 1
+fi
+rm -rf "$SITE"/scipy/.dylibs "$SITE"/scipy/odr
 
 # Leadertape's own Discogs key and secret (issue vinylrip#83), beside discogs.py, which reads them: never in the repo or the
 # wheel, but from src/leadertape/discogs-app.json, which git ignores (or the file LEADERTAPE_DISCOGS_APP names). An app
@@ -268,15 +282,14 @@ this version, as files of its GitHub release:
 https://github.com/$(tr -d ' \n' < "$MAC/github-repo")/releases/tag/v$VERSION
 - mutagen;
 - ffmpeg, with LAME, soxr and dav1d: how ffmpeg is built from them is mac/build-ffmpeg.sh, in Leadertape's source at
-  the tag v$VERSION;
-- GCC 13.4.0, with the patch and the Homebrew formula it was built with: for the GCC runtime libraries scipy carries
-  (libquadmath, libgfortran and libgcc_s, in python-packages/scipy-*/LICENSE.txt).
+  the tag v$VERSION.
 
 It's made with these, each under its own licence, in the folder named:
 
 - python: Python $PYTHON (python-build-standalone $PBS_TAG), and what it's built with.
 - python-packages: the Python packages Leadertape uses, each in its own folder, with the libraries their wheels
-  carry (numpy's and scipy's licence files name them; sounddevice carries PortAudio).
+  carry (numpy's and scipy's licence files name them; sounddevice carries PortAudio). The GCC runtime libraries
+  scipy's names, with scipy.odr, which alone uses them, aren't in this app.
 - ffmpeg: ffmpeg and ffprobe, built under the LGPL, version 2.1 or later, with LAME (LGPL), soxr (LGPL) and dav1d
   (BSD).
 - JetBrains-Mono-OFL.txt: the page's font, under the SIL Open Font License 1.1.

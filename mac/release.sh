@@ -18,10 +18,9 @@
 # 1. The version comes from pyproject.toml. One released before is refused: a release is the tag v<version>, made by
 #    this script at its end, here or on origin.
 # 1b. The source of what the app bundles under the GPL and the LGPL, before the build: the files pinned here in SOURCE
-#    (mutagen's source archive, and the GCC that scipy's runtime libraries come from: for the versions
-#    mac/requirements.lock installs), and the archives ffmpeg is built from (mac/build-ffmpeg.sh sources: ffmpeg, LAME,
-#    soxr, and dav1d, whose source isn't owed but costs nothing). Each is fetched into mac/.cache/src if it isn't
-#    there, and checked against its pinned hash. (Leadertape's own is the tag.)
+#    (mutagen's source archive, for the version mac/requirements.lock installs), and the archives ffmpeg is built from
+#    (mac/build-ffmpeg.sh sources: ffmpeg, LAME, soxr, and dav1d, whose source isn't owed but costs nothing). Each is
+#    fetched into mac/.cache/src if it isn't there, and checked against its pinned hash. (Leadertape's own is the tag.)
 # 2. mac/build.sh builds the app and signs it inside out, with the identity and the hardened runtime, and a
 #    secure timestamp. Every program and library in it is checked for both. Built without mac/check.sh's hooks
 #    (issue vinylrip#181), and refused if it has them (mac/check-hooks.sh).
@@ -59,17 +58,13 @@ mac_alias==2.2.4 --hash=sha256:c20f95f75d7f966dd8ea2f84c317d4ff4abee0db9cc8a13b4
 # named there, where it's fetched from, and its sha256. They're for the versions mac/requirements.lock installs, named
 # in FOR: when the lock moves one on, move its files with it (release.sh refuses until they match).
 # - mutagen (GPL): its source archive (sdist), the sha256 as pypi.org gives it.
-# - scipy's wheel carries GCC's runtime libraries (scipy/.dylibs): libquadmath (LGPL), libgfortran and libgcc_s (GPL
-#   with the GCC Runtime Library Exception). scipy 1.18.1's wheel for macOS 14 on Apple silicon was built with the
-#   gfortran 13.4.0 on GitHub's macOS 14 machines (scipy's .github/workflows/wheels.yml at v1.18.1; its
-#   scipy/__config__.py), taken to be Homebrew's gcc@13: GNU's gcc-13.4.0, with Homebrew's one patch, the formula and
-#   patch as homebrew-core had them when the wheel was built (21 August 2026; bottle rebuild 4, commit cd5d1cfa7c8f).
-FOR="mutagen==1.48.1 scipy==1.18.1"
-HOMEBREW=https://raw.githubusercontent.com/Homebrew/homebrew-core/cd5d1cfa7c8f16545c3c14e3d7607c960c890be1
-SOURCE="mutagen-1.48.1.tar.gz https://files.pythonhosted.org/packages/source/m/mutagen/mutagen-1.48.1.tar.gz 8f95637ab9f6f305cec6bd1294e197debe207998e3e068596563c74f86b0a173
-gcc-13.4.0.tar.xz https://ftp.gnu.org/gnu/gcc/gcc-13.4.0/gcc-13.4.0.tar.xz 9c4ce6dbb040568fdc545588ac03c5cbc95a8dbf0c7aa490170843afb59ca8f5
-gcc-13.4.0-homebrew.diff $HOMEBREW/Patches/gcc/gcc-13.4.0.diff 60b22ae7f5f78b41e12c51d8c6e99ba933a7e124454fe8cdbff7200505167949
-gcc-13-homebrew-formula.rb $HOMEBREW/Formula/g/gcc@13.rb 1c3595ba11bd6b8080e43a8f0d5099c520eb71034ca8f8d0cf987034b1fb7b6b"
+# - Nothing of GCC's (issue #22). scipy's wheel carries GCC's runtime libraries in scipy/.dylibs: libquadmath (LGPL),
+#   libgfortran and libgcc_s (GPL with the GCC Runtime Library Exception). Only scipy.odr links them (otool -L on every
+#   library in the app), and Leadertape never imports scipy.odr: with all of Leadertape's modules imported in the app's
+#   Python, none of the three is loaded, and importing scipy.odr loads all three. So mac/build.sh takes scipy.odr and
+#   scipy/.dylibs out of the app, and refuses if anything else links them; no source of GCC's is then owed.
+FOR="mutagen==1.48.1"
+SOURCE="mutagen-1.48.1.tar.gz https://files.pythonhosted.org/packages/source/m/mutagen/mutagen-1.48.1.tar.gz 8f95637ab9f6f305cec6bd1294e197debe207998e3e068596563c74f86b0a173"
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml")
 TAG=v$VERSION
