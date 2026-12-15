@@ -7,16 +7,16 @@ still applies. Loudness is set per track when encoding.
 
 Backends:
 - Declick is Leadertape's own targeted repair (clicks.py): it finds clicks by how they differ from drum
-  hits and rebuilds only those samples. a declick plugin and ffmpeg's adeclick aren't used: on a techno
-  record, at every setting that removed anything, nearly all they removed was drum transients.
+  hits and rebuilds only those samples. ffmpeg's adeclick isn't used: on a techno record, at every setting
+  that removed anything, nearly all it removed was drum transients.
 - Decrackle is Leadertape's own too (crackle.py): it finds the impulses the music can't explain and rebuilds
-  only those samples. It replaced a decrackle plugin, which dulled the highs of dense music, and in a blind
-  listen on a real record every level of it came out ahead of every level of the plugin.
-- The limiter (for loudness) is Leadertape's own true-peak limiter (limiter.py): cleaner than a limiter plugin on every measure tried, and no different by ear; ffmpeg's alimiter only if it fails.
+  only those samples.
+- The limiter (for loudness) is Leadertape's own true-peak limiter (limiter.py); ffmpeg's alimiter only if it
+  fails.
 - Derumble is Leadertape's own: a zero-phase high-pass (a long symmetric FIR), so it takes rumble out
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
 - Mono bass and dehiss use ffmpeg (a side-channel high-pass, afftdn, with the noise learned from a gap).
-No plugins are needed: see docs/replacing-plugins.md for how Leadertape's own steps replaced the plugins.
+No plugins are needed.
 """
 
 import functools
@@ -678,10 +678,7 @@ def stat_warnings(s: TrackCleanStats) -> list[str]:
 
 LIMITER = "leadertape"           # what limits; "alimiter" only when it fails
 LIMITER_NAMES = {"leadertape": "Leadertape's true-peak limiter", "alimiter": "ffmpeg alimiter",
-                 "vinylrip": "Leadertape's true-peak limiter",      # the same, in plans from before the app's new name
-                 # No longer used, but named in the plans of rips made with them (before 7 Dec 2026), whose
-                 # reports still name them.
-                 "plugin": "a limiter plugin", "brickwall": "pedalboard BrickwallLimiter"}
+                 "vinylrip": "Leadertape's true-peak limiter"}      # the same, in plans from before the app's new name
 
 
 def limiter_name(limiter: str) -> str:

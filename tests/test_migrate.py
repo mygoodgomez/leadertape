@@ -122,17 +122,17 @@ def test_a_rip_from_before_takes_were_its_own_was_not_recorded_here():
     assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5
 
 
-def test_a_plan_set_to_plugin_decrackle_uses_leadertapes_own():
-    """Before 3, decrackle was a decrackle plugin (or ffmpeg's stand-in, folded into dehiss), with a backend to choose."""
+def test_a_plan_set_to_a_plugins_decrackle_uses_leadertapes_own():
+    """Before 3, decrackle was a plugin (or ffmpeg's stand-in, folded into dehiss), with a backend to choose."""
     d = fixture("plan-v2.json")
     d["options"]["clean"] = {"derumble": False, "declick": None, "decrackle": "strong", "dehiss": 6.0,
                              "mono_bass": None, "backend": "auto", "tracks": [2]}
     d["stages"] = [{"step": "decrackle", "engine": "plugin",
-                    "params": {"vst3": "/Library/Audio/Plug-Ins/VST3/Decrackle.vst3", "quality": "High",
+                    "params": {"vst3": "/Library/Audio/Plug-Ins/VST3/Decrackler.vst3", "quality": "High",
                                "strength": 5.0}},
                    {"step": "dehiss", "engine": "ffmpeg", "params": {"nr": 6.0, "gs": 8}}]
     d["gap"] = [1.0, 3.0]
-    d["report"]["chain"] = ["decrackle (a decrackle plugin: quality High, strength 5.0)", "dehiss (ffmpeg: nr 6.0, gs 8)",
+    d["report"]["chain"] = ["decrackle (Decrackler: quality High, strength 5.0)", "dehiss (ffmpeg: nr 6.0, gs 8)",
                             "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
     plan = Plan.from_dict(d)
     assert [(s.step, s.engine) for s in plan.stages] == [("decrackle", "crackle"), ("dehiss", "ffmpeg")]
