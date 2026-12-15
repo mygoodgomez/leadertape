@@ -168,9 +168,10 @@ key; and `install.sh`'s refusals.
 
 ## The disk image
 
-A plain window, 560 × 360 points (tall enough that a Finder showing its path bar and status bar doesn't cover the
-names): Leadertape on the left and Applications on the right, large icons (128 points), no background picture (the
-Finder's own, light or dark), no toolbar, sidebar or status bar. Volume name "Leadertape", the disk's usual icon.
+A plain window, 560 × 360 points: Leadertape on the left and Applications on the right, large icons (128 points),
+centered in the window as macOS's own Finder shows it, no background picture (the Finder's own, light or dark), no
+toolbar, sidebar or status bar. A Finder set to show its path bar and status bar shows them anyway, across the
+bottom: the window is tall enough that they never cover the names, which then sit below the middle (#30). Volume name "Leadertape", the disk's usual icon.
 Compressed with LZMA (`ULMO`), about 54 MB; it's read-only by being compressed. Made by dmgbuild, pinned by hash in
 `mac/release.sh` and kept in `mac/.cache`, which writes the window's `.DS_Store` itself: no Finder, no AppleScript.
 The app's ".app" isn't hidden on it: the Finder hides it anyway, and hiding it marks the app in a way `codesign
