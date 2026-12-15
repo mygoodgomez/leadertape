@@ -2,7 +2,7 @@
 
     /usr/bin/python3 -I mac/appcast.py --dmg dist/Leadertape-0.2.0.dmg --version 0.2.0 --build 200 \\
         --url https://github.com/<repo>/releases/download/v0.2.0/Leadertape-0.2.0.dmg --public-key <SUPublicEDKey> \\
-        [--feed appcast.xml] --out dist/appcast.xml [--key-file FILE]
+        [--feed appcast.xml] --out dist/appcast.xml [--notes dist/Leadertape-0.2.0-notes.md] [--key-file FILE]
 
 1. What's new: the entry for this version in CHANGELOG.md (`## 0.2.0`, down to the next `## `), refused if there's
    none. Shown in the update window as Markdown.
@@ -19,6 +19,8 @@
    written to `--out`; the feed given isn't changed.
 5. The feed signed as a whole (sign_update embeds the signature at its end: Info.plist's SURequireSignedFeed), and
    both signatures checked.
+6. With `--notes`, what's new written there too, as the feed has it: the GitHub release's notes (`gh release create
+   --notes-file`, as mac/publish-steps.sh prints it).
 
 Exits 1 saying why, with nothing written, if anything's wrong. Runs on the Command Line Tools' Python (3.9).
 """
@@ -170,6 +172,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--feed", type=Path)
     p.add_argument("--key-file")
+    p.add_argument("--notes", type=Path, help="where to write what's new, for the GitHub release's notes")
     p.add_argument("--changelog", type=Path, default=ROOT / "CHANGELOG.md")
     p.add_argument("--sparkle", type=Path)
     p.add_argument("--date", help="RFC 822, as pubDate has it: now by default")
@@ -233,11 +236,14 @@ def main(argv: list[str]) -> int:
             os.replace(part, a.out)
         finally:
             part.unlink(missing_ok=True)
+        if a.notes is not None:
+            a.notes.write_text(notes + "\n")
     except Refused as e:
         print(f"mac/appcast.py: {e}", file=sys.stderr)
         return 1
     print(f"{a.out}: Leadertape {a.version} (build {a.build}) first, of {len(builds(a.out))}; "
-          f"{a.dmg.name}, {a.dmg.stat().st_size} bytes, signed; the feed signed")
+          f"{a.dmg.name}, {a.dmg.stat().st_size} bytes, signed; the feed signed"
+          + (f"; what's new in {a.notes}" if a.notes is not None else ""))
     return 0
 
 

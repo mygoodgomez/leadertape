@@ -4,7 +4,7 @@
 # the key updates are signed with, as appcast.py checks the published feed), and the address is read back until it
 # serves exactly these bytes.
 #
-#   site/publish-feed.sh dist/release/appcast.xml
+#   site/publish-feed.sh dist/appcast.xml
 #
 # LEADERTAPE_SPARKLE_KEY_FILE, if set, is the key's file (as for release.sh); otherwise it's the login keychain's.
 set -euo pipefail

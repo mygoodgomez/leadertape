@@ -13,6 +13,7 @@ import os
 import platform
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -307,7 +308,7 @@ def key(tmp_path) -> tuple[Path, str]:
     return file, run(ROOT / "mac" / "sparkle.sh", "public-key", file).stdout.strip()
 
 
-def appcast(tmp_path, key, version, build, out, feed=None, public=None, changelog=CHANGELOG, dmg=None):
+def appcast(tmp_path, key, version, build, out, feed=None, public=None, changelog=CHANGELOG, dmg=None, notes=None):
     if dmg is None:
         dmg = tmp_path / f"Leadertape-{version}.dmg"
         dmg.write_bytes(os.urandom(4096 + build))
@@ -316,7 +317,7 @@ def appcast(tmp_path, key, version, build, out, feed=None, public=None, changelo
                "--url", f"https://github.com/someone/leadertape/releases/download/v{version}/{dmg.name}",
                "--public-key", public or key[1], "--out", out, "--key-file", key[0],
                "--changelog", tmp_path / "CHANGELOG.md", "--date", "Mon, 14 Dec 2026 10:00:00 +0000",
-               *(["--feed", feed] if feed else []), check=False)
+               *(["--feed", feed] if feed else []), *(["--notes", notes] if notes else []), check=False)
 
 
 def sp(name: str) -> str:
@@ -329,8 +330,12 @@ def verified(sparkle, key, *args) -> bool:
 
 def test_the_feed_s_entry_from_the_changelog(sparkle, key, tmp_path):
     out = tmp_path / "out" / "appcast.xml"
-    made = appcast(tmp_path, key, "0.2.0", 200, out)
+    notes = tmp_path / "out" / "Leadertape-0.2.0-notes.md"
+    made = appcast(tmp_path, key, "0.2.0", 200, out, notes=notes)
     assert made.returncode == 0, said(made)
+    # What's new, for the GitHub release's notes too (issue #29): the same as the feed's.
+    assert notes.read_text() == "- Records & plays.\n- A second line, with <b>no HTML</b> and ]]> in it.\n"
+    assert made.stdout.rstrip().endswith(f"; what's new in {notes}")
     root = ET.parse(out).getroot()
     channel = root.find("channel")
     assert channel.findtext(sp("bundleIdentifier")) == "app.leadertape"     # SURequireFeedBundleIdentifier
@@ -432,3 +437,28 @@ def test_a_release_without_nik_s_keys_or_what_s_new_is_refused_before_anything(c
     assert refused.returncode == 1
     assert f"Refused: CHANGELOG.md has no entry for {VERSION} (a heading “## {VERSION}”)" in refused.stderr
     assert not (tmp_path / "out").exists() and not (checkout / "dist").exists()
+
+
+def test_the_steps_that_publish_a_release_can_be_pasted_as_they_are(tmp_path):
+    """mac/publish-steps.sh, the end of release.sh (issue #29): three commands, each a line a shell runs as it is, with
+    every file named in full, whatever is in its path: the tag pushed, the GitHub release, the feed."""
+    where = tmp_path / "it's a \"release\" $HOME"
+    dmg, notes, feed = where / "Leadertape-0.5.0.dmg", where / "Leadertape-0.5.0-notes.md", where / "appcast.xml"
+    archives = [where / "mutagen-1.48.1.tar.gz", where / "soxr 0.1.3.tar.xz"]
+    printed = run(ROOT / "mac" / "publish-steps.sh", "0.5.0", "someone/leadertape", dmg, notes, feed, *archives).stdout
+    lines = printed.splitlines()
+    assert lines[0] == "Nothing is published yet. Each of these lines can be pasted as it is, in this order:"
+    commands = lines[2:5]
+    assert [shlex.split(c) for c in commands] == [
+        ["git", "-C", str(ROOT), "push", "origin", "v0.5.0"],
+        ["gh", "release", "create", "v0.5.0", str(dmg), *map(str, archives), "--repo", "someone/leadertape",
+         "--title", "Leadertape 0.5.0", "--notes-file", str(notes)],
+        [str(ROOT / "site" / "publish-feed.sh"), str(feed)],
+    ]
+    # And as the shells read them, bash and the Mac's own zsh: each word as it's meant, nothing left open.
+    for shell in ("/bin/bash", "/bin/zsh"):
+        for c in commands:
+            words = run(shell, "-c", f"set -- {c.split(' ', 1)[1]}; printf '%s\\n' \"$@\"").stdout.splitlines()
+            assert words == shlex.split(c)[1:], (shell, c)
+    assert "https://github.com/someone/leadertape/releases/download/v0.5.0/Leadertape-0.5.0.dmg" in printed
+    assert "<" not in printed and "Not as a pre-release" in printed
