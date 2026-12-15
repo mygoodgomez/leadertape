@@ -80,7 +80,7 @@ def sha256(path: Path) -> str:
 # Where each source archive's hash is pinned: mac/build-ffmpeg.sh for ffmpeg's (FFMPEG_SHA=…), mac/release.sh for the
 # Python packages' (SOURCE: name, address, sha256).
 PINS = (ROOT / "mac" / "build-ffmpeg.sh").read_text() + (ROOT / "mac" / "release.sh").read_text()
-SOURCES = ["dav1d", "ffmpeg", "gcc", "gcc", "gcc", "lame", "mutagen", "soxr"]
+SOURCES = ["dav1d", "ffmpeg", "lame", "mutagen", "soxr"]          # nothing of GCC's (issue #22)
 
 
 def pinned(path: Path) -> bool:
@@ -132,8 +132,10 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         repo = (checkout / "mac" / "github-repo").read_text().strip()
         readme = (app / "Contents" / "Resources" / "licences" / "README.txt").read_text()
         assert f"as files of its GitHub release:\nhttps://github.com/{repo}/releases/tag/v{VERSION}\n" in readme
-        assert "- GCC 13.4.0, with the patch and the Homebrew formula it was built with: for the GCC runtime libraries " \
-               "scipy carries" in readme
+        assert "GCC 13.4.0" not in readme
+        # Without GCC's runtime libraries, or scipy.odr, the only part of scipy that links them (issue #22).
+        scipy = app / "Contents" / "Resources" / "python" / "lib" / "python3.13" / "site-packages" / "scipy"
+        assert (scipy / "signal").is_dir() and not (scipy / ".dylibs").exists() and not (scipy / "odr").exists()
         # Without mac/check.sh's hooks (issue vinylrip#181): not marked, and none of their names in the shell.
         assert "LeadertapeCheckHooks" not in plist
         plain = run(checkout / "mac" / "check-hooks.sh", app, check=False)
@@ -220,12 +222,11 @@ def test_source_that_isn_t_what_s_pinned_is_refused_before_the_build(checkout, t
     env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"))
     lock = checkout / "mac" / "requirements.lock"
     locked = lock.read_text()
-    for package, version, other in (("mutagen", "1.48.1", "1.49.0"), ("scipy", "1.18.1", "1.19.0")):
-        lock.write_text(locked.replace(f"\n{package}=={version} ", f"\n{package}=={other} "))
-        refused = run(checkout / "mac" / "release.sh", env=env, check=False)
-        assert refused.returncode == 1
-        assert (f"Refused: mac/requirements.lock installs {package} {other}, but release.sh pins the source for\n"
-                f"{package} {version}: move FOR and SOURCE in mac/release.sh to what {other} needs.") in refused.stderr
+    lock.write_text(locked.replace("\nmutagen==1.48.1 ", "\nmutagen==1.49.0 "))
+    refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+    assert refused.returncode == 1
+    assert ("Refused: mac/requirements.lock installs mutagen 1.49.0, but release.sh pins the source for\n"
+            "mutagen 1.48.1: move FOR and SOURCE in mac/release.sh to what 1.49.0 needs.") in refused.stderr
     lock.write_text(locked)
 
     # mutagen's archive, not the one pinned: refused, and taken out of the cache so the next run fetches it afresh.

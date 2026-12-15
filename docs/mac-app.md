@@ -576,9 +576,11 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
   from `mac/requirements.lock`, which pins each to the very file by its hash; `mac/build.sh lock` writes it, for Apple
   silicon and the oldest macOS, at the versions in `.venv` (the ones the tests run with): run it after changing a
   dependency, and commit the lock. Taken out: pip, Tk and its libraries, IDLE, the headers, the dependencies' tests,
-  sounddevice's PortAudio for Windows. Every `.py` is compiled with `--invalidation-mode unchecked-hash`, so its `.pyc`
-  is used without looking at the `.py`, and the engine runs with `PYTHONDONTWRITEBYTECODE=1`: nothing may be written
-  inside a signed app.
+  sounddevice's PortAudio for Windows, and scipy.odr with the GCC runtime libraries scipy's wheel carries for it
+  (libgfortran, libquadmath, libgcc_s), which nothing else links and Leadertape never loads: so no source of GCC's is
+  owed beside a release. `mac/build.sh` refuses if anything else in scipy, or another package, comes to link them.
+  Every `.py` is compiled with `--invalidation-mode unchecked-hash`, so its `.pyc` is used without looking at the
+  `.py`, and the engine runs with `PYTHONDONTWRITEBYTECODE=1`: nothing may be written inside a signed app.
 - **ffmpeg** (`mac/build-ffmpeg.sh`): ffmpeg, LAME, soxr (so the better resampler is always there), and dav1d for AVIF
   covers. Static, LGPL (never `--enable-gpl` or `--enable-nonfree`), loading nothing but macOS's own libraries, and
   `ffmpeg -buildconf` doesn't name the folders it was built in. Each source is checked against its pinned hash. The

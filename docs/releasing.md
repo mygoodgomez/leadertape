@@ -21,10 +21,10 @@ Contents: [what a release is](#what-a-release-is), [what the Mac needs, once](#w
   GitHub release of that tag, in the repo `mac/github-repo` names, so it's at
   `https://github.com/<repo>/releases/download/v<version>/Leadertape-<version>.dmg`.
 - **The source of what's bundled under the GPL and the LGPL**, as the archives the app was built from, beside the disk
-  image as files of the same GitHub release: ffmpeg's, LAME's, soxr's and dav1d's (pinned in `mac/build-ffmpeg.sh`);
-  mutagen's source archive; and GCC 13.4.0's, with Homebrew's patch and formula, for the GCC runtime libraries scipy's
-  wheel carries (libquadmath is LGPL), about 84 MB of the whole (these pinned in `mac/release.sh`, where it says how
-  they were found). The licences' `README.txt` in the app says they're there. Leadertape's own source is the tag.
+  image as files of the same GitHub release: ffmpeg's, LAME's, soxr's and dav1d's (pinned in `mac/build-ffmpeg.sh`),
+  and mutagen's source archive (pinned in `mac/release.sh`), about 17 MB in all. Nothing of GCC's: the GCC runtime
+  libraries scipy's wheel carries are left out of the app (mac-app.md, "The bundle"). The licences' `README.txt` in the
+  app says they're there. Leadertape's own source is the tag.
 - **An entry in the update feed**, `https://leadertape.app/appcast.xml`, which every copy checks once a day.
 
 The repo has to be public: the app bundles GPL code (mutagen), so its source must be there for whoever has a copy,
