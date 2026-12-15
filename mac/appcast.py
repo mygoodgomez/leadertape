@@ -6,9 +6,10 @@
 
 1. What's new: the entry for this version in CHANGELOG.md (`## 0.2.0`, down to the next `## `), refused if there's
    none. Shown in the update window as Markdown.
-2. The feed it's added to (`--feed`, the one published; none before the first release) is read, and refused unless
-   its own signature is good and every entry's build (`sparkle:version`) is a whole number lower than this one:
-   copies take an update only when its build is higher than theirs (mac/build-number.sh).
+2. The feed it's added to (`--feed`, the one published; none before the first release) is refused unless its own
+   signature is good, checked before any of it is read; then unless every entry's build (`sparkle:version`) is a
+   whole number lower than this one: copies take an update only when its build is higher than theirs
+   (mac/build-number.sh).
 3. The disk image signed for Sparkle (bin/sign_update: its EdDSA signature and length), with the key in Nik's
    keychain, or in `--key-file` (the tests' throwaway key). The key must be the one the app was built with
    (`--public-key`, its Info.plist's SUPublicEDKey), or every copy would refuse the update.
@@ -66,11 +67,11 @@ def whats_new(changelog: Path, version: str) -> str:
     return text
 
 
-def builds(feed: Path) -> list[tuple[str, int]]:
+def builds(feed: Path, text: str | None = None) -> list[tuple[str, int]]:
     """Each entry's title and build (sparkle:version, an element or the enclosure's attribute), as
-    mac/build-number.sh reads them."""
+    mac/build-number.sh reads them: of `text`, the feed as read already, or else of the file."""
     try:
-        root = ET.parse(feed).getroot()
+        root = ET.fromstring(text) if text is not None else ET.parse(feed).getroot()
     except (ET.ParseError, OSError) as e:
         raise Refused(f"{feed} can't be read as a feed: {e}")
     found = []
@@ -92,6 +93,24 @@ def builds(feed: Path) -> list[tuple[str, int]]:
 def sign_update(sparkle: Path, key_file: str | None, *args: str) -> subprocess.CompletedProcess:
     key = ["--ed-key-file", key_file] if key_file else ["--account", KEYCHAIN_ACCOUNT]
     return subprocess.run([str(sparkle / "bin" / "sign_update"), *key, *args], capture_output=True, text=True)
+
+
+def signed_feed(sparkle: Path, key_file: str | None, feed: Path) -> str:
+    """The published feed's text, once its signature is known to be good: nothing of it is read as a feed before.
+    Read once, and the very bytes checked (a copy of them, as sign_update reads a file), so it can't change between
+    being checked and being read."""
+    raw = feed.read_bytes()
+    with tempfile.TemporaryDirectory(prefix="appcast-") as folder:
+        copy = Path(folder) / feed.name
+        copy.write_bytes(raw)
+        checked = sign_update(sparkle, key_file, "--verify", str(copy))
+    if checked.returncode != 0:
+        raise Refused(f"{feed} isn't signed with the key updates are signed with, or was changed after: "
+                      f"{(checked.stderr or checked.stdout).strip()}")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise Refused(f"{feed} can't be read as a feed: {e}")
 
 
 def signing_public_key(sparkle: Path, key_file: str | None) -> str:
@@ -165,16 +184,12 @@ def main(argv: list[str]) -> int:
         if a.feed is not None:
             if not a.feed.is_file():
                 raise Refused(f"there's no feed at {a.feed} (before the first release, give none).")
-            for title, build in builds(a.feed):
+            text = signed_feed(sparkle, a.key_file, a.feed)
+            for title, build in builds(a.feed, text):
                 if build >= a.build:
-                    newest = max(b for _, b in builds(a.feed))
+                    newest = max(b for _, b in builds(a.feed, text))
                     raise Refused(f"build {a.build} ({a.version}) isn't higher than {newest}, the newest in {a.feed} "
                                   f"({title}): raise the version in pyproject.toml.")
-            checked = sign_update(sparkle, a.key_file, "--verify", str(a.feed))
-            if checked.returncode != 0:
-                raise Refused(f"{a.feed} isn't signed with the key updates are signed with, or was changed after: "
-                              f"{(checked.stderr or checked.stdout).strip()}")
-            text = a.feed.read_text()
         else:
             text = NEW_FEED
 
