@@ -24,7 +24,9 @@ npx wrangler deploy                          # (in site/) the Worker and the hom
 They use `wrangler`, pinned in `package.json` (`npm ci` once, or the scripts do it), logged in once with
 `npx wrangler login`.
 
-## Made once
+## Made once (done 15 December 2026)
+
+leadertape.app went live then, with these:
 
 ```
 npx wrangler kv namespace create leadertape-feed          # its id → wrangler.jsonc, FEED
