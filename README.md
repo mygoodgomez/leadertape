@@ -340,8 +340,8 @@ On a Mac with nothing set up yet:
 
 ```
 brew install python@3.13 ffmpeg node
-git clone https://github.com/mygoodgomez/vinylrip.git
-cd vinylrip
+git clone https://github.com/mygoodgomez/leadertape.git
+cd leadertape
 "$(brew --prefix)/bin/python3.13" -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/leadertape serve
