@@ -352,7 +352,7 @@ def test_a_release_without_nik_s_keys_or_what_s_new_is_refused_before_anything(c
     refused = run(checkout / "mac" / "release.sh", env=env, check=False)
     assert refused.returncode == 1
     assert "Refused: there's no key for updates in mac/sparkle-public-key.txt yet" in refused.stderr
-    (checkout / "mac" / "sparkle-public-key.txt").write_text("# Nik's\nVLiijaB0gFA06MKyJD/0yCRQ5k5sIw1a7Brv6tJRhM0=\n")
+    (checkout / "mac" / "sparkle-public-key.txt").write_text("# The real key\nVLiijaB0gFA06MKyJD/0yCRQ5k5sIw1a7Brv6tJRhM0=\n")
     refused = run(checkout / "mac" / "release.sh", env=env, check=False)
     assert refused.returncode == 1
     assert "Refused: there's no Discogs key in" in refused.stderr

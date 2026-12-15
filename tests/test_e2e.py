@@ -3748,7 +3748,7 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
 def test_the_app_switches_in_the_browser(fake_host_server, page):
     """In the app, Settings › General › The app has three switches: the menu bar, the Dock's progress and checking for
     updates by itself (on until switched off), each told to the app as it's switched. No “Open Leadertape at login”:
-    taken out at Nik's decision."""
+    taken out by decision."""
     from playwright.sync_api import expect
     page.goto(fake_host_server + "#/settings")
     expect(page.get_by_role("switch")).to_have_count(3)

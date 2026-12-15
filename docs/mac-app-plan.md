@@ -12,7 +12,7 @@ Three things shape the plan:
 
 - **As much as possible is still tried in a browser first.** Everything the engine and the page need for the
   app (stage A) is built and tested with `leadertape serve`, in a browser, before any native code depends on it.
-- **It's built on Nik's Mac**, one branch at a time (section 3). Stages B and C couldn't be done anywhere else.
+- **It's built on the developer Mac**, one branch at a time (section 3). Stages B and C couldn't be done anywhere else.
 - **The risky questions are asked first, cheaply.** A short spike (B0) puts a signed app with the bundled
   Python in front of a real turntable before the rest of stage B is built on the answer.
 
@@ -104,7 +104,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 
 **How the work is done**
 
-- **On Nik's Mac, in this checkout**, one package, one branch and one pull request at a time.
+- **On the developer Mac, in this checkout**, one package, one branch and one pull request at a time.
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find
   things by their words and roles, so a package may have to change some: only to follow a change this plan asks
   for, and the pull request says which and why.
@@ -121,7 +121,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 - **`leadertape serve` in a browser keeps working exactly as it does.** Every engine change in this plan sits
   behind `--app`, `--fake-host` or a setting whose default is today's behaviour. The command line (`Leadertape
   FILE …`) isn't touched.
-- **Nik's own data is never used for a check.** Everything a script or an agent launches gets
+- **Real Leadertape data is never used for a check.** Everything a script or an agent launches gets
   `LEADERTAPE_HOME`, `LEADERTAPE_CACHE`, `LEADERTAPE_ENV` and its folders pointed at a temporary place.
 
 **The words people read**
@@ -141,7 +141,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
   sentence). The words stay in one place, and the Swift stays small enough to check by hand.
 - **Swift without a project file.** The shell is a Swift package (`mac/Package.swift`), built with `swift
   build`, and made into `Leadertape.app` by a script. No `.xcodeproj`: they don't merge and agents can't review
-  them. (B0 confirms this builds with the tools on Nik's Mac.)
+  them. (B0 confirms this builds with the tools on the developer Mac.)
 - **What a Mac package shows for itself.** The app built and launched by `mac/check.sh` (B1), which starts it
   on a pretend interface with its data in a temporary folder, drives the engine through a recording, quits it,
   and checks no process is left behind; a screenshot of the window (`screencapture`); and, for what a script
@@ -156,11 +156,11 @@ in WKWebView. The server is there already, and already refuses other websites (s
   alone (and Info.plist's `LeadertapeCheckHooks`). `check.sh` also launches the same app with the shell built
   without it, and sees it ignore a check's environment and launch arguments; `install.sh` and `release.sh` refuse
   an app built with it (`mac/check-hooks.sh`).
-- **No secrets in the repo.** Signing identities, notarisation credentials and the like live in Nik's
-  keychain and are named, not written, in scripts.
+- **No secrets in the repo.** Signing identities, notarisation credentials and the like live in the
+  login keychain and are named, not written, in scripts.
 - **A Mac build on every push, once the repo is public.** GitHub's macOS runners are free for public repos:
   from then on a workflow runs `mac/build.sh` (ad hoc signed) and `mac/check.sh` on each push. Release
-  signing (C1, C2) stays on Nik's Mac, so the update signing key never goes to GitHub.
+  signing (C1, C2) stays on the developer Mac, so the update signing key never goes to GitHub.
 - **The files made aren't followed.** After the success screen, nothing in the app or the engine looks for them,
   checks them or offers them. The recording is the only file a rip keeps track of.
 
@@ -212,12 +212,12 @@ the app will switch it off in B2, Safari won't); the meters' event stream reconn
 dropping a file and a cover; the waveform's drawing speed on a Retina screen; select boxes, number fields,
 scrollbars and focus rings, which Safari draws its own way.
 
-**Nik can:** use Leadertape in Safari at `http://127.0.0.1:8765/` and find nothing that differs from Chrome.
+**To try:** use Leadertape in Safari at `http://127.0.0.1:8765/` and find nothing that differs from Chrome.
 
 **Tests:** the suite, twice (Chromium, WebKit), counts written down for both.
 
 **Found (12 December),** by the browser tests in WebKit, its screenshots beside Chromium's, and a look at playing,
-drawing and reconnecting. By hand in Safari itself, Nik found these good: playing, switching Original / Cleaned /
+drawing and reconnecting. By hand in Safari itself, these were found good: playing, switching Original / Cleaned /
 Removed, the EQ, the help balloons, and dropping in a recording and a cover. Not tried there yet: the level meter and
 playing after the Mac has slept.
 - Fixed in the page: a clicked button didn't take the focus, so a closed modal had nothing to give it back to
@@ -260,7 +260,7 @@ playing after the Mac has slept.
 accepted, and refused with another; closing stdin stops it within a few seconds, with a recording on the pretend
 interface kept as a rip; a notification arrives as a line and `osascript` isn't run.
 
-**Nik can:** nothing new to see; `leadertape serve` is unchanged.
+**To try:** nothing new to see; `leadertape serve` is unchanged.
 
 **Built (12 December),** in `server/shell.py`, with `--app` in `serve()` (`cli.py`). As planned, and also:
 - Without a token, or with one under 16 characters, `--app` refuses to start (exit 2, the reason on stderr). The
@@ -322,7 +322,7 @@ still move everything, for `mac/check.sh` and the tests.
 path already a rip's, and with neither flag; deleting that rip leaves the file; `locate` with the same recording
 moved (the rip plays again), with a different file (refused), and for a rip whose recording is there.
 
-**Nik can:** with A4's flag, type a file's path into the stand-in's "Choose a file…" and see a rip made of the
+**To try:** with A4's flag, type a file's path into the stand-in's "Choose a file…" and see a rip made of the
 file where it is; move the file in Finder; open the rip and "Locate…" it.
 
 **Built (12 December).** `create_app` takes `app_shell` (from `--app`); with it or `fake_host`, the two calls that take
@@ -366,7 +366,7 @@ answered by a small text box (a path typed in), and events the shell would send 
 **Tests:** the existing test that a plain browser never shows native-only parts stays; new ones show each
 part appearing under `--fake-host` and each call being made.
 
-**Nik can:** `leadertape serve --fake-host`, and see Settings as the app will show it.
+**To try:** `leadertape serve --fake-host`, and see Settings as the app will show it.
 
 **Built (12 December).** `leadertape serve --fake-host` (hidden). The stand-in is `web/src/fakehost.tsx`, a second
 script in the page's build (`fakehost.js`, beside `index.html`, not in `assets/`), so it's written in TypeScript with
@@ -402,7 +402,7 @@ by `id`, as a `leadertape:host` event `{name: "answer", id, value}`):
 | Name | Does | Answer |
 |---|---|---|
 | `ready` | The page has drawn; the shell takes its launch screen away | |
-| `setAppSwitch(name, on)` | Menu bar, Dock progress, check for updates automatically (B7), kept by the shell. (Open at login was one: removed at Nik's decision, 13 December 2026, see B7) | |
+| `setAppSwitch(name, on)` | Menu bar, Dock progress, check for updates automatically (B7), kept by the shell. (Open at login was one. Decision, 13 December 2026: removed, see B7) | |
 | `titleBar(place)` | Where the page's title bar is and the things to click in it, `{height, holes: [[x, y, width, height], …]}` in CSS pixels from the window's top left, sent whenever they may have moved. The shell decides in `mouseDown`: a press in the bar outside every hole drags the window, a double-click there zooms it, as the Mac's setting says (B0's answer 5). This replaces the `dragWindow` and `zoomWindow` messages first planned, which come too late | |
 | `chooseFolder(current)` | The Mac's folder panel, opened at `current` | the path, or `null` |
 | `chooseFile(purpose, folder?)` | The Mac's file panel, for a recording: `open` ("Choose a file" on New rip) or `locate` (opened at `folder`, the recording's old one) | the path, or `null` |
@@ -528,11 +528,11 @@ in; the engine started by the app; all of it signed (ad hoc is enough) with the 
     the page as a file.
 
 **If 2 or 3 can't be made to work** with a child Python, stop and say so before B1: the fallbacks (the shell
-opening the input itself, or broader entitlements) change the plan and are Nik's call. The same for 11: if the
+opening the input itself, or broader entitlements) change the plan and need a decision. The same for 11: if the
 engine can't read a file the person chose, using files where they are needs another way in (the shell reading
-it for the engine), and that's Nik's call too.
+it for the engine), and that needs a decision too.
 
-**Nik can:** double-click it and rip a side.
+**To try:** double-click it and rip a side.
 
 
 ### B1. The bundle
@@ -570,7 +570,7 @@ And `mac/check.sh`, the check every later package runs (section 3): builds, laun
 the shell wrote for it, records ten seconds, stops, sees the rip, quits the app, and sees no `python` or
 `ffmpeg` of its own left.
 
-**Nik can:** `mac/build.sh && open dist/Leadertape.app`.
+**To try:** `mac/build.sh && open dist/Leadertape.app`.
 
 **Built (12 December).** `mac/build.sh` and `mac/check.sh`, as above. From nothing, a build takes about two and a
 half minutes (two of them building ffmpeg); after that, about 30 s. The app is 198 MB (the spike's was 310), 80 MB
@@ -642,7 +642,7 @@ what differs from the plan:
   a side, then ended the engine. The timer is a daemon now (`server/recorder.py`), and a test says so.
 - **Not checked:** the app recording from a real interface (the microphone question comes with each ad hoc build);
   B0's sixth question, a side with the window closed.
-- **Other user accounts can open it too** (Nik's decision, 13 December, issue #140). `Info.plist` set
+- **Other user accounts can open it too** (decision, 13 December, issue #140). `Info.plist` set
   `LSMultipleInstancesProhibited`, read here as "one copy at a time". It's wider than that: Launch Services then
   refuses Leadertape to every other user account on the Mac while one has it open, and as closing the window doesn't
   quit (B3), one usually has. It's taken out, and `check.sh` sees it isn't in the built `Info.plist`. Without it:
@@ -723,7 +723,7 @@ The page's other keys (Space, J, K, I, O and the rest on Review) stay the page's
 check script prints its address); by eye, a list in the pull request: each menu item, each web-view
 point above, launch with the engine made to fail (a wrong `PATH`).
 
-**Nik can:** use the app for a whole rip, with the mouse and with the menus.
+**To try:** use the app for a whole rip, with the mouse and with the menus.
 
 **Built (13 December).** The shell is seven short files in `mac/Sources/Leadertape/` (about 1,200 lines with their
 comments), `main.swift` saying which is which. As planned, and:
@@ -782,7 +782,7 @@ or the app active, so the line goes by itself once it's allowed in System Settin
 allow) has the line without the button; `unasked` has nothing. On the pretend interface the shell says `allowed` and
 asks nothing.
 - **"Ask for permission again" can have macOS ask again.** A process that isn't root can forget its own answer: on 13
-  December, on macOS 27.2.1, as Nik's user, `/usr/bin/tccutil reset Microphone app.leadertape.tcc-probe-4441be17` (a
+  December, on macOS 27.2.1, as an ordinary user, `/usr/bin/tccutil reset Microphone app.leadertape.tcc-probe-4441be17` (a
   throwaway bundle, registered with LaunchServices and never launched) said "Successfully reset Microphone approval
   status for …" and exited 0. A bundle id LaunchServices doesn't know (or one in a temporary folder) is refused: "No
   such bundle identifier … (OSStatus error -10814.)", exit 64. So the button runs that for the app's own bundle id, and
@@ -891,7 +891,7 @@ refused.
 
 ### B5. The menu bar item
 
-Needs B2. There is no mock of this; Nik looks at it on the Mac before it's called done.
+Needs B2. There is no mock of this; it's looked at on the Mac by hand before it's called done.
 
 **What:** while a record is being recorded, and the "menu bar" switch is on, a status item: a dot and the time,
 `● 07:42`, in the menu bar's own font with fixed-width digits so it doesn't jiggle. Clicking it opens a menu:
@@ -927,7 +927,7 @@ window closed throughout.
 - **"Stop Recording"** is `POST /api/record/stop`, the page's call. Release info being typed on the rip is saved by
   the page 0.6 s after the last key, as now; if a Stop from the menu bar ever got there first, the text is still
   kept, and the rip waits for “ID tracks” instead of starting it.
-- **Tests:** `swift test` (a test target in `mac/Package.swift`, `mac/Tests/LeadertapeTests`; Xcode's tools on Nik's
+- **Tests:** `swift test` (a test target in `mac/Package.swift`, `mac/Tests/LeadertapeTests`; Xcode's tools on the developer
   Mac run it, and `mac/check.sh` does first) checks what's shown from the stream's lines: the time, the status line,
   the bars, mono, a new take, the stream in pieces. In the engine: the words, and the `activity` line's `recording`.
 - **A launch by `check.sh`:** under LEADERTAPE_UNSEEN there's no item in the menu bar at all; what it shows (or would)
@@ -1027,7 +1027,7 @@ are kept in the app's own preferences and obeyed by B5 and B6. A third switch, "
 added to the page's list (`AppSwitch` in `host.ts`) for C2 to obey.
 
 **No "Open Leadertape at login".** It was planned here, and built (registering the app with `SMAppService` and
-showing what macOS said), then removed at Nik's decision on 13 December 2026: "there is no need for it and can only
+showing what macOS said), then removed by decision on 13 December 2026: "there is no need for it and can only
 complicate things." Don't add it back.
 
 **Tests:** by eye, each switch.
@@ -1108,10 +1108,10 @@ with the path, which is checked and saved as a typed one is. What's new is the f
 Needs B2.
 
 **What:** an app icon made from the page's mark by a script (`mac/icon/`: one SVG in, the `.icns` out; since
-redone as an Icon Composer document, below), in the shape macOS icons take. Nik may redraw the SVG; the script stays. "About Leadertape": the version, one line of
+redone as an Icon Composer document, below), in the shape macOS icons take. The SVG may be redrawn; the script stays. "About Leadertape": the version, one line of
 what it is, and "Acknowledgements", which opens the bundled licences.
 
-**Nik can:** see Leadertape in the Dock, in ⌘-Tab and in Finder under its own face.
+**To try:** see Leadertape in the Dock, in ⌘-Tab and in Finder under its own face.
 
 **Built (13 December).** As planned, and:
 - **The icon** (`mac/icon/Leadertape.svg`) is the mark on a piece of the page's paper (its colour and its dots), on
@@ -1161,7 +1161,7 @@ of them 0.80. Leadertape's was 0.54. So:
 Needs everything in B. The app is for other people too (decided 11 December), so this is the full
 road.
 
-**Needs from Nik first:** membership of the Apple Developer Program (99 US dollars a year, and Apple can take a
+**Needed first:** membership of the Apple Developer Program (99 US dollars a year, and Apple can take a
 day or two to approve it), a "Developer ID Application" certificate in the keychain, made from the **G2 Sub-CA**
 (issue #137), a notarisation profile stored with `notarytool store-credentials`, and the domain (section 7). Applied
 for on 13 December; the domain is bought. The scripts work signed ad hoc until then, and with the certificate by
@@ -1229,7 +1229,7 @@ the version.
 ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the microphone permission.
 
 **Built (13 December), and done with the Developer ID (14 December, issue #162).** Both scripts were made and tried
-signed ad hoc first. On 14 December, with Nik's certificate (G2) and notarisation profile: builds signed with it keep
+signed ad hoc first. On 14 December, with the Developer ID certificate (G2) and notarisation profile: builds signed with it keep
 the microphone permission from one install to the next; the first `release.sh` was notarised (about 30 minutes, Apple's
 first for the account), stapled, and accepted by Gatekeeper as "Notarized Developer ID"; and on a second account the
 disk image, downloaded from the web, opened with only macOS's "downloaded from the Internet" question, asked for the
@@ -1237,7 +1237,7 @@ microphone, made a whole rip, showed its "Move Leadertape into Applications" she
 account's Leadertape. That test's tag was deleted: no release has been published.
 - **`mac/release.sh`** takes its names from `LEADERTAPE_SIGN_IDENTITY` and `LEADERTAPE_NOTARY_PROFILE`, and puts the
   disk image in `dist/` (or `LEADERTAPE_RELEASE_DIR`). A release is the tag `v<version>`, made by the script once
-  the image is notarised and checked, for Nik to push; a version tagged here or on origin is refused before
+  the image is notarised and checked, to be pushed by hand; a version tagged here or on origin is refused before
   anything is built, and so is a release with changes not committed. `mac/build.sh` builds and signs, as B1 does;
   then every program and library in the app is checked for the hardened runtime, and with an identity for a
   secure timestamp and a Developer ID. The build number (#136) must be higher than the last release's: the newest in
@@ -1330,11 +1330,11 @@ downloaded" when it doesn't say), then "Quit, drag Leadertape into Applications 
 
 Needs C1, and B0's tenth answer.
 
-**Needs from Nik first: the key updates are signed with.** Made once, on this Mac, and never again: every copy
+**Needed first: the key updates are signed with.** Made once, on this Mac, and never again: every copy
 handed out trusts only this key's signature, for good.
 
-**Made on 14 December 2026:** the public half is in `mac/sparkle-public-key.txt`, the private half in Nik's login
-keychain (account "leadertape"), backed up in Nik's Passwords as step 3 says.
+**Made on 14 December 2026:** the public half is in `mac/sparkle-public-key.txt`, the private half in the login
+keychain (account "leadertape"), backed up in Passwords as step 3 says.
 
 1. **Make it.** In Terminal, from the checkout:
 
@@ -1348,7 +1348,7 @@ keychain (account "leadertape"), backed up in Nik's Passwords as step 3 says.
    again, it makes nothing new: it prints the same public half.
 2. **Commit the public half.** Put that line of base64, alone, at the end of `mac/sparkle-public-key.txt`, under its
    comments, and commit it. It isn't a secret: every copy carries it, in Info.plist (`SUPublicEDKey`). From then on
-   every build has it (`mac/build.sh` says "updates signed with Nik's key"), and `mac/release.sh` can make a release.
+   every build has it (`mac/build.sh` says "updates signed with the release key"), and `mac/release.sh` can make a release.
 3. **Back up the private half**, today, before anything is released:
 
    ```
@@ -1362,7 +1362,7 @@ keychain (account "leadertape"), backed up in Nik's Passwords as step 3 says.
    with this key, in a feed signed with it too; a new key would only reach people who download Leadertape again by
    hand, and nothing in their copy would tell them to. (Sparkle has a way round for apps signed with a Developer ID,
    "key rotation", but the signed feed Leadertape asks for needs the old key too: don't count on it.) What leaking it
-   means: someone who also had Nik's Developer ID, or the feed, could offer an update every copy takes. So it's never
+   means: someone who also had the Developer ID, or the feed, could offer an update every copy takes. So it's never
    in the repo, never in a file left on disk, and never on GitHub.
 
 Until it's there, builds use a throwaway key made in `mac/.cache` (as the tests do), and `mac/release.sh` refuses to
@@ -1375,7 +1375,7 @@ automatically" (on). It asks once, early on, whether to check automatically, as 
 
 **How:** Sparkle 2, the library most Mac apps outside the App Store use for this.
 - An update is trusted only if it carries two signatures: Apple's (the Developer ID, C1) and Sparkle's own
-  (an EdDSA key; the private half lives in Nik's keychain and is never in the repo, the public half in
+  (an EdDSA key; the private half lives in the login keychain and is never in the repo, the public half in
   `Info.plist`). Losing the private key means no installed copy can be updated again: back it up.
 - `mac/release.sh` grows: after notarising, sign the disk image for Sparkle, add an entry to the feed (the
   "appcast": version, date, the oldest macOS, what's new, the download's address and signature), and publish
@@ -1487,7 +1487,7 @@ words and looks.
   Sparkle's own windows follow the Mac's appearance, light or dark.
 - **What's new** is `CHANGELOG.md`'s entry for the version (`## 0.1.0`), put into the feed as Markdown
   (`<description sparkle:format="markdown">`), which Sparkle shows as text, with its bullets, readable light and dark.
-  The first entry is a draft for Nik: "First release." and five lines of what Leadertape does.
+  The first entry is a draft, to be read over before release: "First release." and five lines of what Leadertape does.
 - **`mac/release.sh`'s step 7, the feed** (`mac/appcast.py`), for a notarised release only: the disk image signed
   for Sparkle (`sign_update`, with the keychain's key, account "leadertape", or `LEADERTAPE_SPARKLE_KEY_FILE`), the
   key checked to be the one the app was built with; the entry (title, date, `sparkle:version` = the build number,
@@ -1544,7 +1544,7 @@ words and looks.
 
 ### Q2. The whole journey, in the app
 
-With a real turntable. Nik, with an agent keeping the list.
+With a real turntable, by hand, with an agent keeping the list.
 
 The whole journey, in the installed app: New rip → Record → release info pasted while recording → Stop → ID →
 Review (one edit of each kind) → Make → play a file → the report → Rips → Settings. Then the side roads: a
@@ -1583,15 +1583,15 @@ Each difference is fixed, or written down as intended.
 
 ## 6. Decisions
 
-"Decided" means settled with Nik, on 11 or 12 December 2026. The rest are proposed; a word from Nik changes any of
-them.
+"Decided" means settled on 11 or 12 December 2026, or on the date given. The rest are proposed, and any of them can
+still change.
 
 | | | Where |
 |---|---|---|
 | The name | Decided: Leadertape, one word with a capital (`leadertape` where a computer needs it). Engineers spliced white leader tape between the songs on a master, so each gap could be seen; this finds the gaps and cuts there. As it doesn't say "vinyl", the line that goes with it always does: "Leadertape: rip vinyl into tagged tracks." It was vinylrip until 12 December, and what it wrote then is still known as its own (`archive.OLD_NAME`) | B2, B9, C1, C2 |
 | The wrapper | Decided: a small Swift shell with a web view (Tauri and Electron were weighed) | section 1 |
 | The oldest macOS | Decided: 14, on Apple silicon. numpy and scipy are built on Accelerate from 14, and are about 40 MB bigger for 13; 15 or later saves nothing more | B1, C1 |
-| Where the work is done | Decided: on Nik's Mac; a Mac build in GitHub Actions once the repo is public | section 3 |
+| Where the work is done | Decided: on the developer Mac; a Mac build in GitHub Actions once the repo is public | section 3 |
 | A recording the person already has | Decided: used where it is, never copied, never trashed | A3, B6 |
 | A recording that has moved | Decided: "Locate…", checked by its checksum; no bookmarks | A3, B6 |
 | The files made | Decided: not followed after the success screen; File › Show in Finder only there; no dragging out | B2 |
@@ -1600,7 +1600,7 @@ them.
 | Macs | Decided: Apple silicon only | B1 |
 | Who it's for | Decided: other people too, so Developer ID and notarised | C1 |
 | The repo | Decided: public by the time anyone else uses the app | C1 |
-| Updates | Decided: built in (Sparkle 2), checked daily, installed only with "Install Update", never mid-rip, no system profile; published as GitHub releases, the feed served at leadertape.app by a Cloudflare Worker that counts each day's checks per version (14 December, issue #166); signed with Nik's EdDSA key, kept in his keychain and his password manager | C2 |
+| Updates | Decided: built in (Sparkle 2), checked daily, installed only with "Install Update", never mid-rip, no system profile; published as GitHub releases, the feed served at leadertape.app by a Cloudflare Worker that counts each day's checks per version (14 December, issue #166); signed with the release EdDSA key, kept in the login keychain and a password manager | C2 |
 | The build number | Made from the version: 0.1.0 is 100, MAJOR × 10000 + MINOR × 100 + PATCH; never from git (issue #136) | B1, C1, C2 |
 | How Python is bundled | A whole relocatable Python, not a frozen one; `.pyc` compiled at build time, nothing written at run time | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
@@ -1609,10 +1609,10 @@ them.
 | Quitting while busy | Asks first | B3 |
 | The menu bar item | Only while recording | B5 |
 | Dock | Progress only, no badge | B6 |
-| Open at login | Decided: none. Built in B7, then removed (Nik, 13 December): no need for it, and it can only complicate things | B7 |
+| Open at login | Decided: none. Built in B7, then removed (13 December): no need for it, and it can only complicate things | B7 |
 | Oldest macOS | 13 (Ventura): the web inspector needs it | B1 |
 | Sandbox, Mac App Store | Neither: the app starts Python and ffmpeg and writes where it's told | C1 |
-| The licence | Decided: GPL-3.0-or-later (`LICENSE`); contributions may be relicensed by Nik (`CONTRIBUTING.md`), for a Mac App Store exception one day | issue #104 |
+| The licence | Decided: GPL-3.0-or-later (`LICENSE`); contributions may be relicensed by the copyright holder (`CONTRIBUTING.md`), for a Mac App Store exception one day | issue #104 |
 
 
 ## 7. Still open
@@ -1621,7 +1621,7 @@ them.
   feed's address (`https://leadertape.app/appcast.xml`) and, reversed, the bundle identifier (`app.leadertape`);
   both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS only. It's on
   Cloudflare: the feed is to be served there by a Cloudflare Worker (decided 14 December, issue #166; C2).
-- **The rest of the name's checks:** the USPTO's search shows nothing for it (Nik, 12 December). Not looked at yet: the
+- **The rest of the name's checks:** the USPTO's search shows nothing for it (12 December). Not looked at yet: the
   UK's and the EU's trademark registers, and the handles (`leadertape`, `leadertapeapp`). leadertape.com belongs to a
   maker of foam tape. Before selling it, a trademark lawyer's search.
 - **The repo's new name:** a public `leadertape` repo, made as issue #86 says. Until then this one is still
@@ -1663,7 +1663,7 @@ them.
 | | Why it can't change | Proposed |
 |---|---|---|
 | The address updates come from | Written into every copy | `https://leadertape.app/appcast.xml`, served by a Cloudflare Worker (section 7, issue #166) |
-| The update signing key | Lost, no installed copy can be updated again | In Nik's keychain (account "leadertape"), with a copy in his password manager (C2) |
+| The update signing key | Lost, no installed copy can be updated again | In the login keychain (account "leadertape"), with a copy in a password manager (C2) |
 | The bundle identifier | Permissions and settings hang off it | `app.leadertape`: that domain, reversed |
 | The build number's scheme | Sparkle offers only a higher number than the copy's: a scheme giving lower numbers would strand every copy out there | From the version, 0.1.0 is 100 (`mac/build-number.sh`, B1); a new scheme can only start above the last number |
 | The licence | Hard to change once others hold copies | GPL-3.0-or-later (mutagen; python-multipart): `LICENSE` |
@@ -1728,7 +1728,7 @@ them.
 
 ## 10. B0's answers
 
-Found on 12 December 2026, on Nik's Mac (macOS 27.2, Apple silicon), with `mac/spike.sh`: a Swift shell, Python
+Found on 12 December 2026, on the developer Mac (macOS 27.2, Apple silicon), with `mac/spike.sh`: a Swift shell, Python
 3.13.18 from python-build-standalone with Leadertape installed in it, Homebrew's ffmpeg 8.0 with its libraries,
 Sparkle 2.10.1, all signed ad hoc with the hardened runtime on. What the spike logs goes to
 `~/Library/Logs/Leadertape/spike.log`, the engine's output to `engine.log` beside it.

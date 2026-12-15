@@ -10,7 +10,7 @@
    signature is good, checked before any of it is read; then unless every entry's build (`sparkle:version`) is a
    whole number lower than this one: copies take an update only when its build is higher than theirs
    (mac/build-number.sh).
-3. The disk image signed for Sparkle (bin/sign_update: its EdDSA signature and length), with the key in Nik's
+3. The disk image signed for Sparkle (bin/sign_update: its EdDSA signature and length), with the release key in the
    keychain, or in `--key-file` (the tests' throwaway key). The key must be the one the app was built with
    (`--public-key`, its Info.plist's SUPublicEDKey), or every copy would refuse the update.
 4. The entry: its title, the date, the build (`sparkle:version`, CFBundleVersion), the version
@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAC = ROOT / "mac"
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 BUNDLE_ID = "app.leadertape"
-KEYCHAIN_ACCOUNT = "leadertape"          # generate_keys --account: the name Nik's key is kept under in his keychain
+KEYCHAIN_ACCOUNT = "leadertape"          # generate_keys --account: the name the release key is kept under in the keychain
 OLDEST_MACOS = "14.0"                     # mac/build.sh's MACOS: LSMinimumSystemVersion
 
 

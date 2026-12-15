@@ -8,9 +8,9 @@
 #   mac/sparkle.sh test-key           # the throwaway key (below), made if there's none yet: prints its file
 #   mac/sparkle.sh public-key FILE    # the public half of the private key in FILE, as SUPublicEDKey wants it
 #
-# Updates are signed with an EdDSA (Ed25519) key. The real one is Nik's: made once with Sparkle's generate_keys, its
-# private half kept in his login keychain (and a copy in his password manager), its public half committed in
-# mac/sparkle-public-key.txt (C2's "Needs from Nik first"). This script never touches the keychain.
+# Updates are signed with an EdDSA (Ed25519) key. The real one, the release key, was made once with Sparkle's generate_keys: its
+# private half kept in the login keychain (and a copy in the password manager), its public half committed in
+# mac/sparkle-public-key.txt (C2's "Needed first"). This script never touches the keychain.
 #
 # The throwaway key, for builds before the real key exists and for the tests (mac/check.sh, tests/test_release.py), is
 # mac/.cache/sparkle-test-key: a random Ed25519 private key (its 32-byte seed, in base64, as Sparkle's tools read a key

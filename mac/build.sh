@@ -14,7 +14,7 @@
 # 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in:
 #    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100). Sparkle
 #    (C2), fetched pinned by mac/sparkle.sh, in Contents/Frameworks, and the public half of the key its updates are
-#    signed with in Info.plist (SUPublicEDKey): Nik's, from mac/sparkle-public-key.txt, or until it's there the
+#    signed with in Info.plist (SUPublicEDKey): the real one, from mac/sparkle-public-key.txt, or until it's there the
 #    throwaway key in mac/.cache (mac/sparkle.sh), which mac/release.sh refuses for a release.
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
@@ -186,7 +186,7 @@ say "The shell"
 SPARKLE_DIR=$("$MAC/sparkle.sh")                 # (before swift build: its binary target)
 SPARKLE_KEY=$(sed -e 's/#.*//' "$MAC/sparkle-public-key.txt" 2>/dev/null | tr -d ' \n' || true)
 if [ -n "$SPARKLE_KEY" ]; then
-  echo "updates signed with Nik's key (mac/sparkle-public-key.txt)"
+  echo "updates signed with the release key (mac/sparkle-public-key.txt)"
 else
   SPARKLE_KEY=$("$MAC/sparkle.sh" public-key "$("$MAC/sparkle.sh" test-key)")
   echo "updates signed with the THROWAWAY key in mac/.cache: there's none in mac/sparkle-public-key.txt yet (C2)"

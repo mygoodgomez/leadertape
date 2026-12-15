@@ -88,15 +88,15 @@ case $KIND in
   ad-hoc) say "Leadertape $VERSION, signed ad hoc (LEADERTAPE_SIGN_IDENTITY is unset): not for handing out" ;;
 esac
 
-# A release is offered to every copy by the update feed (C2): with Nik's key for updates, and what's new in it.
+# A release is offered to every copy by the update feed (C2): with the release key for updates, and what's new in it.
 SPARKLE_KEY=$(sed -e 's/#.*//' "$MAC/sparkle-public-key.txt" 2>/dev/null | tr -d ' \n' || true)
 if [ $KIND = release ]; then
   [ -n "$SPARKLE_KEY" ] || refuse "there's no key for updates in mac/sparkle-public-key.txt yet, so the app would be built with a
-throwaway one, and no update Nik signs could ever reach it. Make the key first (docs/mac-app-plan.md, C2's “Needs
-from Nik first”)."
+throwaway one, and no update signed with the release key could ever reach it. Make the key first
+(docs/mac-app-plan.md, C2's “Needed first”)."
   [ -f "${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}" ] || refuse "there's no Discogs key in
 src/leadertape/discogs-app.json (or the file LEADERTAPE_DISCOGS_APP names), so Discogs links wouldn't work for
-anyone without a token of their own (issue #83). Nik has the key and secret from discogs.com/settings/developers."
+anyone without a token of their own (issue #83). The key and secret are at discogs.com/settings/developers."
   grep -Eq "^##[[:space:]]+v?${VERSION//./\\.}([[:space:]]|\$)" "$ROOT/CHANGELOG.md" 2>/dev/null ||
     refuse "CHANGELOG.md has no entry for $VERSION (a heading “## ${VERSION}”): write what's new first. It's what the update window shows."
 fi
