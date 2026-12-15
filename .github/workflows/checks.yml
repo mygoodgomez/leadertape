@@ -1,5 +1,5 @@
 # The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, for every pull request and every push to
-# main. The four jobs are required before a pull request merges (the ruleset on main). What no runner can do stays on
+# main. The three jobs are required before a pull request merges (the ruleset on main). What no runner can do stays on
 # the developer Mac: what's looked at by eye, a real interface, mac/check.sh until it's reliable here, and everything
 # to do with signing and releasing. No secrets: nothing here signs, releases or asks Discogs.
 name: Checks
@@ -27,14 +27,23 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0              # the release tests push a tag from a copy of it, which git won't from a shallow one
       - uses: ./.github/actions/setup
-      - name: The whole suite, the browser tests in Chromium, the release tests too
-        run: LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest
+        with:
+          app: "true"
+      - name: The whole suite but the browser tests, the release tests too
+        run: LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -rs --durations=15 --ignore=tests/test_e2e.py
+      # One at a time: on a runner's three cores, tests side by side starve the page, and the tests that check
+      # playback plays on see it stand still.
+      - name: The browser tests, in Chromium, one at a time
+        run: LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e.py
 
-  safari:
-    name: Safari's engine
+  # Safari's engine and the Swift tests on one runner: macOS runners are the scarce ones.
+  safari-and-swift:
+    name: Safari's engine and Swift
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -43,22 +52,10 @@ jobs:
       - name: The page's types
         working-directory: web
         run: npm run typecheck
-      - name: The browser tests, in WebKit
-        run: LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest tests/test_e2e.py
-
-  swift:
-    name: Swift
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: mac/.cache/sparkle
-          key: sparkle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/sparkle.sh') }}
-      - run: mac/sparkle.sh
-      - working-directory: mac
-        run: swift test
+      - name: The browser tests, in WebKit, one at a time
+        run: LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e.py
+      - name: The Swift tests
+        run: mac/sparkle.sh && cd mac && swift test
 
   site:
     name: Site

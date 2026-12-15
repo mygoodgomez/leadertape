@@ -8,6 +8,9 @@ inputs:
   browsers:
     description: Playwright's browsers to install, space-separated
     default: chromium
+  app:
+    description: Also build the app once ("true"), so mac/.cache has everything the release tests' builds use
+    default: "false"
 runs:
   using: composite
   steps:
@@ -19,8 +22,11 @@ runs:
         node-version: "22"
         cache: npm
         cache-dependency-path: web/package-lock.json
+    # Restored, then saved as soon as ffmpeg is built: a cache saved only when the job passes would be built again
+    # after every failure.
     - name: mac/.cache, kept between runs
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: mac/.cache
         key: mac-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/build.sh', 'mac/build-ffmpeg.sh', 'mac/sparkle.sh', 'mac/requirements.lock', 'mac/release.sh') }}
@@ -31,6 +37,15 @@ runs:
         FFMPEG=$(BUILD_PYTHON="$(command -v python3.13)" mac/build-ffmpeg.sh)
         echo "$FFMPEG/bin" >> "$GITHUB_PATH"
         "$FFMPEG/bin/ffmpeg" -hide_banner -version | head -1
+    - name: The app's other parts, in mac/.cache (Python, Sparkle, the build tools), as the release tests' builds need
+      if: inputs.app == 'true'
+      shell: bash
+      run: mac/build.sh
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: mac/.cache
+        key: ${{ steps.cache.outputs.cache-primary-key }}
     - name: Leadertape, with its page
       shell: bash
       run: |
