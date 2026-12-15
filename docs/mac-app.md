@@ -595,6 +595,8 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
 - **The licences** in `Contents/Resources/licences`, with a `README.txt` saying what's what: Leadertape's; Python's and
   what it's built with; each package's, as its wheel carries them (and the libraries their wheels carry); PortAudio's,
   from `mac/licences/`, as sounddevice doesn't carry it; ffmpeg's, LAME's, soxr's and dav1d's; the font's; Sparkle's.
+  It also gives the address of the source owed under the GPL and the LGPL: the version's GitHub release, where
+  `mac/release.sh` puts the archives (releasing.md, "What a release is").
 - **Signed** inside out with the hardened runtime: every `.so` and `.dylib`, `python3`, ffmpeg and ffprobe, Sparkle,
   then the app. The app has the audio-input entitlement and nothing else. No entitlement for executable memory is
   needed (sounddevice's cffi callback runs under the hardened runtime as it is). With `LEADERTAPE_SIGN_IDENTITY` (a

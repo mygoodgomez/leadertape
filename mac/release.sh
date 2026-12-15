@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes the disk image of Leadertape that's handed out (docs/releasing.md, “Making a release”):
 #
-#   mac/release.sh             # then: dist/Leadertape-<version>.dmg
+#   mac/release.sh             # then: dist/Leadertape-<version>.dmg, and the source archives beside it
 #
 # Named in the environment, never written in the repo (the secrets themselves stay in the keychain):
 #
@@ -17,6 +17,11 @@
 #
 # 1. The version comes from pyproject.toml. One released before is refused: a release is the tag v<version>, made by
 #    this script at its end, here or on origin.
+# 1b. The source of what the app bundles under the GPL and the LGPL, before the build: the files pinned here in SOURCE
+#    (mutagen's source archive, and the GCC that scipy's runtime libraries come from: for the versions
+#    mac/requirements.lock installs), and the archives ffmpeg is built from (mac/build-ffmpeg.sh sources: ffmpeg, LAME,
+#    soxr, and dav1d, whose source isn't owed but costs nothing). Each is fetched into mac/.cache/src if it isn't
+#    there, and checked against its pinned hash. (Leadertape's own is the tag.)
 # 2. mac/build.sh builds the app and signs it inside out, with the identity and the hardened runtime, and a
 #    secure timestamp. Every program and library in it is checked for both. Built without mac/check.sh's hooks
 #    (issue vinylrip#181), and refused if it has them (mac/check-hooks.sh).
@@ -28,11 +33,13 @@
 # 5. Sent to Apple to be notarised, and the answer stapled on.
 # 6. Checked as a downloaded copy is: a copy, quarantined as a browser does, opened by Gatekeeper (spctl), mounted,
 #    and the app in it assessed and verified.
-# 7. The update feed (mac/appcast.py): the disk image signed for Sparkle, with the key in the keychain, which
+# 7. The source archives (1b), put beside the disk image, each checked again there: they go up with it, as the
+#    GitHub release's files (issue #15). The licences' README.txt in the app says they're there.
+# 8. The update feed (mac/appcast.py): the disk image signed for Sparkle, with the key in the keychain, which
 #    must be the one the app was built with (mac/sparkle-public-key.txt); its entry, with what's new from
 #    CHANGELOG.md, put first in a copy of the feed as published; and the feed signed. Written as appcast.xml beside the
 #    disk image. Nothing is published: it ends by saying what to upload where.
-# 8. Tagged v<version>, to be pushed to origin.
+# 9. Tagged v<version>, to be pushed to origin.
 #
 # Without an identity it makes an image signed ad hoc (Leadertape-<version>-ad-hoc.dmg); with an identity but no
 # notarisation profile, a signed one (…-not-notarised.dmg). Neither is notarised, so neither is for handing out:
@@ -48,6 +55,21 @@ ROOT=$(cd .. && pwd)
 DMG_TOOLS="dmgbuild==2.0.0 --hash=sha256:3d4f33f3a0def7ae2a43701a40aa6ae341f90445433694abd4bc67aab779d2f8
 ds_store==1.3.4 --hash=sha256:6d8ae662921846c96b03c244a92aab19a5b4fb3d9cada118fc83cace9250f049
 mac_alias==2.2.4 --hash=sha256:c20f95f75d7f966dd8ea2f84c317d4ff4abee0db9cc8a13b454891c15aa04226"
+# The source owed for what the app bundles from its Python packages, beside each release (issue #15): each file as it's
+# named there, where it's fetched from, and its sha256. They're for the versions mac/requirements.lock installs, named
+# in FOR: when the lock moves one on, move its files with it (release.sh refuses until they match).
+# - mutagen (GPL): its source archive (sdist), the sha256 as pypi.org gives it.
+# - scipy's wheel carries GCC's runtime libraries (scipy/.dylibs): libquadmath (LGPL), libgfortran and libgcc_s (GPL
+#   with the GCC Runtime Library Exception). scipy 1.18.1's wheel for macOS 14 on Apple silicon was built with the
+#   gfortran 13.4.0 on GitHub's macOS 14 machines (scipy's .github/workflows/wheels.yml at v1.18.1; its
+#   scipy/__config__.py), taken to be Homebrew's gcc@13: GNU's gcc-13.4.0, with Homebrew's one patch, the formula and
+#   patch as homebrew-core had them when the wheel was built (21 August 2026; bottle rebuild 4, commit cd5d1cfa7c8f).
+FOR="mutagen==1.48.1 scipy==1.18.1"
+HOMEBREW=https://raw.githubusercontent.com/Homebrew/homebrew-core/cd5d1cfa7c8f16545c3c14e3d7607c960c890be1
+SOURCE="mutagen-1.48.1.tar.gz https://files.pythonhosted.org/packages/source/m/mutagen/mutagen-1.48.1.tar.gz 8f95637ab9f6f305cec6bd1294e197debe207998e3e068596563c74f86b0a173
+gcc-13.4.0.tar.xz https://ftp.gnu.org/gnu/gcc/gcc-13.4.0/gcc-13.4.0.tar.xz 9c4ce6dbb040568fdc545588ac03c5cbc95a8dbf0c7aa490170843afb59ca8f5
+gcc-13.4.0-homebrew.diff $HOMEBREW/Patches/gcc/gcc-13.4.0.diff 60b22ae7f5f78b41e12c51d8c6e99ba933a7e124454fe8cdbff7200505167949
+gcc-13-homebrew-formula.rb $HOMEBREW/Formula/g/gcc@13.rb 1c3595ba11bd6b8080e43a8f0d5099c520eb71034ca8f8d0cf987034b1fb7b6b"
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml")
 TAG=v$VERSION
@@ -106,6 +128,14 @@ if [[ ${LEADERTAPE_APPCAST:-} == https://* ]]; then
   LEADERTAPE_APPCAST=$T/published-appcast.xml
 fi
 
+# The source pinned here is for the packages that are bundled.
+for pin in $FOR; do
+  package=${pin%%==*}
+  locked=$(sed -n "s/^$package==\([^ ]*\) .*/\1/p" "$MAC/requirements.lock")
+  [ "$locked" = "${pin#*==}" ] || refuse "mac/requirements.lock installs $package ${locked:-(none)}, but release.sh pins the source for
+$package ${pin#*==}: move FOR and SOURCE in mac/release.sh to what ${locked:-it} needs."
+done
+
 # ---- 1. A version released before is refused.
 # A release is the tag v<version>. Asked of origin too, where a release made on another checkout is.
 git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null &&
@@ -162,6 +192,27 @@ if [ $KIND = release ]; then
   xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>"$T/notary.err" ||
     refuse "the notarisation profile “${PROFILE}” doesn't work: $(cat "$T/notary.err")"
 fi
+
+# ---- 1b. The source of what's bundled under the GPL and the LGPL: fetched and checked, before the build.
+say "The source of what's bundled"
+mkdir -p "$MAC/.cache/src"
+SOURCES=()
+while read -r name url sha; do
+  file=$MAC/.cache/src/$name
+  if [ ! -f "$file" ]; then
+    curl -fsSL -o "$file.part" "$url" || refuse "$name couldn't be fetched from $url."
+    mv "$file.part" "$file"
+  fi
+  got=$(shasum -a 256 "$file" | cut -d' ' -f1)
+  if [ "$got" != "$sha" ]; then
+    rm -f "$file"
+    refuse "$name: checksum $got, not $sha (SOURCE in mac/release.sh)."
+  fi
+  SOURCES+=("$file")
+done <<<"$SOURCE"
+ffmpeg_sources=$("$MAC/build-ffmpeg.sh" sources) || refuse "the source ffmpeg is built from isn't what mac/build-ffmpeg.sh pins (above)."
+while IFS= read -r f; do SOURCES+=("$f"); done <<<"$ffmpeg_sources"
+for f in "${SOURCES[@]}"; do echo "$(basename "$f"): $(shasum -a 256 "$f" | cut -c1-16)…, as pinned"; done
 
 # ---- 2. Built, and signed inside out with the hardened runtime (mac/build.sh).
 LEADERTAPE_SIGN_IDENTITY=$IDENTITY "$MAC/build.sh"
@@ -300,7 +351,20 @@ hdiutil detach -quiet "$VOLUME"
 VOLUME=
 [ $problems = 0 ] || refuse "Gatekeeper would refuse this download."
 
-# ---- 7. The update feed.
+# ---- 7. The source archives, beside the disk image: checked again there, against what was checked before the build.
+say "The source, beside it"
+BESIDE=()
+for f in "${SOURCES[@]}"; do
+  copy=$OUT/$(basename "$f")
+  want=$(shasum -a 256 "$f" | cut -d' ' -f1)
+  rm -f "$copy"
+  cp "$f" "$copy"
+  [ "$(shasum -a 256 "$copy" | cut -d' ' -f1)" = "$want" ] || refuse "$copy isn't what was checked before the build."
+  BESIDE+=("$copy")
+  echo "$(basename "$copy"): $(du -h "$copy" | cut -f1 | tr -d " ")"
+done
+
+# ---- 8. The update feed.
 DOWNLOAD=https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")
 if [ $KIND = release ]; then
   say "The update feed"
@@ -313,12 +377,13 @@ else
   say "No entry in the update feed: this disk image isn't for handing out"
 fi
 
-# ---- 8. Tagged.
+# ---- 9. Tagged.
 say "Made in $(( $(date +%s) - started )) s"
 if [ $KIND = release ]; then
   git -C "$ROOT" tag -a "$TAG" -m "Leadertape $VERSION"
   echo "$DMG"
   echo "sha256 $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
+  printf '%s\n' "${BESIDE[@]}"
   echo "$OUT/appcast.xml"
   echo
   echo "Tagged $TAG: push it with \`git push origin $TAG\`. (Made by mistake? \`git tag -d $TAG\` undoes it, before it's pushed.)"
@@ -326,10 +391,12 @@ if [ $KIND = release ]; then
   echo "Nothing is published yet. In this order, once the tag is pushed:"
   echo "1. The disk image, as the GitHub release $TAG of $REPO, named as it is, so it's at"
   echo "   $DOWNLOAD"
-  echo "   (gh release create $TAG \"$DMG\" --repo $REPO --title \"Leadertape $VERSION\" --notes-file <what's new>)"
+  echo "   and beside it the source archives, which the licences' README.txt in the app says are there:"
+  echo "   (gh release create $TAG$(printf ' "%s"' "$DMG" "${BESIDE[@]}") --repo $REPO --title \"Leadertape $VERSION\" --notes-file <what's new>)"
   echo "2. Then the feed: site/publish-feed.sh \"$OUT/appcast.xml\". Every copy that checks finds $VERSION from then on."
 else
   echo "$DMG"
+  printf '%s\n' "${BESIDE[@]}"
   echo
   echo "NOT FOR HANDING OUT. This disk image is $([ $KIND = ad-hoc ] && echo "signed ad hoc and ")not notarised, so macOS on"
   echo "any other Mac refuses to open what's in it. It's for trying the disk image on this Mac. A release needs"
