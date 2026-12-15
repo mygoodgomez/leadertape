@@ -37,7 +37,7 @@ GAP_LINES = ("noise profile learned", "no clean gap")
 
 
 def _plan_3(d: dict) -> dict:
-    """3: decrackle is Leadertape's own (crackle.py), not a decrackle plugin or ffmpeg's stand-in for it, and there's no
+    """3: decrackle is Leadertape's own (crackle.py), not a plugin or ffmpeg's stand-in for it, and there's no
     backend to choose. A plan set to decrackle gets its stages planned again, which can also leave its dehiss
     as asked (the stand-in was folded into it) and no gap to learn from (when the stand-in needed one alone)."""
     from . import clean
@@ -60,7 +60,7 @@ def _plan_3(d: dict) -> dict:
             and (dehiss or not line.startswith(GAP_LINES))]
     report["chain"] = [s.describe() for s in stages] + rest
     report["cleanup_notes"] = [n for n in report.get("cleanup_notes", [])
-                               if "decrackler" not in n and "plugins" not in n]
+                               if "decrackler" not in n and "plugin" not in n]
     return {**d, "stages": [dataclasses.asdict(s) for s in stages], "gap": d.get("gap") if dehiss else None,
             "report": report}
 

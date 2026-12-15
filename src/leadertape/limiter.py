@@ -1,5 +1,4 @@
-"""Leadertape's true-peak lookahead limiter, for --loud. It replaced a limiter plugin (and pedalboard's
-limiter) as the cleanest of those tried: see docs/replacing-plugins.md.
+"""Leadertape's true-peak lookahead limiter, for --loud.
 
 The whole track is in memory, so the gain can be worked out for all of it before any is applied. That
 makes the limiter exact rather than approximate:

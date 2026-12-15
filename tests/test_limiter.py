@@ -1,4 +1,4 @@
-"""The true-peak limiter (limiter.py), which --loud uses in place of a limiter plugin."""
+"""The true-peak limiter (limiter.py), which --loud uses."""
 
 import subprocess
 
@@ -23,8 +23,7 @@ def test_catches_peaks_between_samples():
 
 def test_holds_the_ceiling_by_ffmpegs_meter(tmp_path):
     """Loud noise up to 20 kHz (as far as an MP3 keeps): many peaks between samples. (Noise right up to
-    Nyquist can read 0.1 dB over on ffmpeg's meter, whose interpolator differs from ours there: see
-    experiments/plugins/bench_limiter.py.)"""
+    Nyquist can read 0.1 dB over on ffmpeg's meter, whose interpolator differs from ours there.)"""
     from scipy.signal import butter, sosfiltfilt
     rng = np.random.default_rng(0)
     x = sosfiltfilt(butter(8, 20000, fs=SR, output="sos"), rng.normal(0, 0.3, (2, 3 * SR)), axis=1)

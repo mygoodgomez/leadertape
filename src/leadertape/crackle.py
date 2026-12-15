@@ -1,5 +1,5 @@
 """Crackle repair, for --decrackle: find the many small impulses of vinyl crackle, and rebuild only those
-samples. It replaced a decrackle plugin (see docs/replacing-plugins.md).
+samples.
 
 Declick (clicks.py) looks for spikes in the level above 2 kHz. Crackle is too small for that: a crackle
 impulse is often below the music's level, and only stands out because the music can't explain it. So

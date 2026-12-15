@@ -1,4 +1,4 @@
-"""Crackle repair (crackle.py): a candidate to replace a decrackle plugin, not yet used by the pipeline."""
+"""Crackle repair (crackle.py), which --decrackle uses."""
 
 import numpy as np
 
