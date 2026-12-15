@@ -208,13 +208,13 @@ def ask(port, method, path, body=None, token=SHELL_TOKEN):
 def test_the_app_is_told_its_ready_and_uses_its_own_token(tmp_path):
     with engine(tmp_path, "--fake-input", "none") as (proc, lines):
         ready = said(lines)
-        # With System Settings' places for the macOS the shell gave (here conftest's), for its buttons (issue #148).
+        # With System Settings' places for the macOS the shell gave (here conftest's), for its buttons (issue vinylrip#148).
         assert ready == {"t": "ready", "port": ready["port"], "version": importlib.metadata.version("leadertape"),
                          "settings": macos.places(MACOS)}
         assert ready["settings"]["microphone"]["address"].startswith("x-apple.systempreferences:")
         port = ready["port"]
         assert port > 0                                                    # --port 0: a free one, and which
-        # Nothing without the token, the page included (issue #141); and with it, the page is without it.
+        # Nothing without the token, the page included (issue vinylrip#141); and with it, the page is without it.
         for path, given in (("/", {}), ("/api/settings", {}), ("/", {"cookie": "leadertape_token=TEST-another-token"})):
             conn = HTTPConnection("127.0.0.1", port, timeout=10)
             conn.request("GET", path, headers=given)

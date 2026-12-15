@@ -1,4 +1,4 @@
-// System Settings opened where the engine's table says for this Mac's macOS (issue #148): what the shell makes of the
+// System Settings opened where the engine's table says for this Mac's macOS (issue vinylrip#148): what the shell makes of the
 // places the engine's ready line gives it.
 
 import Foundation

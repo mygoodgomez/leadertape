@@ -1,6 +1,6 @@
 {
   "about": [
-    "Where in System Settings Leadertape sends the person, for each macOS it runs on (issue #148): the one table, read",
+    "Where in System Settings Leadertape sends the person, for each macOS it runs on (issue vinylrip#148): the one table, read",
     "by the engine (leadertape/macos.py), which gives the page its words (/api/system's `macos`) and the Mac app its",
     "addresses (the ready line). Each place, by macOS version (its major number): `pane`, the names from System",
     "Settings in, as on the screen; `address`, what opens System Settings there (null where none is known: the app's",

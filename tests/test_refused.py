@@ -305,7 +305,7 @@ def test_the_cue_sheet_beside_a_recording_in_a_folder_refused(job, tmp_path):
 
 def test_a_folder_a_cloud_service_syncs_is_said(tmp_path, monkeypatch):
     """iCloud Drive (with Desktop and Documents, when they're in it), Dropbox, Google Drive…: recordings are large,
-    so Settings says so under the folder (issue #144). It can be used all the same."""
+    so Settings says so under the folder (issue vinylrip#144). It can be used all the same."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert folders.synced_by(tmp_path / "Library/Mobile Documents/com~apple~CloudDocs/Vinyl") == "iCloud Drive"
     google = tmp_path / "Library/CloudStorage/GoogleDrive-me@example.com/My Drive/Rec"

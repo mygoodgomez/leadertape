@@ -103,7 +103,7 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         assert "Signature=adhoc" in run("codesign", "-d", "-vv", app).stderr
         plist = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
         assert plist["CFBundleShortVersionString"] == VERSION
-        # Without mac/check.sh's hooks (issue #181): not marked, and none of their names in the shell.
+        # Without mac/check.sh's hooks (issue vinylrip#181): not marked, and none of their names in the shell.
         assert "LeadertapeCheckHooks" not in plist
         plain = run(checkout / "mac" / "check-hooks.sh", app, check=False)
         assert (plain.returncode, plain.stdout) == (1, f"{app}: without mac/check.sh's hooks\n")
@@ -185,7 +185,7 @@ def test_a_notarisation_profile_without_an_identity_is_refused(checkout, tmp_pat
 
 def test_a_build_number_not_higher_than_the_last_release_s_is_refused(checkout, tmp_path):
     """Released as a later version (the tag v99.0.0), this one's build number is lower: refused before anything is
-    built (issue #136). And with a published feed whose newest entry is higher, the same."""
+    built (issue vinylrip#136). And with a published feed whose newest entry is higher, the same."""
     env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"))
     run("git", "-C", checkout, "tag", "v99.0.0")
     refused = run(checkout / "mac" / "release.sh", env=env, check=False)
@@ -343,7 +343,7 @@ def test_what_the_feed_s_entry_refuses(sparkle, key, tmp_path):
 
 def test_a_release_without_nik_s_keys_or_what_s_new_is_refused_before_anything(checkout, tmp_path):
     """Not with a real Developer ID: the names are only named, and refused before the keychain is asked anything.
-    Refused without the key for updates, without Leadertape's Discogs key (issue #83), and without what's new."""
+    Refused without the key for updates, without Leadertape's Discogs key (issue vinylrip#83), and without what's new."""
     discogs_app = tmp_path / "discogs-app.json"
     env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"),
                       LEADERTAPE_SIGN_IDENTITY="Developer ID Application: Nobody (ABCDE12345)",

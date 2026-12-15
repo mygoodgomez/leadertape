@@ -54,7 +54,7 @@ final class WebView: WKWebView {
 
 /// What the shell puts in the page before it loads: `window.leadertapeHost` (web/src/host.ts), so the page knows
 /// it's in the app, with the app's version, its switches and whether it may record as they are now, the engine's token
-/// (which the engine leaves out of the page: issue #141), and `post` for the page's messages.
+/// (which the engine leaves out of the page: issue vinylrip#141), and `post` for the page's messages.
 func pageScript(switches: [String: Bool], microphone: String, token: String) -> String {
     let host: [String: Any] = ["version": appVersion, "switches": switches, "microphone": microphone, "token": token]
     let json = String(decoding: try! JSONSerialization.data(withJSONObject: host, options: [.sortedKeys]), as: UTF8.self)
@@ -65,7 +65,7 @@ func pageScript(switches: [String: Bool], microphone: String, token: String) -> 
         """
 }
 
-/// The engine's token as a cookie, put in the web view's cookies before the page loads (issue #141). The engine asks
+/// The engine's token as a cookie, put in the web view's cookies before the page loads (issue vinylrip#141). The engine asks
 /// every request for the token, the page's own included; the page sends it as a header with what it sends itself
 /// (`window.leadertapeHost.token`), and this carries it with what it can't add a header to: <audio> elements, event
 /// streams, images, downloads, the page itself. For 127.0.0.1 alone (no Domain: an address has no other hosts), any

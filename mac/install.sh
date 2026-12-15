@@ -17,7 +17,7 @@
 #
 # The Leadertape already there is replaced, unless it's running: quit it first. The build is mac/build.sh's, in
 # dist/Leadertape.app, which stays there too: without mac/check.sh's hooks, and refused if it has them
-# (mac/check-hooks.sh, issue #181).
+# (mac/check-hooks.sh, issue vinylrip#181).
 
 set -euo pipefail
 cd "$(dirname "$0")"

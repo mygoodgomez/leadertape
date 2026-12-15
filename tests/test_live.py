@@ -123,7 +123,7 @@ def test_the_run_out_says_how_it_was_told():
         assert "run_out" not in said
 
 
-# Seen on a real record (issue #112): its surface noise wavered by more than 3 dB within every second, so the
+# Seen on a real record (issue vinylrip#112): its surface noise wavered by more than 3 dB within every second, so the
 # groove's level was never learned and the run-out read as music; and quiet passages were taken for a locked groove.
 
 WAVERING_SIDE = (3 + 0.4 + 4, 40)     # (s) when the music starts, and how long it lasts, in `wavering_side`

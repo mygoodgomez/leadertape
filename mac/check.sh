@@ -26,11 +26,11 @@
 # app (SIGTERM, as logging out does), and checks that it asked nothing, that nothing of the app's is left running, and
 # that the rip is still there.
 #
-# The engine goes by this Mac's macOS, as the shell gives it, for System Settings' words (issue #148), and "Open
+# The engine goes by this Mac's macOS, as the shell gives it, for System Settings' words (issue vinylrip#148), and "Open
 # System Settings" for a refused folder would open the address the engine's table has for it (a check opens nothing).
 #
 # Without the token the app made, the engine refuses everything, the page itself, an event stream and the audio
-# included, and the page isn't written with it (issue #141): the shell gives the page it, and puts it in the web view's
+# included, and the page isn't written with it (issue vinylrip#141): the shell gives the page it, and puts it in the web view's
 # cookies, with which the page fetches, streams, and plays the recording on an <audio> element (muted).
 #
 # It switches the app's switches in the page, as a person would in Settings (B7), and sees the shell keep them, tell
@@ -55,7 +55,7 @@
 # as the Finder and the Dock open it (asked of a launch for a check on SIGUSR2, then again from outside the app with
 # `open -a`, an Apple event to the app already running), a rip of it where it is, and its rip again the second time; a
 # file the engine can't read, refused in its words; the first again in a second Leadertape (`open -n`), which hands
-# it to the one running and quits (one for each person: issue #140); and one dropped on New rip, where the page asks the shell where it
+# it to the one running and quits (one for each person: issue vinylrip#140); and one dropped on New rip, where the page asks the shell where it
 # came from. Nothing is copied. Then the bar on the Dock icon (written into the info file: a launch for a check has no
 # Dock icon) while those tracks are ID'd, as its switch says, at once, and while the files are made, gone after. While
 # they're ID'd, the app pretends to be in front (the `.do` file's `front`): the test notification shows all the same,
@@ -65,7 +65,7 @@
 # Then it launches the app with an engine that can't start (its pretend side isn't there), sees the window say so,
 # with the engine's own words in its log, and quits it again, with nothing left running.
 #
-# Last, opened where it can't be updated (issue #135): from the disk image, and from Downloads, where macOS runs it
+# Last, opened where it can't be updated (issue vinylrip#135): from the disk image, and from Downloads, where macOS runs it
 # from a hidden copy (App Translocation). Run from dist/, none of the launches above asked. These two pretend to be
 # there (`--pretend-at`, `--pretend-from`: Applications.swift); the disk image is a real one, made here and mounted
 # read-only where the Finder doesn't show it. Each time the sheet asking for Leadertape to be moved into Applications
@@ -88,7 +88,7 @@
 #
 # What a script can't see is for the eyes: the menus, the Dock, a notification, a permission prompt.
 #
-# What it checks is a build for checks (`mac/build.sh --check-hooks`, issue #181): the shell compiled with what only a
+# What it checks is a build for checks (`mac/build.sh --check-hooks`, issue vinylrip#181): the shell compiled with what only a
 # check needs (CHECK_HOOKS: the info file, SIGUSR1 and SIGUSR2, the launch arguments, LEADERTAPE_UNSEEN's driver for
 # Sparkle), which mac/install.sh and mac/release.sh leave out. So it checks a build that differs from the one
 # released by that alone, not the very same one. It sees that it has them, and that a build without them has none.
@@ -162,7 +162,7 @@ forget_plain() {
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 trap on_exit EXIT
 # Any Leadertape of this user's, found by its process's name: a command line that only names the app's path (a script
-# waiting for it to quit, say) isn't one. Another user account's doesn't count: each account runs its own (issue #140).
+# waiting for it to quit, say) isn't one. Another user account's doesn't count: each account runs its own (issue vinylrip#140).
 running=$(for pid in $(pgrep -x -U "$(id -u)" Leadertape); do ps -o pid=,command= -p "$pid"; done)
 [ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
 
@@ -227,7 +227,7 @@ VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/C
 BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
 [ "$BUILD" = "$(./build-number.sh)" ] || fail "Info.plist's build number is $BUILD, not $(./build-number.sh) (mac/build-number.sh)"
 ok "the version: $VERSION, build $BUILD, as About shows them"
-# No LSMultipleInstancesProhibited (issue #140): it would keep another user account on this Mac from opening
+# No LSMultipleInstancesProhibited (issue vinylrip#140): it would keep another user account on this Mac from opening
 # Leadertape while it's open in this one. One for each account is the shell's, checked below.
 ! /usr/libexec/PlistBuddy -c 'Print :LSMultipleInstancesProhibited' "$APP/Contents/Info.plist" >/dev/null 2>&1 ||
   fail "Info.plist sets LSMultipleInstancesProhibited, which keeps other user accounts from opening Leadertape"
@@ -442,7 +442,7 @@ api() {
   [ "$status" = 200 ] || fail "$1 $2 answered $status: $(cat "$T/answer.json")"
 }
 api GET /api/system
-# System Settings, in the words of this Mac's macOS (issue #148): the engine goes by the one the shell gave it.
+# System Settings, in the words of this Mac's macOS (issue vinylrip#148): the engine goes by the one the shell gave it.
 MACOS=$(field "$T/answer.json" macos.version)
 [ "${MACOS%.0}" = "$(sw_vers -productVersion)" ] || fail "the engine goes by macOS $MACOS, not $(sw_vers -productVersion)"
 FILES_AND_FOLDERS=$(field "$T/answer.json" macos.files_and_folders.words)
@@ -543,7 +543,7 @@ until_said "$T/shell.json" awake "" 5
 let_go 3
 ok "the recording saved: the assertion let go"
 
-# The engine's token (issue #141): anything else on the Mac that reaches the engine is refused, the page and all, and
+# The engine's token (issue vinylrip#141): anything else on the Mac that reaches the engine is refused, the page and all, and
 # the page isn't written with it. The page is given it by the shell, and the web view carries it as a cookie, with
 # what the page can't add a header to: a sound on an <audio> element (played muted here), an event stream, a fetch.
 REFUSED="Leadertape's engine answers only the Leadertape app."
@@ -1194,7 +1194,7 @@ defaults delete "$UDOMAIN" >/dev/null 2>&1 || true
 rm -f "$HOME/Library/Preferences/$UDOMAIN.plist"; UDOMAIN=
 APP=$APP_BUILT
 
-# Without the hooks (issue #181): the shell built again without CHECK_HOOKS, as mac/install.sh and mac/release.sh
+# Without the hooks (issue vinylrip#181): the shell built again without CHECK_HOOKS, as mac/install.sh and mac/release.sh
 # build it, put in a copy of this app (in the temporary folder, and signed again as the copies for updates are). Its
 # binary holds none of their names (mac/check-hooks.sh). Launched hidden, with a check's environment, it ignores it:
 # its engine gets ready (its log says so), and it writes no info file; quit, nothing's left running. It keeps what it

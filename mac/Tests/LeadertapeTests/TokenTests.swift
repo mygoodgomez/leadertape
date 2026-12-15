@@ -1,4 +1,4 @@
-// The engine's token as a cookie in the web view (issue #141). mac/check.sh sees the page load, play and stream with it,
+// The engine's token as a cookie in the web view (issue vinylrip#141). mac/check.sh sees the page load, play and stream with it,
 // given the token in `window.leadertapeHost` too, and the engine refuse a request without it.
 
 import Foundation

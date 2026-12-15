@@ -14,7 +14,7 @@
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>LSMinimumSystemVersion</key><string>@MACOS@</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
-  <!-- No LSMultipleInstancesProhibited (issue #140): it would keep another user account on this Mac from opening
+  <!-- No LSMultipleInstancesProhibited (issue vinylrip#140): it would keep another user account on this Mac from opening
        Leadertape while it's open in this one. One copy for each account is the shell's (OneCopy.swift). -->
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 Nikki Gomez. Free software: GPL-3.0-or-later.</string>

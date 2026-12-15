@@ -1,4 +1,4 @@
-// Where the app is running from (issue #135). Opened straight from its disk image, or where it was downloaded
+// Where the app is running from (issue vinylrip#135). Opened straight from its disk image, or where it was downloaded
 // (unzipped in Downloads, say), macOS runs it from a hidden, randomised, read-only copy (App Translocation), and does
 // so on every launch until it's moved in the Finder. A copy there, or on the disk image, can't be updated (C2). So at
 // launch, before the engine starts and before the microphone is asked for, the shell looks: running from under

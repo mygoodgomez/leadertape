@@ -1,5 +1,5 @@
 // Where in macOS's System Settings the page sends the person, in the words of the macOS on the Mac Leadertape runs on
-// (issue #148): Apple renames panes between versions. The words are the engine's, from its one table
+// (issue vinylrip#148): Apple renames panes between versions. The words are the engine's, from its one table
 // (src/leadertape/system_settings.json, read by macos.py), for the macOS the Mac app gave it, or outside the app its
 // own: /api/system's `macos`. Null on anything that isn't a Mac, where the page leaves System Settings out, and until
 // the engine has answered. `leadertape serve --fake-host` with LEADERTAPE_MACOS set pretends another macOS.

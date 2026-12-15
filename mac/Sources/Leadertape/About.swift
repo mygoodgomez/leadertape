@@ -1,7 +1,7 @@
 // About Leadertape (docs/mac-app-plan.md, B9): AppKit's own panel, with the icon, the version and the copyright as
 // Info.plist has them, and below them the line that says what Leadertape is and "Acknowledgements": a link that
 // opens, in Finder, the licences of everything in the app (Contents/Resources/licences, gathered by mac/build.sh,
-// with a README.txt saying what's what). Then the notice Discogs' API terms ask for (issue #83), as Settings ›
+// with a README.txt saying what's what). Then the notice Discogs' API terms ask for (issue vinylrip#83), as Settings ›
 // Discogs and the README have it.
 
 import AppKit

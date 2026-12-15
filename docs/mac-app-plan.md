@@ -1,8 +1,8 @@
 # The Mac app: implementation plan
 
-Written 11 December 2026, last checked against the code on 12 December, at c17111a. None of it is built yet. The
+Written 11 December 2026, last checked against the code on 12 December, at the merge of vinylrip#102. None of it is built yet. The
 layout it builds on is finished: that plan and its mock screens are in the git history
-(`docs/mac-layout-plan.md` and `docs/mac-layout/` at c17111a).
+(`docs/mac-layout-plan.md` and `docs/mac-layout/`, up to the commit "Docs: remove the finished plans, and bring the rest up to date").
 
 Leadertape becomes an app you double-click: its own window, its own Dock icon, a menu bar item while a record
 plays, notifications under its own name, and nothing to install first. Inside, it is what it is today: the same
@@ -83,7 +83,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
 | The app's switches | `TheApp` in `Settings.tsx` (menu bar, Dock), shown when `host.native` | B7 makes them work |
 | ⌘, and ⌃⌘S | `useKeys` in `Shell.tsx` | B2's menus take them over inside the app |
 | Starting the engine | `serve()` in `cli.py`: uvicorn on `127.0.0.1`, a sentence printed when up, Ctrl-C stops it | A2 adds the app's way of starting it |
-| Keeping others out | `guard` in `server/app.py`: only answers to the hosts `localhost` and `127.0.0.1`, and anything that changes something needs the token written into the page. So another website can't use the engine | A2 lets the shell choose the token, so it can make its own calls. Not enough for the app after all: anything on the Mac could load the page and read the token there, so in the app every request needs it, and the page isn't written with it (A2, issue #141) |
+| Keeping others out | `guard` in `server/app.py`: only answers to the hosts `localhost` and `127.0.0.1`, and anything that changes something needs the token written into the page. So another website can't use the engine | A2 lets the shell choose the token, so it can make its own calls. Not enough for the app after all: anything on the Mac could load the page and read the token there, so in the app every request needs it, and the page isn't written with it (A2, issue vinylrip#141) |
 | Where Leadertape keeps its own things | `paths.py`: a copy that isn't a checkout keeps them in `~/Library/Application Support/Leadertape/` and `~/Library/Caches/Leadertape/`, and the bundled engine isn't a checkout | Nothing for the app to set |
 | The two folders: recordings, and the files made | `folders.py`, and Settings › Files, where each is typed as a path and checked. Installed, they're `~/Music/Leadertape/Raw Recordings` and `~/Music/Leadertape/Processed Rips` until changed | A3 and B8 add "Change…" |
 | A rip's recording | `Job.recording`, a whole path, and `Job.ours`: whether Leadertape wrote it. "Delete rip" trashes it only if so | A3 makes rips of files where they are |
@@ -147,7 +147,7 @@ in WKWebView. The server is there already, and already refuses other websites (s
   and checks no process is left behind; a screenshot of the window (`screencapture`); and, for what a script
   can't see (the menu bar, the Dock, a notification, a permission prompt), a list of what was looked at by eye
   and what wasn't.
-- **What `check.sh` checks is a build for checks** (issue #181), not the very app released. What only a check
+- **What `check.sh` checks is a build for checks** (issue vinylrip#181), not the very app released. What only a check
   needs (`LEADERTAPE_SHELL_INFO` and its info file with the engine's token, SIGUSR1 and SIGUSR2's `.do` file, the
   launch arguments, `LEADERTAPE_UNSEEN` and its driver for Sparkle, `LEADERTAPE_UPDATE_FEED`) is compiled into the
   shell only with `CHECK_HOOKS`: `mac/build.sh --check-hooks`, as `check.sh` builds. Without it, as `mac/install.sh`
@@ -184,7 +184,7 @@ B0 the spike ──► B1 the bundle ──────┘                   │
 - **Stage A in any order**, except A5 after A4.
 - **B2 needs A2, A5 and B1.** B3 to B9 need B2 (B6 and B8 need A3 too) and are independent of each other.
 - **C1 then C2, last before Q2.** C1 signs whatever B built; C2 publishes what C1 signed.
-- **Issue #112 before Q2:** a run-out that isn't noticed matters more with the window closed.
+- **Issue vinylrip#112 before Q2:** a run-out that isn't noticed matters more with the window closed.
 
 Rough sizes: A1 medium, A2 medium, A3 medium, A4 small, A5 small, B0 medium, B1 large, B2 large, B3 small,
 B4 small, B5 medium, B6 medium, B7 small, B8 small, B9 small, C1 medium, C2 medium, Q2 small.
@@ -244,7 +244,7 @@ playing after the Mac has slept.
    each launch) and is passed to `create_app`, which already takes one. The shell sends it as `X-Leadertape-Token`
    with its own calls (Stop, a file opened from Finder), as the page does. Nothing else about who may use the
    engine changes: see `guard` in section 2. (This plan first asked for a second key, on the belief that any
-   website could post to the engine. It can't.) Since issue #141 the engine asks every request for it, and the page
+   website could post to the engine. It can't.) Since issue vinylrip#141 the engine asks every request for it, and the page
    isn't written with it: "The token, every time", below.
 3. **It stops when the shell does.** stdin closing stops the server as Ctrl-C does (the record worker already
    works this way and keeps what's recorded). So an app that crashes leaves nothing running.
@@ -273,7 +273,7 @@ interface kept as a rip; a notification arrives as a line and `osascript` isn't 
 - Stopped by stdin closing, it ends with status 0 (Ctrl-C's is 130). Anything written on stdin is ignored for now.
 - `create_app` takes `show_notification`, for a notification to be shown some other way than `osascript`.
 
-**The token, every time (issue #141, 13 December).** Under `--app` the engine asks every request for the token, GETs
+**The token, every time (issue vinylrip#141, 13 December).** Under `--app` the engine asks every request for the token, GETs
 and the page itself included, and leaves it out of the page: anything on the Mac that reaches the port (another
 account's browser, say) could otherwise load the page, read the token there, and then read and change that person's
 rips and stream their recordings. `leadertape serve` in a browser is as it was.
@@ -472,7 +472,7 @@ allows. Where each is used:
   `preventDefault`, which should keep it from the menu; B2 checks that Edit › Undo doesn't undo twice there.
 - **The app's version** shows in Settings › General › The app.
 
-**System Settings, per macOS (issue #148, 14 December 2026).** Apple renames System Settings' panes between versions
+**System Settings, per macOS (issue vinylrip#148, 14 December 2026).** Apple renames System Settings' panes between versions
 (macOS 14's "Files and Folders" is "Files & Folders" from 15 on), and the `x-apple.systempreferences:` addresses that
 open them aren't documented. So each place Leadertape sends the person (`microphone`, `files_and_folders`,
 `notifications`) has, per macOS, the words naming it and the address that opens it, in one table:
@@ -558,7 +558,7 @@ Needs B0's answers.
    interface."), macOS 14 as the oldest. Not `LSMultipleInstancesProhibited` (taken out on 13 December: below).
 5. Gather the licences of everything bundled into `Resources/licences/` (Python, numpy, scipy and what its
    wheel carries, mutagen, FastAPI and its dependencies, sounddevice and PortAudio, ffmpeg, LAME, soxr, the
-   font). The app is GPL-3.0-or-later (`LICENSE`, issue #104), so whoever has a copy can ask for the exact
+   font). The app is GPL-3.0-or-later (`LICENSE`, issue vinylrip#104), so whoever has a copy can ask for the exact
    source of what's in it: tag each release, and attach to it the source of the pinned ffmpeg, LAME, soxr and
    mutagen. ffmpeg is never built with `--enable-nonfree`: the app couldn't be given out at all. scipy's wheel
    carries the GCC runtime (GPL with its runtime exception) and an LGPL library: check the macOS wheel's list.
@@ -591,7 +591,7 @@ what differs from the plan:
   loading nothing but macOS's own libraries, and `ffmpeg -buildconf` doesn't name the folders it was built in. The
   tools that build it (cmake, meson, ninja, pkg-config) come from PyPI into `mac/.cache`, made with the build's own
   Python: nothing from Homebrew. Each is the very file pinned in `build-ffmpeg.sh`, checked by its hash, as
-  `requirements.lock` pins Leadertape's own (issue #182): a file whose hash isn't that stops the build, naming it. The whole suite with it first on `PATH`: 518 passed, 1 skipped (the AVIF cover
+  `requirements.lock` pins Leadertape's own (issue vinylrip#182): a file whose hash isn't that stops the build, naming it. The whole suite with it first on `PATH`: 518 passed, 1 skipped (the AVIF cover
   test makes its AVIF with SVT-AV1, an encoder this build doesn't have; reading one works).
 - **The shell, only as far as B1 needs it.** It starts the engine as A2 says: `--app`, a new token, port 8766 or any
   free one, `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE`, no `PYTHON…` variable from outside. It
@@ -599,7 +599,7 @@ what differs from the plan:
   engine's stdin. For `check.sh`: `LEADERTAPE_SHELL_INFO` (where it writes the port, the token, the pids and the
   window) and `LEADERTAPE_LOGS`. Its log is `shell.log`. Kept from the spike for B2: the 38px title bar, dragging
   the window from the page, the open panel. Also, as A1 asked, `tabFocusesLinks`, so Tab reaches buttons and links.
-  Taken out: Sparkle (C2 brings it back; `mac/spike.sh` at 998d639 shows how: the framework copied in, signed inside
+  Taken out: Sparkle (C2 brings it back; `mac/spike.sh`, in the commit "B0: the spike, and its answers", shows how: the framework copied in, signed inside
   out, a feed), the activity held all the time (B3), the drop of an audio file (B6), and the spike's own menu items.
   `spike.sh` and `bundle_dylibs.py` are gone: `build.sh` does their job.
 - **Signed** inside out: the app with the audio-input entitlement only; `python3.13` with
@@ -615,11 +615,11 @@ what differs from the plan:
   --env`, ten seconds recorded, Stop, the rip seen with its recording, SIGTERM, then no process running anything from
   inside the app (found by the file it runs, so ffmpeg too) and the rip still there. The screenshot is
   `--screenshot`, as it needs Screen Recording for the app the script runs in, and macOS asks.
-- **The build number** (`CFBundleVersion`, issue #136, 13 December) is made from the version alone by
+- **The build number** (`CFBundleVersion`, issue vinylrip#136, 13 December) is made from the version alone by
   `mac/build-number.sh`: MAJOR × 10000 + MINOR × 100 + PATCH, so 0.1.0 is 100, 0.1.1 is 101, 0.2.0 is 200 and 1.0.0
   is 10000. Sparkle (C2) offers an update only when its number is higher than the copy's, so a number that ever went
   down would leave every copy already out there without updates, and nothing would say so. It was `git rev-list
-  --count HEAD`, which goes down when history is rewritten (#86), when the public repo starts with fresh history, in
+  --count HEAD`, which goes down when history is rewritten (vinylrip#86), when the public repo starts with fresh history, in
   a shallow clone (GitHub Actions fetches one commit: 1) and on a branch. The version is the one thing a release
   has to raise anyway, so the number can't be forgotten, needs no commit of its own, and is the same in any copy of
   the tagged source. Unique per release, as C1 refuses a version released before. Weighed: a number kept in the
@@ -632,7 +632,7 @@ what differs from the plan:
     the versions' order; anything else (`0.1`, `0.100.0`, `0.2.0b1`) is refused, and the build stops before it
     starts. Apple asks the same of `CFBundleShortVersionString`. A broken release is followed by a new patch
     version, never published again under its own.
-  - About shows it: "Version 0.1.0 (100)". Builds before had git's count there (429 at 12116bf), higher, but none
+  - About shows it: "Version 0.1.0 (100)". Builds before had git's count there (429 at the merge of vinylrip#156), higher, but none
     had Sparkle to compare it.
   - `check.sh` sees the number in `Info.plist` is `build-number.sh`'s; `tests/test_build_number.py` holds the
     script to it, the same in a shallow clone, after history is squashed, on a longer branch and with no git at all,
@@ -642,7 +642,7 @@ what differs from the plan:
   a side, then ended the engine. The timer is a daemon now (`server/recorder.py`), and a test says so.
 - **Not checked:** the app recording from a real interface (the microphone question comes with each ad hoc build);
   B0's sixth question, a side with the window closed.
-- **Other user accounts can open it too** (decision, 13 December, issue #140). `Info.plist` set
+- **Other user accounts can open it too** (decision, 13 December, issue vinylrip#140). `Info.plist` set
   `LSMultipleInstancesProhibited`, read here as "one copy at a time". It's wider than that: Launch Services then
   refuses Leadertape to every other user account on the Mac while one has it open, and as closing the window doesn't
   quit (B3), one usually has. It's taken out, and `check.sh` sees it isn't in the built `Info.plist`. Without it:
@@ -669,8 +669,8 @@ what differs from the plan:
     one: the second's engine then can't listen, and its window says it couldn't start, with "Try again".
   - **The audio interface** can be opened by both: Core Audio lets two programs record from one input at once. Nothing
     to do.
-  - **Goes with issue #141**, the engine asking for its token on every request: on one Mac, another account's browser
-    can reach this one's engine on 127.0.0.1, and until #141 it could read its rips. The two go together.
+  - **Goes with issue vinylrip#141**, the engine asking for its token on every request: on one Mac, another account's browser
+    can reach this one's engine on 127.0.0.1, and until vinylrip#141 it could read its rips. The two go together.
 
 
 ### B2. The shell
@@ -735,7 +735,7 @@ comments), `main.swift` saying which is which. As planned, and:
   8767 to 8775, and only with all of those taken any free port. Only one Leadertape can run for each person, so 8766 is
   taken only by something else, and then usually by the same thing each time: the next port is then the same each
   launch too. Another user account on the Mac starts at a port of its own instead (8767 for the second account made:
-  B1, issue #140), so the two don't move each other.
+  B1, issue vinylrip#140), so the two don't move each other.
 - **Starting.** The launch screen (the dotted paper and the mark, drawn natively in the page's colours) is there from
   the first moment and goes at the page's `ready`. The microphone is asked for (`AVCaptureDevice.requestAccess`) at
   launch, while the engine starts, and the page waits for the answer, so Record can't be pressed while macOS's
@@ -1163,7 +1163,7 @@ road.
 
 **Needed first:** membership of the Apple Developer Program (99 US dollars a year, and Apple can take a
 day or two to approve it), a "Developer ID Application" certificate in the keychain, made from the **G2 Sub-CA**
-(issue #137), a notarisation profile stored with `notarytool store-credentials`, and the domain (section 7). Applied
+(issue vinylrip#137), a notarisation profile stored with `notarytool store-credentials`, and the domain (section 7). Applied
 for on 13 December; the domain is bought. The scripts work signed ad hoc until then, and with the certificate by
 setting two names (step 4).
 
@@ -1228,7 +1228,7 @@ the version.
 **While developing:** `mac/install.sh` builds, signs with the same identity and copies to `/Applications`. Not
 ad hoc: an ad-hoc signature changes with every build, and macOS then forgets the microphone permission.
 
-**Built (13 December), and done with the Developer ID (14 December, issue #162).** Both scripts were made and tried
+**Built (13 December), and done with the Developer ID (14 December, issue vinylrip#162).** Both scripts were made and tried
 signed ad hoc first. On 14 December, with the Developer ID certificate (G2) and notarisation profile: builds signed with it keep
 the microphone permission from one install to the next; the first `release.sh` was notarised (about 30 minutes, Apple's
 first for the account), stapled, and accepted by Gatekeeper as "Notarized Developer ID"; and on a second account the
@@ -1240,7 +1240,7 @@ account's Leadertape. That test's tag was deleted: no release has been published
   the image is notarised and checked, to be pushed by hand; a version tagged here or on origin is refused before
   anything is built, and so is a release with changes not committed. `mac/build.sh` builds and signs, as B1 does;
   then every program and library in the app is checked for the hardened runtime, and with an identity for a
-  secure timestamp and a Developer ID. The build number (#136) must be higher than the last release's: the newest in
+  secure timestamp and a Developer ID. The build number (vinylrip#136) must be higher than the last release's: the newest in
   the appcast when `LEADERTAPE_APPCAST` names it (C2), and until then the newest tag `v<version>`, here or on origin. Then the disk image, signed as the app is, notarised (`notarytool submit --wait`, and
   Apple's log when it's refused), stapled, and checked as a download: a copy marked as a browser marks one, opened
   by Gatekeeper (`spctl -a -t open --context context:primary-signature`), mounted, and the app on it assessed
@@ -1264,28 +1264,28 @@ account's Leadertape. That test's tag was deleted: no release has been published
   ad-hoc image mounts read-only with Leadertape and the shortcut, the app verifies, nothing is tagged; a version
   tagged here, then only on origin, is refused before building; `install.sh` refuses without an identity, or with one
   that isn't in the keychain, and with `--ad-hoc` replaces what's in a temporary folder.
-- **Found on the way:** check.sh's update test signed its copies ad hoc over a Developer ID build (#173), and the
-  disk image's window was too short for a Finder showing its path bar and status bar (#174).
+- **Found on the way:** check.sh's update test signed its copies ad hoc over a Developer ID build (vinylrip#173), and the
+  disk image's window was too short for a Finder showing its path bar and status bar (vinylrip#174).
 
 **Before the first copy leaves:**
 - **The repo is public** (decided 12 December: it will be by the time anyone else uses the app). The app
   bundles mutagen, so the app is GPL and its source must be there for whoever has a copy; a public repo does
-  that with nothing more. Issue #86 (the personal email address in the commit history) is settled first.
+  that with nothing more. Issue vinylrip#86 (the personal email address in the commit history) is settled first.
 - The bundled licences of B1 complete, and the source that goes with each release (B1, step 5).
-- `experiments/` removed (issue #103).
+- `experiments/` removed (issue vinylrip#103).
 - The README's setup rewritten around the app, with the command line as the second way in: where the app
   keeps things (A3), what it asks permission for and why, what closing the window and the lid do (B3).
 
 **Tests:** on a second user account on the Mac (a clean one, no Homebrew, no Python): download the disk image
 through a browser, install, first launch with no warning from macOS beyond "downloaded from the internet", the
 microphone question, one whole rip. Twice: with the first account's Leadertape quit, and with it open (switched to
-the second account with fast user switching, the first's window still open; issue #140). With it open, the second
+the second account with fast user switching, the first's window still open; issue vinylrip#140). With it open, the second
 account's opens all the same, on a port of its own (`engine ready on port 8767` in its `shell.log`, 8766 in the
 first's); recording from the same interface works in both, each rip only in its own account's Rips; quitting one
 leaves the other running. And in either account, a second copy (the app dragged to the Desktop as well, and that one
 opened with a recording) brings the Leadertape already open forward with the recording as its rip, and leaves no
 second Leadertape in the Dock. And, with a real signed copy downloaded through a browser (so it's quarantined),
-the two places it can't be updated from (issue #135, built before C1: below):
+the two places it can't be updated from (issue vinylrip#135, built before C1: below):
 - **Opened straight from the disk image**, without dragging it out: the sheet "Move Leadertape into Applications",
   "It's running from the disk image, where it can't be updated. …", before the microphone's question.
   `shell.log` says where it ran from (`running from /private/var/folders/…/AppTranslocation/…`, and that it was
@@ -1299,7 +1299,7 @@ the two places it can't be updated from (issue #135, built before C1: below):
   is what stops macOS hiding it).
 - **“Not now”** on either: the app carries on as usual, and asks again at the next launch.
 
-**Opened where it can't be updated (issue #135, 13 December, before C1).** Opened straight from the disk image, or
+**Opened where it can't be updated (issue vinylrip#135, 13 December, before C1).** Opened straight from the disk image, or
 where it was downloaded, macOS runs the app from a hidden, randomised, read-only copy (App Translocation), on every
 launch until it's moved in the Finder, and an update can't reach it there; so the check is in the first copy, as
 Sparkle is. At launch, before the engine starts or the microphone is asked for, the shell (`Applications.swift`)
@@ -1386,7 +1386,7 @@ automatically" (on). It asks once, early on, whether to check automatically, as 
 - **Where they're published** (decided 12 December; the feed's place on 14 December): the disk images as the
   public repo's GitHub releases; the feed served at `https://leadertape.app/appcast.xml` by a Cloudflare Worker
   (leadertape.app is on Cloudflare), which also counts each day's checks for each version, by the version in
-  Sparkle's request (issue #166). Only the feed's address is written into every copy (each entry in the feed carries
+  Sparkle's request (issue vinylrip#166). Only the feed's address is written into every copy (each entry in the feed carries
   its own download address), and it must stay the same for good.
 - What's new comes from a `CHANGELOG.md` kept in the repo, the newest entry shown in the update window.
 
@@ -1496,7 +1496,7 @@ words and looks.
   first in a copy of the feed as published (`LEADERTAPE_APPCAST`, a file or its https address; none before the first
   release); the feed signed (`sign_update` embeds the signature at its end: an edit by hand breaks it) and both
   signatures checked; written as `appcast.xml` beside the disk image. A feed that isn't signed with the key, or an
-  entry whose build isn't lower, is refused; the signature is checked first, before any of the feed is read (#182). Before anything is built, a release is refused without the key in
+  entry whose build isn't lower, is refused; the signature is checked first, before any of the feed is read (vinylrip#182). Before anything is built, a release is refused without the key in
   `mac/sparkle-public-key.txt` or without an entry for its version in `CHANGELOG.md`. Nothing is published: it ends
   saying what to upload where (the disk image as the GitHub release, then the feed to the Worker). Ad hoc and
   not-notarised disk images get no entry ("No entry in the update feed: this disk image isn't for handing out"). The
@@ -1536,8 +1536,8 @@ words and looks.
 **Not done:**
 - **C1's Developer ID and notarisation**: an update has been tried only signed ad hoc. With the certificate, try one
   real update on this Mac: the version before, installed from its disk image, updated to the next.
-- **Publishing:** the repo public (#86) for its GitHub releases, and the Cloudflare Worker serving the feed at
-  `https://leadertape.app/appcast.xml` and counting checks (#166). Until the feed is there, a copy's check by itself
+- **Publishing:** the repo public (vinylrip#86) for its GitHub releases, and the Cloudflare Worker serving the feed at
+  `https://leadertape.app/appcast.xml` and counting checks (vinylrip#166). Until the feed is there, a copy's check by itself
   finds nothing and says nothing; Check for Updates… says Sparkle couldn't check.
 - The page isn't told at once when Sparkle's question sets the switch: Settings shows it the next time it's opened.
 
@@ -1560,10 +1560,10 @@ on the window; a recording moved in Finder, then "Locate…"; the success screen
 "Made · View report"; "Make files" over files already there;
 the folder changed to an external drive, then the drive unplugged; light and dark, following the system as it
 changes; full screen; a second launch while it's running. Each "Open System Settings", and each sentence naming a
-place in it, on macOS 14, 15 and the current one, against `src/leadertape/system_settings.json` (issue #148): the
+place in it, on macOS 14, 15 and the current one, against `src/leadertape/system_settings.json` (issue vinylrip#148): the
 words as on the screen, the button landing on its pane; what's seen goes in the entry's `checked`.
 
-Two more, from the review of overlooked issues on 13 December (issue #142):
+Two more, from the review of overlooked issues on 13 December (issue vinylrip#142):
 - **macOS 14.** The window uses the Mac's own WebKit, and the tests run on Playwright's newest. On paper the page is
   fine on 14 (the Popover API came in Safari 17.0, Tailwind 4 needs 16.4, `tsconfig` stops at ES2022), but nobody
   has opened the app on 14 or 15, and the icon there is the 16 to 256 px `.icns`. So in a macOS 14 virtual machine
@@ -1600,19 +1600,19 @@ still change.
 | Macs | Decided: Apple silicon only | B1 |
 | Who it's for | Decided: other people too, so Developer ID and notarised | C1 |
 | The repo | Decided: public by the time anyone else uses the app | C1 |
-| Updates | Decided: built in (Sparkle 2), checked daily, installed only with "Install Update", never mid-rip, no system profile; published as GitHub releases, the feed served at leadertape.app by a Cloudflare Worker that counts each day's checks per version (14 December, issue #166); signed with the release EdDSA key, kept in the login keychain and a password manager | C2 |
-| The build number | Made from the version: 0.1.0 is 100, MAJOR × 10000 + MINOR × 100 + PATCH; never from git (issue #136) | B1, C1, C2 |
+| Updates | Decided: built in (Sparkle 2), checked daily, installed only with "Install Update", never mid-rip, no system profile; published as GitHub releases, the feed served at leadertape.app by a Cloudflare Worker that counts each day's checks per version (14 December, issue vinylrip#166); signed with the release EdDSA key, kept in the login keychain and a password manager | C2 |
+| The build number | Made from the version: 0.1.0 is 100, MAJOR × 10000 + MINOR × 100 + PATCH; never from git (issue vinylrip#136) | B1, C1, C2 |
 | How Python is bundled | A whole relocatable Python, not a frozen one; `.pyc` compiled at build time, nothing written at run time | section 1, B1 |
 | ffmpeg | Built from source, pinned, with LAME and soxr | B1 |
 | The engine's address | `127.0.0.1:8766`, with a token made each launch; another user account on the Mac starts at a port of its own (8767 for the second) | A2, B1, B2 |
-| Other user accounts | Decided (13 December): each can open Leadertape while another has it open, so no `LSMultipleInstancesProhibited`; one for each account, which the shell sees to. Goes with issue #141 | B1 |
+| Other user accounts | Decided (13 December): each can open Leadertape while another has it open, so no `LSMultipleInstancesProhibited`; one for each account, which the shell sees to. Goes with issue vinylrip#141 | B1 |
 | Quitting while busy | Asks first | B3 |
 | The menu bar item | Only while recording | B5 |
 | Dock | Progress only, no badge | B6 |
 | Open at login | Decided: none. Built in B7, then removed (13 December): no need for it, and it can only complicate things | B7 |
 | Oldest macOS | 13 (Ventura): the web inspector needs it | B1 |
 | Sandbox, Mac App Store | Neither: the app starts Python and ffmpeg and writes where it's told | C1 |
-| The licence | Decided: GPL-3.0-or-later (`LICENSE`); contributions may be relicensed by the copyright holder (`CONTRIBUTING.md`), for a Mac App Store exception one day | issue #104 |
+| The licence | Decided: GPL-3.0-or-later (`LICENSE`); contributions may be relicensed by the copyright holder (`CONTRIBUTING.md`), for a Mac App Store exception one day | issue vinylrip#104 |
 
 
 ## 7. Still open
@@ -1620,11 +1620,11 @@ still change.
 - **The domain, leadertape.app:** bought on 13 December, with auto-renew on. It's written into every copy, as the
   feed's address (`https://leadertape.app/appcast.xml`) and, reversed, the bundle identifier (`app.leadertape`);
   both are hard or impossible to change once the first copy ships. `.app` addresses are HTTPS only. It's on
-  Cloudflare: the feed is to be served there by a Cloudflare Worker (decided 14 December, issue #166; C2).
+  Cloudflare: the feed is to be served there by a Cloudflare Worker (decided 14 December, issue vinylrip#166; C2).
 - **The rest of the name's checks:** the USPTO's search shows nothing for it (12 December). Not looked at yet: the
   UK's and the EU's trademark registers, and the handles (`leadertape`, `leadertapeapp`). leadertape.com belongs to a
   maker of foam tape. Before selling it, a trademark lawyer's search.
-- **The repo's new name:** a public `leadertape` repo, made as issue #86 says. Until then this one is still
+- **The repo's new name:** a public `leadertape` repo, made as issue vinylrip#86 says. Until then this one is still
   `mygoodgomez/vinylrip`, and so is the README's clone line.
 - **The Apple Developer Program:** applied for on 13 December, waiting for Apple to approve it. Until then builds are
   signed ad hoc, and macOS may ask for the microphone again after each one. Once it's approved: the certificate and
@@ -1662,7 +1662,7 @@ still change.
 
 | | Why it can't change | Proposed |
 |---|---|---|
-| The address updates come from | Written into every copy | `https://leadertape.app/appcast.xml`, served by a Cloudflare Worker (section 7, issue #166) |
+| The address updates come from | Written into every copy | `https://leadertape.app/appcast.xml`, served by a Cloudflare Worker (section 7, issue vinylrip#166) |
 | The update signing key | Lost, no installed copy can be updated again | In the login keychain (account "leadertape"), with a copy in a password manager (C2) |
 | The bundle identifier | Permissions and settings hang off it | `app.leadertape`: that domain, reversed |
 | The build number's scheme | Sparkle offers only a higher number than the copy's: a scheme giving lower numbers would strand every copy out there | From the version, 0.1.0 is 100 (`mac/build-number.sh`, B1); a new scheme can only start above the last number |
@@ -1673,7 +1673,7 @@ still change.
 - **The Apple Developer Program**, 99 US dollars. If it lapses, copies already notarised keep working, but
   nothing new can be signed or notarised until it's renewed.
 - **The Developer ID certificate.** Made from the G2 Sub-CA, it expires a year after it's made, and has to be
-  renewed (Apple, "Upcoming expiration of Developer ID Certification Authority"; issue #137). Copies already signed
+  renewed (Apple, "Upcoming expiration of Developer ID Certification Authority"; issue vinylrip#137). Copies already signed
   keep working, as they carry a secure timestamp. Before it expires: make a new one as C1's steps 1 to 3 say (G2
   Sub-CA again), and point `LEADERTAPE_SIGN_IDENTITY` at it. The new one has the old one's name, and with both in the
   keychain `codesign` can't tell which is meant: use the new one's SHA-1, as `security find-identity -v -p

@@ -1,4 +1,4 @@
-// System Settings, opened where it should be on this Mac's macOS (issue #148). Apple renames and moves its panes
+// System Settings, opened where it should be on this Mac's macOS (issue vinylrip#148). Apple renames and moves its panes
 // between versions, and the addresses that open them aren't documented, so they're in one table, the engine's
 // (src/leadertape/system_settings.json): the shell gives the engine the Mac's macOS (LEADERTAPE_MACOS), and the engine's
 // ready line gives back, for that macOS, each place's words and address (Engine.swift, `settingsPlaces`). The page

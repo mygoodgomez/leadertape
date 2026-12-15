@@ -1,10 +1,10 @@
-// Where the app is running from (Applications.swift, issue #135): which places ask to be moved into Applications, and
+// Where the app is running from (Applications.swift, issue vinylrip#135): which places ask to be moved into Applications, and
 // in what words. mac/check.sh sees the sheet itself, on a launch pretending to be in two of them.
 
 import Testing
 @testable import Leadertape
 
-private let home = "/Users/nik"
+private let home = "/Users/kim"
 
 private func placed(_ path: String, readOnly: Bool = false, from original: String? = nil,
                     originalReadOnly: Bool = false) -> Placement {
@@ -15,23 +15,23 @@ private let hidden = "/private/var/folders/8x/abc123/T/AppTranslocation/5E2B4C1A
 
 @Test func whereItCanBeUpdatedNothingIsAsked() {
     #expect(placed("/Applications/Leadertape.app") == .fine)
-    #expect(placed("/Users/nik/Applications/Leadertape.app") == .fine)
-    #expect(placed("/Users/nik/dev/vinylrip/dist/Leadertape.app") == .fine)              // a build in dist/
-    #expect(placed("/Users/nik/dev/vinylrip/.claude/worktrees/x/dist/Leadertape.app") == .fine)
-    #expect(placed("/Users/nik/Downloads/Leadertape.app") == .fine)     // not hidden by macOS: it can be updated there
+    #expect(placed("/Users/kim/Applications/Leadertape.app") == .fine)
+    #expect(placed("/Users/kim/dev/vinylrip/dist/Leadertape.app") == .fine)              // a build in dist/
+    #expect(placed("/Users/kim/dev/vinylrip/worktrees/x/dist/Leadertape.app") == .fine)
+    #expect(placed("/Users/kim/Downloads/Leadertape.app") == .fine)     // not hidden by macOS: it can be updated there
     #expect(placed("/Volumes/Records/Leadertape.app") == .fine)          // a disk of the person's own, written to
     #expect(Placement.fine.words == nil)
 }
 
 @Test func aHiddenCopyOfDownloads() {
-    let p = placed(hidden, readOnly: true, from: "/Users/nik/Downloads/Leadertape.app")
+    let p = placed(hidden, readOnly: true, from: "/Users/kim/Downloads/Leadertape.app")
     #expect(p == .hiddenCopy(from: "Downloads"))
     #expect(p.words?.heading == "Move Leadertape into Applications")
     #expect(p.words?.text == "Opened in Downloads, it's run by macOS from a hidden copy that can't be updated. "
         + "Quit, drag Leadertape into Applications and open it from there.")
-    #expect(placed(hidden, from: "/Users/nik/Downloads/Leadertape 1.0/Leadertape.app")
+    #expect(placed(hidden, from: "/Users/kim/Downloads/Leadertape 1.0/Leadertape.app")
         == .hiddenCopy(from: "Downloads › Leadertape 1.0"))
-    #expect(placed(hidden, from: "/Users/nik/Leadertape.app") == .hiddenCopy(from: "Home"))
+    #expect(placed(hidden, from: "/Users/kim/Leadertape.app") == .hiddenCopy(from: "Home"))
     #expect(placed(hidden, from: "/Users/Shared/Leadertape.app") == .hiddenCopy(from: "Users › Shared"))
 }
 
@@ -59,10 +59,10 @@ private let hidden = "/private/var/folders/8x/abc123/T/AppTranslocation/5E2B4C1A
 }
 
 @Test func foldersAsThePageWritesThem() {
-    #expect(folderText("/Users/nik/Downloads", home: home) == "Downloads")
-    #expect(folderText("/Users/nik/Downloads/", home: "/Users/nik/") == "Downloads")
-    #expect(folderText("/Users/nik", home: home) == "Home")
+    #expect(folderText("/Users/kim/Downloads", home: home) == "Downloads")
+    #expect(folderText("/Users/kim/Downloads/", home: "/Users/kim/") == "Downloads")
+    #expect(folderText("/Users/kim", home: home) == "Home")
     #expect(folderText("/Volumes/Records/Apps", home: home) == "Records › Apps")
-    #expect(folderText("/Users/nikki/Desktop", home: home) == "Users › nikki › Desktop")    // not the home folder
+    #expect(folderText("/Users/kimberly/Desktop", home: home) == "Users › kimberly › Desktop")    // not the home folder
     #expect(folderText("/", home: home) == "/")
 }

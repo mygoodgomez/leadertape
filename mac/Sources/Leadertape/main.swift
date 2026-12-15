@@ -28,7 +28,7 @@
 //   On it, the shell doesn't ask for the microphone: nothing is recorded from one.
 // The ones marked "for mac/check.sh", and the launch arguments below, are obeyed only by a build for checks: one built
 // with the compilation condition CHECK_HOOKS (`mac/build.sh --check-hooks`, as mac/check.sh builds). Without it, the
-// code that reads them isn't compiled in, and nor are their names (issue #181): any program running as the person
+// code that reads them isn't compiled in, and nor are their names (issue vinylrip#181): any program running as the person
 // could otherwise launch Leadertape with them, have the engine's token from the info file, and record through
 // Leadertape's microphone permission. mac/install.sh and mac/release.sh never build with it, and refuse an app built
 // with it (mac/check-hooks.sh).

@@ -7,7 +7,7 @@
   Leadertape is in front (the test notification's kind is `test`, with no rip: shown even then). Everything for a person goes to stderr, which the shell writes to a
   log: anything else written to stdout, by Leadertape, a library or a child process, goes there too.
 - **The token is the shell's**, from LEADERTAPE_TOKEN, so that it can make calls of its own (Stop, a file opened
-  from Finder), as the page does. Every request needs it, the page's own included (issue #141): in the header, or
+  from Finder), as the page does. Every request needs it, the page's own included (issue vinylrip#141): in the header, or
   in the cookie the shell puts in its web view (server/app.py, TOKEN_COOKIE). It isn't written into the page, it's
   in no file or log, and it's taken out of the environment once read, so nothing the engine starts is given it.
 - **Closing stdin stops it**, as Ctrl-C does, so an app that crashes leaves nothing running. What's being recorded
@@ -19,7 +19,7 @@
   before quitting is /api/activity's `quit`, asked for when it quits: the words, like everything about rips, are the
   engine's. `recording` is true from a recording's start until it's saved: the app's menu bar item (B5) shows it
   meanwhile, from /api/record/events, as the page does.
-- **System Settings' places come from here** (issue #148): the shell gives the engine the Mac's macOS in
+- **System Settings' places come from here** (issue vinylrip#148): the shell gives the engine the Mac's macOS in
   LEADERTAPE_MACOS, and the ready line's `settings` are the places in System Settings for it, by name (macos.py:
   `microphone`, `files_and_folders`, `notifications`), each `{"words", "pane", "address"}`, for the shell's buttons
   to open. `{bundle_id}` in an address is the app's.

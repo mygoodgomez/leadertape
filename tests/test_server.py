@@ -241,7 +241,7 @@ def test_guards(client):
         assert "leadertape-local" not in page
 
 
-# --- the Mac app: the token on every request (issue #141) ---------------------------------------------
+# --- the Mac app: the token on every request (issue vinylrip#141) ---------------------------------------------
 
 APP_TOKEN = "TEST-token-the-shell-made"
 

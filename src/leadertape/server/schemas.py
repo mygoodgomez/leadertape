@@ -331,7 +331,7 @@ class SettingsPlaces(Out):
 class SystemInfo(Out):
     ffmpeg: bool
     discogs_token: bool              # a Discogs token is saved (or set by DISCOGS_TOKEN)
-    discogs: bool                    # Discogs can be asked: with that token, or Leadertape's own key (issue #83)
+    discogs: bool                    # Discogs can be asked: with that token, or Leadertape's own key (issue vinylrip#83)
     free_gb: float
     recordings_folder: str
     files_folder: str
