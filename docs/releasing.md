@@ -20,6 +20,11 @@ Contents: [what a release is](#what-a-release-is), [what the Mac needs, once](#w
 - **A disk image**, `Leadertape-<version>.dmg`: signed with the Developer ID, notarised by Apple and stapled. It's the
   GitHub release of that tag, in the repo `mac/github-repo` names, so it's at
   `https://github.com/<repo>/releases/download/v<version>/Leadertape-<version>.dmg`.
+- **The source of what's bundled under the GPL and the LGPL**, as the archives the app was built from, beside the disk
+  image as files of the same GitHub release: ffmpeg's, LAME's, soxr's and dav1d's (pinned in `mac/build-ffmpeg.sh`);
+  mutagen's source archive; and GCC 13.4.0's, with Homebrew's patch and formula, for the GCC runtime libraries scipy's
+  wheel carries (libquadmath is LGPL), about 84 MB of the whole (these pinned in `mac/release.sh`, where it says how
+  they were found). The licences' `README.txt` in the app says they're there. Leadertape's own source is the tag.
 - **An entry in the update feed**, `https://leadertape.app/appcast.xml`, which every copy checks once a day.
 
 The repo has to be public: the app bundles GPL code (mutagen), so its source must be there for whoever has a copy,
@@ -117,7 +122,9 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
    (unset for the first, which starts a new feed). Its header says each step. Before building it refuses a version
    tagged before (here or on origin), a build number not higher than the feed's newest (or, without a feed, the newest
    tag's), changes not committed, and a release without the update key, the Discogs key or a `CHANGELOG.md` entry.
-   Then:
+   It also refuses source pinned for a mutagen or scipy other than `mac/requirements.lock`'s. Then:
+   - the source archives are fetched into `mac/.cache/src`, if they aren't there, and each is checked against its
+     pinned hash (one that doesn't match is refused and deleted, so the next run fetches it again);
    - `mac/build.sh` builds and signs, without `check.sh`'s hooks (an app built with them is refused), and every program
      and library in the app is checked for the hardened runtime, a secure timestamp and the Developer ID;
    - the disk image is made, signed, sent to Apple (`notarytool submit --wait`, with Apple's log when it's refused;
@@ -125,6 +132,7 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
    - it's checked as a download: a copy marked as a browser marks one, opened by Gatekeeper (`spctl -a -t open
      --context context:primary-signature`), mounted, and the app on it assessed (`spctl -a -vv`) and verified
      (`codesign --verify --deep --strict`);
+   - the source archives are copied beside the disk image, and each is checked again there;
    - the update feed (`mac/appcast.py`): the disk image signed for Sparkle with the keychain's key, which must be the
      one the app was built with; its entry (title, date, `sparkle:version` = the build number,
      `sparkle:shortVersionString`, `sparkle:minimumSystemVersion` 14.0, what's new from `CHANGELOG.md` as Markdown, the
@@ -136,20 +144,23 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
 
    Nothing is published: it ends by saying what to do, in this order.
 3. **Push the tag:** `git push origin v<version>`. (Made by mistake: `git tag -d v<version>`, before it's pushed.)
-4. **The disk image, as the GitHub release:** `gh release create v<version> <dmg> --repo <repo> --title "Leadertape
-   <version>" --notes-file <what's new>`, the image named as it is.
+4. **The disk image, as the GitHub release, with the source archives:** `gh release create v<version> <dmg> <the
+   archives> --repo <repo> --title "Leadertape <version>" --notes-file <what's new>`, each file named as it is. The
+   line `release.sh` prints names them all.
 5. **Then the feed:** `site/publish-feed.sh <dir>/appcast.xml` checks its signature, publishes it, and waits until
    leadertape.app serves exactly those bytes. Every copy that checks finds the release from then on.
 6. **Afterwards**, `site/users.sh` shows the checks counted each day, by version: about how many copies are in use.
 
 **Without the names**, `release.sh` makes `Leadertape-<version>-ad-hoc.dmg` (or `…-not-notarised.dmg`, with an identity
 and no profile), checked the same way but for Gatekeeper's verdict, which is only said. It isn't tagged and gets no
-feed entry, and ends: "NOT FOR HANDING OUT." `LEADERTAPE_RELEASE_DIR` puts the image somewhere other than `dist/`;
+feed entry, and ends: "NOT FOR HANDING OUT." The source archives go beside it all the same. `LEADERTAPE_RELEASE_DIR` puts the image somewhere other than `dist/`;
 `LEADERTAPE_SPARKLE_KEY_FILE` signs with a key from a file instead of the keychain, for trying the feed step.
 
 `tests/test_release.py` (slow, about two minutes) runs both scripts in a copy of the checkout: the ad-hoc image mounts
-read-only with Leadertape and the shortcut, and the app verifies; a tagged version is refused; the feed's entry, both
-signatures, a build not higher, a changed feed or the wrong key; and `install.sh`'s refusals.
+read-only with Leadertape and the shortcut, and the app verifies; the source archives are beside it, each the one
+pinned, and the app's licences say where; a tagged version is refused; source pinned for a mutagen or scipy that isn't
+the lock's, and an archive that isn't the one pinned; the feed's entry, both signatures, a build not higher, a changed feed or the wrong
+key; and `install.sh`'s refusals.
 
 
 ## The disk image
@@ -291,8 +302,10 @@ The domain is bought with auto-renew on. `.app` addresses are HTTPS only.
   warning.
 - **What's inside the bundle ages.** Python 3.13 has security fixes until October 2029; numpy and scipy leave old
   Pythons behind after a few years; ffmpeg has security fixes of its own. Once a year: move the pins in
-  `mac/build.sh`, `mac/requirements.lock` (`mac/build.sh lock`) and `mac/build-ffmpeg.sh`, run everything, release. The
-  pins are what make an old version buildable again.
+  `mac/build.sh`, `mac/requirements.lock` (`mac/build.sh lock`) and `mac/build-ffmpeg.sh`, run everything, release. A
+  new mutagen or scipy in the lock needs the source pinned for it in `mac/release.sh` moved with it (`release.sh` says
+  so): for scipy, find the gfortran its macOS wheel was built with (its `__config__.py`, and its wheels workflow at the
+  tag), as `release.sh`'s comment does. The pins are what make an old version buildable again.
 
 
 ## When it breaks in someone else's hands

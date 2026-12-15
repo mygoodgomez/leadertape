@@ -7,7 +7,8 @@
 #   covers), and all of ffmpeg's own decoders and filters: people drop all kinds of files;
 # - no ffplay, no docs; Apple silicon, the macOS in MACOS (mac/build.sh gives it; 14.0 by itself) and later.
 #
-#   mac/build-ffmpeg.sh       # prints the folder holding bin/ffmpeg and bin/ffprobe
+#   mac/build-ffmpeg.sh           # prints the folder holding bin/ffmpeg and bin/ffprobe
+#   mac/build-ffmpeg.sh sources   # prints the source archives it builds from, one a line
 #
 # Built once, then kept in mac/.cache (git-ignored), under a name made from the versions and this script, so a
 # change to either builds afresh. Each source is checked against the checksum written here (the same as Homebrew's
@@ -16,6 +17,10 @@
 # the ffmpeg that ships in the app. None of them needs anything else. A file whose hash isn't the one written here
 # stops the build, saying which. Made with the Python in BUILD_PYTHON (mac/build.sh gives it its own), or else python3
 # if it's 3.10 or newer: nothing to install first but the Command Line Tools.
+#
+# `sources` fetches each source archive into .cache/src if it isn't there, checks it the same way, and prints its path:
+# mac/release.sh puts them beside each release, as the LGPL asks of whoever hands out what's built from them (issue
+# #15). Nothing is built.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -36,16 +41,6 @@ MACOS=${MACOS:-14.0}
 export MACOSX_DEPLOYMENT_TARGET=$MACOS
 export PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH=   # nothing from Homebrew finds its way in
 
-key=$( (cat "$0"; echo "$MACOS") | shasum -a 256 | cut -c1-10)
-OUT=$PWD/.cache/ffmpeg-$FFMPEG-$key
-if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ]; then
-  echo "$OUT"
-  exit
-fi
-
-log() { printf '== %s\n' "$*" >&2; }
-started=$(date +%s)
-
 fetch() {        # fetch NAME URL SHA256: into .cache/src, checked
   local file=.cache/src/$1
   mkdir -p .cache/src
@@ -62,6 +57,25 @@ fetch() {        # fetch NAME URL SHA256: into .cache/src, checked
   fi
   echo "$PWD/$file"
 }
+# Each source archive: fetched, checked, and its path printed.
+lame_source() { fetch lame-$LAME.tar.gz https://downloads.sourceforge.net/project/lame/lame/$LAME/lame-$LAME.tar.gz $LAME_SHA; }
+soxr_source() { fetch soxr-$SOXR-Source.tar.xz https://downloads.sourceforge.net/project/soxr/soxr-$SOXR-Source.tar.xz $SOXR_SHA; }
+dav1d_source() { fetch dav1d-$DAV1D.tar.bz2 https://code.videolan.org/videolan/dav1d/-/archive/$DAV1D/dav1d-$DAV1D.tar.bz2 $DAV1D_SHA; }
+ffmpeg_source() { fetch ffmpeg-$FFMPEG.tar.xz https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz $FFMPEG_SHA; }
+if [ "${1:-}" = sources ]; then
+  ffmpeg_source; lame_source; soxr_source; dav1d_source
+  exit
+fi
+
+key=$( (cat "$0"; echo "$MACOS") | shasum -a 256 | cut -c1-10)
+OUT=$PWD/.cache/ffmpeg-$FFMPEG-$key
+if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ]; then
+  echo "$OUT"
+  exit
+fi
+
+log() { printf '== %s\n' "$*" >&2; }
+started=$(date +%s)
 
 log "build tools: $(sed 's/ .*//' <<< "$TOOLS" | tr '\n' ' ')"
 # Installed again unless .cache/tools holds just these, checked, and still works (a folder moved breaks its venv).
@@ -93,7 +107,7 @@ DEPS=$work/deps
 CFLAGS="-O2 -mmacosx-version-min=$MACOS"
 
 log "LAME $LAME"
-tar -xzf "$(fetch lame-$LAME.tar.gz https://downloads.sourceforge.net/project/lame/lame/$LAME/lame-$LAME.tar.gz $LAME_SHA)" -C "$work"
+tar -xzf "$(lame_source)" -C "$work"
 (cd "$work/lame-$LAME" &&
   # (Its decoder needs libmpg123: ffmpeg decodes MP3s itself.) LAME still calls undeclared legacy ID3 functions, which don't compile as C23 (as Homebrew's formula says).
   ac_cv_prog_cc_c23=no CFLAGS="$CFLAGS -Wno-implicit-function-declaration" \
@@ -102,7 +116,7 @@ tar -xzf "$(fetch lame-$LAME.tar.gz https://downloads.sourceforge.net/project/la
   make -s -j"$JOBS" >&2 && make -s install >&2)
 
 log "soxr $SOXR"
-tar -xJf "$(fetch soxr-$SOXR-Source.tar.xz https://downloads.sourceforge.net/project/soxr/soxr-$SOXR-Source.tar.xz $SOXR_SHA)" -C "$work"
+tar -xJf "$(soxr_source)" -C "$work"
 (cd "$work/soxr-$SOXR-Source" &&
   cmake -S . -B build -Wno-dev -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOS -DBUILD_SHARED_LIBS=OFF \
@@ -110,14 +124,14 @@ tar -xJf "$(fetch soxr-$SOXR-Source.tar.xz https://downloads.sourceforge.net/pro
   cmake --build build -j "$JOBS" >&2 && cmake --install build >&2)
 
 log "dav1d $DAV1D"
-tar -xjf "$(fetch dav1d-$DAV1D.tar.bz2 https://code.videolan.org/videolan/dav1d/-/archive/$DAV1D/dav1d-$DAV1D.tar.bz2 $DAV1D_SHA)" -C "$work"
+tar -xjf "$(dav1d_source)" -C "$work"
 (cd "$work/dav1d-$DAV1D" &&
   meson setup build --prefix="$DEPS" --libdir=lib --buildtype=release --default-library=static \
         -Denable_tools=false -Denable_tests=false -Dc_args="-mmacosx-version-min=$MACOS" >&2 &&
   meson compile -C build >&2 && meson install -C build >&2)
 
 log "ffmpeg $FFMPEG"
-tar -xJf "$(fetch ffmpeg-$FFMPEG.tar.xz https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz $FFMPEG_SHA)" -C "$work"
+tar -xJf "$(ffmpeg_source)" -C "$work"
 (cd "$work/ffmpeg-$FFMPEG" &&
   PKG_CONFIG_LIBDIR=$DEPS/lib/pkgconfig ./configure --prefix="$OUT" \
     --pkg-config=pkg-config --pkg-config-flags=--static \

@@ -8,9 +8,11 @@ building writes the page, dist/ and mac/build, and the real checkout's may be in
 dist/, the page the other tests serve). The copy has no tags and no origin of this checkout's, so what's been released
 is only what a test says. Building takes a minute or two, so these are slow (conftest.py), and Mac only."""
 
+import hashlib
 import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -71,6 +73,22 @@ def said(proc) -> str:
     return proc.stdout + proc.stderr
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# Where each source archive's hash is pinned: mac/build-ffmpeg.sh for ffmpeg's (FFMPEG_SHA=…), mac/release.sh for the
+# Python packages' (SOURCE: name, address, sha256).
+PINS = (ROOT / "mac" / "build-ffmpeg.sh").read_text() + (ROOT / "mac" / "release.sh").read_text()
+SOURCES = ["dav1d", "ffmpeg", "gcc", "gcc", "gcc", "lame", "mutagen", "soxr"]
+
+
+def pinned(path: Path) -> bool:
+    """Its hash is the one pinned for it: build-ffmpeg.sh's FFMPEG_SHA=…, or release.sh's SOURCE line for its name."""
+    sha = sha256(path)
+    return f"_SHA={sha}" in PINS or re.search(rf"^(SOURCE=\")?{re.escape(path.name)} \S+ {sha}\"?$", PINS, re.M) is not None
+
+
 @pytest.mark.timeout(1200)
 def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     checkout = built
@@ -81,7 +99,14 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     assert "NOT FOR HANDING OUT. This disk image is signed ad hoc and not notarised" in made.stdout
     assert "== No entry in the update feed: this disk image isn't for handing out" in made.stdout
     image = out / f"Leadertape-{VERSION}-ad-hoc.dmg"
-    assert sorted(p.name for p in out.iterdir()) == [image.name]          # no appcast.xml
+    # Beside it, the source of what's bundled under the GPL and the LGPL (issue #15), each archive the one pinned; no
+    # appcast.xml.
+    sources = sorted(p for p in out.iterdir() if p != image)
+    assert [p.name.split("-")[0] for p in sources] == SOURCES, sorted(p.name for p in out.iterdir())
+    for p in sources:
+        assert pinned(p), f"{p.name} isn't the archive pinned"
+        assert f"\n{p}\n" in made.stdout                    # named at the end, with the disk image
+    assert "== The source of what's bundled" in made.stdout and "== The source, beside it" in made.stdout
     assert not run("git", "-C", checkout, "tag", "-l").stdout, "an image that isn't released is tagged"
 
     # Compressed, so read-only by itself: mounted without asking for read-only, nothing can be written to it.
@@ -103,6 +128,12 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         assert "Signature=adhoc" in run("codesign", "-d", "-vv", app).stderr
         plist = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
         assert plist["CFBundleShortVersionString"] == VERSION
+        # Its licences say where that source is: the release's own page.
+        repo = (checkout / "mac" / "github-repo").read_text().strip()
+        readme = (app / "Contents" / "Resources" / "licences" / "README.txt").read_text()
+        assert f"as files of its GitHub release:\nhttps://github.com/{repo}/releases/tag/v{VERSION}\n" in readme
+        assert "- GCC 13.4.0, with the patch and the Homebrew formula it was built with: for the GCC runtime libraries " \
+               "scipy carries" in readme
         # Without mac/check.sh's hooks (issue vinylrip#181): not marked, and none of their names in the shell.
         assert "LeadertapeCheckHooks" not in plist
         plain = run(checkout / "mac" / "check-hooks.sh", app, check=False)
@@ -141,7 +172,7 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     assert again.returncode == 1
     assert f"Refused: Leadertape {VERSION} was released before (origin has the tag v{VERSION})." in again.stderr
     assert "== The page" not in again.stdout
-    assert sorted(p.name for p in out.iterdir()) == [image.name]
+    assert sorted(out.iterdir()) == sorted([image, *sources])
 
 
 @pytest.mark.timeout(1200)
@@ -181,6 +212,42 @@ def test_a_notarisation_profile_without_an_identity_is_refused(checkout, tmp_pat
     assert ("Refused: LEADERTAPE_NOTARY_PROFILE is set but LEADERTAPE_SIGN_IDENTITY isn't: Apple notarises only "
             "what's signed with a Developer ID.") in refused.stderr
     assert not (tmp_path / "out").exists() and not (checkout / "dist").exists()
+
+
+def test_source_that_isn_t_what_s_pinned_is_refused_before_the_build(checkout, tmp_path):
+    """The source archives that go beside the disk image (issue #15): the Python packages' must be for the versions the
+    lock installs, and each archive must be the one pinned. Refused before anything is built, and nothing fetched."""
+    env = environment(LEADERTAPE_RELEASE_DIR=str(tmp_path / "out"))
+    lock = checkout / "mac" / "requirements.lock"
+    locked = lock.read_text()
+    for package, version, other in (("mutagen", "1.48.1", "1.49.0"), ("scipy", "1.18.1", "1.19.0")):
+        lock.write_text(locked.replace(f"\n{package}=={version} ", f"\n{package}=={other} "))
+        refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+        assert refused.returncode == 1
+        assert (f"Refused: mac/requirements.lock installs {package} {other}, but release.sh pins the source for\n"
+                f"{package} {version}: move FOR and SOURCE in mac/release.sh to what {other} needs.") in refused.stderr
+    lock.write_text(locked)
+
+    # mutagen's archive, not the one pinned: refused, and taken out of the cache so the next run fetches it afresh.
+    src = checkout / "mac" / ".cache" / "src"
+    src.mkdir(parents=True)
+    (src / "mutagen-1.48.1.tar.gz").write_bytes(b"not mutagen")
+    refused = run(checkout / "mac" / "release.sh", env=env, check=False)
+    assert refused.returncode == 1
+    assert (f"Refused: mutagen-1.48.1.tar.gz: checksum {hashlib.sha256(b'not mutagen').hexdigest()}, not "
+            "8f95637ab9f6f305cec6bd1294e197debe207998e3e068596563c74f86b0a173 (SOURCE in mac/release.sh).") \
+        in refused.stderr
+    assert not (src / "mutagen-1.48.1.tar.gz").exists()
+    assert not (tmp_path / "out").exists() and not (checkout / "dist").exists()
+
+    # ffmpeg's, likewise (mac/build-ffmpeg.sh sources, which release.sh runs): ffmpeg's own archive is checked first.
+    ffmpeg = next(line.split()[0].split("=")[1] for line in PINS.splitlines() if line.startswith("FFMPEG="))
+    (src / f"ffmpeg-{ffmpeg}.tar.xz").write_bytes(b"not ffmpeg")
+    refused = run(checkout / "mac" / "build-ffmpeg.sh", "sources", check=False)
+    assert refused.returncode == 1 and not refused.stdout
+    assert refused.stderr.startswith(f"ffmpeg-{ffmpeg}.tar.xz: checksum {hashlib.sha256(b'not ffmpeg').hexdigest()}, not ")
+    assert not (src / f"ffmpeg-{ffmpeg}.tar.xz").exists()
+    assert not list((checkout / "mac" / ".cache").glob("ffmpeg-*"))          # nothing built
 
 
 def test_a_build_number_not_higher_than_the_last_release_s_is_refused(checkout, tmp_path):

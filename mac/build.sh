@@ -263,6 +263,15 @@ cat > "$L/README.txt" <<EOF
 Leadertape $VERSION is free software, under the GNU General Public License, version 3 or (at your option) any later
 version: Leadertape-LICENSE.txt. Its source: https://github.com/$(tr -d ' \n' < "$MAC/github-repo")
 
+The source of what's in it under the GPL and the LGPL, as the archives it was built from, is beside the disk image of
+this version, as files of its GitHub release:
+https://github.com/$(tr -d ' \n' < "$MAC/github-repo")/releases/tag/v$VERSION
+- mutagen;
+- ffmpeg, with LAME, soxr and dav1d: how ffmpeg is built from them is mac/build-ffmpeg.sh, in Leadertape's source at
+  the tag v$VERSION;
+- GCC 13.4.0, with the patch and the Homebrew formula it was built with: for the GCC runtime libraries scipy carries
+  (libquadmath, libgfortran and libgcc_s, in python-packages/scipy-*/LICENSE.txt).
+
 It's made with these, each under its own licence, in the folder named:
 
 - python: Python $PYTHON (python-build-standalone $PBS_TAG), and what it's built with.
