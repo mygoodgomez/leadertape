@@ -1,6 +1,6 @@
 #!/bin/bash
 # Whether an app was built with mac/check.sh's hooks (`mac/build.sh --check-hooks`: the compilation condition
-# CHECK_HOOKS, main.swift), which a copy anyone installs must never have (issue #181):
+# CHECK_HOOKS, main.swift), which a copy anyone installs must never have (issue vinylrip#181):
 #
 #   mac/check-hooks.sh APP     # exits 0 saying what it found if APP has them, 1 if it hasn't; 2 if there's no app
 #

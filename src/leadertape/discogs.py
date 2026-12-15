@@ -3,7 +3,7 @@
 Discogs answers 401 to every call that isn't signed, even for a single release. A call is signed with a personal
 token, if one is saved (free: discogs.com/settings/developers → "Generate new token"; saved in Settings, or put in
 the DISCOGS_TOKEN environment variable or as DISCOGS_TOKEN=... in the .env file, paths.env_file()); otherwise with
-Leadertape's own app key (issue #83). The app's key and secret are never in the repo: they're kept in
+Leadertape's own app key (issue vinylrip#83). The app's key and secret are never in the repo: they're kept in
 discogs-app.json beside this file, which git ignores, and mac/build.sh puts it in the app (LEADERTAPE_DISCOGS_APP
 names another file, or one that isn't there, for none). Run from source without it, Discogs needs a token.
 

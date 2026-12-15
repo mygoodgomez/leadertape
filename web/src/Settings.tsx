@@ -31,7 +31,7 @@ type Save = (change: Partial<AppSettings> & { discogs_token?: string }) => Promi
 const MOVED: Record<string, Pane> = { files: "files-and-output", output: "files-and-output" };
 
 /** Whether Settings has a Discogs pane: not while Leadertape's own key works and no token is saved, as there's nothing
- * there to set (issue #83). Until the settings have come, only if it was asked for by its address. */
+ * there to set (issue vinylrip#83). Until the settings have come, only if it was asked for by its address. */
 function hasDiscogsPane(s: AppSettings | null, asked: string | null): boolean {
   return s ? s.discogs_key !== "yes" || s.discogs_token_set : asked === "discogs";
 }
@@ -350,7 +350,7 @@ function useFoldersNow(): [FoldersNow | null, () => Promise<void>] {
  * Emptied, it goes back to the folder Leadertape started with; Esc, to the one that's set. The one that's set says
  * the same under it when it can't be used now (`now`): its disk unplugged, or Leadertape not allowed to use it. Not
  * allowed, the app offers System Settings, where macOS allows it. One a cloud service syncs (iCloud Drive, Dropbox…)
- * says so, more quietly: it can be used, but recordings are large (issue #144). */
+ * says so, more quietly: it can be used, but recordings are large (issue vinylrip#144). */
 function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
   label: string; name: "recordings_folder" | "files_folder"; path: string; flag: boolean; now: FolderNow | null;
   onSaved: (now: AppSettings) => void; onAsk: () => Promise<void>;

@@ -2921,7 +2921,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     """Run from source, with no app key and no token, the release info box suggests no Discogs link (it couldn't be
     read), only a copied Discogs page; a token saved in Settings brings Discogs back without a reload, and removing it
     takes it away. With Leadertape's own key, as the app has, Settings has no Discogs pane, unless Discogs turns the
-    key away: then it's back, asking for a token. The notice Discogs asks for is in the pane (issue #83)."""
+    key away: then it's back, asking for a token. The notice Discogs asks for is in the pane (issue vinylrip#83)."""
     from playwright.sync_api import expect
 
     from leadertape import discogs
@@ -3044,7 +3044,7 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     files.press("Enter")
     expect(files).to_have_value("Music › Leadertape › Processed Rips")
 
-    # One iCloud Drive syncs is said, more quietly, and used all the same (issue #144).
+    # One iCloud Drive syncs is said, more quietly, and used all the same (issue vinylrip#144).
     (home / "Library/Mobile Documents/com~apple~CloudDocs").mkdir(parents=True)
     recordings.focus()
     recordings.fill("~/Library/Mobile Documents/com~apple~CloudDocs/Vinyl")
@@ -3129,7 +3129,7 @@ def shell_server(offline_rip, tmp_path):
 
 
 def test_the_page_in_the_app_is_given_the_token_by_the_shell_in_the_browser(shell_server, new_context, tmp_path):
-    """In the Mac app the engine asks every request for its token, and the page isn't written with it (issue #141).
+    """In the Mac app the engine asks every request for its token, and the page isn't written with it (issue vinylrip#141).
     The shell gives the page it (`window.leadertapeHost.token`), for the header of what the page sends itself, and puts
     it in the web view's cookies before the page loads, for everything else: the page and its scripts, the event
     streams, the recording played through the page's audio, a made file on an <audio> element, a cover, a download.
@@ -4158,7 +4158,7 @@ def test_a_folder_macos_refused_in_the_app_in_the_browser(fake_host_folders_serv
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can use any folder")
 def test_system_settings_in_the_words_of_the_macs_macos_in_the_browser(fake_host_folders_server, page, tmp_path,
                                                                        monkeypatch):
-    """Apple renames System Settings' panes between versions (issue #148), so the page says them as the macOS of the
+    """Apple renames System Settings' panes between versions (issue vinylrip#148), so the page says them as the macOS of the
     Mac Leadertape runs on does: the pretend app on macOS 14 has "Files and Folders", on 15 and later "Files & Folders"
     (the engine's sentence), and its Microphone and Notifications. On a computer that isn't a Mac, nothing of System
     Settings. (The pretend app goes by LEADERTAPE_MACOS, as the engine in the app goes by the Mac's, from the shell.)"""

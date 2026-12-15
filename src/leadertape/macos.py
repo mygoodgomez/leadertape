@@ -1,5 +1,5 @@
 """Where in System Settings Leadertape sends the person, in words and as the address that opens it, for the macOS
-it runs on (issue #148). Apple renames and moves System Settings' panes between versions, and the addresses aren't
+it runs on (issue vinylrip#148). Apple renames and moves System Settings' panes between versions, and the addresses aren't
 documented, so they're all in one table, system_settings.json, beside this file: the engine's messages take their
 words from here, the page gets its words from the engine (/api/system's `macos`), and the Mac app its addresses (the
 shell's ready line, server/shell.py). A rename is one edit, there.

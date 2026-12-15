@@ -1,4 +1,4 @@
-"""The Mac app's build number (mac/build-number.sh, issue #136): made from the version alone, so it only ever rises
+"""The Mac app's build number (mac/build-number.sh, issue vinylrip#136): made from the version alone, so it only ever rises
 and is the same in any copy of the source (a shallow clone, history rewritten); and the check mac/release.sh runs,
 which refuses a build that isn't higher than every one already in the feed."""
 
@@ -104,7 +104,7 @@ def test_the_same_in_a_shallow_clone(repo, tmp_path):
 
 
 def test_the_same_once_history_is_rewritten(repo):
-    """Issue #86 rewrites history, and the public repo may start with none: here, every commit squashed into one."""
+    """Issue vinylrip#86 rewrites history, and the public repo may start with none: here, every commit squashed into one."""
     before = number(repo)
     root = git(repo, "rev-list", "--max-parents=0", "HEAD")
     git(repo, "reset", "-q", "--soft", root)

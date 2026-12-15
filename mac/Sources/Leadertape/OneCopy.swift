@@ -1,4 +1,4 @@
-// One Leadertape at a time for each person on the Mac (issue #140). Info.plist doesn't set
+// One Leadertape at a time for each person on the Mac (issue vinylrip#140). Info.plist doesn't set
 // LSMultipleInstancesProhibited, which would also keep a second user account from opening Leadertape while it's open
 // in this one: each account runs its own, with its own engine, port, token and folders. For one account, Launch
 // Services sends a second launch to the Leadertape already running, but not a copy elsewhere (an older one in

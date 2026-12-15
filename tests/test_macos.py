@@ -1,5 +1,5 @@
 """System Settings' places, in words and addresses, for the macOS of the Mac Leadertape runs on (macos.py, and its
-table, system_settings.json: issue #148)."""
+table, system_settings.json: issue vinylrip#148)."""
 
 from pathlib import Path
 

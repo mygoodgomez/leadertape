@@ -19,7 +19,7 @@
 #    this script at its end, here or on origin.
 # 2. mac/build.sh builds the app (B1) and signs it inside out, with the identity and the hardened runtime, and a
 #    secure timestamp. Every program and library in it is checked for both. Built without mac/check.sh's hooks
-#    (issue #181), and refused if it has them (mac/check-hooks.sh).
+#    (issue vinylrip#181), and refused if it has them (mac/check-hooks.sh).
 # 3. The build number, made from the version (mac/build-number.sh), checked higher than the last release's.
 # 4. The disk image: Leadertape and a shortcut to Applications, side by side in a plain window that opens with the
 #    image (no background, no toolbar or sidebar, large icons). Compressed, so it's read-only. Made by dmgbuild (from
@@ -96,7 +96,7 @@ throwaway one, and no update signed with the release key could ever reach it. Ma
 (docs/mac-app-plan.md, C2's “Needed first”)."
   [ -f "${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}" ] || refuse "there's no Discogs key in
 src/leadertape/discogs-app.json (or the file LEADERTAPE_DISCOGS_APP names), so Discogs links wouldn't work for
-anyone without a token of their own (issue #83). The key and secret are at discogs.com/settings/developers."
+anyone without a token of their own (issue vinylrip#83). The key and secret are at discogs.com/settings/developers."
   grep -Eq "^##[[:space:]]+v?${VERSION//./\\.}([[:space:]]|\$)" "$ROOT/CHANGELOG.md" 2>/dev/null ||
     refuse "CHANGELOG.md has no entry for $VERSION (a heading “## ${VERSION}”): write what's new first. It's what the update window shows."
 fi
@@ -124,7 +124,7 @@ elif [ $KIND = release ]; then
 else
   echo "$VERSION: not released here (and there's no origin to ask)"
 fi
-# The build number (issue #136): higher than the last release's. Installed copies take an update only when its
+# The build number (issue vinylrip#136): higher than the last release's. Installed copies take an update only when its
 # build number (CFBundleVersion) is higher than their own, so a lower one would never reach them. It's made from the
 # version by mac/build-number.sh (0.1.0 is 100). The last release's is the newest in the appcast, when it's given
 # (LEADERTAPE_APPCAST: the feed as published, a file, from C2 on); until there's one, the newest tag v<version>'s,
@@ -328,7 +328,7 @@ if [ $KIND = release ]; then
   echo "   $DOWNLOAD"
   echo "   (gh release create $TAG \"$DMG\" --repo $REPO --title \"Leadertape $VERSION\" --notes-file <what's new>)"
   echo "2. Then appcast.xml, as it is (it's signed: an edit breaks it), to where https://leadertape.app/appcast.xml is"
-  echo "   served (the Cloudflare Worker, issue #166). Every copy that checks finds $VERSION from then on."
+  echo "   served (the Cloudflare Worker, issue vinylrip#166). Every copy that checks finds $VERSION from then on."
 else
   echo "$DMG"
   echo

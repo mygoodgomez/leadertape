@@ -140,7 +140,7 @@ def _make(folder: Path, what: str, parents: bool = False, app: bool = False, cho
 # iCloud Drive (and Desktop and Documents with it, when "Desktop & Documents Folders" is on), Dropbox, Google Drive
 # and the like upload what's put in their folders as it's written, and can keep a file only online ("Optimize Mac
 # Storage"), downloading it again when it's read: slowly, or not at all offline. Recordings are large, so it's said
-# under the folder in Settings › Files & Output (issue #144); the folder can be used all the same.
+# under the folder in Settings › Files & Output (issue vinylrip#144); the folder can be used all the same.
 
 PROVIDER = "com.apple.file-provider-domain-id"    # macOS's mark on a folder a cloud service keeps (File Provider)
 SERVICES = {"com.apple.CloudDocs": "iCloud Drive", "com.getdropbox.dropbox": "Dropbox",

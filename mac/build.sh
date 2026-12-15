@@ -152,7 +152,7 @@ rm -rf "$P"/bin/{idle3*,pip*,pydoc3*,python3*-config} "$P"/include "$P"/share "$
        "$P"/lib/python3.13/lib-dynload/_tkinter.*
 find "$SITE" -type d -name tests -prune -exec rm -rf {} +
 
-# Leadertape's own Discogs key and secret (issue #83), beside discogs.py, which reads them: never in the repo or the
+# Leadertape's own Discogs key and secret (issue vinylrip#83), beside discogs.py, which reads them: never in the repo or the
 # wheel, but from src/leadertape/discogs-app.json, which git ignores (or the file LEADERTAPE_DISCOGS_APP names). An app
 # built without them works, with Discogs needing a token; mac/release.sh refuses to make a release without them.
 DISCOGS_APP=${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}

@@ -8,7 +8,7 @@ import Foundation
 /// launch: 8766, or if something else has that, the first free one of the next few, so the address stays the same
 /// from one launch to the next even then. Only with all of those taken is it any free port.
 ///
-/// Each user account on the Mac runs a Leadertape of its own (issue #140), so each starts at a port of its own in
+/// Each user account on the Mac runs a Leadertape of its own (issue vinylrip#140), so each starts at a port of its own in
 /// those ten (`portsToTry`): the first account made (uid 501) at 8766, the next at 8767, and so on. Whether another
 /// account's Leadertape is open then doesn't move this one's address. A port another account's engine has can't be
 /// taken (macOS refuses a bind to a port another user is listening on), and the shell only ever talks to the port

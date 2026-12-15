@@ -215,7 +215,7 @@ def discogs_app(tmp_path, monkeypatch):
 
 
 def test_discogs_is_asked_with_a_token_else_the_apps_key(monkeypatch, discogs_app):
-    """A saved token wins; without one, the app's key and secret sign each call (issue #83)."""
+    """A saved token wins; without one, the app's key and secret sign each call (issue vinylrip#83)."""
     import urllib.request
     sent = []
 

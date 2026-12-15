@@ -2,7 +2,7 @@
 
 - Discogs: a release (`/release/123`) or a master (`/master/123`, read as its earliest vinyl pressing). Reading
   one needs Leadertape's Discogs key or a token (discogs.usable): without either, Discogs links aren't suggested
-  anywhere (`sources`), as they couldn't be read (issue #83).
+  anywhere (`sources`), as they couldn't be read (issue vinylrip#83).
 - Apple Music: an album (`music.apple.com/<country>/album/<name>/<id>`, or an older itunes.apple.com link).
 - Bandcamp: an album or track page, on bandcamp.com or a label's own domain.
 """

@@ -1,4 +1,4 @@
-// Whether Discogs can be asked (issue #83): with Leadertape's own key, which the Mac app carries, or a token saved in
+// Whether Discogs can be asked (issue vinylrip#83): with Leadertape's own key, which the Mac app carries, or a token saved in
 // Settings. Run from source without the key and without a token, Discogs answers nothing, so the page doesn't suggest
 // a Discogs link anywhere (a copied Discogs page still works: it's read here, not asked of Discogs). From /api/system's
 // `discogs`, asked once a page load; Settings › Discogs says when a token is saved or removed, so the text changes
