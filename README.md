@@ -2,41 +2,271 @@
 
 **Leadertape: rip vinyl into tagged tracks.**
 
-Split a vinyl recording (one long AIFF, WAV, FLAC or MP3 file) into tagged tracks, using its tracklist: a link to the release on Bandcamp, Apple Music or Discogs, a tracklist copied from a Discogs page, or one typed by hand (see [The tracklist](#the-tracklist)). It makes 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC files, or several of these at once (see [What's made](#whats-made)).
+<!-- A screenshot of the window here: a rip's review, light, at 1320 × 840 (docs/readme-window.png). -->
+
+Record a side of a record (or drop a recording you already have), give Leadertape its release (a Bandcamp, Apple Music or Discogs link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
+
+**[Download Leadertape](../../releases/latest)** (the disk image under the latest release), open it, and drag Leadertape into Applications. It needs macOS 14 or later, on a Mac with Apple silicon.
+
+Leadertape is free software, under the GPL (see [Licence and source](#licence-and-source)). It can also be run from its source, as a command line and a page in the browser: see [From source](#from-source-the-command-line-and-the-page-in-a-browser).
+
+## Ripping a record
+
+1. **New rip.** Press **Record** to record from your audio interface (see [Recording from the audio interface](#recording-from-the-audio-interface)), or drop a recording you already have (WAV, AIFF, FLAC or MP3) on the window, on Leadertape's Dock icon, or choose it with **File › Open Recording…**. Either way it's a rip at once, with a page of its own.
+2. **Release info.** Paste a link to the release, or its tracklist (see [The tracklist](#the-tracklist)), before, while or after it records.
+3. **ID tracks** starts by itself: Leadertape finds which of the release's tracks you recorded and where each one starts and ends (see [How it works](#how-it-works)). A notification says when it's ready.
+4. **Review.** Listen, move a track's start or end if it's not right, correct a tag or the cover, and choose any cleanup for a dirty record (see [A rip, step by step](#a-rip-step-by-step)).
+5. **Make MP3s** (or AIFFs, or whatever you chose: see [What's made](#whats-made)). The files go in Music › Leadertape › Processed Rips, with a report of anything worth checking.
+
+## What it asks for
+
+- **The microphone**, the first time it opens. macOS counts recording from an audio interface as using the microphone, so Leadertape can't record without it. Refused, every recording comes in silent and the window says where to allow it: System Settings › Privacy & Security › Microphone.
+- **Notifications**, the first time one would be shown, or when you switch them on in **Settings › Notifications**. They say when a rip is ready to review, when its files are made, and when something fails or a recording stops by itself (see [Notifications](#notifications)). None are shown while Leadertape is in front.
+- **A folder macOS guards** (Desktop, Documents, or a disk you plug in), if you choose one for recordings or files, the first time Leadertape records or makes files there. Refused, Settings says so, with where to allow it.
+- **To be moved into Applications**, if it's opened straight from the disk image or from Downloads: from there it can't be updated. **Quit and open Applications** shows you both; **Not now** carries on.
+
+Nothing else. It sends nothing about you or your records anywhere: it only asks Apple Music, Discogs and Bandcamp about releases, and leadertape.app for updates (see [Updates](#updates)).
+
+## Where it keeps things
+
+| | Where | |
+|---|---|---|
+| **Recordings**: what **Record** records | Music › Leadertape › Raw Recordings | Changed in **Settings › Files & Output** |
+| **Processed rips**: a folder of files for each rip | Music › Leadertape › Processed Rips | Changed in **Settings › Files & Output** |
+| The rips, the settings and a Discogs token | `~/Library/Application Support/Leadertape/` | |
+| What's worked out from each recording, and the previews | `~/Library/Caches/Leadertape/` | macOS may empty it: it's made again when needed |
+| What the app did, for a report | `~/Library/Logs/Leadertape/` | `shell.log` and the engine's `engine.log` |
+
+A recording dropped on Leadertape or opened with it is used where it is: nothing is copied. If it's moved or renamed, its rip says so, and **Locate…** finds it again (the file you choose is taken only if it's the same recording). The files made are yours, to rename, re-tag, move or delete: Leadertape doesn't keep track of them. **Delete rip** puts the rip in the Trash, with its recording if Leadertape recorded it; a recording of your own stays where it is.
+
+Changing a folder in Settings moves nothing: a rip goes on reading its recording where it is, the next recording goes in the new folder, and files are made in the folder that's set when you make them. If a folder isn't there it's made, and if it can't be written to, **Record** and **Make MP3s** say so before they start.
+
+A newer Leadertape opens the rips and settings an older one saved. An older one that meets a newer one's says so under its title bar and leaves them as they are: it doesn't list those rips, and goes by its own defaults instead of those settings, without changing them. Settings it can't read are said and kept too; changing a setting then starts new ones, with the old file kept beside them as `settings (unreadable).json`. A rip it can't read is said and kept in the same way: it isn't listed, and the line under the title bar says where its recording is, to rip it again.
+
+## Closing, quitting and sleeping
+
+**Closing the window doesn't quit Leadertape**: whatever is running carries on, and clicking it in the Dock brings the window back. While a side records, the menu bar shows the time and the levels, with **Stop Recording**; while a rip is ID'ing tracks or making files, a bar on the Dock icon shows how far it's got. Each can be switched off in **Settings › General**.
+
+**Quitting** while a record is being recorded, or while a rip is ID'ing tracks or making files, asks first (logging out and shutting down too). A recording stopped that way is kept, and an ID or a make starts again from its rip.
+
+While any of those runs, Leadertape keeps the Mac from falling asleep by itself, and macOS doesn't slow it down for being in the background. **Closing a laptop's lid still puts it to sleep**, though, and the recording then stops as it does when the interface goes away: leave the lid open while a side records.
+
+## Updates
+
+Leadertape checks for a new version once a day, and as it opens, while **Check for updates automatically** is on (**Settings › General**; it asks the second time Leadertape opens), and whenever you choose **Leadertape › Check for Updates…**. A new version is shown with what's new and installed only when you say so. Never in the middle of something: while a record is being recorded, or a rip is ID'ing tracks or making files, an update waits until that's finished.
+
+Each check fetches the list of versions from leadertape.app, which counts the checks by app version and day, to know roughly how many copies are in use. It keeps no address and no ID, and nothing else is sent. An update is installed only if it's signed with Leadertape's own key, and by the same developer as the copy you have.
+
+## Discogs
+
+Discogs links and lookups work in the app as they are: it carries Leadertape's own key for Discogs' API. If Discogs ever turns that key away, **Settings › Discogs** asks for a personal access token of your own (see [Discogs token](#discogs-token)).
+
+Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.
+
+## The tracklist
+
+Any of these, pasted into a rip's **Release info** box (or, from the command line, saved as a `.txt`):
+
+**A link** to the release: a Bandcamp album, an Apple Music album, or a Discogs release or master page (a master is read as its earliest vinyl pressing). Leadertape reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
+
+**A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp or Apple Music album page pasted the same way usually works too, and is the whole release as well.
+
+**Typed by hand**, as loosely as you like:
 
 ```
-leadertape
+DJ Chupacabra – Modem (HAWS009)
+side a
+1. Modem [5:41]
+2. Second Track 6'02"
+side b
+1) Another One
 ```
 
-Or use the web app on this Mac: `leadertape serve` (see [Web app](#web-app)).
-
-Put the recording and the tracklist (a `.txt` file) in the Recordings folder: `recordings/` in this repo (git-ignored), unless you've chosen another (see [The two folders](#the-two-folders)). With no arguments it takes the newest recording and the newest `.txt` there. By default it writes MP3s to a folder named after the release, `output/Artist - Album/` in this repo (git-ignored), as `Artist - Title.mp3`, plus a report (`Artist - Album - Leadertape report.md`). Use `--out DIR` to write somewhere else. A macOS notification tells you when it's done and how many things need checking.
-
-## Quick start
-
-On a Mac with nothing set up yet:
+or in Leadertape's own form:
 
 ```
-brew install python@3.13 ffmpeg node
-git clone https://github.com/mygoodgomez/vinylrip.git
-cd vinylrip
-"$(brew --prefix)/bin/python3.13" -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-.venv/bin/leadertape serve
+Artist: DJ Chupacabra
+Album: Modem
+Cat: HAWS009
+
+A1  Modem            5:41
+A2  Second Track     6:02
+B1  Another One      4:30
 ```
 
-The last line starts the web app at http://127.0.0.1:8765/: open that in the browser (a tab left open reconnects by itself when Leadertape starts again). Ctrl-C stops it. The lines before it are needed once. After that, from the `leadertape` folder:
+- A typed list is what you recorded, in the order you recorded it.
+- The first line can be `Artist – Album`, with a catalogue number or year in brackets; or use `Artist:` and `Album:` lines. A new `Album:` partway down starts another release.
+- One track per line. The position (`A1`, `B2`, `1.`, `1)`, or `Side A` above numbered tracks) and the length (`5:41`, `(5:41)`, `[5:41]`, `5'41"`, or on its own line below) are optional; lengths help when a track has no preview to match against. A title that only looks like a position, such as *A Love Supreme* or *99 Problems*, is kept whole.
+- For a compilation, leave out the artist and write each track as `Artist – Title`.
+- More lines, all optional: `Link:` (the release, so its cover, year and previews come with it), `Cat:`, `Year:`, `Label:` (`Label – CATNO` works), `Genre:` (wins over the genre table), `Style:` (fed to the genre table), `Art:` (a link to a cover image, or the whole path of an image on this Mac, such as `~/Pictures/sleeve.jpg`: a JPEG or PNG is tagged as it is, and any other image is made into one, as below), and `Tracks: A1, B2` under a link, to say which of its tracks you recorded.
+- Misspelt or reworded header lines (`Artsit:`, `Catalogue number:`, `Released:`) are read, and the page says how. Lines starting with `#` are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, still works.
+
+## A rip, step by step
+
+A rip's page has a strip across its top that says how far it's got: **Record** (for a recording made in Leadertape), **Release info** (while it waits for it), **ID tracks**, **Review**, **Make MP3s**.
+
+1. Paste a release link or the tracklist into the **Release info** box, on New rip or on the rip's page, before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On New rip, the box shows the three ways to give it while it's empty, and once it reads, what it read beside the tracks it lists; **How to type it**, by its label, explains the forms release info can take. On the rip's page it's kept as you type. Dropping or choosing a `.txt` file puts it in the box. When a rip starts, its release info moves into the rip's own folder. The cleanup, volume and output start as set in **Settings** (New rip says which); you change them while reviewing.
+
+   Every recording is a rip, from the moment **Record** is pressed or a file is dropped. **Delete rip** puts the rip in the Trash, and its recording with it if Leadertape wrote it: one recorded in Leadertape, or, in a browser, the copy of a file dropped on the page (the cue sheet beside it goes too). A recording of your own, used where it was, stays where it is, and so do any files made.
+
+   A recording that's moved, renamed or deleted (or on a disk that isn't plugged in) can't be heard, have its tracks ID'd or its files made: the rip says "Can't find “side-a.wav”." and where it was. Put it back, or plug the disk in, and the rip finds it by itself. **Locate…** finds it where it is now: the file chosen is taken only if it's the same recording (by its checksum, which the rip keeps), and the rip reads it there from then on.
+2. **ID tracks** starts by itself when there's release info (at **Stop**, for a recording made here), and shows each step as it happens. You can close the window; the rip carries on, and a notification says when it's ready.
+3. Review what was found, with the whole recording as a waveform:
+   - Under the waveform: **Play**, the playhead's time in the recording and in the track playing (from its start, as in its file), what to hear (**Original**, the recording with no cleanup or EQ; **Cleaned**, as the track will sound; **Removed**, what the cleanup takes out), switched at the same spot while it plays, and the zoom.
+   - **Things to check** are only what asks for something: a track change Leadertape is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a track that's clipped or drops out (**Show** goes to where it first does), a recording that's too quiet, hum, the wrong speed or a channel fault, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's start or end takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have their number in orange in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
+   - **Track changes**: J and K go to the previous or next start or end, in order (track 1's start, its end, track 2's start…), and select it to nudge; the track changes to check are marked in orange on the overview, and selecting one says why under the waveform.
+   - **Tracks**: one line each, with lengths against the release. Click one to correct its title or artist, set its start and end, or hear how it starts and ends. Each release has a heading over its tracks, with its cover, label, catalogue number, year and genre; **Edit release info** there corrects the album, album artist, year and genre, and changes the cover: choose an image, or drop one on the cover. A JPEG or PNG is tagged as it is (not cropped or resized, so a square one is best), up to 20 MB. Any other image (an iPhone's HEIC, WebP, AVIF, GIF, TIFF or BMP, up to 100 MB) is made into one at its own size, as those two are the only covers every format's tags hold and every DJ app reads: a photo (HEIC, AVIF, most WebPs) becomes a high-quality JPEG, and the rest a PNG, keeping any transparency (a JPEG if the PNG would be over 20 MB). A moving GIF or WebP gives its first frame. **Revert**, under a cover you chose, goes back to the one the release came with. Clicking the cover in a release's heading opens it too.
+   - **EQ**, in the column at the right, as the cleanup and output are: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing, to match a record or cartridge to how the release should sound (too bright, dull, boomy or recessed). Drag a dot sideways for its frequency (low shelf 20–500 Hz, bell 100 Hz–10 kHz, high shelf 1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB); scroll over the bell's dot to make it wider or narrower (Q 0.3–4), and double-click a dot to make its band flat. Switched on, it starts as a high shelf cutting 4 dB above 11 kHz. You hear it straight away on **Cleaned** (the page runs the same filters ffmpeg will), and changing it switches to Cleaned; **Original** is the recording without it, to compare. **Reset** puts it back to where it starts. It's applied to every track before the volume, so the loudness target allows for it. It isn't part of the cleanup presets.
+   - **Starts and ends**: each track's start and end are the lines flagged START and END on the waveform (dashed while automatic: the music plus 200 ms of silence), and what's between one track's end and the next's start is hatched. On the overview above, each track is a box over the waveform, ruled at its start and end, with its number in it: click one to bring its start into the zoomed view. Drag one (past the next track's start, it pushes that along, or the one before's end), click one to select it and nudge it 10 ms with ← and → (100 ms with ⇧), press I or O to set it at the playhead, or type its time or use **Set start to playhead** (or **end**) in the track's row, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the track's file, and the edge fades over at least 200 ms so the cut doesn't click. **Auto** puts one back where Leadertape had it, and **Revert** both. There's no start time to skip: set the first track's start instead (`--start` stays on the command line).
+   - **Cleanup**: change any step, or the volume (peak, as recorded, or loudness), while listening. Zoomed in, the clicks that will be repaired are marked in orange. **Clean this track**, in a track's row, leaves one out.
+   - **Output**: what this rip makes, as under [What's made](#whats-made): the format (one; `--format` can make several), MP3 quality, bit depth and sample rate, the cue sheet, and the file and folder names, with where the first track's file will go (`Music › Leadertape › Processed Rips › Artist - Album › Artist - Title.aiff`).
+
+   Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
+4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). The files are made a track at a time, each cleaned and then made before the next one starts. Meanwhile the page lists the tracks as a checklist: each is ticked off when it's made, with a play button for its file, and the one being made says what's being done to it ("Cleaning", "Making the file") with a bar for how far the track has got. The bar fills once for each track, cleaning and making it together, and is full when the track's done. The title bar's "Making files // 3 of 12" has a thin bar under it for how far the whole make is. Once they're made, the page shows them: a row per file, to play (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) with its waveform and loudness, the folder they're in, and **View report**, which opens the report over the page: what was made and where, anything to check first, the tracks, and how the cleanup and volume went, with **Download Markdown** for the same report as the file beside the tracks. That screen is shown once: a make that finishes while the page is closed (there's a notification) shows it the next time the rip is opened, and after that the rip opens to its review, with "Made · View report" over it.
+
+   The rip is the document; the files made from it are exports, as PNGs are from a PSD. Once made they're yours, to rename, re-tag, move or delete, and Leadertape doesn't keep track of them: the review says they were made, and nothing about where they are now. Change anything afterwards and the rip stays made. **Make MP3s** is in the review's bar to make them again from the rip as it is then; if files with the same names are already there (from the last make, or anything else), it asks before replacing them. A make that stopped, tried again, asks too, but not about the files it had written itself. The report says how the files were made, and doesn't change with what's changed since.
+
+A sidebar on the left of the window has **New rip**; **Rips**, with how many there are; **To review**, with how many wait on you (release info to give, a recording to look at, or tracks to review); the eight newest rips under **Recent**, each with its status; the interface **Record** records from; and **Settings** (⌘,). The toggle at the top left (⌃⌘S) collapses it to a strip of icons 30 px wide (a + for New rip, a record for Rips, an eye for To review, with a mark when something waits on you, each recent rip's cover, and a gear for Settings; each says what it is when pointed at), and the page remembers that; in a window narrower than 1100 px it's the strip, and the toggle opens it in full over the page. The title bar shows what's running anywhere: the recording, and the rip ID'ing tracks or making files, each a link to its rip. Every rip is listed under **Rips**, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip puts it in the Trash, and its recording with it if Leadertape wrote it (unless another rip uses the same recording); a recording of your own stays where it is, and so do the files made. Put Back in the Finder brings back what's in the Trash: the recording is then a file like any other, to drop on New rip if you want a rip of it again.
+
+## Recording from the audio interface
+
+**Record**, on New rip, records straight into the Recordings folder, as a 24-bit WAV, a whole record side after side. While New rip is the page in front, the interface is listened to, for its meter (nothing is saved); leaving the page, or hiding it, stops that, and **Record** carries straight on from it. Pressing **Record** makes the rip, named after when it started ("Recording, Today at 21:06") until it has a release, and its page shows the recording as it's made:
+
+1. The interface and which pair of its inputs (for one with more than two; one, for mono), with the sample rate it's set to beside them. It records at that rate: Leadertape doesn't change it, as it's the interface's, for every app using it; set it in Audio MIDI Setup or the interface's own app. The interface and inputs are remembered, and can be set in **Settings** too; the sidebar shows them. With no interface, New rip says so, with a button to list them again once it's plugged in. Optional release info (a release link or the tracklist), given now or while it records, starts **ID tracks** by itself at **Stop**.
+2. The level: play the loudest part of the record, and the line under the meter says how many dB to turn the gain up if the loudest parts peak below −12 dBFS (the area highlighted on the meter runs from −12 to −6), or down if they clipped. Loud but not clipped is fine. **Measure again** forgets the peak held.
+3. Press **Record**, then drop the needle. The first seconds with the needle up are how it tells the needle up from the groove's noise and the music.
+
+While it records, the page shows the time recorded, the disk time left, L/R meters with peak hold and clip lights (click a clip light to reset it), the last six minutes as a waveform, the newest at **Now**, with each minute marked, and what's happening: Waiting for the needle, Lead-in, Playing, Between tracks, Run-out, Needle up. Playing holds for 2 s after the music dips, so a fade doesn't flicker to Between tracks. Between tracks becomes Run-out after 20 s of only the groove's noise, or once a locked groove's click has come at the same point of six turns of the record in a row, whichever is first. The groove's noise is learned again on each side, from its lead-in, even when it wavers by several dB. Advice comes while the part it's about is playing, with the same measures and thresholds as **Things to check** after a rip:
+
+- **Start the side again**: no signal, clipping (in the music, not a needle drop's thump), a dead channel, or the computer missing audio.
+- **To fix before the next record**: too quiet, hum, a channel wired the wrong way round, unbalanced channels.
+- Notes, with no heading: the side has finished, the needle's been up a while, the disk is getting full.
+
+**Stop** saves the recording and gives it to the rip: **ID tracks** starts, with release info, and otherwise the rip asks for it. **Start again** (while it records, or after, until the tracks are ID'd) throws the recording away, to the Trash (Put Back in Finder brings it back), and keeps the rip, waiting for you to press Record again. With **Auto-stop recording when the record ends** switched on in **Settings** (it's off to start with), it stops by itself once the needle has sat in the run-out groove, or been lifted, for the time chosen there after the music: 30 seconds to 5 minutes, a minute to start with. Flipping the record within that time carries the recording on. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
+
+One recording is made at a time, and recording and making a rip's files never run at once (both are heavy on the disk): **Record** waits, saying why, while files are made, and rips waiting to ID tracks or make files wait while something records.
+
+When something goes wrong, what's recorded is kept:
+
+- **The interface unplugged or switched off** (or a virtual device). macOS doesn't tell the recorder: the audio either stops coming, or carries on from the Mac's microphone as if nothing happened. So the recorder asks macOS twice a second whether its device is still there, and stops by itself if it's gone, or if no audio has come for 3 s. The recording is saved, and its rip says when and why it stopped. ID'ing tracks doesn't start by itself, as the recording may be cut short: **ID tracks** or **Start again**. If the interface sends digital silence instead, the page says so (**Start the side again**) and the recording carries on.
+- **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the rip says why, keeping what was written.
+- **Leadertape or the Mac stopping mid-recording.** If Leadertape is killed, the recorder (a process of its own) stops and saves the recording. If the Mac stops, the file is readable up to a few seconds before: the next time Leadertape starts, it's repaired and given to its rip (or, if that rip is gone, to a new one), which asks for its release info.
+- **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and what it recorded goes to its rip.
+
+The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If Leadertape or the Mac stops while recording, the recording goes to its rip when Leadertape starts again. What was measured while recording is kept, so **ID tracks** doesn't read the file again.
+
+The first time, macOS asks whether Leadertape may use the microphone (from source, the app that started `leadertape serve`, such as Terminal). If it was refused, every sample comes in silent and the page says where to allow it: System Settings › Privacy & Security › Microphone.
+
+**Settings** sets what new rips start with (cleanup, volume, what they make, and what the files are called; each rip's review can change them for that rip), where recordings and files go, the interface to record from and auto-stop, which notifications are sent, and, if Discogs needs one, a Discogs token. If Leadertape's engine stops, the window says so, with **Try again**.
+
+## Notifications
+
+Leadertape shows a notification when something happens that you may not be watching, and clicking it opens the rip. **Show system notifications**, under **Notifications** in **Settings**, turns them all off or on; while it's on, each can be switched off on its own. They're all on to start with:
+
+- **Ready to review**: ID'ing tracks finished.
+- **Files made**: making the files finished.
+- **Something failed**: ID'ing tracks or making the files stopped with an error (not when you stopped it).
+- **A recording stopped by itself**: the interface went away, the disk is almost full, or the recorder stopped, while the record is still playing.
+- **A recording reached the end of the record**: with **Auto-stop recording when the record ends**, the run-out groove has played, or the needle's been up, for the time chosen after the music.
+
+Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. **Send a test notification** sends one whichever are switched on, to check that macOS shows them.
+
+## What's made
+
+To start with, a rip makes 320 kbps MP3s peaking at −1 dBFS, named `Artist - Title.mp3`, in a folder named `Artist - Album`. **Settings › Files & Output** sets what new rips make, and a rip's review can change it for that rip (**Output**). From the command line, these options do the same:
 
 ```
-.venv/bin/leadertape serve     # the web app
-.venv/bin/leadertape           # a rip from the command line
+leadertape --format aiff,mp3 --bits 24 --rate max48 --name "{position} {artist} - {title}"
+leadertape --cdj                 # AIFF, 24-bit, at most 48 kHz: plays on any CDJ
 ```
 
-To type just `leadertape`, link it onto your PATH (see [Setup](#setup)).
+- `--format LIST`: one or more of `mp3`, `aiff`, `wav`, `flac` and `alac` (Apple Lossless, as `.m4a`), comma-separated. With more than one, each format goes in its own folder (`AIFF/`, `MP3/`) inside the rip's folder.
+- `--mp3 320|256|192|v0`: the MP3s' quality. 320 kbps constant bit rate (the default) plays everywhere; 256 and 192 kbps are constant too, and smaller (192 is about 60% of 320's size); V0 is variable and a little smaller than 320, but some DJ players show a variable-rate MP3's length or seek in it less exactly.
+- `--bits 16|24`: the lossless files' bit depth. 24 (the default) keeps everything a 24-bit recording has. 16 is for players that need it, and is dithered (TPDF): quiet passages and fades turn into a little noise rather than distortion.
+- `--rate source|44100|48000|max48`: the lossless files' sample rate. `source` (the default) keeps the recording's; `max48` keeps 44.1 and 48 kHz and brings 88.2 and 176.4 kHz down to 44.1 kHz and 96 and 192 kHz down to 48 kHz, the most many DJ players take. Changing the rate uses the SoX resampler at its highest quality.
+- `--cdj`: the same as `--format aiff --bits 24 --rate max48`. It can't be combined with those three.
+- `--level peak|as-recorded`: see [Level](#level).
+- `--name TEMPLATE` and `--folder-name TEMPLATE`: see [File and folder names](#file-and-folder-names).
+- `--archive`: also write a cue sheet beside the recording: see [The cue sheet](#the-cue-sheet).
+
+WAV files get a plain PCM header (some players refuse the extended kind ffmpeg writes for 24-bit) and their tags twice: as ID3, which DJ software and most players read, and as RIFF INFO for the few that read only that, which holds no cover or album artist. AIFF is the better choice for tags; WAV is there for players that need it.
+
+### Level
+
+- `peak` (the default): every track's peak is brought to −1 dBFS, so tracks recorded at different levels come out alike.
+- `as-recorded`: no gain at all, so the tracks keep the levels they had on the record, relative to each other. At 24-bit from a 24-bit recording at its own rate, the samples between the fades are the recording's, unchanged. The one exception: if the EQ or the cleanup takes a track over 0 dBFS (or a 32-bit float recording is over it), it's turned down just enough to peak at −0.1 dBFS, and the report says so. An MP3 can still be turned down a little more, if encoding it made peaks at or above −0.1 dBTP.
+- `--loud` (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)) brings each track to a loudness instead, and can't be combined with `--level as-recorded`.
+
+### File and folder names
+
+`--name` sets the files' names (without the extension) and `--folder-name` the folder they go in, under `--out`. Either is made of text and these fields:
+
+| Field | What | Example |
+|---|---|---|
+| `{artist}` | the track's artist | Artist |
+| `{title}` | the track's title | Title (Original Mix) |
+| `{album}` | the release | Album EP |
+| `{album_artist}` | the release's artist | Artist |
+| `{label}` | the label, from Discogs or a `Label:` line | Label |
+| `{catno}` | the catalogue number, from Discogs, or a `Cat:` or `Label:` line | CAT001 |
+| `{year}` | the release's year | 1996 |
+| `{genre}` | the genre | House |
+| `{position}` | the track's place on the record | A1 |
+| `{number}` | its number on the release, two digits | 01 |
+| `{total}` | how many tracks the release has | 4 |
+| `{date}` | the day the recording was made | 2026-12-07 |
+
+A field that's empty for a track drops out, with the separator next to it and any brackets around it, so `{catno} - {artist} - {title}` names a track with no catalogue number `Artist - Title`. In the folder name, `/` makes subfolders: `{album_artist}/{album} [{catno}]`. Characters a file name can't have are replaced with `-`, and a name that two tracks share gets ` (2)`. A recording with two releases on it makes a folder for each, with the report in the first. If a folder name comes out empty (a rip with no artist or album, say), the folder is `Vinyl Rips <recording date>`. **Settings › Files & Output** shows where a track would go, and what it would be called, as you type.
+
+### The cue sheet
+
+**Cue sheet** (`--archive`) also writes two files beside the recording, named after it: `<recording>.cue`, a cue sheet of where each track starts, for players and editors that open one, and `<recording> - splits.json`, with each track's exact in and out points (a cue sheet counts only in 75ths of a second). The recording itself isn't copied or changed. Making the files again writes both again, without asking; a file of either name that Leadertape didn't write for this recording is left as it is, and the report says so. If nothing can be written where the recording is, the report says that, and the tracks are made all the same.
+
+## Cleaning up dirty vinyl
+
+Off unless you ask for it: in **Settings › Cleanup**, for new rips, or in a rip's review. From the command line, with these options. With none of them, nothing about the audio changes.
+
+```
+leadertape --clean                 # standard: derumble + declick
+leadertape --clean light           # derumble + gentle declick
+leadertape --clean heavy --loud    # derumble + declick + decrackle + 8 dB dehiss, then loudness
+leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
+```
+
+| Option | What it does | How |
+|---|---|---|
+| `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard): light is derumble + gentle declick, standard adds a normal declick, heavy adds decrackle and 8 dB dehiss | see above; the step options below override it |
+| `--derumble` | removes rumble below 20 Hz; kick and bass are untouched, in shape as well as level | Leadertape's own zero-phase high-pass (below) |
+| `--declick [gentle\|normal\|strong]` | removes clicks: spikes at least 24 / 20 / 16 dB above the audio just before and after them, that don't start a new sound and don't come in bursts | Leadertape's own targeted repair (below) |
+| `--decrackle [gentle\|normal\|strong]` | repairs crackle: the many small ticks between the clicks | Leadertape's own, targeted (see below) |
+| `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from the longest clean stretch of groove noise: a gap between tracks, the lead-in or the run-out |
+| `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
+| `--loud [LUFS]` | raises each track towards −9.5 LUFS (or LUFS), with a true-peak limiter at −1 dBTP. Never turns a track down unless it's over the ceiling | Leadertape's own true-peak limiter; ffmpeg `alimiter` at 192 kHz only if it fails |
+| `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
+| `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
+| `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
+
+How it works:
+
+- **Repair runs a track at a time, just before the track is made**: declick → decrackle → derumble → mono bass → dehiss. Each track is cleaned with 2 s of the recording either side of it, so it comes out as it would from cleaning the whole recording in one go. The noise reduction learns the noise from the quietest gap between tracks, as the earlier steps leave it. Only the tracks to be cleaned are cleaned, and the gaps between them aren't. Each result is a 32-bit float copy of the track, exactly in step with the original, so the split points still apply. It's checked for alignment before it's used. The cleaned tracks are kept until the run finishes, so a make that's stopped picks up where it left off. They need free disk space of about 1.4 GB per hour of stereo audio, in the cache folder.
+- **Loudness runs per track**, when encoding: plain gain if the target fits under the ceiling, otherwise gain into the limiter.
+- **The limiter is Leadertape's own, not a plugin.** It measures true peak by oversampling 4x, looks 12 ms ahead, and only ever turns the audio down, by no more than each peak needs. The gain moves smoothly (a short hold, then a 60 ms release), so it rides the music rather than clipping it: a steady bass note pushed into it comes out turned down, not distorted. Afterwards it checks its own output and corrects any peak still over, so it holds −1 dBTP by ffmpeg's meter. It's in `limiter.py`, and takes 2–4 s per minute of audio. In one blind listen on a real record, at matched loudness, there was no reliable difference between it and a limiter plugin, and on test signals it distorted less; see `docs/replacing-plugins.md`.
+- **No plugins.** Leadertape used a decrackle plugin and a limiter plugin, hosted headless; its own crackle repair and limiter replaced them after blind listens on real records. a denoise plugin was never used: run headless, its reduction and threshold settings have no effect and it can't be taught a noise profile, and its adaptive mode cut a sustained note by 18 dB in testing. See `docs/replacing-plugins.md`.
+- **The report gets a "Cleanup and volume" section.** It shows the chain, and for each track:
+  - how much was removed;
+  - short repairs a minute, and how many land on drum hits (many suggests the declick setting is catching hats or claps);
+  - the change at 8–16 kHz (dulling) and at 40–60 Hz (should be none);
+  - loudness before and after, gain, limiting, and the true peak of the MP3 (or, with no MP3, of the first format made).
+
+  It warns when any of these looks wrong.
+- **Declick only touches clicks.** A vinyl click is a spike far louder than its surroundings that's over within a few milliseconds. A drum hit is loud too, but its energy lasts. So a spike counts as a click only if it stands well above the level both 1–10 ms before and 1–10 ms after it, above 2 kHz. A kick's beater attack is as short as a click, but something always changes after it: the 150 Hz–1 kHz punch, the bass or the treble jumps by 10 dB or more and stays up. After a click, the music carries on unchanged. So a spike followed by a jump like that is left alone. And a click is a single event: a buzzy or gritty synth sets the detector off in bursts, dozens of times a second for as long as it plays. So 5 or more spikes within 100 ms are taken as the music, along with any spike within 1 s of them. A double click, or a few on a dusty stretch, isn't a burst. A click within 1 s of the synth isn't repaired either, but the synth mostly covers it. Those few milliseconds are rebuilt from the audio on both sides (least-squares autoregressive interpolation), and every other sample is left exactly as it was.
+
+  a declick plugin and ffmpeg's `adeclick` aren't used. On a techno record, at every setting that removed anything, nearly all of what they removed was kick and hat transients. Music that has very short ticks in it can still trigger the detector, so listen to the removed files. If they're on the beat, use a gentler level.
+- **Decrackle only touches crackle.** Crackle is too quiet for declick's test: a tick is often below the music's level, and only stands out because the music can't explain it. So each 20 ms of music is modelled as an autoregressive process (each sample predicted from the 32 before it), and a sample counts as crackle when its prediction error stands far above the error's level just before and just after it: 7x at gentle, 5.5x at normal, 4.5x at strong. A hat raises that level for its whole length, so a hat isn't crackle, and the first few milliseconds of any new sound are left alone, as declick leaves them. Only the flagged samples, at most 1 ms at a time, are rebuilt, with the same interpolation as declick, and every other sample is left exactly as it was. It doesn't dull the highs, and takes about 2 s per minute of audio. a decrackle plugin, which it replaced, took up to 1.75 dB off 8–16 kHz on dense music; in a blind listen on a real record, every level of Leadertape's came out ahead of every level of the plugin's.
+- **The rumble filter doesn't shift the bass in time.** An ordinary steep high-pass (such as ffmpeg's `asubcut`) delays the bass more the lower it goes (about 6 ms at 60 Hz, 28 ms at 30 Hz), which reshapes the kick and lifts peaks a mastering limiter had flattened: by 1–3 dB on the records tried. Leadertape's is zero-phase instead: a symmetric filter a second long, −3 dB at 20 Hz and 48 dB/octave below, which leaves 25 Hz and up as it was and raised those peaks by 0.2 dB at most. Its one cost is a little ringing before a sudden sound, only at the frequencies it removes.
+- **The settings are starting points**, from documentation, synthetic tests and one clean record, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/leadertape/clean.py`.
 
 ## How it works
-
-Everything is measured or looked up: there's no AI model in the loop, and nothing to sign in to.
 
 1. **Tracklist.** The text is read by Leadertape itself, leniently (see [The tracklist](#the-tracklist)). If it can't be read, it says what's missing (which line has no artist, whether a lone line is the artist or the album) rather than guessing.
 2. **Release.** A link is read directly. Otherwise the artist and album are looked up, first match wins:
@@ -79,7 +309,7 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
    Those thresholds are at the top of `src/leadertape/rig.py`.
 6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/genres.py` that maps a release's Discogs styles and genres (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. Apple's own genre is used only when there's nothing else, and the report says so, because Apple often has a house EP down as "Dance" or "Ambient". A `Genre:` line wins outright. Edit the table to change how styles map.
 7. **Cleanup and volume (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
-8. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS (or none: see [Level](#level)), worked out once, and is encoded to each format asked for with it. (The EQ, the cleanup and a limiter are applied once too, in floating point, and each format is encoded from that.) An MP3 is encoded at 320 kbps (or V0) at the recording's sample rate, or, as an MP3 can't go above 48 kHz, at 44.1 kHz from 88.2 or 176.4 kHz and at 48 kHz from 96 or 192 kHz (and at 44.1 or 48 kHz from a rate under 32 kHz, which an MP3 can only have at up to 160 kbps). The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the MP3 is encoded again quieter if it's at or above −0.1 dBTP; the lossless files are left as rendered, since encoding them makes no new peaks. Tags written, in each format's own kind of tag: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover. A catalog's cover is cropped to its middle square and brought down to 1400×1400 if it's bigger; a smaller one keeps its size, as scaling it up adds bytes to every file and no detail. A cover you choose (see [Web app](#web-app)) or name with an `Art:` file is tagged as it is: not cropped, resized or encoded again.
+8. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS (or none: see [Level](#level)), worked out once, and is encoded to each format asked for with it. (The EQ, the cleanup and a limiter are applied once too, in floating point, and each format is encoded from that.) An MP3 is encoded at 320 kbps (or V0) at the recording's sample rate, or, as an MP3 can't go above 48 kHz, at 44.1 kHz from 88.2 or 176.4 kHz and at 48 kHz from 96 or 192 kHz (and at 44.1 or 48 kHz from a rate under 32 kHz, which an MP3 can only have at up to 160 kbps). The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the MP3 is encoded again quieter if it's at or above −0.1 dBTP; the lossless files are left as rendered, since encoding them makes no new peaks. Tags written, in each format's own kind of tag: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover. A catalog's cover is cropped to its middle square and brought down to 1400×1400 if it's bigger; a smaller one keeps its size, as scaling it up adds bytes to every file and no detail. A cover you choose (see [A rip, step by step](#a-rip-step-by-step)) or name with an `Art:` file is tagged as it is: not cropped, resized or encoded again.
 9. **Report.** It lists:
    - track changes it's unsure of, and tracks it's unsure were recorded;
    - tracks that look cut off (much shorter than the release and stopping abruptly);
@@ -91,7 +321,43 @@ Everything is measured or looked up: there's no AI model in the loop, and nothin
 
    The recording is checksummed before and after, and never modified.
 
-## Setup
+## Limits
+
+- **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap, so the split is reported as uncertain rather than guessed.
+- **Which tracks were recorded** is only as good as the evidence: previews settle it, and lengths usually do, but two tracks of nearly the same length can't be told apart without a preview. Those are flagged, and a typed list or `Tracks:` line settles it.
+- **Discogs pages change.** The pasted-page reader goes by the page as it is in 2026; if Discogs changes its layout and a paste stops reading, the link always works.
+- **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
+- **Recording with loud hum:** when the hum is as loud as the groove's own noise, the recorder can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
+- **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
+- **Only declick, decrackle and the limiter have been checked by ear so far**, each on one real record. Dehiss and the loudness target are still starting points; see the last point under Cleaning up dirty vinyl.
+
+## From source: the command line and the page in a browser
+
+Leadertape began as a command line and a page in the browser, and runs that way from its source, on any Mac (Apple silicon or Intel). It's the same Leadertape: the app runs it inside a window of its own.
+
+### Quick start
+
+On a Mac with nothing set up yet:
+
+```
+brew install python@3.13 ffmpeg node
+git clone https://github.com/mygoodgomez/vinylrip.git
+cd vinylrip
+"$(brew --prefix)/bin/python3.13" -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/leadertape serve
+```
+
+The last line starts the web app at http://127.0.0.1:8765/: open that in the browser (a tab left open reconnects by itself when Leadertape starts again). Ctrl-C stops it. The lines before it are needed once. After that, from the `leadertape` folder:
+
+```
+.venv/bin/leadertape serve     # the web app
+.venv/bin/leadertape           # a rip from the command line
+```
+
+To type just `leadertape`, link it onto your PATH (see [Setup](#setup)).
+
+### Setup
 
 Requires macOS (Apple silicon or Intel) and:
 
@@ -110,17 +376,15 @@ Nothing moves between computers with the repo:
 - the cache of analyses and previews, and the slices you listen to while reviewing (`data/cache/`);
 - the Discogs token (`.env`).
 
-Installed rather than run from a clone, Leadertape keeps those where a Mac keeps an app's own things: the rips, settings and Discogs token in `~/Library/Application Support/Leadertape/`, and the cache in `~/Library/Caches/Leadertape/`. macOS may empty the Caches folder; whatever was in it is made again when it's needed. `LEADERTAPE_HOME`, `LEADERTAPE_ENV` and `LEADERTAPE_CACHE` move each of them.
-
-A newer Leadertape opens the rips and settings an older one saved. An older one that meets a newer one's says so under its title bar and leaves them as they are: it doesn't list those rips, and goes by its own defaults instead of those settings, without changing them. Settings it can't read are said and kept too; changing a setting then starts new ones, with the old file kept beside them as `settings (unreadable).json`. A rip it can't read is said and kept in the same way: it isn't listed, and the line under the title bar says where its recording is, to rip it again.
+Installed with pip rather than run from a clone, Leadertape keeps those where the app does (see [Where it keeps things](#where-it-keeps-things)). `LEADERTAPE_HOME`, `LEADERTAPE_ENV` and `LEADERTAPE_CACHE` move each of them.
 
 Every cleanup step and the limiter are Leadertape's own or ffmpeg's: no plugins are needed.
 
 Then run `.venv/bin/leadertape`. Or link it onto your PATH: `ln -s "$PWD/.venv/bin/leadertape" ~/.local/bin/leadertape`.
 
-### Discogs token (needed from source, for Discogs links and lookups)
+### Discogs token
 
-Discogs' API answers only calls signed with a key: reading a link, looking a release up by its artist and album, and getting its cover. The Mac app carries Leadertape's own key, so it needs nothing more. Run from source, there's no such key (it's never in the repo), so Discogs needs a personal access token of your own. It's free:
+Needed from source, for Discogs links and lookups. Discogs' API answers only calls signed with a key: reading a link, looking a release up by its artist and album, and getting its cover. The Mac app carries Leadertape's own key, so it needs nothing more. Run from source, there's no such key (it's never in the repo), so Discogs needs a personal access token of your own. It's free:
 
 1. Go to [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and choose **Generate new token**.
 2. Save it, either:
@@ -129,9 +393,7 @@ Discogs' API answers only calls signed with a key: reading a link, looking a rel
 
 Without a token, a Discogs link can't be read: paste the release's Discogs page instead (see [The tracklist](#the-tracklist)), and give a cover with `Art:` if you want one.
 
-Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.
-
-## Usage
+### Usage
 
 1. Put the recording (`.aif`, `.wav`, `.flac` or `.mp3`) and the tracklist (`.txt`) in `recordings/`, or give their paths. A lossless recording is best: an MP3 recording is decoded and encoded to MP3 again, which loses a little more (and making lossless files from it gains nothing).
 2. Run `leadertape` (add cleanup options for a dirty record).
@@ -153,248 +415,37 @@ leadertape [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -]
 
 Running it again on the same recording overwrites the files it made before, with the same names. Files made before under other names or formats are left as they are.
 
-### What's made
-
-With none of these options, a rip makes 320 kbps MP3s peaking at −1 dBFS, named `Artist - Title.mp3`, in `Artist - Album/`.
-
-```
-leadertape --format aiff,mp3 --bits 24 --rate max48 --name "{position} {artist} - {title}"
-leadertape --cdj                 # AIFF, 24-bit, at most 48 kHz: plays on any CDJ
-```
-
-- `--format LIST`: one or more of `mp3`, `aiff`, `wav`, `flac` and `alac` (Apple Lossless, as `.m4a`), comma-separated. With more than one, each format goes in its own folder (`AIFF/`, `MP3/`) inside the rip's folder.
-- `--mp3 320|256|192|v0`: the MP3s' quality. 320 kbps constant bit rate (the default) plays everywhere; 256 and 192 kbps are constant too, and smaller (192 is about 60% of 320's size); V0 is variable and a little smaller than 320, but some DJ players show a variable-rate MP3's length or seek in it less exactly.
-- `--bits 16|24`: the lossless files' bit depth. 24 (the default) keeps everything a 24-bit recording has. 16 is for players that need it, and is dithered (TPDF): quiet passages and fades turn into a little noise rather than distortion.
-- `--rate source|44100|48000|max48`: the lossless files' sample rate. `source` (the default) keeps the recording's; `max48` keeps 44.1 and 48 kHz and brings 88.2 and 176.4 kHz down to 44.1 kHz and 96 and 192 kHz down to 48 kHz, the most many DJ players take. Changing the rate uses the SoX resampler at its highest quality.
-- `--cdj`: the same as `--format aiff --bits 24 --rate max48`. It can't be combined with those three.
-- `--level peak|as-recorded`: see [Level](#level).
-- `--name TEMPLATE` and `--folder-name TEMPLATE`: see [File and folder names](#file-and-folder-names).
-- `--archive`: also write a cue sheet beside the recording: see [The cue sheet](#the-cue-sheet).
-
-WAV files get a plain PCM header (some players refuse the extended kind ffmpeg writes for 24-bit) and their tags twice: as ID3, which DJ software and most players read, and as RIFF INFO for the few that read only that, which holds no cover or album artist. AIFF is the better choice for tags; WAV is there for players that need it.
-
-#### Level
-
-- `peak` (the default): every track's peak is brought to −1 dBFS, so tracks recorded at different levels come out alike.
-- `as-recorded`: no gain at all, so the tracks keep the levels they had on the record, relative to each other. At 24-bit from a 24-bit recording at its own rate, the samples between the fades are the recording's, unchanged. The one exception: if the EQ or the cleanup takes a track over 0 dBFS (or a 32-bit float recording is over it), it's turned down just enough to peak at −0.1 dBFS, and the report says so. An MP3 can still be turned down a little more, if encoding it made peaks at or above −0.1 dBTP.
-- `--loud` (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)) brings each track to a loudness instead, and can't be combined with `--level as-recorded`.
-
-#### File and folder names
-
-`--name` sets the files' names (without the extension) and `--folder-name` the folder they go in, under `--out`. Either is made of text and these fields:
-
-| Field | What | Example |
-|---|---|---|
-| `{artist}` | the track's artist | Artist |
-| `{title}` | the track's title | Title (Original Mix) |
-| `{album}` | the release | Album EP |
-| `{album_artist}` | the release's artist | Artist |
-| `{label}` | the label, from Discogs or a `Label:` line | Label |
-| `{catno}` | the catalogue number, from Discogs, or a `Cat:` or `Label:` line | CAT001 |
-| `{year}` | the release's year | 1996 |
-| `{genre}` | the genre | House |
-| `{position}` | the track's place on the record | A1 |
-| `{number}` | its number on the release, two digits | 01 |
-| `{total}` | how many tracks the release has | 4 |
-| `{date}` | the day the recording was made | 2026-12-07 |
-
-A field that's empty for a track drops out, with the separator next to it and any brackets around it, so `{catno} - {artist} - {title}` names a track with no catalogue number `Artist - Title`. In the folder name, `/` makes subfolders: `{album_artist}/{album} [{catno}]`. Characters a file name can't have are replaced with `-`, and a name that two tracks share gets ` (2)`. A recording with two releases on it makes a folder for each, with the report in the first. If a folder name comes out empty (a rip with no artist or album, say), the folder is `Vinyl Rips <recording date>`. **Files**, in the web app's **Settings**, shows where a track would go, and what it would be called, as you type.
-
-#### The cue sheet
-
-`--archive` (**Cue sheet** in the web app) also writes two files beside the recording, named after it: `<recording>.cue`, a cue sheet of where each track starts, for players and editors that open one, and `<recording> - splits.json`, with each track's exact in and out points (a cue sheet counts only in 75ths of a second). The recording itself isn't copied or changed. Making the files again writes both again, without asking; a file of either name that Leadertape didn't write for this recording is left as it is, and the report says so. If nothing can be written where the recording is, the report says that, and the tracks are made all the same.
-
 ### The two folders
 
 Leadertape keeps its own things (the rips, its settings, its cache) out of your way (see [Setup](#setup)). Two folders are yours:
 
 | | From a clone | Installed |
 |---|---|---|
-| **Recordings**: what **Record** records, and copies of the files dropped on the web app | `recordings/` in the repo | `~/Music/Leadertape/Raw Recordings/` |
+| **Recordings**: what **Record** records, and copies of the files dropped on the page in a browser | `recordings/` in the repo | `~/Music/Leadertape/Raw Recordings/` |
 | **Processed files**: a folder for each rip's files | `output/` in the repo | `~/Music/Leadertape/Processed Rips/` |
 
-Each can be another folder: type its path (`~/Music/…`, or `/Volumes/…` for another disk) under **Files** in the web app's **Settings**; emptied, a field goes back to the folder above. The command line goes by them too, and `--folder` and `--out` set them for one run. If a folder isn't there it's made, and if it can't be written to, **Record** and **Make MP3s** say so before they start. Choosing another folder moves nothing: a rip goes on reading its recording where it is, the next recording goes in the new folder, and files are made in the folder that's set when you make them.
+Each can be another folder: type its path (`~/Music/…`, or `/Volumes/…` for another disk) in **Settings › Files & Output** (in the app, **Change…**); emptied, a field goes back to the folder above. The command line goes by them too, and `--folder` and `--out` set them for one run. If a folder isn't there it's made, and if it can't be written to, **Record** and **Make MP3s** say so before they start. Choosing another folder moves nothing: a rip goes on reading its recording where it is, the next recording goes in the new folder, and files are made in the folder that's set when you make them.
 
 A file put in the Recordings folder by hand is left alone; nothing in it becomes a rip by itself. Recordings made before there was one, in the `to-process/` folder, stay there, and their rips go on reading them.
 
-### The tracklist
-
-Any of these, pasted into the web page or saved as a `.txt`:
-
-**A link** to the release: a Bandcamp album, an Apple Music album, or a Discogs release or master page (a master is read as its earliest vinyl pressing). Leadertape reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
-
-**A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp or Apple Music album page pasted the same way usually works too, and is the whole release as well.
-
-**Typed by hand**, as loosely as you like:
-
-```
-DJ Chupacabra – Modem (HAWS009)
-side a
-1. Modem [5:41]
-2. Second Track 6'02"
-side b
-1) Another One
-```
-
-or in Leadertape's own form:
-
-```
-Artist: DJ Chupacabra
-Album: Modem
-Cat: HAWS009
-
-A1  Modem            5:41
-A2  Second Track     6:02
-B1  Another One      4:30
-```
-
-- A typed list is what you recorded, in the order you recorded it.
-- The first line can be `Artist – Album`, with a catalogue number or year in brackets; or use `Artist:` and `Album:` lines. A new `Album:` partway down starts another release.
-- One track per line. The position (`A1`, `B2`, `1.`, `1)`, or `Side A` above numbered tracks) and the length (`5:41`, `(5:41)`, `[5:41]`, `5'41"`, or on its own line below) are optional; lengths help when a track has no preview to match against. A title that only looks like a position, such as *A Love Supreme* or *99 Problems*, is kept whole.
-- For a compilation, leave out the artist and write each track as `Artist – Title`.
-- More lines, all optional: `Link:` (the release, so its cover, year and previews come with it), `Cat:`, `Year:`, `Label:` (`Label – CATNO` works), `Genre:` (wins over the genre table), `Style:` (fed to the genre table), `Art:` (a link to a cover image, or the whole path of an image on this Mac, such as `~/Pictures/sleeve.jpg`: a JPEG or PNG is tagged as it is, and any other image is made into one, as below), and `Tracks: A1, B2` under a link, to say which of its tracks you recorded.
-- Misspelt or reworded header lines (`Artsit:`, `Catalogue number:`, `Released:`) are read, and the page says how. Lines starting with `#` are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, still works.
-
-## Web app
+### The page in a browser
 
 ```
 leadertape serve            # at http://127.0.0.1:8765/
 ```
 
-The same rip, in the browser. **New rip** is where a record starts, in two steps: the recording, made now with **Record** (see [Recording from the audio interface](#recording-from-the-audio-interface)) or a file you already have (WAV, AIFF, FLAC or MP3: **Choose a file**, or drop it anywhere on the page), which is copied into the Recordings folder (see [The two folders](#the-two-folders)); then its release info, for either. Either way the rip exists at once, with a page of its own, and a strip across its top says how far it's got: **Record** (for a recording made here), **Release info** (while it waits for it), **ID tracks**, **Review**, **Make MP3s**.
+The same rips, in the browser. A file chosen with **Choose a file** or dropped on the page is copied into the Recordings folder (the app uses it where it is). Notifications are sent through `osascript`, so in System Settings › Notifications they're listed under Script Editor. Settings are kept in `data/settings.json`.
 
-1. Paste a release link or the tracklist into the **Release info** box, on New rip or on the rip's page, before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On New rip, the box shows the three ways to give it while it's empty, and once it reads, what it read beside the tracks it lists; **How to type it**, by its label, explains the forms release info can take. On the rip's page it's kept as you type. Dropping or choosing a `.txt` file puts it in the box. When a rip starts, its release info moves into the rip's own folder. The cleanup, volume and output start as set in **Settings** (New rip says which); you change them while reviewing.
-
-   Every recording is a rip, from the moment **Record** is pressed or a file is dropped. **Delete rip** puts the rip in the Trash, and its recording with it if Leadertape wrote it: one recorded here, or the copy of a file dropped on the page (the cue sheet beside it goes too). A recording of your own, used where it was, stays where it is, and so do any files made.
-
-   A recording that's moved, renamed or deleted (or on a disk that isn't plugged in) can't be heard, have its tracks ID'd or its files made: the rip says "Can't find “side-a.wav”." and where it was. Put it back, or plug the disk in, and the rip finds it by itself. In the Mac app, **Locate…** finds it where it is now: the file chosen is taken only if it's the same recording (by its checksum, which the rip keeps), and the rip reads it there from then on.
-2. **ID tracks** starts by itself when there's release info (at **Stop**, for a recording made here), and shows each step as it happens. You can close the page; the rip carries on, and a notification says when it's ready.
-3. Review what was found, with the whole recording as a waveform:
-   - Under the waveform: **Play**, the playhead's time in the recording and in the track playing (from its start, as in its file), what to hear (**Original**, the recording with no cleanup or EQ; **Cleaned**, as the track will sound; **Removed**, what the cleanup takes out), switched at the same spot while it plays, and the zoom.
-   - **Things to check** are only what asks for something: a track change Leadertape is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a track that's clipped or drops out (**Show** goes to where it first does), a recording that's too quiet, hum, the wrong speed or a channel fault, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's start or end takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have their number in orange in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
-   - **Track changes**: J and K go to the previous or next start or end, in order (track 1's start, its end, track 2's start…), and select it to nudge; the track changes to check are marked in orange on the overview, and selecting one says why under the waveform.
-   - **Tracks**: one line each, with lengths against the release. Click one to correct its title or artist, set its start and end, or hear how it starts and ends. Each release has a heading over its tracks, with its cover, label, catalogue number, year and genre; **Edit release info** there corrects the album, album artist, year and genre, and changes the cover: choose an image, or drop one on the cover. A JPEG or PNG is tagged as it is (not cropped or resized, so a square one is best), up to 20 MB. Any other image (an iPhone's HEIC, WebP, AVIF, GIF, TIFF or BMP, up to 100 MB) is made into one at its own size, as those two are the only covers every format's tags hold and every DJ app reads: a photo (HEIC, AVIF, most WebPs) becomes a high-quality JPEG, and the rest a PNG, keeping any transparency (a JPEG if the PNG would be over 20 MB). A moving GIF or WebP gives its first frame. **Revert**, under a cover you chose, goes back to the one the release came with. Clicking the cover in a release's heading opens it too.
-   - **EQ**, in the column at the right, as the cleanup and output are: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing, to match a record or cartridge to how the release should sound (too bright, dull, boomy or recessed). Drag a dot sideways for its frequency (low shelf 20–500 Hz, bell 100 Hz–10 kHz, high shelf 1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB); scroll over the bell's dot to make it wider or narrower (Q 0.3–4), and double-click a dot to make its band flat. Switched on, it starts as a high shelf cutting 4 dB above 11 kHz. You hear it straight away on **Cleaned** (the page runs the same filters ffmpeg will), and changing it switches to Cleaned; **Original** is the recording without it, to compare. **Reset** puts it back to where it starts. It's applied to every track before the volume, so the loudness target allows for it. It isn't part of the cleanup presets.
-   - **Starts and ends**: each track's start and end are the lines flagged START and END on the waveform (dashed while automatic: the music plus 200 ms of silence), and what's between one track's end and the next's start is hatched. On the overview above, each track is a box over the waveform, ruled at its start and end, with its number in it: click one to bring its start into the zoomed view. Drag one (past the next track's start, it pushes that along, or the one before's end), click one to select it and nudge it 10 ms with ← and → (100 ms with ⇧), press I or O to set it at the playhead, or type its time or use **Set start to playhead** (or **end**) in the track's row, to leave out a false start, too much silence, or crackle and noise. Anything outside them isn't in the track's file, and the edge fades over at least 200 ms so the cut doesn't click. **Auto** puts one back where Leadertape had it, and **Revert** both. The web app has no start time to skip: set the first track's start instead (`--start` stays on the command line).
-   - **Cleanup**: change any step, or the volume (peak, as recorded, or loudness), while listening. Zoomed in, the clicks that will be repaired are marked in orange. **Clean this track**, in a track's row, leaves one out.
-   - **Output**: what this rip makes, as under [What's made](#whats-made): the format (one; `--format` can make several), MP3 quality, bit depth and sample rate, the cue sheet, and the file and folder names, with where the first track's file will go (`Music › Leadertape › Processed Rips › Artist - Album › Artist - Title.aiff`).
-
-   Every change is saved as you make it; ⌘Z undoes. Press **?** for the keyboard shortcuts.
-4. **Make MP3s** (or **Make AIFFs**, **Make files** for several formats, and so on). The files are made a track at a time, each cleaned and then made before the next one starts. Meanwhile the page lists the tracks as a checklist: each is ticked off when it's made, with a play button for its file, and the one being made says what's being done to it ("Cleaning", "Making the file") with a bar for how far the track has got. The bar fills once for each track, cleaning and making it together, and is full when the track's done. The title bar's "Making files // 3 of 12" has a thin bar under it for how far the whole make is. Once they're made, the page shows them: a row per file, to play (the MP3 if one was made, as every browser plays it; otherwise FLAC, WAV, ALAC, then AIFF, which only Safari plays) with its waveform and loudness, the folder they're in, and **View report**, which opens the report over the page: what was made and where, anything to check first, the tracks, and how the cleanup and volume went, with **Download Markdown** for the same report as the file beside the tracks. That screen is shown once: a make that finishes while the page is closed (there's a notification) shows it the next time the rip is opened, and after that the rip opens to its review, with "Made · View report" over it.
-
-   The rip is the document; the files made from it are exports, as PNGs are from a PSD. Once made they're yours, to rename, re-tag, move or delete, and Leadertape doesn't keep track of them: the review says they were made, and nothing about where they are now. Change anything afterwards and the rip stays made. **Make MP3s** is in the review's bar to make them again from the rip as it is then; if files with the same names are already there (from the last make, or anything else), it asks before replacing them. A make that stopped, tried again, asks too, but not about the files it had written itself. The report says how the files were made, and doesn't change with what's changed since.
-
-The page is laid out as a Mac app's window, for a window 1100 px wide or more. A sidebar on the left has **New rip**; **Rips**, with how many there are; **To review**, with how many wait on you (release info to give, a recording to look at, or tracks to review); the eight newest rips under **Recent**, each with its status; the interface **Record** records from; and **Settings** (⌘,). The toggle at the top left (⌃⌘S) collapses it to a strip of icons 30 px wide (a + for New rip, a record for Rips, an eye for To review, with a mark when something waits on you, each recent rip's cover, and a gear for Settings; each says what it is when pointed at), and the page remembers that; in a narrower window it's the strip, and the toggle opens it in full over the page. The title bar shows what's running anywhere: the recording, and the rip ID'ing tracks or making files, each a link to its rip. Every rip is listed under **Rips**, and can be opened, retried if it failed or was stopped, or made again. Deleting a rip puts it in the Trash, and its recording with it if Leadertape wrote it (unless another rip uses the same recording); a recording of your own stays where it is, and so do the files made. Put Back in the Finder brings back what's in the Trash: the recording is then a file like any other, to drop on New rip if you want a rip of it again.
-
-### Recording from the audio interface
-
-**Record**, on New rip, records straight into the Recordings folder, as a 24-bit WAV, a whole record side after side. While New rip is the page in front, the interface is listened to, for its meter (nothing is saved); leaving the page, or hiding it, stops that, and **Record** carries straight on from it. Pressing **Record** makes the rip, named after when it started ("Recording, Today at 21:06") until it has a release, and its page shows the recording as it's made:
-
-1. The interface and which pair of its inputs (for one with more than two; one, for mono), with the sample rate it's set to beside them. It records at that rate: Leadertape doesn't change it, as it's the interface's, for every app using it; set it in Audio MIDI Setup or the interface's own app. The interface and inputs are remembered, and can be set in **Settings** too; the sidebar shows them. With no interface, New rip says so, with a button to list them again once it's plugged in. Optional release info (a release link or the tracklist), given now or while it records, starts **ID tracks** by itself at **Stop**.
-2. The level: play the loudest part of the record, and the line under the meter says how many dB to turn the gain up if the loudest parts peak below −12 dBFS (the area highlighted on the meter runs from −12 to −6), or down if they clipped. Loud but not clipped is fine. **Measure again** forgets the peak held.
-3. Press **Record**, then drop the needle. The first seconds with the needle up are how it tells the needle up from the groove's noise and the music.
-
-While it records, the page shows the time recorded, the disk time left, L/R meters with peak hold and clip lights (click a clip light to reset it), the last six minutes as a waveform, the newest at **Now**, with each minute marked, and what's happening: Waiting for the needle, Lead-in, Playing, Between tracks, Run-out, Needle up. Playing holds for 2 s after the music dips, so a fade doesn't flicker to Between tracks. Between tracks becomes Run-out after 20 s of only the groove's noise, or once a locked groove's click has come at the same point of six turns of the record in a row, whichever is first. The groove's noise is learned again on each side, from its lead-in, even when it wavers by several dB. Advice comes while the part it's about is playing, with the same measures and thresholds as **Things to check** after a rip:
-
-- **Start the side again**: no signal, clipping (in the music, not a needle drop's thump), a dead channel, or the computer missing audio.
-- **To fix before the next record**: too quiet, hum, a channel wired the wrong way round, unbalanced channels.
-- Notes, with no heading: the side has finished, the needle's been up a while, the disk is getting full.
-
-**Stop** saves the recording and gives it to the rip: **ID tracks** starts, with release info, and otherwise the rip asks for it. **Start again** (while it records, or after, until the tracks are ID'd) throws the recording away, to the Trash (Put Back in Finder brings it back), and keeps the rip, waiting for you to press Record again. With **Auto-stop recording when the record ends** switched on in **Settings** (it's off to start with), it stops by itself once the needle has sat in the run-out groove, or been lifted, for the time chosen there after the music: 30 seconds to 5 minutes, a minute to start with. Flipping the record within that time carries the recording on. It also stops by itself, keeping what's recorded, when the disk is about to fill up.
-
-One recording is made at a time, and recording and making a rip's files never run at once (both are heavy on the disk): **Record** waits, saying why, while files are made, and rips waiting to ID tracks or make files wait while something records.
-
-When something goes wrong, what's recorded is kept:
-
-- **The interface unplugged or switched off** (or a virtual device). macOS doesn't tell the recorder: the audio either stops coming, or carries on from the Mac's microphone as if nothing happened. So the recorder asks macOS twice a second whether its device is still there, and stops by itself if it's gone, or if no audio has come for 3 s. The recording is saved, and its rip says when and why it stopped. ID'ing tracks doesn't start by itself, as the recording may be cut short: **ID tracks** or **Start again**. If the interface sends digital silence instead, the page says so (**Start the side again**) and the recording carries on.
-- **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the rip says why, keeping what was written.
-- **Leadertape or the Mac stopping mid-recording.** If Leadertape is killed, the recorder (a process of its own) stops and saves the recording. If the Mac stops, the file is readable up to a few seconds before: the next time Leadertape starts, it's repaired and given to its rip (or, if that rip is gone, to a new one), which asks for its release info.
-- **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and what it recorded goes to its rip.
-
-The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If Leadertape or the Mac stops while recording, the recording goes to its rip when Leadertape starts again. What was measured while recording is kept, so **ID tracks** doesn't read the file again.
-
-The first time, macOS asks whether the app that started `leadertape serve` (Terminal, say) may use the microphone. If it was refused, every sample comes in silent and the page says where to allow it: System Settings › Privacy & Security › Microphone.
-
-**Settings** sets what new rips start with (cleanup, volume, what they make, and what the files are called; each rip's review can change them for that rip), where recordings and files go, the interface to record from and auto-stop, which notifications are sent, and saves a Discogs token. If the server stops, the page says so and reconnects by itself when it's back.
-
-### Notifications
-
-The Mac running `leadertape serve` shows a notification when something happens that you may not be watching. **Show system notifications**, under **Notifications** in **Settings**, turns them all off or on; while it's on, each can be switched off on its own. They're all on to start with:
-
-- **Ready to review**: ID'ing tracks finished.
-- **Files made**: making the files finished.
-- **Something failed**: ID'ing tracks or making the files stopped with an error (not when you stopped it).
-- **A recording stopped by itself**: the interface went away, the disk is almost full, or the recorder stopped, while the record is still playing.
-- **A recording reached the end of the record**: with **Auto-stop recording when the record ends**, the run-out groove has played, or the needle's been up, for the time chosen after the music.
-
-Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. The setting is the server's (kept in `data/settings.json`). **Send a test notification** sends one whichever are switched on, to check that macOS shows them: they're sent through `osascript`, so in System Settings › Notifications they're listed under Script Editor. `--no-notify` turns them all off until Leadertape starts again, whatever Settings says.
-
-Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify` (no notifications), and:
+Options: `--port`, `--folder`, `--out`, `--open` (open the page in the browser), `--no-notify` (no notifications until it starts again, whatever Settings says), and:
 
 - `--fake-input FILE`, for trying recording without a turntable, records a recording you already have, played in real time, from a pretend interface (`--fake-input none`: no interface at all). It isn't listed in `--help`.
-- `--fake-host` shows the page as the Mac app will (`docs/mac-app-plan.md`), with a pretend app in place of the real one, so what only the app shows can be seen in a browser: room for the window's buttons, the app's switches and version in **Settings**, **Change…** beside each folder under **Files**, **Choose a file** on New rip asking the app (the path typed in is a rip of that file, where it is), and **Locate…** on a rip whose recording has moved. Every message the page sends the app is kept in `window.leadertapeHostCalls`; a folder or file the app would ask for with the Mac's panel is typed into a box instead; `window.leadertapeHost.answers.notifications = "denied"` pretends macOS doesn't let Leadertape notify; and `window.leadertapeHost.send(name, detail)`, from the browser's console, sends the page what the app would (`navigate`, `toggleSidebar`, `undo`, `window`, `showInFinder`). It isn't listed in `--help` either.
+- `--fake-host` shows the page as the Mac app does (`docs/mac-app-plan.md`), with a pretend app in place of the real one, so what only the app shows can be seen in a browser: room for the window's buttons, the app's switches and version in **Settings**, **Change…** beside each folder under **Files & Output**, **Choose a file** on New rip asking the app (the path typed in is a rip of that file, where it is), and **Locate…** on a rip whose recording has moved. Every message the page sends the app is kept in `window.leadertapeHostCalls`; a folder or file the app would ask for with the Mac's panel is typed into a box instead; `window.leadertapeHost.answers.notifications = "denied"` pretends macOS doesn't let Leadertape notify; and `window.leadertapeHost.send(name, detail)`, from the browser's console, sends the page what the app would (`navigate`, `toggleSidebar`, `undo`, `window`, `showInFinder`). It isn't listed in `--help` either.
 
 It listens on 127.0.0.1 only, so it can't be reached from another computer. Pages from other websites can't use it either: it only answers to `localhost` and `127.0.0.1`, and anything that changes something needs a token that only its own page has. Rips are kept in `data/jobs/` in the repo.
 
-## Cleaning up dirty vinyl
+## Building the Mac app
 
-Off unless you ask for it: with none of these options, nothing about the audio changes.
-
-```
-leadertape --clean                 # standard: derumble + declick
-leadertape --clean light           # derumble + gentle declick
-leadertape --clean heavy --loud    # derumble + declick + decrackle + 8 dB dehiss, then loudness
-leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
-```
-
-| Option | What it does | How |
-|---|---|---|
-| `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard): light is derumble + gentle declick, standard adds a normal declick, heavy adds decrackle and 8 dB dehiss | see above; the step options below override it |
-| `--derumble` | removes rumble below 20 Hz; kick and bass are untouched, in shape as well as level | Leadertape's own zero-phase high-pass (below) |
-| `--declick [gentle\|normal\|strong]` | removes clicks: spikes at least 24 / 20 / 16 dB above the audio just before and after them, that don't start a new sound and don't come in bursts | Leadertape's own targeted repair (below) |
-| `--decrackle [gentle\|normal\|strong]` | repairs crackle: the many small ticks between the clicks | Leadertape's own, targeted (see below) |
-| `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from the longest clean stretch of groove noise: a gap between tracks, the lead-in or the run-out |
-| `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | ffmpeg, side channel only |
-| `--loud [LUFS]` | raises each track towards −9.5 LUFS (or LUFS), with a true-peak limiter at −1 dBTP. Never turns a track down unless it's over the ceiling | Leadertape's own true-peak limiter; ffmpeg `alimiter` at 192 kHz only if it fails |
-| `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
-| `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
-| `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
-
-How it works:
-
-- **Repair runs a track at a time, just before the track is made**: declick → decrackle → derumble → mono bass → dehiss. Each track is cleaned with 2 s of the recording either side of it, so it comes out as it would from cleaning the whole recording in one go. The noise reduction learns the noise from the quietest gap between tracks, as the earlier steps leave it. Only the tracks to be cleaned are cleaned, and the gaps between them aren't. Each result is a 32-bit float copy of the track, exactly in step with the original, so the split points still apply. It's checked for alignment before it's used. The cleaned tracks are kept until the run finishes, so a make that's stopped picks up where it left off. They need free disk space of about 1.4 GB per hour of stereo audio, in the cache folder.
-- **Loudness runs per track**, when encoding: plain gain if the target fits under the ceiling, otherwise gain into the limiter.
-- **The limiter is Leadertape's own, not a plugin.** It measures true peak by oversampling 4x, looks 12 ms ahead, and only ever turns the audio down, by no more than each peak needs. The gain moves smoothly (a short hold, then a 60 ms release), so it rides the music rather than clipping it: a steady bass note pushed into it comes out turned down, not distorted. Afterwards it checks its own output and corrects any peak still over, so it holds −1 dBTP by ffmpeg's meter. It's in `limiter.py`, and takes 2–4 s per minute of audio. In one blind listen on a real record, at matched loudness, there was no reliable difference between it and a limiter plugin, and on test signals it distorted less; see `docs/replacing-plugins.md`.
-- **No plugins.** Leadertape used a decrackle plugin and a limiter plugin, hosted headless; its own crackle repair and limiter replaced them after blind listens on real records. a denoise plugin was never used: run headless, its reduction and threshold settings have no effect and it can't be taught a noise profile, and its adaptive mode cut a sustained note by 18 dB in testing. See `docs/replacing-plugins.md`.
-- **The report gets a "Cleanup and volume" section.** It shows the chain, and for each track:
-  - how much was removed;
-  - short repairs a minute, and how many land on drum hits (many suggests the declick setting is catching hats or claps);
-  - the change at 8–16 kHz (dulling) and at 40–60 Hz (should be none);
-  - loudness before and after, gain, limiting, and the true peak of the MP3 (or, with no MP3, of the first format made).
-
-  It warns when any of these looks wrong.
-- **Declick only touches clicks.** A vinyl click is a spike far louder than its surroundings that's over within a few milliseconds. A drum hit is loud too, but its energy lasts. So a spike counts as a click only if it stands well above the level both 1–10 ms before and 1–10 ms after it, above 2 kHz. A kick's beater attack is as short as a click, but something always changes after it: the 150 Hz–1 kHz punch, the bass or the treble jumps by 10 dB or more and stays up. After a click, the music carries on unchanged. So a spike followed by a jump like that is left alone. And a click is a single event: a buzzy or gritty synth sets the detector off in bursts, dozens of times a second for as long as it plays. So 5 or more spikes within 100 ms are taken as the music, along with any spike within 1 s of them. A double click, or a few on a dusty stretch, isn't a burst. A click within 1 s of the synth isn't repaired either, but the synth mostly covers it. Those few milliseconds are rebuilt from the audio on both sides (least-squares autoregressive interpolation), and every other sample is left exactly as it was.
-
-  a declick plugin and ffmpeg's `adeclick` aren't used. On a techno record, at every setting that removed anything, nearly all of what they removed was kick and hat transients. Music that has very short ticks in it can still trigger the detector, so listen to the removed files. If they're on the beat, use a gentler level.
-- **Decrackle only touches crackle.** Crackle is too quiet for declick's test: a tick is often below the music's level, and only stands out because the music can't explain it. So each 20 ms of music is modelled as an autoregressive process (each sample predicted from the 32 before it), and a sample counts as crackle when its prediction error stands far above the error's level just before and just after it: 7x at gentle, 5.5x at normal, 4.5x at strong. A hat raises that level for its whole length, so a hat isn't crackle, and the first few milliseconds of any new sound are left alone, as declick leaves them. Only the flagged samples, at most 1 ms at a time, are rebuilt, with the same interpolation as declick, and every other sample is left exactly as it was. It doesn't dull the highs, and takes about 2 s per minute of audio. a decrackle plugin, which it replaced, took up to 1.75 dB off 8–16 kHz on dense music; in a blind listen on a real record, every level of Leadertape's came out ahead of every level of the plugin's.
-- **The rumble filter doesn't shift the bass in time.** An ordinary steep high-pass (such as ffmpeg's `asubcut`) delays the bass more the lower it goes (about 6 ms at 60 Hz, 28 ms at 30 Hz), which reshapes the kick and lifts peaks a mastering limiter had flattened: by 1–3 dB on the records tried. Leadertape's is zero-phase instead: a symmetric filter a second long, −3 dB at 20 Hz and 48 dB/octave below, which leaves 25 Hz and up as it was and raised those peaks by 0.2 dB at most. Its one cost is a little ringing before a sudden sound, only at the frequencies it removes.
-- **The settings are starting points**, from documentation, synthetic tests and one clean record, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/leadertape/clean.py`.
-
-## Limits
-
-- **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap, so the split is reported as uncertain rather than guessed.
-- **Which tracks were recorded** is only as good as the evidence: previews settle it, and lengths usually do, but two tracks of nearly the same length can't be told apart without a preview. Those are flagged, and a typed list or `Tracks:` line settles it.
-- **Discogs pages change.** The pasted-page reader goes by the page as it is in 2026; if Discogs changes its layout and a paste stops reading, the link always works.
-- **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
-- **Recording with loud hum:** when the hum is as loud as the groove's own noise, the recorder can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
-- **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
-- **Only declick, decrackle and the limiter have been checked by ear so far**, each on one real record. Dehiss and the loudness target are still starting points; see the last point under Cleaning up dirty vinyl.
-
-## The Mac app
-
-Leadertape is becoming an app you double-click, with the same page in a window of its own
-(`docs/mac-app-plan.md`). It isn't finished. To build it, on a Mac with Apple silicon, the Command Line Tools (or
-Xcode 26 or later, for its icon's Liquid Glass) and Node.js:
+On a Mac with Apple silicon, the Command Line Tools (or Xcode 26 or later, for its icon's Liquid Glass) and Node.js:
 
 ```
 mac/build.sh               # makes dist/Leadertape.app
@@ -402,31 +453,17 @@ open dist/Leadertape.app
 mac/check.sh               # builds it for checks, launches it on a pretend interface, records with it and quits it
 ```
 
-There's nothing else to install. Python (from python-build-standalone), Leadertape's dependencies, the sources of
-ffmpeg and what it's built with, and the tools that build them are downloaded into `mac/.cache`, each checked
-against the checksum written in the scripts or in `mac/requirements.lock`. The first build takes a few minutes,
-as ffmpeg is built from source; after that it's under a minute. After changing a dependency in `pyproject.toml`,
-`mac/build.sh lock` writes the lock again, at the versions in `.venv`.
+There's nothing else to install. Python (from python-build-standalone), Leadertape's dependencies, the sources of ffmpeg and what it's built with, and the tools that build them are downloaded into `mac/.cache`, each checked against the checksum written in the scripts or in `mac/requirements.lock`. The first build takes a few minutes, as ffmpeg is built from source; after that it's under a minute. After changing a dependency in `pyproject.toml`, `mac/build.sh lock` writes the lock again, at the versions in `.venv`.
 
-The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing identity, so macOS asks for the
-microphone again after each build. It keeps its rips where an installed Leadertape does (see [Setup](#setup)),
-not in this checkout's `data/`, and writes what it does to `~/Library/Logs/Leadertape/` (`shell.log`, and the
-engine's own `engine.log`, each started afresh at 5 MB). If its engine doesn't start, or stops, the window says so,
-with the end of `engine.log`, "Try again" and "Show the log".
+The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing identity, so macOS asks for the microphone again after each build. It keeps its rips where an installed Leadertape does (see [Where it keeps things](#where-it-keeps-things)), not in this checkout's `data/`, and writes what it does to `~/Library/Logs/Leadertape/` (`shell.log`, and the engine's own `engine.log`, each started afresh at 5 MB). If its engine doesn't start, or stops, the window says so, with the end of `engine.log`, "Try again" and "Show the log".
 
-Closing the window doesn't quit the app: whatever is running carries on, and clicking it in the Dock brings the
-window back. Quitting while a record is being recorded, or while a rip is ID'ing tracks or making files, asks first
-(logging out and shutting down too); a recording stopped that way is kept, and an ID or a make is started again from
-its rip. While any of those runs, the app keeps the Mac from falling asleep by itself, and macOS doesn't slow it down
-for being in the background. **Closing a laptop's lid still puts it to sleep**, though, and the recording then stops
-as it does when the interface goes away (see [Recording from the audio interface](#recording-from-the-audio-interface)):
-leave the lid open while a side records.
+`mac/install.sh` builds it signed with your certificate and puts it in Applications; `mac/release.sh` makes the disk image, notarised, and the update feed's entry. `docs/mac-app-plan.md` says how the app was built, and why.
 
 ## Code layout
 
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
-- `mac/`: the Mac app (see [The Mac app](#the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
+- `mac/`: the Mac app (see [Building the Mac app](#building-the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load; one from a newer version is refused (`migrate.Newer`) and left as it is.
 - `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
@@ -482,7 +519,7 @@ While you work, run the quick tests, the ones that don't rip, serve or record:
 .venv/bin/pytest -m "not slow"
 ```
 
-That's 277 of the 519 tests, in about 20 seconds on a Mac, where the whole suite takes under 2 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
+That's 434 of the 739 tests, in about 20 seconds on a Mac, where the whole suite takes under 2 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
 
 To run the tests nearest what you changed:
 
@@ -513,8 +550,10 @@ To run the tests nearest what you changed:
 
 The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install chromium`. The test run builds the page itself, once before any test starts, when `web/` has changed since the last build, so the browser tests never run against an old page. If it can't (no Node, a failed build), the browser tests skip and say why. Set `LEADERTAPE_REQUIRE_E2E=1` when they must run: then a page that can't be built, or Playwright missing, ends the run with an error instead of a quiet skip. It runs in Chromium. To run it in WebKit, the engine of Safari, as well: `.venv/bin/playwright install webkit` once, then `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (four at a time, as WebKit works the Mac harder: with one for each core, the recording tests can run out of time). With `LEADERTAPE_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, at 1320 × 840 and 1100 × 700. With `LEADERTAPE_FAILURES=<folder>`, a browser test that fails leaves what it saw in `<folder>/<test name>/`: a screenshot of each page, the console messages and page errors (`console.txt`), and a Playwright trace of every step (`trace-1.zip`, opened with `.venv/bin/playwright show-trace`). With only `LEADERTAPE_SHOTS` set, they go in its `failed/` folder. The trace is recorded only while one of the two is set, as it slows the browser tests by about a third. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token. A test still running after 5 minutes has hung: it's stopped, with a traceback (`pytest-timeout`).
 
-## Licence
+## Licence and source
 
 Leadertape is free software: you can share and change it under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE). Copyright © 2026 Nikki Gomez.
 
 It uses mutagen (GPL-2.0-or-later) to write the tags, which is one reason Leadertape is under the GPL too. Contributions are welcome under the terms in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The source of each release is the tag `v<version>` here (Leadertape 0.1.0 is `v0.1.0`). The app's **About Leadertape › Acknowledgements** has the licences of everything in it: Python, the Python packages, ffmpeg (LGPL) and Sparkle.
