@@ -103,8 +103,28 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         assert "Signature=adhoc" in run("codesign", "-d", "-vv", app).stderr
         plist = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
         assert plist["CFBundleShortVersionString"] == VERSION
+        # Without mac/check.sh's hooks (issue #181): not marked, and none of their names in the shell.
+        assert "LeadertapeCheckHooks" not in plist
+        plain = run(checkout / "mac" / "check-hooks.sh", app, check=False)
+        assert (plain.returncode, plain.stdout) == (1, f"{app}: without mac/check.sh's hooks\n")
+        assert "Without mac/check.sh's hooks (mac/check-hooks.sh)" in made.stdout
     finally:
         run("hdiutil", "detach", "-quiet", volume, check=False)
+
+    # An app with them is refused: marked so, or with their names in its shell.
+    built_app = checkout / "dist" / "Leadertape.app"
+    for how in ("marked", "names"):
+        copy = tmp_path / how / "Leadertape.app"
+        run("ditto", built_app, copy)
+        if how == "marked":
+            run("/usr/libexec/PlistBuddy", "-c", "Add :LeadertapeCheckHooks bool true", copy / "Contents" / "Info.plist")
+        else:
+            with open(copy / "Contents" / "MacOS" / "Leadertape", "ab") as f:
+                f.write(b"\0LEADERTAPE_SHELL_INFO\0")
+        found = run(checkout / "mac" / "check-hooks.sh", copy, check=False)
+        assert found.returncode == 0 and found.stdout.startswith(f"{copy}: built with mac/check.sh's hooks ("), found.stdout
+        assert ("Info.plist's LeadertapeCheckHooks" if how == "marked" else "LEADERTAPE_SHELL_INFO in its binary") \
+            in found.stdout
 
     # Released before: the tag here, then only on origin. Refused before anything is built or made.
     run("git", "-C", checkout, "tag", "-a", f"v{VERSION}", "-m", f"Leadertape {VERSION}")

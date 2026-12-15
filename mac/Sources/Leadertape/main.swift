@@ -26,6 +26,13 @@
 // From the environment it's started with:
 // - LEADERTAPE_FAKE_INPUT: passed on to the engine as --fake-input (a recording played as if from an interface).
 //   On it, the shell doesn't ask for the microphone: nothing is recorded from one.
+// The ones marked "for mac/check.sh", and the launch arguments below, are obeyed only by a build for checks: one built
+// with the compilation condition CHECK_HOOKS (`mac/build.sh --check-hooks`, as mac/check.sh builds). Without it, the
+// code that reads them isn't compiled in, and nor are their names (issue #181): any program running as the person
+// could otherwise launch Leadertape with them, have the engine's token from the info file, and record through
+// Leadertape's microphone permission. mac/install.sh and mac/release.sh never build with it, and refuse an app built
+// with it (mac/check-hooks.sh).
+//
 // - LEADERTAPE_SHELL_INFO, for mac/check.sh: a file the shell writes, as JSON, what's needed to talk to the engine
 //   (its port and token, its pid and the shell's) and what the window shows. A launch with it keeps nothing of
 //   its own: not the window's place, the page's storage or the app's switches. It shows no notification and never
@@ -47,10 +54,16 @@ let logs = environment["LEADERTAPE_LOGS"].map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Leadertape")
 let resources = Bundle.main.resourceURL!
 let fakeInput = environment["LEADERTAPE_FAKE_INPUT"].flatMap { $0.isEmpty ? nil : $0 }
+#if CHECK_HOOKS
 let infoFile = environment["LEADERTAPE_SHELL_INFO"].flatMap { $0.isEmpty ? nil : $0 }
+let unseen = environment["LEADERTAPE_UNSEEN"] == "1"
+#else
+/// Never, in a build that isn't for checks (see the top of this file).
+let infoFile: String? = nil
+let unseen = false
+#endif
 /// A launch by mac/check.sh: it keeps nothing of its own, so the person's app is left as it was.
 let keepsNothing = infoFile != nil
-let unseen = environment["LEADERTAPE_UNSEEN"] == "1"
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 

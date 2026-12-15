@@ -147,6 +147,15 @@ in WKWebView. The server is there already, and already refuses other websites (s
   and checks no process is left behind; a screenshot of the window (`screencapture`); and, for what a script
   can't see (the menu bar, the Dock, a notification, a permission prompt), a list of what was looked at by eye
   and what wasn't.
+- **What `check.sh` checks is a build for checks** (issue #181), not the very app released. What only a check
+  needs (`LEADERTAPE_SHELL_INFO` and its info file with the engine's token, SIGUSR1 and SIGUSR2's `.do` file, the
+  launch arguments, `LEADERTAPE_UNSEEN` and its driver for Sparkle, `LEADERTAPE_UPDATE_FEED`) is compiled into the
+  shell only with `CHECK_HOOKS`: `mac/build.sh --check-hooks`, as `check.sh` builds. Without it, as `mac/install.sh`
+  and `mac/release.sh` build, none of it is there, so no program running as the person can launch Leadertape with
+  them and record through its microphone permission. The build checked differs from the one released by that flag
+  alone (and Info.plist's `LeadertapeCheckHooks`). `check.sh` also launches the same app with the shell built
+  without it, and sees it ignore a check's environment and launch arguments; `install.sh` and `release.sh` refuse
+  an app built with it (`mac/check-hooks.sh`).
 - **No secrets in the repo.** Signing identities, notarisation credentials and the like live in Nik's
   keychain and are named, not written, in scripts.
 - **A Mac build on every push, once the repo is public.** GitHub's macOS runners are free for public repos:

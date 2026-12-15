@@ -17,12 +17,13 @@
 //   for that, installs it without opening Leadertape again (mac/check.sh sees both).
 // - **Nothing is sent** but Sparkle's request for the feed (no system profile: SUEnableSystemProfiling is off).
 //
-// A launch for mac/check.sh (LEADERTAPE_SHELL_INFO) has no updater, so it never writes Sparkle's settings into the
-// person's own preferences: unless it's a copy check.sh made to be updated, with a defaults domain of its own
-// (Info.plist's SUDefaultsDomain, not the app's identifier), and a feed (LEADERTAPE_UPDATE_FEED). Such a copy is marked
-// (Info.plist's LeadertapeCheckCopy) and refuses any launch that isn't a check's (main.swift). A feed elsewhere is
-// harmless anyway: an update is installed only with the EdDSA signature of the key in Info.plist, in a feed signed
-// with it too, and, once Leadertape is signed with a Developer ID, Apple's signature of the same team.
+// A launch for mac/check.sh (LEADERTAPE_SHELL_INFO, of a build for checks: main.swift) has no updater, so it never
+// writes Sparkle's settings into the person's own preferences: unless it's a copy check.sh made to be updated, with a
+// defaults domain of its own (Info.plist's SUDefaultsDomain, not the app's identifier), and a feed
+// (LEADERTAPE_UPDATE_FEED). Such a copy is marked (Info.plist's LeadertapeCheckCopy) and refuses any launch that isn't
+// a check's (main.swift). A feed elsewhere is harmless anyway: an update is installed only with the EdDSA signature of
+// the key in Info.plist, in a feed signed with it too, and, once Leadertape is signed with a Developer ID, Apple's
+// signature of the same team.
 // Under LEADERTAPE_UNSEEN nothing of Sparkle's is shown: `CheckDriver` writes what would have been into the info file
 // (`updates`), says yes to installing, and holds back as the person's window would. SIGUSR2's `<info file>.do` can
 // carry `"update": "check"` (Check for Updates…) or `"update": "background"` (a check by itself).
@@ -129,7 +130,11 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
 
     /// A check's feed (LEADERTAPE_UPDATE_FEED): only in a launch for a check.
     private var checkFeed: String? {
+        #if CHECK_HOOKS
         keepsNothing ? environment["LEADERTAPE_UPDATE_FEED"].flatMap { $0.isEmpty ? nil : $0 } : nil
+        #else
+        nil
+        #endif
     }
 
     func say(_ what: String) {
@@ -148,6 +153,7 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
             }
         }
         let driver: SPUUserDriver
+        #if CHECK_HOOKS                         // (CheckDriver says yes to installing: only in a build for checks)
         if unseen {
             let d = CheckDriver(updates: self)
             checkDriver = d
@@ -157,6 +163,11 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
             standardDriver = d
             driver = d
         }
+        #else
+        let d = SPUStandardUserDriver(hostBundle: .main, delegate: self)
+        standardDriver = d
+        driver = d
+        #endif
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
         self.updater = updater
         let both = UpdateSwitch(

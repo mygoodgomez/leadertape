@@ -14,7 +14,7 @@
 // does all of that already, asking where it has to, and the disk image shows Applications beside Leadertape (C1).
 // Doing it again here would be the most delicate code in the shell for a drag the person makes once.
 //
-// For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO), launch arguments:
+// For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO, of a build for checks: main.swift), launch arguments:
 // - `--pretend-at PATH`: the app is taken to be running from PATH (whose volume is looked at: mac/check.sh mounts a
 //   read-only disk image for one), not from where it is;
 // - `--pretend-from PATH`: and, hidden by macOS, to have been opened from PATH (which macOS would otherwise say).
@@ -111,12 +111,14 @@ final class PlacementAsk {
     var pretendFrom: String?
 
     init() {
+        #if CHECK_HOOKS                         // (only in a build for checks: main.swift)
         guard keepsNothing else { return }
         var args = CommandLine.arguments.dropFirst()
         while let arg = args.popFirst() {
             if arg == "--pretend-at" { pretendAt = args.popFirst() }
             if arg == "--pretend-from" { pretendFrom = args.popFirst() }
         }
+        #endif
     }
 }
 

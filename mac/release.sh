@@ -18,7 +18,8 @@
 # 1. The version comes from pyproject.toml. One released before is refused: a release is the tag v<version>, made by
 #    this script at its end, here or on origin.
 # 2. mac/build.sh builds the app (B1) and signs it inside out, with the identity and the hardened runtime, and a
-#    secure timestamp. Every program and library in it is checked for both.
+#    secure timestamp. Every program and library in it is checked for both. Built without mac/check.sh's hooks
+#    (issue #181), and refused if it has them (mac/check-hooks.sh).
 # 3. The build number, made from the version (mac/build-number.sh), checked higher than the last release's.
 # 4. The disk image: Leadertape and a shortcut to Applications, side by side in a plain window that opens with the
 #    image (no background, no toolbar or sidebar, large icons). Compressed, so it's read-only. Made by dmgbuild (from
@@ -164,6 +165,10 @@ fi
 
 # ---- 2. Built, and signed inside out with the hardened runtime (mac/build.sh).
 LEADERTAPE_SIGN_IDENTITY=$IDENTITY "$MAC/build.sh"
+if hooks=$("$MAC/check-hooks.sh" "$APP"); then
+  refuse "$hooks: a build for mac/check.sh, which no copy anyone downloads may be."
+fi
+echo "Without mac/check.sh's hooks (mac/check-hooks.sh)"
 
 say "The signatures"
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP/Contents/Info.plist"; }

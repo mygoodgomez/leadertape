@@ -399,7 +399,7 @@ Xcode 26 or later, for its icon's Liquid Glass) and Node.js:
 ```
 mac/build.sh               # makes dist/Leadertape.app
 open dist/Leadertape.app
-mac/check.sh               # builds it, launches it on a pretend interface, records with it and quits it
+mac/check.sh               # builds it for checks, launches it on a pretend interface, records with it and quits it
 ```
 
 There's nothing else to install. Python (from python-build-standalone), Leadertape's dependencies, the sources of

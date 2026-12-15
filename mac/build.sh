@@ -2,6 +2,7 @@
 # Makes dist/Leadertape.app from this checkout (docs/mac-app-plan.md, B1), the same way every time:
 #
 #   mac/build.sh               # then: open dist/Leadertape.app
+#   mac/build.sh --check-hooks # a build for mac/check.sh (see below)
 #   mac/build.sh lock          # writes mac/requirements.lock again (see below)
 #
 # 1. The page (npm ci, npm run build) and Leadertape's wheel.
@@ -18,6 +19,11 @@
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
 #    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
+#
+# --check-hooks builds the shell with what only mac/check.sh needs (the compilation condition CHECK_HOOKS: main.swift
+# says what), and marks Info.plist so (LeadertapeCheckHooks). check.sh builds so; mac/install.sh and mac/release.sh
+# never do, and refuse an app built so (mac/check-hooks.sh). Its shell is built in .build/check-hooks, apart from the
+# other's, so neither is ever taken for the other.
 #
 # requirements.lock is made by `mac/build.sh lock`: Leadertape's dependencies (pyproject.toml), resolved for Apple
 # silicon and the oldest macOS the app runs on, at the versions in .venv when there is one (the ones the tests run
@@ -75,6 +81,13 @@ python_in() {    # python_in FOLDER: the pinned Python, unpacked there (as FOLDE
   rm -rf "$1" && mkdir -p "$1"
   tar -xzf "$(fetch "$PBS_FILE" $PBS_SHA)" -C "$1"
 }
+
+CHECK_HOOKS=
+if [ "${1:-}" = --check-hooks ]; then
+  CHECK_HOOKS=1
+  shift
+fi
+[ $# = 0 ] || [ "$1" = lock ] || { echo "mac/build.sh [--check-hooks | lock]"; exit 2; }
 
 if [ "${1:-}" = lock ]; then
   say "Resolving Leadertape's dependencies for macOS $MACOS on Apple silicon"
@@ -178,11 +191,23 @@ else
   SPARKLE_KEY=$("$MAC/sparkle.sh" public-key "$("$MAC/sparkle.sh" test-key)")
   echo "updates signed with the THROWAWAY key in mac/.cache: there's none in mac/sparkle-public-key.txt yet (C2)"
 fi
-swift build -c release --arch arm64 2>&1 | grep -v "search path .* not found" | tail -1
-cp "$(swift build -c release --arch arm64 --show-bin-path)/Leadertape" "$APP/Contents/MacOS/Leadertape"
+SWIFT=(-c release --arch arm64)
+if [ -n "$CHECK_HOOKS" ]; then
+  SWIFT+=(-Xswiftc -DCHECK_HOOKS --scratch-path "$MAC/.build/check-hooks")
+  echo "a build for mac/check.sh, with its hooks (CHECK_HOOKS): never to be installed or released"
+fi
+swift build "${SWIFT[@]}" 2>&1 | grep -v "search path .* not found" | tail -1
+cp "$(swift build "${SWIFT[@]}" --show-bin-path)/Leadertape" "$APP/Contents/MacOS/Leadertape"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" -e "s/@MACOS@/$MACOS/" -e "s|@SPARKLE_KEY@|$SPARKLE_KEY|" \
     Info.plist.in > "$APP/Contents/Info.plist"
+[ -z "$CHECK_HOOKS" ] || /usr/libexec/PlistBuddy -c "Add :LeadertapeCheckHooks bool true" "$APP/Contents/Info.plist"
 plutil -lint -s "$APP/Contents/Info.plist"
+# Whether it has them is as asked, whatever was built before.
+if [ -n "$CHECK_HOOKS" ]; then
+  "$MAC/check-hooks.sh" "$APP" >/dev/null || { echo "The build for checks has no hooks for them."; exit 1; }
+else
+  "$MAC/check-hooks.sh" "$APP" >/dev/null && { echo "The build has mac/check.sh's hooks: it mustn't."; exit 1; }
+fi
 # The icon is made from its Icon Composer document on each build (a few seconds), never kept made: the document is
 # the one to redraw. With Xcode it has Liquid Glass (Assets.car, CFBundleIconName); without, it's drawn flat.
 MACOS=$MACOS "$MAC/icon/make.sh" "$WORK/icon" >/dev/null

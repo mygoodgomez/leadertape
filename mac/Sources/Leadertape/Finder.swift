@@ -205,7 +205,9 @@ extension AppDelegate {
          "revealed": opening.revealed, "menu": opening.menu ?? NSNull()]
     }
 
-    /// The `.do` file's `open`, `drop` and `menu` (see the top of this file). `n` is the `.do`'s.
+    #if CHECK_HOOKS
+    /// The `.do` file's `open`, `drop` and `menu` (see the top of this file). `n` is the `.do`'s. Only in a build for
+    /// checks (main.swift).
     func finderForCheck(_ what: [String: Any], n: Int) {
         if let paths = what["drop"] as? [String] {
             web.dropped = (Date(), paths.map { URL(fileURLWithPath: $0) })
@@ -221,4 +223,5 @@ extension AppDelegate {
             opening.menu = ["n": n, "title": title, "chosen": can]
         }
     }
+    #endif
 }

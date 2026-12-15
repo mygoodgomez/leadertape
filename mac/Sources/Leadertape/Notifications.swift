@@ -52,6 +52,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in note("Leadertape is \(said)") }
         }
         guard !keepsNothing else {
+            #if CHECK_HOOKS                     // (only in a build for checks: main.swift)
             signal(SIGUSR1, SIG_IGN)
             usr1 = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
             usr1?.setEventHandler { [weak self] in
@@ -60,6 +61,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
                 self.open(last)
             }
             usr1?.resume()
+            #endif
             return
         }
         center.delegate = self
