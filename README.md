@@ -556,4 +556,4 @@ Leadertape is free software: you can share and change it under the GNU General P
 
 It uses mutagen (GPL-2.0-or-later) to write the tags, which is one reason Leadertape is under the GPL too. Contributions are welcome under the terms in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The source of each release is the tag `v<version>` here (Leadertape 0.1.0 is `v0.1.0`). The app's **About Leadertape › Acknowledgements** has the licences of everything in it: Python, the Python packages, ffmpeg (LGPL) and Sparkle.
+The source of each release is the tag `v<version>` here (Leadertape 0.5.0 is `v0.5.0`). The app's **About Leadertape › Acknowledgements** has the licences of everything in it: Python, the Python packages, ffmpeg (LGPL) and Sparkle.

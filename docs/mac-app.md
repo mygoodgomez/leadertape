@@ -530,7 +530,7 @@ plate itself, which the system masks to its shape.
   `iconutil` makes the `.icns`, 16 to 1024 px. That renderer draws no SVG filters and no `rgb(… / …)` colours: an SVG
   with either is refused rather than drawn wrong.
 
-**About Leadertape** is AppKit's own panel (`About.swift`): the icon, "Version 0.1.0 (100)" (the version and the build
+**About Leadertape** is AppKit's own panel (`About.swift`): the icon, "Version 0.5.0 (500)" (the version and the build
 number), the copyright, then "Rip vinyl into tagged tracks." and "Acknowledgements", a link that opens
 `Contents/Resources/licences` (with its `README.txt`) in the Finder. The not-affiliated notice for Discogs is there too.
 

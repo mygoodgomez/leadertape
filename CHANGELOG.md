@@ -4,7 +4,7 @@ Each version's entry is what Leadertape's update window shows as "what's new": `
 into the update feed. An entry is a `## <version>` heading, then a few plain lines for the person updating: what they
 can do now, or what works better. No dates or commit names: the feed has the date.
 
-## 0.1.0
+## 0.5.0
 
 First release.
 

@@ -96,7 +96,7 @@ key and secret are also at discogs.com/settings/developers. `mac/release.sh` ref
 ## The version and the build number
 
 The build number (`CFBundleVersion`) is made from the version alone by `mac/build-number.sh`: MAJOR × 10000 + MINOR ×
-100 + PATCH, so 0.1.0 is 100, 0.1.1 is 101, 0.2.0 is 200 and 1.0.0 is 10000. About shows both: "Version 0.1.0 (100)".
+100 + PATCH, so 0.1.0 is 100, 0.1.1 is 101, 0.5.0 is 500 and 1.0.0 is 10000. About shows both: "Version 0.5.0 (500)".
 
 - **Why from the version.** Sparkle offers an update only when its build number is higher than the copy's, so a number
   that ever went down would leave every copy out there without updates, and nothing would say so. A count of git's

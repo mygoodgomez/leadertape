@@ -351,8 +351,10 @@ def test_the_feed_s_entry_from_the_changelog(sparkle, key, tmp_path):
     assert verified(sparkle, key, dmg, enclosure.get(sp("edSignature")))
     assert verified(sparkle, key, out)                               # the feed itself (SURequireSignedFeed)
     assert "<!-- sparkle-signatures:" in out.read_text()
-    # What mac/build-number.sh reads of it, as release.sh's LEADERTAPE_APPCAST.
-    assert "the newest in" in run(ROOT / "mac" / "build-number.sh", "check", out, check=False).stderr
+    # What mac/build-number.sh reads of it, as release.sh's LEADERTAPE_APPCAST: 200, the newest. (Refused or not, as
+    # this checkout's own version is below 0.2.0 or above it.)
+    checked = run(ROOT / "mac" / "build-number.sh", "check", out, check=False)
+    assert f"than 200, the newest in {out}" in checked.stdout + checked.stderr
 
     # The next release's entry: first, in a copy of the feed published, which is left as it was; the one before kept.
     published = out.read_text()
