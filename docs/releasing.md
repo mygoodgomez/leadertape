@@ -150,7 +150,8 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
    it's pushed.)
 4. **The disk image, as the GitHub release, with the source archives:** `gh release create v<version> <dmg> <the
    archives> --repo <repo> --title "Leadertape <version>" --notes-file <the notes>`. Not as a pre-release, even for a
-   beta: the README's download link is `releases/latest`, which skips pre-releases.
+   beta: the README's download link is `releases/latest`, which skips pre-releases. Sponsors thanked with a release
+   (GitHub Sponsors' one-time tier) go in the notes file first, as a last line: never in `CHANGELOG.md`.
 5. **Then the feed:** `site/publish-feed.sh <dir>/appcast.xml` checks its signature, publishes it, and waits until
    leadertape.app serves exactly those bytes. Every copy that checks finds the release from then on. It also points
    the home page's Download (`https://leadertape.app/download`) at the feed's newest disk image, and waits until it
