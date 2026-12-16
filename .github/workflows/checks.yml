@@ -4,11 +4,11 @@
 # mac/check.sh until it's reliable here, and everything to do with signing and releasing. No secrets: nothing here
 # signs, releases or asks Discogs.
 #
-# Quick, by running side by side what a Mac runs one after the other: the engine, the browser tests in each browser
-# (each split over two runners, one test at a time on each: side by side on a runner's three cores, they starve the
-# page), and the release tests, each on a runner of its own. A pull request runs only what its changes can break
+# Quick, by running side by side what a Mac runs one after the other: the engine, the browser tests in Chromium, in
+# Safari's engine (split over two runners, as it's the slower), and the release tests, each on a runner of its own.
+# The browser tests run one at a time on each: side by side on a runner's three cores, they starve the page. A pull request runs only what its changes can break
 # ("What changed"); a push to main, or any change to .github/, runs everything. A job left out counts as passed.
-# GitHub runs five macOS jobs at once on a free public repo: this is five, six with the release tests.
+# GitHub runs five macOS jobs at once on a free public repo, and this is five: one more would wait for a runner.
 name: Checks
 on:
   pull_request:
@@ -95,7 +95,7 @@ jobs:
         run: mac/sparkle.sh && cd mac && swift test
 
   browsers:
-    name: Browser tests, ${{ matrix.browser }} ${{ matrix.shard }}
+    name: Browser tests, ${{ matrix.browser }}${{ matrix.shard != '1/1' && format(' {0}', matrix.shard) || '' }}
     needs: changes
     if: needs.changes.outputs.browsers == 'true'
     runs-on: macos-26
@@ -103,8 +103,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, webkit]
-        shard: [1/2, 2/2]
+        include:
+          - { browser: chromium, shard: 1/1 }
+          - { browser: webkit, shard: 1/2 }
+          - { browser: webkit, shard: 2/2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -112,13 +114,22 @@ jobs:
           browsers: ${{ matrix.browser }}
       # LEADERTAPE_E2E_ON_A_RUNNER skips one test, a made file playing on: its timing can't be met on these runners.
       # It runs on a Mac; the note above it in tests/test_e2e.py says why.
-      - name: Half the browser tests, one at a time
+      # Re-run with "Enable debug logging" ticked, a failed test's trace, screenshots and console are kept (recording
+      # them slows the tests by a third, so not every time), for `npx playwright show-trace`.
+      - name: The browser tests, one at a time
         env:
           LEADERTAPE_E2E_BROWSER: ${{ matrix.browser }}
           LEADERTAPE_SHARD: ${{ matrix.shard }}
           LEADERTAPE_E2E_ON_A_RUNNER: "1"
           LEADERTAPE_REQUIRE_E2E: "1"
+          LEADERTAPE_FAILURES: ${{ runner.debug == '1' && format('{0}/failed', runner.temp) || '' }}
         run: .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e.py
+      - if: failure() && runner.debug == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-${{ matrix.browser }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/failed
+          if-no-files-found: ignore
 
   release:
     name: Release tests
