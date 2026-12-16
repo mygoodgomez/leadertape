@@ -5,6 +5,15 @@ into the update feed. An entry is a `## <version>` heading, then a few plain lin
 under `### New` (what they can do now), `### Improved` (what works better) and `### Fixed` (what went wrong and
 doesn't now), leaving out a group with nothing in it. No dates or commit names: the feed has the date.
 
+## 1.0.0
+
+Leadertape 1.0, out of beta.
+
+### Fixed
+
+- When the interface stops while a side records, Leadertape asks whether it was unplugged or switched off, or whether the Mac went to sleep, as any of those stops it.
+- On macOS 14, if the microphone was refused, "Ask for permission again" no longer opens System Settings without Leadertape in it. It offers to open Leadertape again, and macOS asks then.
+
 ## 0.9.0
 
 The last beta before 1.0.
