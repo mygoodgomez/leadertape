@@ -16,6 +16,7 @@
   --line: #d9d9d6;           /* hairlines */
   --line-strong: #9e9e9b;    /* dashed and dotted borders */
   --dot: rgb(0 0 0 / 0.14);
+  --dot-loud: rgb(0 0 0 / 0.2688); /* a dot at its brightest as the dots move (Paper.tsx): 1.92 times --dot */
   --accent: #ff4f00;
   --accent-ink: #d63c00;     /* the accent as text, dark enough to read */
   --accent-on-ink: #ff7b47;  /* the accent as text on ink (a selected row): dark mode's accent as text */
@@ -34,6 +35,7 @@
   --line: #2a2a29;
   --line-strong: #5b5b59;
   --dot: rgb(255 255 255 / 0.09);
+  --dot-loud: rgb(255 255 255 / 0.1728);
   --accent: #ff5a1a;
   --accent-ink: #ff7b47;
   --accent-on-ink: #d63c00;  /* on ink, light here: light mode's accent as text */
@@ -72,6 +74,41 @@
 .disc-stopped { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .disc-turn { animation: none; } }
 
+/* The moving dots (Paper.tsx), while <html> has paper-moving: the dots at their brightest, on <html> (whose background
+ * is under everything), and over them, behind everything else, a canvas of a pixel a dot in the paper's colour,
+ * scaled up smoothly to the window, that dims each, and the characters. */
+html.paper-moving {
+  background-image: radial-gradient(var(--dot-loud) 0.75px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: 8px 8px;
+}
+.paper {
+  position: fixed;
+  left: -8px;   /* a pixel's centre on its dot */
+  top: -8px;
+  z-index: -1;
+  pointer-events: none;
+}
+.paper-static {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  font: 11px/1 "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+}
+.paper-static > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.paper-static > span::before {
+  content: attr(data-c);
+}
+html:not(.paper-moving) :is(.paper, .paper-static) {
+  visibility: hidden;
+}
+
 /* No rounded corners anywhere. */
 @theme {
   --radius-xs: 0;
@@ -99,6 +136,10 @@
     background-image: radial-gradient(var(--dot) 0.75px, transparent 1px);
     background-size: 16px 16px;
     background-position: 8px 8px;
+  }
+  /* The same dots, moving (Paper.tsx), drawn on <html> instead while they move: not twice. */
+  html.paper-moving body {
+    background-image: none;
   }
   :focus-visible {
     @apply outline-1 outline-offset-2 outline-accent;

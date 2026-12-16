@@ -197,11 +197,15 @@ view), `Engine.swift`, `Screens.swift` (the launch screen, and the engine that d
 `Switches.swift`, `SystemSettings.swift`, `Applications.swift`, `OneCopy.swift`, `About.swift` and `Updates.swift`.
 
 **Starting.** A launch screen in the page's colours (the dotted paper and the mark, drawn natively) is there from the
-first moment, so there's no blank second while Python starts, and goes at the page's `ready`. First the shell checks
-where it's running from ([opened where it can't be updated](#opened-where-it-cant-be-updated)). Then, while the engine
-starts, it asks for the microphone (`AVCaptureDevice.requestAccess`), and the page waits for the answer, so Record
-can't be pressed while macOS's question is up: with the question on the screen, the interface doesn't start. Not on
-the pretend interface (`LEADERTAPE_FAKE_INPUT`), so `check.sh` never puts the question on the screen.
+first moment, so there's no blank second while Python starts, and goes at the page's `ready`. Its dots move as the
+page's do (`web/src/Paper.tsx`: brightness drifting in soft patches, and single dots flickering into characters), the
+brightness livelier, and the page starts as lively and settles to its calm within a couple of seconds, so nothing jumps
+at the hand-over. The characters are only on Rips and To review: New rip and a rip's own pages have the drifting
+brightness alone. Both are still under the system's Reduce motion. First the shell checks where it's running from
+([opened where it can't be updated](#opened-where-it-cant-be-updated)). Then, while the engine starts, it asks for the
+microphone (`AVCaptureDevice.requestAccess`), and the page waits for the answer, so Record can't be pressed while
+macOS's question is up: with the question on the screen, the interface doesn't start. Not on the pretend interface
+(`LEADERTAPE_FAKE_INPUT`), so `check.sh` never puts the question on the screen.
 
 **An engine that didn't start, or stopped:** "Leadertape couldn't start" or "Leadertape stopped", the reason in a
 sentence (stopped before it was ready; stopped; not ready within a minute; couldn't be started at all), the end of what

@@ -8,6 +8,7 @@ import { host, onHost, undoInField } from "./host";
 import { NewRipPage } from "./Home";
 import { JobPage } from "./JobPage";
 import { useRoute } from "./nav";
+import { Paper } from "./Paper";
 import { RipsPage } from "./Rips";
 import { SettingsPage } from "./Settings";
 import { Shell } from "./Shell";
@@ -52,6 +53,7 @@ function App() {
   const reconnects = useReconnects();
   return (
     <>
+      <Paper characters={route.page === "rips"} />
       <Shell route={route}>
         <div key={reconnects} className="px-6 pt-6 pb-10 [&>:first-child]:mt-0">
           {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
