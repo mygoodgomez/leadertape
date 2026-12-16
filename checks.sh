@@ -32,7 +32,7 @@ git cat-file -e "$SHA^{commit}"
 LOGS=~/Library/Logs/leadertape-checks
 mkdir -p "$LOGS"
 LOG="$LOGS/$PR-${SHA:0:12}.log"
-WORK=$(mktemp -d -t leadertape-checks)
+WORK=$(cd "$(mktemp -d -t leadertape-checks)" && pwd -P)   # its real path: npm ci --prefix (mac/build.sh) fails through /var → /private/var
 TREE="$WORK/leadertape"
 
 status() {   # state, description (GitHub keeps 140 characters of it)
