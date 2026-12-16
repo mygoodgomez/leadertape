@@ -86,6 +86,8 @@ need:
 
 - **No people's names** in docs, comments, the changelog, commit messages or pull requests, and no "X decided": state
   the decision itself, "Decision: …". The copyright and licence lines name the copyright holder, as they must.
+  Sponsors who asked to be are named in two places only: the README's Sponsors section, and a thank-you in a GitHub
+  release's notes. Never in `CHANGELOG.md`, which the update window shows.
 - **Don't name commercial audio-restoration or mastering products, or compare Leadertape with them,** anywhere in the
   repo, in commits or in pull requests. Describe Leadertape's own declick, decrackle, dehiss and limiter on their own
   terms. ffmpeg's filters can be named.
