@@ -243,13 +243,19 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     # A folder Leadertape isn't allowed to use (folders.NotAllowed): the sentence, and `refused`, for the page to
     # put "Open System Settings" beside it in the app. And a refusal met anywhere else, as the same sentence about
-    # the folder it was in (the Recordings folder, the one the files go in, or wherever it was), not a traceback.
+    # the folder it was in (the Recordings folder, the one the files go in, or wherever it was), not a traceback. But
+    # one on a disk that isn't connected now is said as that (folders.NotConnected): only macOS may make its folder.
     @app.exception_handler(folders.NotAllowed)
     async def not_allowed(request: Request, e: folders.NotAllowed):
         return JSONResponse({"detail": str(e), "refused": True}, status_code=400)
 
     @app.exception_handler(PermissionError)      # (EPERM and EACCES: see folders.refused)
     async def permission_error(request: Request, e: PermissionError):
+        if e.filename and (disk := folders.disk_gone(Path(e.filename))):
+            gone = next((f for f in (recordings_folder, files_folder) if folders.disk_gone(f.path) == disk), None)
+            said = (folders.NotConnected(gone.path, disk, gone.what) if gone else
+                    folders.NotConnected(Path(os.path.abspath(e.filename)).parent, disk))
+            return await user_error(request, said)
         return await not_allowed(request, refusal(e))
 
     def refusal(e: OSError) -> folders.NotAllowed:

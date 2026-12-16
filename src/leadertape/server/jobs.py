@@ -34,10 +34,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import LeadertapeError, archive, art, audio, clean, events, inputs, metadata, migrate, paths, pipeline
+from .. import LeadertapeError, archive, art, audio, clean, events, folders, inputs, metadata, migrate, paths, pipeline
 from .. import tracklist as leadertape_tracklist
 from ..clean import CleanSpec, LoudSpec
-from ..folders import Folder, NotAllowed, allowed, refused, shown
+from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..output import OutputSpec
 from ..plan import Options, Plan
 from ..services import Services
@@ -940,7 +940,7 @@ class JobManager:
             self.update(job.id, status=self._stopped(job), error=None, **cleared)
             sink(events.Event("log", "Stopped."))
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
-            said = e if isinstance(e, LeadertapeError) else self.refusal(e, job)
+            said = self.disk_gone(e, job) or (e if isinstance(e, LeadertapeError) else self.refusal(e, job))
             if said:
                 self.update(job.id, status="failed", error=str(said))
                 sink(events.Event("error", str(said)))
@@ -948,6 +948,18 @@ class JobManager:
                 self.update(job.id, status="failed", error=f"Unexpected error: {e}")
                 sink(events.Event("error", "".join(traceback.format_exception(e))))
             self._failed(job)
+
+    def disk_gone(self, e: BaseException, job: Job) -> NotConnected | None:
+        """A make that failed because the disk its files go on was ejected or unplugged partway, as that, whatever
+        it was that failed (making a folder there is refused, ffmpeg can't write, a file isn't there): not as being
+        refused, or as the error. Or, ID'ing or making, the disk of the folder the file it failed on is in."""
+        if job.stage != "analyse" and (disk := folders.disk_gone(self.files.path)):
+            return NotConnected(self.files.path, disk, self.files.what)
+        while e is not None and not isinstance(e, OSError):
+            e = e.__cause__
+        if isinstance(e, OSError) and e.filename and (disk := folders.disk_gone(Path(e.filename))):
+            return NotConnected(Path(os.path.abspath(e.filename)).parent, disk)
+        return None
 
     def refusal(self, e: BaseException, job: Job) -> NotAllowed | None:
         """`e`, or what caused it, as the sentence about the folder Leadertape isn't allowed to use, if that's what it

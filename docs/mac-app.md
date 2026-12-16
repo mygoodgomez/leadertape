@@ -461,6 +461,12 @@ engine uses one, which may be when a folder chosen in Settings is checked (that 
   other request that meets one answers with the sentence (an exception handler), not a 500. The engine starts with its
   Recordings folder refused. In the app, “Open System Settings” is beside the sentence, from the API's `refused` (a
   400's body) or the rip's `not_allowed`.
+- **A disk that isn't connected isn't a refusal.** Ejected or unplugged, a disk's folder in `/Volumes` goes too, and
+  making a folder there is refused (only macOS may), so a folder on it would be said as refused: the disk itself
+  chosen, whose folder is in `/Volumes`, which is always there, as much as one inside it. `folders.disk_gone` sees it,
+  and `folders.NotConnected` says it: "The Processed files folder is the disk “Records”, which isn't connected now.
+  Connect it." That's said in Settings, before Record or “Make files” starts, by a make the disk goes from partway
+  (whatever failed), and by any request that meets it, with no `refused` (and no “Open System Settings”).
 - Recordings in Downloads, Documents and Desktop, dropped on the window or chosen in the panel, are read by the engine
   (a child process) without macOS asking.
 

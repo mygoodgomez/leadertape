@@ -126,6 +126,42 @@ def check(text: str, what: str, app: bool = False) -> Path:
     return folder
 
 
+# --- a folder on a disk that isn't connected --------------------------------------------------------------------
+#
+# Each disk but the startup disk is a folder in /Volumes while it's connected. Ejected or unplugged, that folder goes
+# with it, and only macOS may make one there: so making a folder on a disk that's gone is refused (EACCES), which
+# isn't Leadertape being refused anything. A folder on a disk that's gone is said as that, not made, and not refused.
+
+VOLUMES = Path("/Volumes")
+
+
+def disk_gone(path: Path) -> Path | None:
+    """The disk `path` is on, if it's one in /Volumes that isn't connected now (ejected or unplugged); else None."""
+    try:
+        parts = Path(os.path.abspath(path)).relative_to(VOLUMES).parts
+    except ValueError:
+        return None
+    if not parts:
+        return None
+    disk = VOLUMES / parts[0]
+    return None if os.path.isdir(disk) else disk     # (False, not an error, for one that can't be looked at)
+
+
+class NotConnected(LeadertapeError):
+    """`folder` is on the disk `disk`, which isn't connected now, as a sentence: what the folder is (`what`, as
+    messages call it), if it's one of the two."""
+
+    def __init__(self, folder: Path, disk: Path, what: str | None = None):
+        self.folder, self.disk = folder, disk
+        gone = f"the disk “{disk.name}”, which isn't connected now. Connect it."
+        if what:
+            said = f"The {what} is {gone}" if folder == disk else f"The {what}, {shown(folder)}, is on {gone}"
+        else:
+            said = (f"The disk “{disk.name}” isn't connected now. Connect it." if folder == disk
+                    else f"{shown(folder)} is on {gone}")
+        super().__init__(said)
+
+
 def _make(folder: Path, what: str, parents: bool = False, app: bool = False, choose: str | None = None) -> None:
     try:
         folder.mkdir(parents=parents, exist_ok=True)
@@ -226,6 +262,8 @@ class Folder:
         """The folder, or why it isn't there (its disk unplugged, say). Deleted, it's made again; but not what a
         chosen one was in, which is how a missing disk looks."""
         folder = self.path
+        if disk := disk_gone(folder):
+            raise NotConnected(folder, disk, self.what)
         with allowed(folder, self.app, self._choose(choose)):
             if not folder.is_dir():
                 chosen = not self.given and self.chosen()
@@ -243,6 +281,8 @@ class Folder:
         """Why it can't be used now, as Settings › Files & Output says it, or None. Nothing is made: one that isn't
         there yet but can be made when it's needed is fine."""
         folder = self.path
+        if disk := disk_gone(folder):
+            return NotConnected(folder, disk, self.what)
         try:
             with allowed(folder, self.app, self._choose("here")):
                 if not folder.is_dir():
