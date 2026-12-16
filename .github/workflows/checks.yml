@@ -23,7 +23,6 @@ concurrency:
 jobs:
   engine-and-page:
     name: Engine and page
-    if: false  # TEMP-EXPERIMENT
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -62,19 +61,6 @@ jobs:
           sudo killall coreaudiod || true
           sleep 5
           echo "After:"; system_profiler SPAudioDataType | grep -E '^\s+[A-Za-z].*:$|Default Output' || true
-      - name: TEMP-EXPERIMENT the playback test on each output
-        continue-on-error: true
-        run: |
-          brew install switchaudio-osx
-          SwitchAudioSource -a -t output
-          for dev in "Apple Virtual Sound Device" "BlackHole 2ch"; do
-            SwitchAudioSource -t output -s "$dev"
-            echo "== default output: $(SwitchAudioSource -t output -c)"
-            for i in 1 2 3; do
-              LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -q -n 0 tests/test_e2e.py -k "plays_on_without_stopping" 2>&1 | grep -E 'passed|failed|stood still from' | cut -c1-160 || true
-            done
-          done
-          SwitchAudioSource -t output -s "BlackHole 2ch"
       - name: The browser tests, in WebKit, one at a time
         run: LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e.py
       - name: The Swift tests
@@ -83,7 +69,6 @@ jobs:
 
   site:
     name: Site
-    if: false  # TEMP-EXPERIMENT
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
