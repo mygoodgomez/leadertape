@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -590,6 +591,35 @@ def test_the_interface_unplugged_while_recording(server, tmp_path):
     assert status["result"] is None and server.get("/api/record").json()["result"] is None
     # Find tracks when the user's looked (or Start again).
     assert server.post(f"/api/jobs/{rip}/find").json()["status"] in ("queued", "analysing")
+
+
+@pytest.mark.parametrize("interface", ["goes away", "carries on"])
+def test_the_mac_going_to_sleep_while_recording(server, tmp_path, interface):
+    """A laptop's lid closed, say (issue #40): the take stops, keeping what's recorded, and says the Mac went to
+    sleep, not that the interface was unplugged: whether the interface went quiet as it slept, or carried on."""
+    take = T.take(T.up(3), *T.side(music_secs=40))
+    stall = {"stall_at": 20.0} if interface == "goes away" else {}       # (the fake's last block is before it)
+    server.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=8, sleep_at=19.5, **stall)
+    rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
+    result = server.recorder.wait(60)["result"]
+    assert result["reason"] == "slept" and result["job"] == rip
+    late = result["seconds"] - 19.5
+    assert 0 <= late <= (record_worker.DEVICE_EVERY + 1.0) * 8, result["seconds"]
+    at = inputs.format_length(result["seconds"])
+    assert result["problem"] == (f"The Mac went to sleep at {at}, so the recording stopped there. Keep it awake while "
+                                 "a side records: on a laptop, leave the lid open. What was recorded is kept.")
+    job = server.get(f"/api/jobs/{rip}").json()
+    assert job["status"] == "recorded" and job["take_problem"] == result["problem"]
+    assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(result["seconds"], abs=0.01)
+
+
+def test_when_the_mac_last_slept_can_be_asked():
+    """`kern.sleeptime`: none until it first sleeps, then a time before now; nothing to ask but on a Mac."""
+    slept = record_worker.last_slept()
+    if sys.platform == "darwin":
+        assert slept is None or 1_600_000_000 < slept <= time.time()
+    else:
+        assert slept is None
 
 
 def test_a_take_is_saved_when_letting_go_of_the_input_hangs(server, tmp_path):

@@ -28,6 +28,11 @@ When things go wrong:
   device is asked after (`coreaudio`) every `DEVICE_EVERY`, and the take stops by itself (reason "input_lost"),
   keeping what's recorded, once it's gone or nothing has come for `NO_AUDIO_S`. Stopping a stream whose device
   has gone can hang, so the input is let go of after `CLOSE_WAIT_S` either way.
+- The Mac goes to sleep (a laptop's lid closed, Sleep from the Apple menu: Leadertape keeps it from sleeping by
+  itself while it records). The record plays on, unrecorded, and the interface may go away or carry on after. So
+  when the Mac last went to sleep (`kern.sleeptime`) is asked after too, every `DEVICE_EVERY`, and the take stops
+  (reason "slept"), keeping what's recorded, once it isn't what it was as the take started. (Not by the clocks: on
+  an Apple silicon Mac in Deep Idle, the one that doesn't count sleep counts these short sleeps all the same.)
 - Another app (a DAW on the same interface) changes its sample rate: a device has one at a time, for every app
   using it. Tried on 14 December 2026 with a UA Apollo, PortAudio's stream just stops ("cannot do in current
   context") and nothing more comes; with the Studio Display's microphone it carries on, but with fewer frames a
@@ -41,11 +46,12 @@ When things go wrong:
 it plays), so the whole path is tested without an audio interface; `stall_at` (s) stops it sending anything
 from there on, as an interface that's been unplugged, `gone_at` (s) has its device go away there while the audio
 carries on (as Core Audio does, from the default input), `rerate` ([s, Hz]) has another app set it to that rate
-there, and `hang` makes letting go of it hang. `name` is
+there, `sleep_at` (s) has the Mac go to sleep there, and `hang` makes letting go of it hang. `name` is
 what the input's called (FAKE_NAME unless given), and no `file` is no interface at all (`leadertape serve
 --fake-input none`).
 """
 
+import ctypes
 import json
 import os
 import queue
@@ -163,6 +169,10 @@ class DeviceInput:
         """The device's rate now, if it can be asked; the take's goes wrong once it isn't `started_at`."""
         return None if self.started_at is None else coreaudio.rate(self.device_id)
 
+    def slept(self) -> float | None:
+        """When the Mac last went to sleep: the take's goes wrong once it isn't what it was as it started."""
+        return last_slept()
+
     def close(self) -> None:
         """Let go of the input: at once (what it's still holding is the needle up after the music), and in the
         background, as a stream whose device has gone can hang PortAudio."""
@@ -246,10 +256,25 @@ class FakeInput:
         at, to = self.fake.get("rerate") or (None, None)
         return self.rate if at is None or self.played < at else int(to)
 
+    def slept(self) -> float | None:
+        at = self.fake.get("sleep_at")
+        return None if at is None or self.played < at else float(at)
+
     def close(self) -> None:
         self.stopped.set()
         if self.fake.get("hang"):
             let_go(lambda: time.sleep(3600))
+
+
+def last_slept() -> float | None:
+    """When the Mac last went to sleep (seconds since 1970), or None: not since it started, or not a Mac."""
+    if sys.platform != "darwin":
+        return None
+    when = (ctypes.c_int64 * 2)()                   # a struct timeval: seconds, then microseconds
+    size = ctypes.c_size_t(ctypes.sizeof(when))
+    if ctypes.CDLL(None).sysctlbyname(b"kern.sleeptime", when, ctypes.byref(size), None, 0) != 0:
+        return None
+    return when[0] + (when[1] & 0xFFFFFFFF) / 1e6 or None
 
 
 # --- the take --------------------------------------------------------------------------------------
@@ -299,6 +324,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
     send(t="ready", rate=source.rate, channels=source.channels, device=source.name,
          file=None if check else job["name"])
     source.start()
+    slept_before = source.slept()
     last_meter = last_status = last_sync = last_disk = last_device = 0.0
     last_audio = time.monotonic()
     ending = None                   # "stop" or "discard", once asked
@@ -338,7 +364,9 @@ def run(job: dict, commands: "queue.Queue") -> None:
                 ending, reason = "stop", "input_lost"
             if now - last_device >= DEVICE_EVERY:
                 last_device = now
-                if not source.present():
+                if source.slept() != slept_before:
+                    ending, reason = "stop", "slept"
+                elif not source.present():
                     ending, reason = "stop", "input_lost"
                 elif (r := source.rate_now()) is not None and r != source.started_at:
                     ending, reason, rate_now = "stop", "rate_changed", r
@@ -362,6 +390,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
                     send(t="messages", messages=take.message_list(), state=take.state)
     finally:
         source.close()
+    if reason == "input_lost" and source.slept() != slept_before:
+        reason = "slept"                   # (the interface seen to go first, as the Mac woke)
     if writer is None:
         send(t="done", file=None, seconds=take.seconds, reason=reason, rate_was=source.started_at, rate_now=rate_now)
         return

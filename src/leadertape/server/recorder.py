@@ -468,6 +468,8 @@ class Recorder:
         at = format_length(seconds)
         went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
                                     "switched off?",
+                      "slept": f"The Mac went to sleep at {at}, so the recording stopped there. Keep it awake while "
+                               "a side records: on a laptop, leave the lid open.",
                       "rate_changed": f"Another app set “{self.device}” to {khz(msg.get('rate_now'))} at {at}, so "
                                       f"the recording stopped there: it was at {khz(msg.get('rate_was'))}.",
                       "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
@@ -484,6 +486,7 @@ class Recorder:
         if self.mode != "record" or not self.job:   # a Check level that stops says so on the page in front of you
             return None
         why = {"input_lost": "the interface went away",
+               "slept": "the Mac went to sleep",
                "rate_changed": "another app changed the interface's sample rate",
                "disk": "the disk is almost full"}.get(msg.get("reason"))
         if why:

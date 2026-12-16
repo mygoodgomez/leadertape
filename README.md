@@ -49,7 +49,7 @@ A newer Leadertape opens the rips and settings an older one saved. An older one 
 
 **Quitting** while a record is being recorded, or while a rip is ID'ing tracks or making files, asks first (logging out and shutting down too). A recording stopped that way is kept, and an ID or a make starts again from its rip.
 
-While any of those runs, Leadertape keeps the Mac from falling asleep by itself, and macOS doesn't slow it down for being in the background. **Closing a laptop's lid still puts it to sleep**, though, and the recording then stops as it does when the interface goes away: leave the lid open while a side records.
+While any of those runs, Leadertape keeps the Mac from falling asleep by itself, and macOS doesn't slow it down for being in the background. **Closing a laptop's lid still puts it to sleep**, though, and the recording then stops there, saying the Mac went to sleep: leave the lid open while a side records.
 
 ## Updates
 
@@ -149,6 +149,7 @@ One recording is made at a time, and recording and making a rip's files never ru
 When something goes wrong, what's recorded is kept:
 
 - **The interface unplugged or switched off** (or a virtual device). macOS doesn't tell the recorder: the audio either stops coming, or carries on from the Mac's microphone as if nothing happened. So the recorder asks macOS twice a second whether its device is still there, and stops by itself if it's gone, or if no audio has come for 3 s. The recording is saved, and its rip says when and why it stopped. ID'ing tracks doesn't start by itself, as the recording may be cut short: **ID tracks** or **Start again**. If the interface sends digital silence instead, the page says so (**Start the side again**) and the recording carries on.
+- **The Mac going to sleep** (a laptop's lid closed, or Sleep from the Apple menu). The record plays on, unrecorded, so the recording stops there, and its rip and the notification say the Mac went to sleep.
 - **The disk full, or the drive ejected.** Recording stops a little before the disk is full. If writing fails anyway, the rip says why, keeping what was written.
 - **Leadertape or the Mac stopping mid-recording.** If Leadertape is killed, the recorder (a process of its own) stops and saves the recording. If the Mac stops, the file is readable up to a few seconds before: the next time Leadertape starts, it's repaired and given to its rip (or, if that rip is gone, to a new one), which asks for its release info.
 - **The recorder stuck.** If it doesn't start within 20 s, or stop within 20 s of being asked, it's stopped, and what it recorded goes to its rip.
