@@ -1,8 +1,10 @@
 // What the window shows when it isn't showing the page: the launch screen, while the engine starts, and the screen
 // for an engine that didn't start or stopped. Both in the page's own look (web/src/index.css): the dotted paper,
-// the mark, ink hairlines, square corners, one monospaced face.
+// the mark, ink hairlines, square corners, one monospaced face. The launch screen's dots move, as the page's do
+// (web/src/Paper.tsx), livelier, while Leadertape starts.
 
 import AppKit
+import CoreText
 
 /// The page's colours, light and dark, following the window's appearance (which follows the page's theme).
 enum Palette {
@@ -73,7 +75,7 @@ final class MarkView: NSView {
 
 /// Shown from the moment the window opens until the page says it has drawn (`ready`), so there's no blank window
 /// while Python starts.
-final class LaunchScreen: Paper {
+final class LaunchScreen: MovingPaper {
     override init(frame: NSRect) {
         super.init(frame: frame)
         let mark = MarkView()
@@ -89,6 +91,111 @@ final class LaunchScreen: Paper {
         setAccessibilityLabel("Leadertape is starting")
     }
     required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The paper's dots moving as the page's do when it has just opened (web/src/Paper.tsx, at its liveliest, and the
+/// same sums): haze, each dot's brightness drifting in large soft patches that slide across, and static, single dots
+/// turning into a character for under a second, as rarely as on the page. The haze is livelier than the page's
+/// calm: it's there while Leadertape starts, and the page settles from this to its calm. Still, as Paper draws it,
+/// under the system's Reduce motion, as the page's are; nothing drawn while the window can't be seen.
+class MovingPaper: Paper {
+    private static let fps = 24.0
+    private static let slot = 1.0 / 6, moment = 5
+    private static let offset = 0x7fffffff                        // Paper.tsx's OFFSET
+    private static let speed = 3.0, swing = 2.0, brighter = 0.92  // Paper.tsx's SPEED, SWING and BRIGHTER, lively
+    private static let chance = 0.003                             // and its STATIC
+    private static let chars = ["·", ":", "+", "×", "⠿", "∙", "⠂", "⠒"].map { c -> (CTLine, CGFloat, CGFloat) in
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: c, attributes: [
+            .font: Palette.font(11), NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        return (line, width, (ascent - descent) / 2)
+    }
+
+    private var timer: Timer?
+    private let started = CACurrentMediaTime()
+    private var last = CACurrentMediaTime(), clock = 0.0
+
+    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(changed),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+
+    override func viewDidMoveToWindow() { run() }
+    @objc private func changed() { run(); needsDisplay = true }
+
+    /// Ticking while motion isn't reduced, and drawing while the window can be seen.
+    private func run() {
+        timer?.invalidate()
+        timer = nil
+        guard !still else { return }
+        let timer = Timer(timeInterval: 1 / Self.fps, repeats: true) { [weak self] _ in
+            guard let self, self.window?.occlusionState.contains(.visible) == true else { return }
+            self.needsDisplay = true
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// Paper.tsx's `hash`, in the same whole-number arithmetic: a steady pseudo-random number in [0, 1).
+    static func hash(_ i: Int, _ j: Int, _ k: Int) -> Double {
+        func u(_ v: Int) -> UInt32 { UInt32(truncatingIfNeeded: v) }
+        var h = (u(i) &* 0x27d4eb2d) ^ (u(j) &* 0x165667b1) ^ (u(k) &* 0x9e3779b1)
+        h = (h ^ (h >> 15)) &* 0x85ebca6b
+        h = (h ^ (h >> 13)) &* 0xc2b2ae35
+        return Double(h ^ (h >> 16)) / 4294967296
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !still, let ctx = NSGraphicsContext.current?.cgContext,
+              let dot = Palette.dot.usingColorSpace(.sRGB) else { return super.draw(dirtyRect) }
+        Palette.paper.setFill()
+        dirtyRect.fill()
+
+        let now = CACurrentMediaTime()
+        clock += min(0.25, now - last) * Self.speed            // (no leap after the window was hidden)
+        last = now
+        let elapsed = now - started
+        let slot = Int(elapsed / Self.slot)
+
+        let step = 16.0, size = 1.5
+        let nx = Int(bounds.width / step) + 1, ny = Int(bounds.height / step) + 1
+        let cols = (0..<nx).map { sin(0.009 * Double($0) * step + 0.33 * clock) }
+        let rows = (0..<ny).map { sin(0.012 * Double($0) * step - 0.27 * clock) }
+        let diagonals = (0..<(nx + ny)).map { sin(0.006 * Double($0 - ny) * step + 0.19 * clock + 1.3) }
+
+        let base = Double(dot.alphaComponent)
+        ctx.setFillColor(dot.withAlphaComponent(1).cgColor)
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)    // the view is flipped: text the right way up
+        for j in 0..<ny {
+            let y = Double(j) * step
+            for i in 0..<nx {
+                let x = Double(i) * step
+                let n = (cols[i] + rows[j] + diagonals[i - j + ny]) / 3
+                let own = slot + Int(Self.hash(i, j, Self.offset) * Double(Self.moment))    // a dot's own start
+                let moment = own / Self.moment, age = Double(own % Self.moment)
+                if Self.hash(i, j, moment) < Self.chance * (1 + n) {
+                    let (line, width, middle) = Self.chars[Int(Self.hash(i, j, ~slot) * Double(Self.chars.count))]
+                    ctx.setAlpha(min(0.9, base * 3 * (1 - age / 6) * (1 + 0.5 * n)))
+                    ctx.textPosition = CGPoint(x: x - width / 2, y: y + middle)
+                    CTLineDraw(line, ctx)
+                } else {
+                    let alpha = base * (1 + (n > 0 ? Self.brighter : Self.swing) * n)
+                    guard alpha > 0 else { continue }
+                    ctx.setAlpha(min(0.9, alpha))
+                    ctx.fill(CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size))
+                }
+            }
+        }
+        ctx.setAlpha(1)
+    }
 }
 
 /// A box on the paper, as the page draws its boxes: the panel's colour, inside an ink hairline.

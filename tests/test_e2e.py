@@ -4267,3 +4267,77 @@ def test_recording_where_leadertape_isnt_allowed_in_the_browser(record_server, t
         expect(page.get_by_text(f"Leadertape isn't allowed to use {shown(inbox)}.", exact=True)).to_be_visible()
     assert record_phase(page, record_server) == "idle"
     shoot(page, "b8-record-refused-in-a-browser")
+
+
+# The moving dots behind the page (Paper.tsx): whether they're moving (the loud dots on <html>, with nothing hiding
+# what's over them), whether the CSS's still dots are on <body>, and the canvas over the loud dots that dims them, a
+# pixel a dot: whether it covers the window, the colour it's in (the paper's), and a fingerprint of its alphas, to
+# see that it moves.
+PAPER = """() => {
+    const c = document.querySelector('canvas.paper');
+    const html = getComputedStyle(document.documentElement);
+    const moving = html.backgroundImage.includes('radial-gradient') && c && getComputedStyle(c).visibility === 'visible';
+    const still = getComputedStyle(document.body).backgroundImage.includes('radial-gradient');
+    if (!c) return { canvas: false, moving: false, still };
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let print = 0, red = 0;
+    for (let i = 0; i < d.length; i += 4) { print = (Math.imul(print, 31) + d[i + 3]) | 0; red += d[i]; }
+    const r = c.getBoundingClientRect();
+    return { canvas: true, moving, still, print, red: red / (d.length / 4),
+             covers: r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight,
+             hidden: c.getAttribute('aria-hidden') };
+}"""
+
+
+def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_browser(server, page):
+    """The page's dots move: the CSS's dots at their brightest, under a canvas in the paper's colour, light and dark,
+    that covers the window and changes, in place of the CSS's still dots, not over them. While the window isn't the
+    one in use, they're the same, still moving. Under Reduce motion, switched on and off with the page open, there's no
+    canvas and the still dots are back."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    expect(page.get_by_role("heading", name="Record it now")).to_be_visible()
+    page.wait_for_function(f"({PAPER})().moving")
+    first = page.evaluate(PAPER)
+    assert first["covers"] and first["hidden"] == "true" and not first["still"], first
+    assert first["red"] > 200, first                            # light mode's paper
+    page.wait_for_function(f"(was) => ({PAPER})().print !== was", arg=first["print"])
+
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_function(f"() => ({PAPER})().red < 40")       # dark mode's
+    page.emulate_media(color_scheme="light")
+
+    page.evaluate("window.dispatchEvent(new Event('blur'))")       # another window in front
+    behind = page.evaluate(PAPER)
+    assert behind["moving"] and not behind["still"], behind
+    page.wait_for_function(f"(was) => ({PAPER})().print !== was", arg=behind["print"])
+    page.evaluate("window.dispatchEvent(new Event('focus'))")      # and back
+
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function(f"() => !({PAPER})().canvas")
+    assert page.evaluate(PAPER)["still"]
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_function(f"() => {{ const p = ({PAPER})(); return p.moving && !p.still; }}")
+
+
+STATIC = "() => [...document.querySelectorAll('.paper-static > span')].filter((s) => !s.hidden).length"
+
+
+def test_the_dots_turn_into_characters_only_on_rips_and_to_review_in_the_browser(server, page):
+    """The static (dots that turn into characters for a moment) is on Rips and To review, and not on New rip, where
+    the haze alone moves: it's there at once on going to Rips, and gone at once on going back."""
+    from playwright.sync_api import expect
+    page.goto(server + "#/rips")
+    page.wait_for_function(f"({PAPER})().moving")
+    page.wait_for_function(f"({STATIC})() > 0")
+    page.goto(server + "#/rips/review")
+    page.wait_for_function(f"({STATIC})() > 0")
+
+    page.goto(server + "#/")
+    expect(page.get_by_role("heading", name="Record it now")).to_be_visible()
+    page.wait_for_function(f"({STATIC})() === 0")
+    first = page.evaluate(PAPER)["print"]
+    for _ in range(6):                                          # a second's worth of slots: never a character
+        page.wait_for_timeout(1000 / 6)
+        assert page.evaluate(STATIC) == 0
+    assert page.evaluate(PAPER)["print"] != first               # while the haze moves
