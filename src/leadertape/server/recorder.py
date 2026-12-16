@@ -466,8 +466,9 @@ class Recorder:
         """The take is saved. Returns the notification to send if it stopped by itself, for `_notify`."""
         seconds = msg.get("seconds", 0.0)
         at = format_length(seconds)
+        # (The Mac going to sleep often stops the interface before it's seen to sleep, so that's asked too: #40.)
         went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
-                                    "switched off?",
+                                    "switched off, or did the Mac go to sleep?",
                       "slept": f"The Mac went to sleep at {at}, so the recording stopped there. Keep it awake while "
                                "a side records: on a laptop, leave the lid open.",
                       "rate_changed": f"Another app set “{self.device}” to {khz(msg.get('rate_now'))} at {at}, so "
