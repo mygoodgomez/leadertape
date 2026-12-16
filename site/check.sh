@@ -9,7 +9,14 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/leadertape-site.XXXXXX")
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 URL=http://127.0.0.1:$PORT
 SERVER=
-stop() { [ -z "$SERVER" ] || { kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null || true; SERVER=; }; }
+# The Worker stopped. If it had stopped by itself, that is said, with the end of its log, rather than ending the script.
+stop() {
+  [ -n "$SERVER" ] || return 0
+  kill "$SERVER" 2>/dev/null || { echo "  (the Worker had stopped already; its log ends:)"; tail -5 "$T/dev.log"; }
+  wait "$SERVER" 2>/dev/null || true
+  SERVER=
+}
+trap 'echo "FAIL: site/check.sh stopped at line $LINENO" >&2' ERR
 trap 'stop; rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; echo "--- the Worker's log:" >&2; tail -20 "$T/dev.log" >&2; exit 1; }
 ok() { echo "  ok  $*"; }
@@ -78,7 +85,8 @@ ok "HEAD 200, POST 405, elsewhere 404"
 sleep 1; stop
 
 npx wrangler d1 execute COUNTS --local --persist-to "$T/state" --json \
-  --command "SELECT day, version, n FROM checks ORDER BY version" >"$T/counts.json" 2>>"$T/wrangler.log"
+  --command "SELECT day, version, n FROM checks ORDER BY version" >"$T/counts.json" 2>>"$T/wrangler.log" ||
+  { echo "FAIL: the counts couldn't be read:" >&2; cat "$T/wrangler.log" "$T/counts.json" >&2; exit 1; }
 COUNTED=$(python3 -c 'import json, sys
 rows = json.load(open(sys.argv[1]))[0]["results"]
 print(" ".join("%s=%d" % (r["version"], r["n"]) for r in rows), " ".join(sorted({r["day"] for r in rows})))' "$T/counts.json")
