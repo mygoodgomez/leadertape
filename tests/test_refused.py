@@ -7,6 +7,7 @@ macOS can't be made to refuse here without putting its question on the screen, s
 it: `chmod 000` (nothing can be looked at in it) or `chmod 500` (nothing written), which give the same PermissionError
 (EACCES; macOS's is EPERM, and both are taken as a refusal). Each is put back as the test ends."""
 
+import contextlib
 import errno
 import json
 import os
@@ -343,3 +344,87 @@ def test_a_folder_a_cloud_service_syncs_is_said(tmp_path, monkeypatch):
 def test_the_mark_is_read_and_a_folder_without_one_has_none(tmp_path):
     assert folders._mark(tmp_path) is None
     assert folders._mark(tmp_path / "not there") is None
+
+
+# --- a disk that isn't connected --------------------------------------------------------------------------------
+#
+# Ejected or unplugged, a disk's folder in /Volumes goes, and only macOS may make one there, so making a folder on it
+# is refused: that's said as the disk not being connected, not as Leadertape being refused (issue #42). A folder of
+# the test's own stands in for /Volumes (`folders.VOLUMES`), refusing a new folder in it as /Volumes does.
+
+DRIVE = "TEST Drive"
+TOP = f"The Processed files folder is the disk “{DRIVE}”, which isn't connected now. Connect it."
+
+
+@pytest.fixture
+def volumes(tmp_path, monkeypatch) -> Path:
+    """/Volumes, with the disk `DRIVE` connected."""
+    volumes = tmp_path / "Volumes"
+    (volumes / DRIVE).mkdir(parents=True)
+    monkeypatch.setattr(folders, "VOLUMES", volumes)
+    return volumes
+
+
+@contextmanager
+def ejected(volumes: Path):
+    """`DRIVE` ejected: its folder gone, and none to be made in /Volumes; connected again after."""
+    shutil.rmtree(volumes / DRIVE)
+    try:
+        with refusing(volumes, 0o555):
+            yield
+    finally:
+        (volumes / DRIVE).mkdir()
+
+
+def test_a_folder_on_a_disk_that_isnt_connected_says_so_and_isnt_made(volumes):
+    """The disk itself chosen (whose folder is in /Volumes, which is always there), or a folder on it: said as the
+    disk not being connected, in Settings and before anything starts, and nothing made. A disk that's there but
+    refused is still refused, and a folder on the startup disk is never on a disk that isn't connected."""
+    disk = volumes / DRIVE
+    top = folders.files(chosen=lambda: str(disk), app=True)
+    inside = folders.files(chosen=lambda: str(disk / "Vinyl"), app=True)
+    assert top.ready() == disk and inside.ready() == disk / "Vinyl"
+    with ejected(volumes):
+        for folder, sentence in ((top, TOP), (inside, f"The Processed files folder, {folders.shown(disk / 'Vinyl')}, "
+                                                      f"is on the disk “{DRIVE}”, which isn't connected now. Connect it.")):
+            with pytest.raises(folders.NotConnected) as e:
+                folder.ready()
+            assert str(e.value) == sentence
+            assert isinstance(folder.problem(), folders.NotConnected) and str(folder.problem()) == sentence
+        assert not disk.exists()
+    assert top.ready() == disk and top.problem() is None
+    with refusing(disk, 0o500):
+        assert isinstance(top.problem(), folders.NotAllowed)
+    assert folders.disk_gone(Path.home() / "Music") is None and folders.disk_gone(volumes) is None
+    assert str(folders.NotConnected(disk / "Takes", disk)) == (
+        f"{folders.shown(disk / 'Takes')} is on the disk “{DRIVE}”, which isn't connected now. Connect it.")
+
+
+def test_a_make_whose_disk_is_ejected_partway_says_so(server, volumes, monkeypatch):
+    """The files going on a disk that's ejected partway through a make: the rip fails saying the disk isn't
+    connected, not that it's refused. "Make files" with it still out, and Settings, say the same; connected again,
+    "Try again" makes them there."""
+    disk = volumes / DRIVE
+    assert server.put("/api/settings", json={"files_folder": str(disk)}).status_code == 200
+    rip = server.post("/api/jobs", json={"recording": "TEST side A.aif", "tracklist_text": TRACKLIST}).json()["id"]
+    assert wait(server, rip, ("review", "failed"))["status"] == "review"
+    real, out = pipeline.render, contextlib.ExitStack()
+
+    def ejected_partway(plan):
+        out.enter_context(ejected(volumes))
+        return real(plan)
+    monkeypatch.setattr(pipeline, "render", ejected_partway)
+    with out:
+        assert server.post(f"/api/jobs/{rip}/render").status_code == 200
+        job = wait(server, rip, ("done", "failed"))
+        assert job["status"] == "failed" and job["error"] == TOP
+        log = server.app.state.jobs.events_file(rip).read_text()
+        assert "Traceback" not in log and TOP in log
+        monkeypatch.setattr(pipeline, "render", real)
+        r = server.post(f"/api/jobs/{rip}/retry")
+        assert r.status_code == 400 and r.json() == {"detail": TOP}
+        assert server.get("/api/settings/folders").json()["files_folder"] == {"problem": TOP, "refused": False,
+                                                                             "synced": None}
+    assert server.post(f"/api/jobs/{rip}/retry").status_code == 200
+    job = wait(server, rip, ("done", "failed"))
+    assert job["status"] == "done" and Path(job["out_dir"]).is_relative_to(disk)
