@@ -556,7 +556,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
 
 
 @pytest.mark.cold_cache
-def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_path, page):
+def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_path, page, monkeypatch):
     """Ripped with the box empty, the rip asks for its tracklist, keeps it as it's typed, and finds the tracks.
     (Its cache starts empty, so that "Analysing the audio" is there to be seen.)"""
     from playwright.sync_api import expect
@@ -614,9 +614,11 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     shoot(page, "1c-what-was-it")
     page.reload()                                                 # kept on the rip as it's typed
     expect(page.get_by_label("Release info")).to_have_value(PAGE)
+    go_on = analysis_held(monkeypatch)
     page.get_by_role("button", name="ID tracks", exact=True).click()
 
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
+    go_on.set()
     expect(in_review(page)).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
     shoot(page, "2-review")
@@ -1372,6 +1374,16 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
         expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
 
 
+# WHY THIS SKIP: on GitHub's macOS runners, WebKit's <audio> element reports where it's got to (currentTime) in jumps
+# for its first second or so: it stands still for 0.4–0.7 s, then jumps on by the time that went by. The sound itself
+# doesn't stop, only the reporting, and only there: it fails every time on a runner (with Apple's virtual sound device
+# as the output, and with BlackHole), and never on a Mac, even with every core busy. Leaving it in would make the check
+# fail for nothing; making the page guess the time between reports would hide a real stand-still, which is what this
+# test is for. So in CI it's left to Chromium, which plays the same file on the same runner without a stand-still; in
+# WebKit it runs on a Mac, in AGENTS.md's WebKit step. Only checks.yml sets LEADERTAPE_E2E_ON_A_RUNNER, and only for
+# WebKit. The test before (the recording, played through Web Audio, not an <audio> element) still runs there.
+@pytest.mark.skipif(ENGINE == "webkit" and os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1",
+                    reason="WebKit's <audio> reports its time in jumps on GitHub's runners: run it on a Mac")
 def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
     """Done: a file played from its play button plays on: where it's got to doesn't stop a moment after it starts and
     then carry on. Nor in the next file played. (In WebKit, an <audio> element sent into the page's audio graph stood
@@ -2300,8 +2312,26 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     assert (tmp_path / "inbox" / RECORDING).exists()                          # put in the folder by hand: it stays
 
 
+def analysis_held(monkeypatch) -> threading.Event:
+    """ID tracks held at its start until the event is set (or a minute has gone by, should the test fail first), so
+    that what the page shows while it runs is there to be seen. Not held, on a slow machine the whole ID can be over
+    before the page has shown it under way."""
+    from leadertape import events, pipeline
+    go_on = threading.Event()
+    analyse = pipeline.analyse
+
+    def held(*a, **k):
+        deadline = time.monotonic() + 60
+        while not go_on.wait(0.05) and time.monotonic() < deadline:
+            events.checkpoint()
+        return analyse(*a, **k)
+
+    monkeypatch.setattr(pipeline, "analyse", held)
+    return go_on
+
+
 @pytest.mark.cold_cache
-def test_cover_in_the_browser(server, tmp_path, page):
+def test_cover_in_the_browser(server, tmp_path, page, monkeypatch):
     """The cover on a release's heading in the tracks opens Edit release info, where a cover is chosen with the
     file dialog or by dropping it; ⌘Z and Revert put the release's own back. With two releases, each cover opens
     its own."""
@@ -2318,10 +2348,12 @@ def test_cover_in_the_browser(server, tmp_path, page):
     page.goto(server)
     choose(page, tmp_path / "TEST tracklist.txt")
     expect(page.get_by_label("Release info")).to_have_value(PAGE)
+    go_on = analysis_held(monkeypatch)
     choose(page, tmp_path / "inbox" / RECORDING)
     expect(page.get_by_text("Analysing the audio")).to_be_visible()
     header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
     expect(header).to_have_count(0)                     # nothing to open yet
+    go_on.set()
     expect(in_review(page)).to_be_visible(timeout=60_000)
 
     release = page.locator("#release-0")
