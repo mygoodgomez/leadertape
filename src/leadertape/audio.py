@@ -37,6 +37,9 @@ DIP = 3                     # frames: a sound dipping under the threshold for le
 POP_MAX = 0.15              # a sound this short (s) is a pop or a click, unless it's one of a run of them...
 POP_CLEAR = 0.75            # ...each within this (s) of the last: quarter notes down to 80 bpm are
 POP_CHAIN = 4.0             # short sounds that keep coming, each within POP_CLEAR, for this long (s) are music
+HIT_MIN = 0.1               # (s) a short sound just before the music lasting this long...
+HIT_DB = 6.0                # ...and within this of the music's loudest in its first HIT_LOOK (s) is its first hit
+HIT_LOOK = 0.5
 NEEDLE_DROP = 0.5           # (s) the longest a needle drop's thump lasts
 CEILING_PCT = 90.0          # what the noise reaches: this percentile of its levels
 CEILING_MARGIN = 8.0        # dB: sound is this far above what the noise next to it reaches...
@@ -328,7 +331,7 @@ def sound_after(db: np.ndarray, frame: int, threshold: float, limit: int | None 
     they keep coming, each within POP_CLEAR of the last, until one lasts longer or the run of them goes
     on for POP_CHAIN: a hi-hat intro counts from its first hit. A single short sound with nothing after
     it doesn't (a pop in a gap), and with `lead_pop`, nor does one just before a longer sound (a pop
-    just before the downbeat)."""
+    just before the downbeat), unless it's the music's first hit (see `_first_hit`)."""
     n = len(db)
     stop = n if limit is None else min(limit, n)
     f = frame
@@ -337,12 +340,14 @@ def sound_after(db: np.ndarray, frame: int, threshold: float, limit: int | None 
         o = onset_after(db, f, threshold, stop)
         if o is None:
             return None
-        e, shorts = o, 0
+        e, shorts, first_end = o, 0, o
         while True:
             end = _event_end(db, e, threshold)
             if end is None:                          # a longer sound: the music
-                return e if lead_pop and shorts == 1 else o
+                return e if lead_pop and shorts == 1 and not _first_hit(db, o, first_end, e) else o
             shorts += 1
+            if shorts == 1:
+                first_end = end
             if end - o > POP_CHAIN * FPS:
                 return o
             nxt = onset_after(db, end, threshold, min(n, end + clear))
@@ -351,6 +356,16 @@ def sound_after(db: np.ndarray, frame: int, threshold: float, limit: int | None 
             e = nxt
         f = max(end, o + 1)
     return None
+
+
+def _first_hit(db: np.ndarray, o: int, end: int, music: int) -> bool:
+    """Whether the short sound from frame `o` to `end`, just before the music at `music`, is the music's
+    first hit (a kick a beat before the rest comes in) rather than a pop: it lasts HIT_MIN or more, as a
+    pop's thump doesn't, and it's within HIT_DB of the music's loudest in its first HIT_LOOK, where a pop
+    is quieter or, as the needle drop is, louder."""
+    if end - o < HIT_MIN * FPS:
+        return False
+    return abs(float(db[o:end].max()) - float(db[music:music + int(HIT_LOOK * FPS)].max())) <= HIT_DB
 
 
 def sound_before(db: np.ndarray, start: int, stop: int, threshold: float) -> int | None:
@@ -368,7 +383,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
     """Split the recording into len(references) tracks played back to back.
 
     With every track length known, each split is the quietest stretch near where the previous track's
-    start plus its length lands, so any gap (a side change, a pause) is handled. With any length
+    start plus its length lands, so any gap (a side change, a pause) is handled; at a side change,
+    where the needle was up (see `_needle_up_in_gap`). With any length
     unknown (vinyl-only releases often have none), the splits are the clearest gaps in the recording, with
     music between each two: a side change's run-out groove, needle lift and lead-in groove are one gap,
     however long, not several (see `_music_between`).
@@ -387,6 +403,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         raise LeadertapeError("The recording is silent after the start point.")
     first = skip_lead_in(db, first, n)
     count = len(references)
+    med = median_filter(db, size=FPS // 2, mode="nearest")
 
     splits: list[tuple[Candidate, list[Candidate], list[str]]] = []
     if all(r for r in references):
@@ -402,7 +419,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
                 raise LeadertapeError("The recording is shorter than the tracklist.")
             cands = [Candidate(time=(lo + j) / FPS, level=float(half[lo + j]))
                      for j in local_minima(half[lo:hi], 2 * FPS)]
-            chosen = _override(overrides, i, half) or cands[0]
+            chosen = _override(overrides, i, half) or _needle_up_in_gap(half, med, cands[0], start, n)
             flags = []
             rivals = [x for x in cands if abs(x.time - chosen.time) > 3 and x.level - chosen.level < 6]
             if rivals and chosen.level > -60:
@@ -415,7 +432,6 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         lo, hi = first + 45 * FPS, last - 45 * FPS
         if hi <= lo:
             raise LeadertapeError("The recording is too short for the tracklist.")
-        med = median_filter(db, size=FPS // 2, mode="nearest")
         pool: list[int] = []
         for f in (lo + j for j in local_minima(half[lo:hi], 30 * FPS, count=6 * count)):
             if all(_music_between(med, f, g, max(half[f], half[g])) for g in pool):
@@ -623,6 +639,23 @@ def _loud_from(med: np.ndarray, level: float) -> int | None:
     runs = _loud_runs(med, level)
     held = [a for a, b in runs if b - a >= LOUD_HOLD * FPS]
     return held[0] if held else (runs[0][0] if runs else None)
+
+
+def _needle_up_in_gap(half: np.ndarray, med: np.ndarray, c: Candidate, lo: int, hi: int) -> Candidate:
+    """A split placed by the tracks' lengths can land on a side change's run-out groove, as quiet as an
+    ordinary gap. If the gap it's in (from the music before it to the music after, as `_music_between`
+    has it, within frames `lo` to `hi`; `half`: levels over half a second) holds the needle off the
+    record, NEEDLE_UP_DB quieter, the split is there instead, so the run-out and the lead-in groove are
+    left out of the tracks (see `track_end`, `track_start`). Otherwise it stays where it is."""
+    f = min(max(int(round(c.time * FPS)), lo), hi - 1)
+    level = sound_threshold(float(half[f]))
+    before = [e for s, e in _loud_runs(med[lo:f], level) if e - s >= LOUD_HOLD * FPS]
+    after = [s for s, e in _loud_runs(med[f:hi], level) if e - s >= LOUD_HOLD * FPS]
+    if not before or not after:
+        return c                                     # not in a gap between music
+    a, b = lo + before[-1], f + after[0]
+    q = a + int(np.argmin(half[a:b]))
+    return Candidate(time=q / FPS, level=float(half[q])) if half[q] <= c.level - NEEDLE_UP_DB else c
 
 
 def _music_between(med: np.ndarray, a: int, b: int, quiet: float) -> bool:

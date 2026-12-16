@@ -297,20 +297,27 @@ def test_side_change_leaves_out_the_run_out_needle_lift_needle_drop_and_lead_in(
     assert abs(segs[1].music_start - b) < 0.03                       # not the needle drop or the rumble
 
 
-def test_unknown_lengths_take_a_side_change_with_a_long_run_out_as_one_gap():
-    # Four tracks, two a side, and no lengths. The needle was left in side A's run-out groove for a minute
-    # and a half before it was lifted: as quiet as a gap between tracks, and long enough to hold several of
-    # the quietest spots. It's one gap, the side change, and the run-out isn't in side A's last track.
+def test_a_side_change_with_a_long_run_out_is_one_gap():
+    # Four tracks, two a side, first with no lengths. The needle was left in side A's run-out groove for a
+    # minute and a half before it was lifted: as quiet as a gap between tracks, and long enough to hold
+    # several of the quietest spots. It's one gap, the side change, and the run-out isn't in side A's last
+    # track.
     rng = np.random.default_rng(8)
     one, two, three, four = (beats(s, rng) for s in (100, 150, 95, 100))
     lift = rng.normal(0, _db(-48), int(1.5 * SR8))
     x, (a, b, c, d) = side(rng, [("gap", 2.0), one, ("gap", 3.0), two, ("gap", 90.0), ("sound", lift),
                                  ("silence", 6.0), ("pop", 0.0, -14), ("gap", 3.0), three, ("gap", 3.0), four,
                                  ("gap", 6.0)])
-    segs = audio.find_segments(audio.sound_db(x), [None] * 4)
+    db = audio.sound_db(x)
+    segs = audio.find_segments(db, [None] * 4)
     assert [round(s.music_start, 1) for s in segs] == [round(t, 1) for t in (a, b, c, d)]
     assert segs[1].music_end < b + 150 + 0.3                         # not the run-out or the needle lift
     assert all(s.flags == [] for s in segs)
+    # With the lengths, the split lands on the run-out first, then moves to the needle up after it, so both
+    # the run-out and the lead-in groove are left out.
+    timed = audio.find_segments(db, [100.0, 150.0, 95.0, 100.0])
+    assert [(s.music_start, s.music_end) for s in timed[1:3]] == [(s.music_start, s.music_end) for s in segs[1:3]]
+    assert b + 150 + 90 < timed[1].split_after.time < c - 3
 
 
 def test_a_fade_into_silence_keeps_its_tail():
@@ -355,6 +362,20 @@ def test_sound_after_skips_pops_but_not_a_run_of_short_hits():
     for f in (300, 350, 400, 450, 500, 550):          # a run of hats before it: from the first
         db[f:f + 4] = -40.0
     assert audio.sound_after(db, 0, -60.0) == 300
+
+
+def test_sound_after_keeps_the_musics_first_hit_a_beat_before_the_rest():
+    db = np.full(1000, -75.0)
+    db[600:] = -20.0                                   # the music
+    db[560:574] = -22.0                                # a kick, 0.4 s before the rest comes in: as loud, and longer than a pop
+    assert audio.sound_after(db, 0, -60.0) == 560
+    db[560:574] = -36.0                                # much quieter than the music: a pop's thump
+    assert audio.sound_after(db, 0, -60.0) == 600
+    db[560:574] = -4.0                                 # much louder, as the needle drop is
+    assert audio.sound_after(db, 0, -60.0) == 600
+    db[560:574] = -75.0
+    db[560:566] = -22.0                                # as loud, but as short as a pop
+    assert audio.sound_after(db, 0, -60.0) == 600
 
 
 def test_sound_before_keeps_the_last_hit_and_drops_a_lone_pop():
