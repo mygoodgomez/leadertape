@@ -1,0 +1,137 @@
+#!/bin/bash
+# Runs a pull request's checks on this Mac, and posts the result on its head commit as the "Checks on a Mac" commit
+# status, which the ruleset on main requires before a pull request merges.
+#
+#   ./checks.sh [pull request number]      (default: the open pull request of the branch checked out here)
+#
+# What runs is what AGENTS.md's "Checking a change" asks for, chosen from what the pull request changes by the same
+# rules as .github/workflows/checks.yml ("What changed"): the whole suite with the browser tests required, the page's
+# types and the browser tests in Safari's engine, the Swift tests and mac/check.sh, site/check.sh. Not the waiting
+# tests three times: run those by hand when a test that waits on something changes (AGENTS.md says how).
+#
+# The pull request's head commit is checked out in a temporary worktree with its own venv, so the page is built and
+# the tests run from exactly that commit, whatever is checked out or changed here: the status says that commit passed.
+# The status is pending while it runs, then success or failure with the counts; a run stopped early says so. The log
+# is kept in ~/Library/Logs/leadertape-checks. The tests point Leadertape's folders at temporary ones themselves.
+set -euo pipefail
+
+CONTEXT="Checks on a Mac"
+MAIN=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the main checkout, for its caches
+cd "$MAIN"
+
+if [ $# -gt 0 ]; then
+  PR=$1
+else
+  PR=$(gh pr view --json number --jq .number) || { echo "checks.sh: no pull request for this branch: give its number" >&2; exit 2; }
+fi
+read -r SHA STATE <<<"$(gh pr view "$PR" --json headRefOid,state --jq '"\(.headRefOid) \(.state)"')"
+[ "$STATE" = OPEN ] || { echo "checks.sh: pull request #$PR is $STATE" >&2; exit 2; }
+git fetch -q origin main "pull/$PR/head"
+git cat-file -e "$SHA^{commit}"
+
+LOGS=~/Library/Logs/leadertape-checks
+mkdir -p "$LOGS"
+LOG="$LOGS/$PR-${SHA:0:12}.log"
+WORK=$(mktemp -d -t leadertape-checks)
+TREE="$WORK/leadertape"
+
+status() {   # state, description (GitHub keeps 140 characters of it)
+  gh api -X POST "repos/{owner}/{repo}/statuses/$SHA" -f state="$1" -f context="$CONTEXT" \
+    -f description="${2:0:140}" > /dev/null
+}
+
+posted=""
+finish() {
+  local code=$?
+  if [ -z "$posted" ]; then
+    status error "Stopped before the end (exit $code): see $(basename "$LOG") on the Mac" || true
+    echo "checks.sh: stopped before the end; the status says so. Log: $LOG" >&2
+  fi
+  cd "$MAIN"
+  git worktree remove --force "$TREE" 2> /dev/null || true
+  rm -rf "$WORK"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+echo "Pull request #$PR, commit ${SHA:0:12}. Log: $LOG"
+status pending "Running on a Mac, from $(date '+%H:%M')"
+exec > >(tee "$LOG") 2>&1
+
+if [ "$(git merge-base origin/main "$SHA")" != "$(git rev-parse origin/main)" ]; then
+  echo "Note: the branch isn't up to date with main; this checks the branch as it is."
+fi
+
+# What changed, as "What changed" in checks.yml has it.
+CHANGED=$(git diff --name-only "$(git merge-base origin/main "$SHA")" "$SHA")
+echo "Changed:"; sed 's/^/  /' <<<"$CHANGED"
+touched() { grep -qE "$1" <<<"$CHANGED" && echo true || echo false; }      # any of these
+other() { grep -qvE "$1" <<<"$CHANGED" && echo true || echo false; }       # anything but these
+all=$(touched '^\.github/')
+either() { [ "$all" = true ] && echo true || "$@"; }
+engine=$(either other '^(docs/|site/|[^/]+\.md$)')
+browsers=$(either touched '^(src/|web/|tests/|pyproject\.toml)')
+release=$(either touched '^(mac/|pyproject\.toml|CHANGELOG\.md|LICENSE|tests/test_release\.py|tests/conftest\.py)')
+swift=$(either touched '^mac/(Sources|Tests|Package)')
+app=$(either touched '^mac/')
+site=$(either touched '^site/')
+
+echo; echo "== Setting up, from ${SHA:0:12}"
+git worktree add -q --detach "$TREE" "$SHA"
+cd "$TREE"
+[ -d "$MAIN/mac/.cache" ] && cp -cR "$MAIN/mac/.cache" mac/.cache      # an APFS clone: instant, no extra space
+"$(brew --prefix)/bin/python3.13" -m venv .venv
+.venv/bin/pip install -q --upgrade pip
+.venv/bin/pip install -q -e '.[dev]'                                     # builds the page too
+test -f src/leadertape/server/static/index.html
+
+results=()
+failed=0
+counts() {   # what pytest said at the end of a log, such as "747 passed, 2 skipped"; nothing if it isn't pytest's
+  grep -Eo '[0-9]+ (passed|failed|skipped|errors?|xfailed|xpassed)' "$1" | tail -4 | paste -sd, - | sed 's/,/, /g' || true
+}
+run() {   # name, then the command; adds "name: what pytest said, or ok" to the results
+  local name=$1; shift
+  echo; echo "== $name"
+  local out="$WORK/step.log" said
+  if "$@" 2>&1 | tee "$out"; then
+    said=$(counts "$out")
+    results+=("$name: ${said:-ok}")
+  else
+    said=$(counts "$out")
+    results+=("$name: FAILED${said:+ ($said)}")
+    failed=1
+  fi
+}
+
+if [ "$engine" = true ] || [ "$browsers" = true ] || [ "$release" = true ]; then
+  .venv/bin/playwright install chromium webkit > /dev/null
+  run "suite" env LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q
+fi
+if [ "$engine" = true ]; then
+  run "types" bash -c 'cd web && npm run typecheck'
+fi
+if [ "$browsers" = true ]; then
+  run "webkit" env LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q -n 4 tests/test_e2e.py
+fi
+if [ "$swift" = true ]; then
+  run "swift" bash -c 'mac/sparkle.sh && cd mac && swift test'
+fi
+if [ "$app" = true ]; then
+  run "mac/check.sh" mac/check.sh
+fi
+if [ "$site" = true ]; then
+  run "site" site/check.sh
+fi
+[ ${#results[@]} -gt 0 ] || results=("nothing to check: docs only")
+
+summary=$(printf '%s; ' "${results[@]}"); summary=${summary%; }
+echo; echo "== $summary"
+if [ $failed = 0 ]; then
+  status success "$summary"
+else
+  status failure "$summary"
+fi
+posted=1
+echo "Posted \"$CONTEXT\" on ${SHA:0:12}: $([ $failed = 0 ] && echo success || echo failure). Log: $LOG"
+exit $failed

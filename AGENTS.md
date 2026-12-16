@@ -50,12 +50,17 @@ need:
 | the Mac app (`mac/`), or what it shows of the engine | `swift test` in `mac/` (run `mac/sparkle.sh` once first), then `mac/check.sh`, which builds the app for checks and runs it on a pretend interface | seconds, then 3 minutes |
 | `site/` | `site/check.sh` (the Worker on this Mac, nothing online) | 10 seconds |
 
-- **On GitHub, every pull request and every push to `main` runs the checks** (`.github/workflows/checks.yml`), side
-  by side on several runners: the engine with the page's types and `swift test`, the browser tests in Chromium and
-  Safari's engine, the release tests and `site/check.sh`, each only when the pull request changes what it checks. "All
-  checks" is required before a pull request merges. They don't replace a run on a Mac: `mac/check.sh`, what's looked at
-  by eye and a real interface stay here. On a runner two tests are skipped, so run them here when you change what they
-  check: writing AVIF (the app's ffmpeg has no AV1 encoder), and a made file playing on (the note above it says why).
+- **Before a pull request merges, `./checks.sh <number>` runs its checks on a Mac** and posts the result on its head
+  commit as the "Checks on a Mac" status, which is required to merge. It checks out that commit in a temporary
+  worktree with its own venv, runs what the table above asks for of what the pull request changes (all of it but the
+  waiting tests three times, below), and puts the counts in the status. Run it again after every push: a status
+  belongs to one commit.
+- **On GitHub, every pull request and every push to `main` also runs the checks** (`.github/workflows/checks.yml`),
+  side by side on several runners: the engine with the page's types and `swift test`, the browser tests in Chromium
+  and Safari's engine, the release tests and `site/check.sh`, each only when the pull request changes what it checks.
+  Its "All checks" isn't required: a free repo's macOS runners are few, so a run can wait half an hour or more, or be
+  cancelled before it starts. On a runner two tests are skipped: writing AVIF (the app's ffmpeg has no AV1 encoder),
+  and a made file playing on (the note above it says why).
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
   by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
   pull request says which and why.
