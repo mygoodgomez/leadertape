@@ -52,7 +52,8 @@ ok "HEAD 200, POST 405, elsewhere 404"
 sleep 1; stop
 
 npx wrangler d1 execute COUNTS --local --persist-to "$T/state" --json \
-  --command "SELECT day, version, n FROM checks ORDER BY version" >"$T/counts.json" 2>>"$T/wrangler.log"
+  --command "SELECT day, version, n FROM checks ORDER BY version" >"$T/counts.json" 2>>"$T/wrangler.log" ||
+  { echo "FAIL: the counts couldn't be read:" >&2; cat "$T/wrangler.log" "$T/counts.json" >&2; exit 1; }
 COUNTED=$(python3 -c 'import json, sys
 rows = json.load(open(sys.argv[1]))[0]["results"]
 print(" ".join("%s=%d" % (r["version"], r["n"]) for r in rows), " ".join(sorted({r["day"] for r in rows})))' "$T/counts.json")
