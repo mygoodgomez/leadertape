@@ -1,6 +1,6 @@
 #!/bin/bash
-# The Worker on this Mac (wrangler dev, local: nothing online, its stores in a temporary folder): the home page, the
-# feed served byte for byte, and only Sparkle's checks counted, by version.
+# The Worker on this Mac (wrangler dev, local: nothing online, its stores in a temporary folder): the home page with
+# its logo and links, the feed served byte for byte, only Sparkle's checks counted, by version, and /download.
 #   site/check.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,12 +21,35 @@ start() {
   fail "the Worker didn't start"
 }
 status() { curl -s -o "$T/body" -w '%{http_code}' "$@"; }
+redirect() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$@"; }
 SPARKLE="Leadertape/0.1.0 Sparkle/2.11.0"
+REPO=$(cat ../mac/github-repo)
+LATEST=https://github.com/$REPO/releases/latest
+DMG=https://github.com/$REPO/releases/download/v0.5.0/Leadertape-0.5.0.dmg
+
+python3 icons.py --check || fail "the logo"
+ok "public/logo.svg is the icon as it is (site/icons.py)"
+grep -q "^const REPO = \"$REPO\";" src/index.js || fail "src/index.js's REPO isn't mac/github-repo's ($REPO)"
 
 wr d1 execute COUNTS --file schema.sql
 start
 [ "$(status "$URL/")" = 200 ] && grep -q "<h1>Leadertape</h1>" "$T/body" || fail "the home page"
-ok "the home page"
+for want in '<img src="/logo.svg"' '<link rel="icon" href="/logo.svg"' '<link rel="apple-touch-icon" href="/icon.png">' \
+    '<meta property="og:image" content="https://leadertape.app/icon.png">' '<a class="download" href="/download">' \
+    "<a href=\"https://github.com/$REPO\">GitHub</a>" '<a href="https://github.com/sponsors/mygoodgomez">Donate</a>'; do
+  grep -qF "$want" "$T/body" || fail "the home page has no $want"
+done
+ok "the home page: the logo, the touch icon, the link preview's picture, Download, GitHub and Donate"
+curl -s -D "$T/headers" -o "$T/logo.svg" "$URL/logo.svg"
+grep -qi '^content-type: image/svg+xml' "$T/headers" && cmp -s "$T/logo.svg" public/logo.svg || fail "/logo.svg"
+[ "$(status "$URL/icon.png")" = 200 ] || fail "/icon.png"
+SIZE=$(python3 -c 'import struct, sys
+d = open(sys.argv[1], "rb").read(24)
+print("%dx%d" % struct.unpack(">II", d[16:24]) if d[:8] == b"\x89PNG\r\n\x1a\n" else "not a PNG")' "$T/body")
+[ "$SIZE" = 512x512 ] || fail "/icon.png is $SIZE, not 512x512"
+ok "/logo.svg, and /icon.png (512x512)"
+[ "$(redirect "$URL/download")" = "302 $LATEST" ] || fail "/download with none yet should go to $LATEST"
+ok "/download with none yet: the latest release's page"
 [ "$(status -A "$SPARKLE" "$URL/appcast.xml")" = 503 ] || fail "no feed yet should be 503, was $(cat "$T/body")"
 ok "no feed yet: 503"
 stop
@@ -34,7 +57,10 @@ stop
 # A feed with bytes outside ASCII, as a signed one may have: served exactly.
 printf '<?xml version="1.0" encoding="utf-8"?>\n<rss><channel><title>Leadertape — é</title></channel></rss>\n<!-- sparkle-signatures: x -->\n' > "$T/appcast.xml"
 wr kv key put appcast.xml --binding FEED --path "$T/appcast.xml"
+wr kv key put download "https://github.com/someone/else/releases/download/v0.5.0/Leadertape-0.5.0.dmg" --binding FEED
 start
+[ "$(redirect "$URL/download")" = "302 $LATEST" ] || fail "/download to a disk image elsewhere should go to $LATEST"
+ok "/download to a disk image that isn't this repo's: the latest release's page"
 for _ in 1 2 3; do [ "$(status -A "$SPARKLE" "$URL/appcast.xml")" = 200 ] || fail "the feed"; done
 cmp -s "$T/body" "$T/appcast.xml" || fail "the feed served isn't the one put there"
 curl -s -D "$T/headers" -o /dev/null -A "$SPARKLE" "$URL/appcast.xml"
@@ -59,4 +85,20 @@ print(" ".join("%s=%d" % (r["version"], r["n"]) for r in rows), " ".join(sorted(
 TODAY=$(date -u +%Y-%m-%d)
 [ "$COUNTED" = "0.1.0=4 0.2.0=1 $TODAY" ] || fail "counted: $COUNTED"
 ok "counted today ($TODAY, UTC): 0.1.0 four times, 0.2.0 once; not browsers, HEAD, no User-Agent, a made-up one or 0.2.0b1"
+
+# The download, as publish-feed.sh puts it.
+wr kv key put download "$DMG" --binding FEED
+start
+for _ in 1 2; do [ "$(redirect -A "$SPARKLE" "$URL/download")" = "302 $DMG" ] || fail "/download should go to $DMG"; done
+[ "$(redirect -I "$URL/download")" = "302 $DMG" ] || fail "HEAD /download"
+curl -s -D "$T/headers" -o /dev/null "$URL/download"
+grep -qi '^cache-control: no-store' "$T/headers" || fail "/download is cached: $(grep -i cache-control "$T/headers")"
+[ "$(status -X POST "$URL/download")" = 405 ] || fail "POST /download should be 405"
+ok "/download: the disk image, not cached (GET and HEAD); POST 405"
+sleep 1; stop
+npx wrangler d1 execute COUNTS --local --persist-to "$T/state" --json \
+  --command "SELECT day, version, n FROM checks ORDER BY version" >"$T/counts.json" 2>>"$T/wrangler.log"
+[ "$(python3 -c 'import json, sys; print(sum(r["n"] for r in json.load(open(sys.argv[1]))[0]["results"]))' "$T/counts.json")" = 5 ] \
+  || fail "/download was counted: $(cat "$T/counts.json")"
+ok "/download isn't counted, even from Leadertape's User-Agent"
 echo "All good"

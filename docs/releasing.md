@@ -25,7 +25,8 @@ Contents: [what a release is](#what-a-release-is), [what the Mac needs, once](#w
   and mutagen's source archive (pinned in `mac/release.sh`), about 17 MB in all. Nothing of GCC's: the GCC runtime
   libraries scipy's wheel carries are left out of the app (mac-app.md, "The bundle"). The licences' `README.txt` in the
   app says they're there. Leadertape's own source is the tag.
-- **An entry in the update feed**, `https://leadertape.app/appcast.xml`, which every copy checks once a day.
+- **An entry in the update feed**, `https://leadertape.app/appcast.xml`, which every copy checks once a day. The home
+  page's Download, `https://leadertape.app/download`, goes to the newest entry's disk image.
 
 The repo has to be public: the app bundles GPL code (mutagen), so its source must be there for whoever has a copy,
 and a private repo's releases can't be downloaded. Decision: releases are made and signed on the developer Mac, so the
@@ -151,7 +152,9 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
    archives> --repo <repo> --title "Leadertape <version>" --notes-file <the notes>`. Not as a pre-release, even for a
    beta: the README's download link is `releases/latest`, which skips pre-releases.
 5. **Then the feed:** `site/publish-feed.sh <dir>/appcast.xml` checks its signature, publishes it, and waits until
-   leadertape.app serves exactly those bytes. Every copy that checks finds the release from then on.
+   leadertape.app serves exactly those bytes. Every copy that checks finds the release from then on. It also points
+   the home page's Download (`https://leadertape.app/download`) at the feed's newest disk image, and waits until it
+   goes there: so the download is the release the update check offers, from the same step.
 6. **Afterwards**, `site/users.sh` shows the checks counted each day, by version: about how many copies are in use.
 
 **Without the names**, `release.sh` makes `Leadertape-<version>-ad-hoc.dmg` (or `…-not-notarised.dmg`, with an identity

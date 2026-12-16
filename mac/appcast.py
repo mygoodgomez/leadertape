@@ -92,6 +92,34 @@ def builds(feed: Path, text: str | None = None) -> list[tuple[str, int]]:
     return found
 
 
+VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+
+
+def download(feed: Path, text: str, repo: str) -> str:
+    """The newest release's disk image, for leadertape.app/download (site/publish-feed.sh puts it in the site's store
+    as the feed is published): the address of the entry with the highest build, which is the first as this script
+    writes the feed. `text` is the feed as signed_feed read it. Refused unless the address is that version's disk
+    image on `repo`'s GitHub releases (mac/github-repo), as release.sh names it."""
+    listed = builds(feed, text)
+    if not listed:
+        raise Refused(f"{feed} has no release in it: there's nothing to download.")
+    items = list(ET.fromstring(text).iter("item"))
+    newest = max(range(len(items)), key=lambda i: listed[i][1])
+    item, title = items[newest], listed[newest][0]
+    enclosure = item.find("enclosure")
+    version = item.findtext(f"{{{SPARKLE_NS}}}shortVersionString")
+    if version is None and enclosure is not None:
+        version = enclosure.get(f"{{{SPARKLE_NS}}}shortVersionString")
+    version = (version or "").strip()
+    if not VERSION.fullmatch(version):
+        raise Refused(f"{feed}: its newest entry ({title}) has the version \"{version}\", not MAJOR.MINOR.PATCH")
+    url = (enclosure.get("url") if enclosure is not None else None) or ""
+    expected = f"https://github.com/{repo}/releases/download/v{version}/Leadertape-{version}.dmg"
+    if url != expected:
+        raise Refused(f"{feed}: its newest entry ({title}) has its disk image at \"{url}\", not {expected}")
+    return url
+
+
 def sign_update(sparkle: Path, key_file: str | None, *args: str) -> subprocess.CompletedProcess:
     key = ["--ed-key-file", key_file] if key_file else ["--account", KEYCHAIN_ACCOUNT]
     return subprocess.run([str(sparkle / "bin" / "sign_update"), *key, *args], capture_output=True, text=True)
