@@ -40,6 +40,19 @@ status() {   # state, description (GitHub keeps 140 characters of it)
     -f description="${2:0:140}" > /dev/null
 }
 
+# Xcode's actool hands its work to ibtoold, which stays running between builds in the folder of the build that
+# started it. One started in a run's temporary folder fails every build after the folder's removed, anyone's
+# ("currentDirectoryPath is unexpectedly nil"), so it's stopped with the run, as is one left that way before.
+stop_ibtoold() {
+  local p cwd
+  for p in $(pgrep -x ibtoold || true); do
+    cwd=$(lsof -a -p "$p" -d cwd -Fn 2> /dev/null | sed -n 's/^n//p' || true)
+    if [ -n "$cwd" ] && { [ ! -d "$cwd" ] || [[ "$cwd" == "$WORK"/* ]]; }; then
+      kill "$p" 2> /dev/null || true
+    fi
+  done
+}
+
 posted=""
 finish() {
   local code=$?
@@ -48,6 +61,7 @@ finish() {
     echo "checks.sh: stopped before the end; the status says so. Log: $LOG" >&2
   fi
   cd "$MAIN"
+  stop_ibtoold
   git worktree remove --force "$TREE" 2> /dev/null || true
   rm -rf "$WORK"
 }
@@ -119,6 +133,7 @@ if [ "$swift" = true ]; then
   run "swift" bash -c 'mac/sparkle.sh && cd mac && swift test'
 fi
 if [ "$app" = true ]; then
+  stop_ibtoold
   run "mac/check.sh" mac/check.sh
 fi
 if [ "$site" = true ]; then
