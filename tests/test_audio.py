@@ -297,6 +297,22 @@ def test_side_change_leaves_out_the_run_out_needle_lift_needle_drop_and_lead_in(
     assert abs(segs[1].music_start - b) < 0.03                       # not the needle drop or the rumble
 
 
+def test_unknown_lengths_take_a_side_change_with_a_long_run_out_as_one_gap():
+    # Four tracks, two a side, and no lengths. The needle was left in side A's run-out groove for a minute
+    # and a half before it was lifted: as quiet as a gap between tracks, and long enough to hold several of
+    # the quietest spots. It's one gap, the side change, and the run-out isn't in side A's last track.
+    rng = np.random.default_rng(8)
+    one, two, three, four = (beats(s, rng) for s in (100, 150, 95, 100))
+    lift = rng.normal(0, _db(-48), int(1.5 * SR8))
+    x, (a, b, c, d) = side(rng, [("gap", 2.0), one, ("gap", 3.0), two, ("gap", 90.0), ("sound", lift),
+                                 ("silence", 6.0), ("pop", 0.0, -14), ("gap", 3.0), three, ("gap", 3.0), four,
+                                 ("gap", 6.0)])
+    segs = audio.find_segments(audio.sound_db(x), [None] * 4)
+    assert [round(s.music_start, 1) for s in segs] == [round(t, 1) for t in (a, b, c, d)]
+    assert segs[1].music_end < b + 150 + 0.3                         # not the run-out or the needle lift
+    assert all(s.flags == [] for s in segs)
+
+
 def test_a_fade_into_silence_keeps_its_tail():
     # No run-out recorded: the music fades out, then the needle's off the record. The fade isn't groove noise.
     rng = np.random.default_rng(6)

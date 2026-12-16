@@ -369,10 +369,14 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
 
     With every track length known, each split is the quietest stretch near where the previous track's
     start plus its length lands, so any gap (a side change, a pause) is handled. With any length
-    unknown (vinyl-only releases often have none), the splits are the clearest gaps in the recording.
+    unknown (vinyl-only releases often have none), the splits are the clearest gaps in the recording, with
+    music between each two: a side change's run-out groove, needle lift and lead-in groove are one gap,
+    however long, not several (see `_music_between`).
     `overrides` maps a split index to a split time in seconds, chosen by the review step. `upper` is the
     level above FADE_HZ (`sound_db` with that cutoff), for where fade-outs end (see `fade_end`).
     """
+    from scipy.ndimage import median_filter
+
     overrides = overrides or {}
     n = len(db)
     floor = noise_floor(db)
@@ -411,7 +415,12 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         lo, hi = first + 45 * FPS, last - 45 * FPS
         if hi <= lo:
             raise LeadertapeError("The recording is too short for the tracklist.")
-        pool = [lo + j for j in local_minima(half[lo:hi], 30 * FPS, count=3 * count)]
+        med = median_filter(db, size=FPS // 2, mode="nearest")
+        pool: list[int] = []
+        for f in (lo + j for j in local_minima(half[lo:hi], 30 * FPS, count=6 * count)):
+            if all(_music_between(med, f, g, max(half[f], half[g])) for g in pool):
+                pool.append(f)
+        pool = pool[: 3 * count]
         if len(pool) < count - 1:
             raise LeadertapeError(f"Couldn't find {count - 1} gaps between tracks in the recording.")
         chosen_frames = sorted(pool[: count - 1])
@@ -484,9 +493,23 @@ def track_end(db: np.ndarray, start: int, c: int, threshold: float, *, quiet: fl
     if end is None:
         return c
     if quiet is not None:
-        lo = max(start, end + 1 - EDGE_SPAN * FPS)
+        lo = max(start, end + 1 - _run_out_span(db, start, end + 1))
         end -= skip_lead_in(db[lo:end + 1][::-1], 0, end + 1 - lo, quiet=quiet)
     return end + 1
+
+
+def _run_out_span(db: np.ndarray, start: int, lift: int) -> int:
+    """How far back from a needle lift at frame `lift` to look for where the track starting at `start`
+    ends (frames): EDGE_SPAN, or longer when the needle was left in the run-out groove for a while, so
+    there's more of the music than of the groove to look at (`skip_lead_in` takes the level most of it
+    is at to be the music's). The music ends after its last LOUD_HOLD 20 dB or less under the track's
+    own level. A run-out longer than the track's music can't be told from it this way, and stays in."""
+    from scipy.ndimage import median_filter
+
+    med = median_filter(db[start:lift], size=FPS // 2, mode="nearest")
+    held = [e for s, e in _loud_runs(med, float(np.median(med)) - 20) if e - s >= LOUD_HOLD * FPS]
+    groove = len(med) - held[-1] if held else 0
+    return max(EDGE_SPAN * FPS, 2 * groove + EDGE_SPAN * FPS // 2)
 
 
 def fade_end(upper: np.ndarray | None, end: int, stop: int) -> int:
@@ -580,23 +603,35 @@ def _after_turntable(db: np.ndarray, start: int, threshold: float, limit: int,
     return later if later is not None and later - end >= gap else None
 
 
+def _loud_runs(med: np.ndarray, level: float) -> list[tuple[int, int]]:
+    """The stretches of `med` above `level`, as (first frame, frame after), joined across dips under
+    DIP_LOUD."""
+    above = np.concatenate([[False], med > level, [False]])
+    edges = np.flatnonzero(np.diff(above.astype(int)))
+    runs: list[tuple[int, int]] = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        if runs and a - runs[-1][1] < DIP_LOUD * FPS:
+            runs[-1] = (runs[-1][0], int(b))
+        else:
+            runs.append((int(a), int(b)))
+    return runs
+
+
 def _loud_from(med: np.ndarray, level: float) -> int | None:
     """The first frame of `med` from which it stays above `level` for LOUD_HOLD (dips under DIP_LOUD
     aside): where the music is, not a short sound from the turntable that's nearly as loud."""
-    above = np.concatenate([[False], med > level, [False]])
-    edges = np.flatnonzero(np.diff(above.astype(int)))
-    runs = list(zip(edges[::2], edges[1::2]))
-    i = 0
-    while i < len(runs):
-        a, b = runs[i]
-        j = i
-        while j + 1 < len(runs) and runs[j + 1][0] - b < DIP_LOUD * FPS:
-            j += 1
-            b = runs[j][1]
-        if b - a >= LOUD_HOLD * FPS:
-            return int(a)
-        i = j + 1
-    return int(runs[0][0]) if runs else None
+    runs = _loud_runs(med, level)
+    held = [a for a, b in runs if b - a >= LOUD_HOLD * FPS]
+    return held[0] if held else (runs[0][0] if runs else None)
+
+
+def _music_between(med: np.ndarray, a: int, b: int, quiet: float) -> bool:
+    """Whether there's music between frames `a` and `b` of `med` (levels as medians over half a second),
+    two quiet spots whose louder level is `quiet`: sound over that (see `sound_threshold`) held for
+    LOUD_HOLD, longer than any of the turntable's sounds. Without it they're one gap, such as a side
+    change, where the run-out groove is as quiet as an ordinary gap between tracks."""
+    lo, hi = min(a, b), max(a, b)
+    return any(e - s >= LOUD_HOLD * FPS for s, e in _loud_runs(med[lo:hi], sound_threshold(quiet)))
 
 
 def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
