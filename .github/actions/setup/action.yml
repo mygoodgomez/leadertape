@@ -26,14 +26,15 @@ runs:
         cache: npm
         cache-dependency-path: web/package-lock.json
     # Restored, then saved as soon as the app is built: a cache saved only when the job passes would be built again
-    # after every failure.
+    # after every failure. Saved by the release tests' job alone: a cache saved without the app's parts (Python, the
+    # build tools, Sparkle) would be found by every run after and never filled. (v2: the caches before were.)
     - name: mac/.cache, kept between runs
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: mac/.cache
-        key: mac-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/build.sh', 'mac/build-ffmpeg.sh', 'mac/sparkle.sh', 'mac/requirements.lock', 'mac/release.sh') }}
-        restore-keys: mac-cache-${{ runner.os }}-${{ runner.arch }}-
+        key: mac-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/build.sh', 'mac/build-ffmpeg.sh', 'mac/sparkle.sh', 'mac/requirements.lock', 'mac/release.sh') }}
+        restore-keys: mac-cache-v2-${{ runner.os }}-${{ runner.arch }}-
     - name: The app's ffmpeg, on PATH
       shell: bash
       run: |
