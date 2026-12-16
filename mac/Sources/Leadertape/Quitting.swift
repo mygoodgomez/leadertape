@@ -135,6 +135,7 @@ extension AppDelegate {
             said["answer"] = question[quits ? "quit" : "keep"]!
             quitting.asked.append(said)
             quitting.asking = false
+            if !quits { openAgainAfterQuit = false }      // kept going: "Open Leadertape again" with it
             note("quitting: “\(said["answer"]!)”")
             writeInfo()
             NSApp.reply(toApplicationShouldTerminate: quits)

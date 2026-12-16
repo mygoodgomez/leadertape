@@ -447,8 +447,11 @@ audio-input entitlement; the record worker, two processes down, gets the audio a
   says `allowed` and asks nothing.
 - **“Ask for permission again”:** macOS doesn't ask a second time, but a process can forget its own answer:
   `/usr/bin/tccutil reset Microphone app.leadertape` (an ordinary user can, for a bundle id Launch Services knows). Then
-  `AVCaptureDevice.requestAccess` puts the question on the screen again. If the reset fails, or macOS still says
-  refused, it opens System Settings › Privacy & Security › Microphone.
+  `AVCaptureDevice.requestAccess` puts the question on the screen again. On macOS 14 the reset works, but a running
+  app is still told it's refused, and `requestAccess` answers no at once with no question (issue #52): then New rip
+  says "macOS will ask when Leadertape opens again." (`reopen`), with “Open Leadertape again”, which quits as ever
+  (asking first if something's running; kept going, it stays open) and opens the app again once this copy's gone.
+  Opened again, macOS asks. If the reset fails, it opens System Settings › Privacy & Security › Microphone.
 
 **Folders macOS guards** (Desktop, Documents, a removable drive): macOS asks in Leadertape's name the first time the
 engine uses one, which may be when a folder chosen in Settings is checked (that writes a file there). Refused:

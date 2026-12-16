@@ -3777,6 +3777,16 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     expect(again).to_have_count(0)
     host_send(page, "microphone", allowed="unasked")
     expect(refused).to_have_count(0)
+    # Where macOS asks again only once Leadertape opens again (macOS 14, issue #52): “Ask for permission again”
+    # forgets the refusal, and the line says so, with “Open Leadertape again” in place of the button.
+    page.evaluate("window.leadertapeHost.answers.microphoneAgain = 'reopen'")
+    page.evaluate("window.leadertapeHost.refuseMicrophone()")
+    again.click()
+    expect(page.get_by_text("macOS will ask when Leadertape opens again.")).to_be_visible()
+    expect(refused).to_be_visible()
+    expect(again).to_have_count(0)
+    page.get_by_role("button", name="Open Leadertape again").click()
+    host_told(page, "openAgain")
 
 
 def test_the_app_switches_in_the_browser(fake_host_server, page):

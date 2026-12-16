@@ -18,7 +18,7 @@
 // The microphone refused, from the console or a test: `window.leadertapeHost.refuseMicrophone()` (or with
 // "restricted"), as if it had been switched off in System Settings and the window had come back to the front.
 // "Ask for permission again" then pretends macOS asked and was answered `answers.microphoneAgain` ("allowed" unless
-// set).
+// set; "reopen" for a macOS that asks only once Leadertape opens again, whose "Open Leadertape again" is only kept).
 //
 // Another macOS, for System Settings' words (systemSettings.ts): those are the engine's, so it's the engine that
 // pretends, started with LEADERTAPE_MACOS set (`LEADERTAPE_MACOS=14.6 leadertape serve --fake-host`), as the app

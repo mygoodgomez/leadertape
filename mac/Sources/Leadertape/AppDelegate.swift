@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var microphone = "not asked"
     /// What the page was last told about the microphone (`microphoneNow`).
     var microphoneTold: String?
+    /// The refusal forgotten by "Ask for permission again", where macOS still says refused until Leadertape opens again.
+    var microphoneForgotten = false
+    /// "Open Leadertape again": opened again once this copy has quit.
+    var openAgainAfterQuit = false
     var pageAsked = false
     var fullScreen = false
     var loadTries = 0
@@ -70,6 +74,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationWillTerminate(_ notification: Notification) {
         engine.stop()
         note("quit")
+        if openAgainAfterQuit { openAgainOnceGone() }
+    }
+
+    /// The page's "Open Leadertape again" (`reopen`): quit as ever, asking first if something's running, then open
+    /// again, for macOS's question about the microphone. Kept on, the quit question cancels it (Quitting.swift).
+    func openAgain() {
+        note("open again: quitting first")
+        openAgainAfterQuit = true
+        NSApp.terminate(nil)
+    }
+
+    /// This copy opened again once it's gone: a shell that waits for this process to end, then opens the app (a copy
+    /// opened while this one runs would only hand over to it: OneCopy.swift).
+    func openAgainOnceGone() {
+        let wait = Process()
+        wait.executableURL = URL(fileURLWithPath: "/bin/sh")
+        wait.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open \"$2\"",
+                          "sh", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+        do {
+            try wait.run()
+            note("open again: once this copy's gone")
+        } catch {
+            note("open again: couldn't (\(error.localizedDescription))")
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -116,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func microphoneNow() -> String {
         if fakeInput != nil { return "allowed" }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .denied: return "denied"
+        case .denied: return microphoneForgotten ? "reopen" : "denied"
         case .restricted: return "restricted"
         case .notDetermined: return "unasked"
         default: return "allowed"
@@ -136,7 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The page's "Ask for permission again": refused once, macOS doesn't ask a second time, so the refusal is
     /// forgotten first (`tccutil reset Microphone`, for this app alone, which needs no administrator) and the question
     /// asked again.
-    /// Where that can't be done, System Settings opens at Microphone instead.
+    /// Where that can't be done, System Settings opens at Microphone instead. On macOS 14 the refusal is forgotten,
+    /// but a running app is still told it's refused, and asking is refused at once, with no question (issue #52):
+    /// then the page says macOS asks once Leadertape opens again (`reopen`), with a button that does that (`openAgain`).
     func askForMicrophoneAgain() {
         guard fakeInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .denied else {
             note("the microphone isn't refused: not asked again")
@@ -151,18 +181,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             reset.standardOutput = out
             reset.standardError = out
             var said: String
+            var forgotten = false
             do {
                 try reset.run()
                 reset.waitUntilExit()
                 said = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 said += " (\(reset.terminationStatus))"
+                forgotten = reset.terminationStatus == 0
             } catch {
                 said = error.localizedDescription
             }
             DispatchQueue.main.async { [self] in
                 note("tccutil reset Microphone \(app): \(said)")
                 guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
+                    if forgotten {
+                        note("the microphone: forgotten, but still refused here: asked once Leadertape opens again")
+                        microphoneForgotten = true
+                        return tellMicrophone()
+                    }
                     note("the microphone: System Settings opened instead")
                     openSystemSettings("microphone")
                     return

@@ -74,8 +74,10 @@ export type NotificationsAllowed = "allowed" | "denied" | "unasked";
 
 /** Whether macOS lets Leadertape record. Its Microphone permission covers every audio input, the interface too:
  * refused (`denied`), or not the person's to give (`restricted`), a recording is silent and nothing else says why.
- * `unasked` while macOS's question is still to come or on the screen. */
-export type MicrophoneAllowed = "allowed" | "denied" | "unasked" | "restricted";
+ * `unasked` while macOS's question is still to come or on the screen. `reopen`: refused, and the answer forgotten
+ * ("Ask for permission again"), but macOS asks only once Leadertape opens again (macOS 14 keeps a running app's
+ * answer as it was: issue #52). */
+export type MicrophoneAllowed = "allowed" | "denied" | "unasked" | "restricted" | "reopen";
 
 /** Where the page's title bar is, and where in it the things to click are, in CSS pixels from the window's top
  * left: the app moves the window on a press anywhere else in the bar, and zooms it on a double-click, deciding as
@@ -208,6 +210,9 @@ export const host = {
   /** Refused, macOS doesn't ask a second time: the app forgets the answer and has macOS ask again, or, if it
    * can't, opens System Settings at Microphone. What's answered comes as the `microphone` event. */
   askForMicrophone: (): void => post("askForMicrophone"),
+  /** Leadertape quits (asking first, as quitting does, if something's running) and opens again: for macOS's question
+   * about the microphone, once its answer's forgotten (`reopen`). */
+  openAgain: (): void => post("openAgain"),
 };
 
 /** In a text field, the field's own undo, for Edit › Undo; anywhere else, false, for the page to undo there. */
