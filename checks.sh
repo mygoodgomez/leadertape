@@ -4,10 +4,10 @@
 #
 #   ./checks.sh [pull request number]      (default: the open pull request of the branch checked out here)
 #
-# What runs is what AGENTS.md's "Checking a change" asks for, chosen from what the pull request changes by the same
-# rules as .github/workflows/checks.yml ("What changed"): the whole suite with the browser tests required, the page's
-# types and the browser tests in Safari's engine, the Swift tests and mac/check.sh, site/check.sh. Not the waiting
-# tests three times: run those by hand when a test that waits on something changes (AGENTS.md says how).
+# What runs is what AGENTS.md's "Checking a change" asks for, chosen from what the pull request changes (below): the
+# whole suite with the browser tests required, the page's types and the browser tests in Safari's engine, the Swift
+# tests and mac/check.sh, site/check.sh. Not the waiting tests three times: run those by hand when a test that waits
+# on something changes (AGENTS.md says how).
 #
 # The pull request's head commit is checked out in a temporary worktree with its own venv, so the page is built and
 # the tests run from exactly that commit, whatever is checked out or changed here: the status says that commit passed.
@@ -62,7 +62,8 @@ if [ "$(git merge-base origin/main "$SHA")" != "$(git rev-parse origin/main)" ];
   echo "Note: the branch isn't up to date with main; this checks the branch as it is."
 fi
 
-# What changed, as "What changed" in checks.yml has it.
+# What changed, and what that needs. A change to .github/ runs everything, as .github/workflows/checks.yml does on
+# main.
 CHANGED=$(git diff --name-only "$(git merge-base origin/main "$SHA")" "$SHA")
 echo "Changed:"; sed 's/^/  /' <<<"$CHANGED"
 touched() { grep -qE "$1" <<<"$CHANGED" && echo true || echo false; }      # any of these

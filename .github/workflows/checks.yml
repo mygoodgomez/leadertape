@@ -1,18 +1,18 @@
-# The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, for every pull request and every push to
-# main. "All checks" fails if any job here failed or was cancelled. It isn't required before a pull request merges:
-# "Checks on a Mac" is (the ruleset on main), posted by checks.sh, as macOS runners can keep a run waiting half an hour
-# or more. What no runner can do stays on the developer Mac: what's looked at by eye, a real interface, mac/check.sh
-# until it's reliable here, and everything to do with signing and releasing. No secrets: nothing here signs, releases
-# or asks Discogs.
+# The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, for every push to main, or by hand. A pull
+# request's are run on the developer Mac by checks.sh, which posts "Checks on a Mac", the status the ruleset on main
+# requires: this run is what a clean machine makes of what landed, with the ffmpeg the app ships, and somewhere to try a
+# pull request that isn't to be run on the Mac (pushed to a branch here, Run workflow on it). Not on every pull request:
+# a free repo's few macOS runners kept runs waiting half an hour or more, and cancelled jobs before they started. A
+# failed job fails the run, which shows on main's commit. What no runner can do stays on the developer Mac: what's
+# looked at by eye, a real interface, mac/check.sh until it's reliable here, and everything to do with signing and
+# releasing. No secrets: nothing here signs, releases or asks Discogs.
 #
 # Quick, by running side by side what a Mac runs one after the other: the engine, the browser tests in Chromium, in
 # Safari's engine (split over two runners, as it's the slower), and the release tests, each on a runner of its own.
-# The browser tests run one at a time on each: side by side on a runner's three cores, they starve the page. A pull request runs only what its changes can break
-# ("What changed"); a push to main, or any change to .github/, runs everything. A job left out counts as passed.
+# The browser tests run one at a time on each: side by side on a runner's three cores, they starve the page.
 # GitHub runs five macOS jobs at once on a free public repo, and this is five: one more would wait for a runner.
 name: Checks
 on:
-  pull_request:
   push:
     branches: [main]
   workflow_dispatch:
@@ -24,59 +24,13 @@ on:
         default: checks
 permissions:
   contents: read
-concurrency:
+concurrency:                  # one run of a branch at a time; of several pushes waiting, the newest
   group: checks-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    name: What changed
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      engine: ${{ steps.what.outputs.engine }}
-      browsers: ${{ steps.what.outputs.browsers }}
-      release: ${{ steps.what.outputs.release }}
-      swift: ${{ steps.what.outputs.swift }}
-      site: ${{ steps.what.outputs.site }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2              # a pull request's merge commit and main under it
-      - id: what
-        env:
-          EVENT: ${{ github.event_name }}
-          WHAT: ${{ inputs.what }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = workflow_dispatch ] && [ "$WHAT" != checks ]; then
-            for x in engine browsers release swift site; do echo "$x=false" >> "$GITHUB_OUTPUT"; done
-            exit 0
-          fi
-          if [ "$EVENT" = pull_request ]; then
-            git diff --name-only HEAD^1 HEAD > changed.txt
-          else
-            echo .github/ > changed.txt       # a push to main, or by hand: everything
-          fi
-          echo "Changed:"; sed 's/^/  /' changed.txt
-          touched() { grep -qE "$1" changed.txt && echo true || echo false; }       # any of these
-          other() { grep -qvE "$1" changed.txt && echo true || echo false; }        # anything but these
-          all=$(touched '^\.github/')
-          either() { [ "$all" = true ] && echo true || "$@"; }
-          {
-            # The engine's tests: anything but the docs, the Markdown at the top, and the site.
-            echo "engine=$(either other '^(docs/|site/|[^/]+\.md$)')"
-            echo "browsers=$(either touched '^(src/|web/|tests/|pyproject\.toml)')"
-            # The release tests build the app: what it's built from, and the notes and licences it carries.
-            echo "release=$(either touched '^(mac/|pyproject\.toml|CHANGELOG\.md|LICENSE|tests/test_release\.py|tests/conftest\.py)')"
-            echo "swift=$(either touched '^mac/(Sources|Tests|Package)')"
-            echo "site=$(either touched '^site/')"
-          } | tee -a "$GITHUB_OUTPUT"
-
   engine:
     name: Engine
-    needs: changes
-    if: needs.changes.outputs.engine == 'true' || needs.changes.outputs.swift == 'true'
+    if: github.event_name == 'push' || inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -85,20 +39,17 @@ jobs:
         with:
           browsers: ""
       - name: The page's types
-        if: needs.changes.outputs.engine == 'true'
         working-directory: web
         run: npm run typecheck
       - name: The whole suite but the browser tests and the release tests (each has its own jobs)
-        if: needs.changes.outputs.engine == 'true'
         run: .venv/bin/pytest -rs --durations=10 --ignore=tests/test_e2e.py --ignore=tests/test_release.py
       - name: The Swift tests
-        if: (success() || failure()) && needs.changes.outputs.swift == 'true'
+        if: success() || failure()
         run: mac/sparkle.sh && cd mac && swift test
 
   browsers:
     name: Browser tests, ${{ matrix.browser }}${{ matrix.shard != '1/1' && format(' {0}', matrix.shard) || '' }}
-    needs: changes
-    if: needs.changes.outputs.browsers == 'true'
+    if: github.event_name == 'push' || inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     strategy:
@@ -134,8 +85,7 @@ jobs:
 
   release:
     name: Release tests
-    needs: changes
-    if: needs.changes.outputs.release == 'true'
+    if: github.event_name == 'push' || inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -151,8 +101,7 @@ jobs:
 
   site:
     name: Site
-    needs: changes
-    if: needs.changes.outputs.site == 'true'
+    if: github.event_name == 'push' || inputs.what == 'checks'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -163,22 +112,6 @@ jobs:
           cache: npm
           cache-dependency-path: site/package-lock.json
       - run: site/check.sh
-
-  # The one check the ruleset requires: every job above passed or was left out. (Required one by one, a job left out
-  # would pass too; but "What changed" failing would leave out all the rest, which this catches.)
-  all:
-    name: All checks
-    needs: [changes, engine, browsers, release, site]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.changes.result != 'success' }}
-        run: |
-          echo "Results: $RESULTS"
-          [ "$FAILED" = false ]
 
   # By hand only, and not required: mac/check.sh drives the real app in a window, on the pretend interface, which a
   # runner's logged-in session may or may not allow; and the tests that wait on something, three times over (AGENTS.md,
