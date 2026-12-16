@@ -96,6 +96,9 @@ final class Engine {
         env["PATH"] = resources.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
         env["PYTHONDONTWRITEBYTECODE"] = "1"      // nothing is written inside a signed bundle
         env["PYTHONNOUSERSITE"] = "1"
+        // `-m` would put the folder the app was started in first on the module path, so a leadertape package there
+        // would run as the engine, with Leadertape's microphone permission. The record worker inherits this too.
+        env["PYTHONSAFEPATH"] = "1"
         env["LEADERTAPE_TOKEN"] = token
         env["LEADERTAPE_MACOS"] = macOSVersion    // for System Settings' words and addresses (SystemSettings.swift)
         env.removeValue(forKey: "LEADERTAPE_FAKE_INPUT")
