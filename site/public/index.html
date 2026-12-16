@@ -5,19 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Leadertape</title>
 <meta name="description" content="Leadertape: rip vinyl into tagged tracks, on a Mac.">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://leadertape.app/">
+<meta property="og:title" content="Leadertape">
+<meta property="og:description" content="Rip vinyl into tagged tracks, on a Mac.">
+<meta property="og:image" content="https://leadertape.app/icon.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="Leadertape's icon: a record drawn in squares, its label orange">
+<meta name="twitter:card" content="summary">
 <style>
   :root { color-scheme: light dark; --ink: #111; --paper: #f7f7f5; --quiet: #666; }
   @media (prefers-color-scheme: dark) { :root { --ink: #eee; --paper: #121212; --quiet: #999; } }
   html { background: var(--paper); color: var(--ink); }
   body { font: 16px/1.6 ui-monospace, "SF Mono", Menlo, monospace; max-width: 34rem; margin: 18vh auto; padding: 0 1.5rem; }
-  h1 { font-size: 1.6rem; margin: 0 0 .5rem; letter-spacing: .02em; }
+  header { display: flex; align-items: center; gap: 1rem; margin: 0 0 1.5rem; }
+  header img { width: 72px; height: 72px; flex: none; }
+  h1 { font-size: 1.6rem; margin: 0; letter-spacing: .02em; }
+  header p { margin: 0; }
   p { margin: 0 0 1rem; }
+  a { color: var(--ink); text-underline-offset: .2em; }
+  .download { display: inline-block; padding: .5rem 1rem; border: 1px solid var(--ink); text-decoration: none; }
+  .download:hover, .download:focus-visible { background: var(--ink); color: var(--paper); }
   .quiet { color: var(--quiet); }
 </style>
 </head>
 <body>
+<header>
+<img src="/logo.svg" width="72" height="72" alt="">
+<div>
 <h1>Leadertape</h1>
 <p>Rip vinyl into tagged tracks, on a Mac.</p>
-<p class="quiet">Coming soon.</p>
+</div>
+</header>
+<p>Record a side of a record, or open a recording you already have. Give Leadertape its release (a Bandcamp, Apple Music or Discogs link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.</p>
+<p><a class="download" href="/download">Download Leadertape</a></p>
+<p class="quiet">For macOS 14 or later, on a Mac with Apple silicon.</p>
+<p><a href="https://github.com/mygoodgomez/leadertape">GitHub</a> · <a href="https://github.com/sponsors/mygoodgomez">Donate</a></p>
 </body>
 </html>

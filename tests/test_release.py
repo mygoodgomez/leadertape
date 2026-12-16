@@ -416,6 +416,97 @@ def test_what_the_feed_s_entry_refuses(sparkle, key, tmp_path):
         assert "can't be read as a feed" not in refused.stderr
 
 
+# --- The home page's download (site/publish-feed.sh): the newest disk image in the feed (mac/appcast.py's download)
+
+def download(feed: Path, repo: str = "someone/leadertape") -> subprocess.CompletedProcess:
+    """What publish-feed.sh reads of a feed for https://leadertape.app/download, as it reads it: on the Command Line
+    Tools' Python, with mac/ on its path, once the feed's signature is good (that part is signed_feed's, above)."""
+    return run("/usr/bin/python3", "-I", "-c", """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import appcast
+feed = Path(sys.argv[2])
+try:
+    print(appcast.download(feed, feed.read_text(), sys.argv[3]))
+except appcast.Refused as e:
+    sys.exit(str(e))
+""", ROOT / "mac", feed, repo, check=False)
+
+
+def disk_image(version: str, repo: str = "someone/leadertape") -> str:
+    return f"https://github.com/{repo}/releases/download/v{version}/Leadertape-{version}.dmg"
+
+
+def test_the_download_is_the_feed_s_newest_disk_image(sparkle, key, tmp_path):
+    first, second = tmp_path / "appcast.xml", tmp_path / "appcast-0.3.0.xml"
+    assert appcast(tmp_path, key, "0.2.0", 200, first).returncode == 0
+    assert appcast(tmp_path, key, "0.3.0", 300, second, feed=first).returncode == 0
+    for feed, version in ((first, "0.2.0"), (second, "0.3.0")):
+        got = download(feed)
+        assert got.returncode == 0, said(got)
+        assert got.stdout == disk_image(version) + "\n"
+    # The newest is the highest build, wherever it is in the feed.
+    text = second.read_text()
+    items = re.findall(r"    <item>.*?</item>\n", text, re.S)
+    assert len(items) == 2
+    swapped = tmp_path / "swapped.xml"
+    swapped.write_text(text.replace(items[0] + items[1], items[1] + items[0]))
+    assert download(swapped).stdout == disk_image("0.3.0") + "\n"
+    # Only on the repo's own releases: this one's, as mac/github-repo names it.
+    refused = download(second, "mygoodgomez/leadertape")
+    assert refused.returncode == 1
+    assert refused.stderr == (f"{second}: its newest entry (Leadertape 0.3.0) has its disk image at "
+                              f"\"{disk_image('0.3.0')}\", not {disk_image('0.3.0', 'mygoodgomez/leadertape')}\n")
+
+
+def feed_of(tmp_path, *entries: tuple[str, int, str]) -> Path:
+    """A feed by hand (not signed: download reads only what signed_feed has checked), its entries (version, build,
+    the disk image's address)."""
+    items = "".join(f"""    <item>
+      <title>Leadertape {version}</title>
+      <sparkle:version>{build}</sparkle:version>
+      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
+      <enclosure url="{url}" length="1" type="application/x-apple-diskimage" sparkle:edSignature="x"/>
+    </item>
+""" for version, build, url in entries)
+    feed = tmp_path / "feed.xml"
+    feed.write_text(f"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="{SPARKLE_NS}">
+  <channel>
+    <title>Leadertape</title>
+{items}  </channel>
+</rss>
+""")
+    return feed
+
+
+def test_what_the_download_refuses(tmp_path):
+    feed = feed_of(tmp_path)
+    refused = download(feed)
+    assert refused.returncode == 1 and refused.stdout == ""
+    assert refused.stderr == f"{feed} has no release in it: there's nothing to download.\n"
+    for version, url in (
+        ("0.3.0", disk_image("0.2.0")),                                       # another version's
+        ("0.3.0", disk_image("0.3.0", "someone/else")),                       # another repo's
+        ("0.3.0", disk_image("0.3.0").replace("https:", "http:")),
+        ("0.3.0", disk_image("0.3.0") + "?x"),
+        ("0.3.0", disk_image("0.3.0").replace(".dmg", "-ad-hoc.dmg")),        # an image that isn't for handing out
+        ("0.3.0", ""),
+    ):
+        feed = feed_of(tmp_path, (version, 300, url), ("0.2.0", 200, disk_image("0.2.0")))
+        refused = download(feed)
+        assert refused.returncode == 1 and refused.stdout == "", url
+        assert refused.stderr == (f"{feed}: its newest entry (Leadertape {version}) has its disk image at \"{url}\", "
+                                  f"not {disk_image(version)}\n")
+    for version in ("0.3", "0.3.0b1", "v0.3.0", "0.3.0/../../x", ""):
+        feed = feed_of(tmp_path, (version, 300, disk_image(version)))
+        refused = download(feed)
+        assert refused.returncode == 1 and refused.stdout == "", version
+        title = f"Leadertape {version}".strip()
+        assert refused.stderr == f"{feed}: its newest entry ({title}) has the version \"{version}\", not MAJOR.MINOR.PATCH\n"
+
+
 def test_a_release_without_nik_s_keys_or_what_s_new_is_refused_before_anything(checkout, tmp_path):
     """Not with a real Developer ID: the names are only named, and refused before the keychain is asked anything.
     Refused without the key for updates, without Leadertape's Discogs key (issue vinylrip#83), and without what's new."""
