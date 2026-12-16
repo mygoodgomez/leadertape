@@ -1374,16 +1374,18 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
         expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
 
 
-# WHY THIS SKIP: on GitHub's macOS runners, WebKit's <audio> element reports where it's got to (currentTime) in jumps
-# for its first second or so: it stands still for 0.4–0.7 s, then jumps on by the time that went by. The sound itself
-# doesn't stop, only the reporting, and only there: it fails every time on a runner (with Apple's virtual sound device
-# as the output, and with BlackHole), and never on a Mac, even with every core busy. Leaving it in would make the check
-# fail for nothing; making the page guess the time between reports would hide a real stand-still, which is what this
-# test is for. So in CI it's left to Chromium, which plays the same file on the same runner without a stand-still; in
-# WebKit it runs on a Mac, in AGENTS.md's WebKit step. Only checks.yml sets LEADERTAPE_E2E_ON_A_RUNNER, and only for
-# WebKit. The test before (the recording, played through Web Audio, not an <audio> element) still runs there.
-@pytest.mark.skipif(ENGINE == "webkit" and os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1",
-                    reason="WebKit's <audio> reports its time in jumps on GitHub's runners: run it on a Mac")
+# WHY THIS SKIP: on GitHub's runners this test fails for reasons that have nothing to do with Leadertape, so it runs on
+# a Mac only. It checks timing: that the playhead never stands still for 150 ms in 3 s, sampled every 50 ms. On a
+# runner, in WebKit, the <audio> element reports where it's got to (currentTime) in jumps for its first second or so:
+# still for 0.4–0.7 s, then on by the time that went by. The sound doesn't stop, only the reporting, and it failed
+# every time there (with Apple's virtual sound device as the output, and with BlackHole), never on a Mac, even with
+# every core busy. In Chromium it passed there twice, then failed: the runner was so starved that the page's own
+# 50 ms timer fired every 60–100 ms. Making the page guess the time between reports would hide a real stand-still,
+# which is what this test is for. So it runs on a Mac in both browsers: in the whole suite, and in AGENTS.md's WebKit
+# step. Only .github/workflows/checks.yml sets LEADERTAPE_E2E_ON_A_RUNNER. The test before (the recording, played
+# through Web Audio, not an <audio> element) still runs on the runners.
+@pytest.mark.skipif(os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1",
+                    reason="its timing can't be met on GitHub's runners (see the note above it): run it on a Mac")
 def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
     """Done: a file played from its play button plays on: where it's got to doesn't stop a moment after it starts and
     then carry on. Nor in the next file played. (In WebKit, an <audio> element sent into the page's audio graph stood

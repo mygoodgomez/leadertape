@@ -294,3 +294,18 @@ def pytest_collection_modifyitems(config, items):
             slow = name in SLOW_WITHOUT_THEM.get(item.path.name, ())
         if slow:
             item.add_marker(pytest.mark.slow)
+    shard(config, items)
+
+
+def shard(config, items):
+    """A share of the tests, for a CI job split over runners: with LEADERTAPE_SHARD=2/3, the second of every three, in
+    the order they're collected (.github/workflows/checks.yml). Unset, every test."""
+    import os
+    share = os.environ.get("LEADERTAPE_SHARD")
+    if not share:
+        return
+    n, of = (int(x) for x in share.split("/"))
+    assert 1 <= n <= of, f"LEADERTAPE_SHARD={share}: not one of n/of"
+    keep = items[n - 1::of]
+    config.hook.pytest_deselected(items=[item for i, item in enumerate(items) if i % of != n - 1])
+    items[:] = keep

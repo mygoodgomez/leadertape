@@ -1,15 +1,18 @@
 # What the engine's and the page's tests need on a macOS runner, as AGENTS.md's "Setting up" has it on a Mac: Python
 # 3.13 by name, Node.js, Leadertape installed with the page built, the app's own ffmpeg on PATH (mac/build-ffmpeg.sh,
 # not Homebrew's, so the tests use the ffmpeg the app ships), and Playwright's browsers. mac/.cache (Python, ffmpeg,
-# Sparkle, the build tools) is kept between runs, so only the first builds ffmpeg.
+# Sparkle, the build tools) is kept between runs, so only the first builds ffmpeg. The release tests' job saves it,
+# once it has built the app into it; the other jobs only read it. A pull request reads main's (GitHub keeps a branch's
+# caches from other branches but main), so one that changes nothing the cache is made from starts warm.
 name: Set up Leadertape
 description: Python 3.13, Node.js, the app's ffmpeg, Leadertape with its page, and Playwright's browsers
 inputs:
   browsers:
-    description: Playwright's browsers to install, space-separated
+    description: Playwright's browsers to install, space-separated; none if empty
     default: chromium
   app:
-    description: Also build the app once ("true"), so mac/.cache has everything the release tests' builds use
+    description: Also build the app when mac/.cache wasn't found ("true"), so it has everything the release tests'
+      builds use, and save the cache
     default: "false"
 runs:
   using: composite
@@ -22,7 +25,7 @@ runs:
         node-version: "22"
         cache: npm
         cache-dependency-path: web/package-lock.json
-    # Restored, then saved as soon as ffmpeg is built: a cache saved only when the job passes would be built again
+    # Restored, then saved as soon as the app is built: a cache saved only when the job passes would be built again
     # after every failure.
     - name: mac/.cache, kept between runs
       id: cache
@@ -38,10 +41,10 @@ runs:
         echo "$FFMPEG/bin" >> "$GITHUB_PATH"
         "$FFMPEG/bin/ffmpeg" -hide_banner -version | head -1
     - name: The app's other parts, in mac/.cache (Python, Sparkle, the build tools), as the release tests' builds need
-      if: inputs.app == 'true'
+      if: inputs.app == 'true' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: mac/build.sh
-    - if: steps.cache.outputs.cache-hit != 'true'
+    - if: inputs.app == 'true' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: mac/.cache
@@ -55,12 +58,15 @@ runs:
         test -f src/leadertape/server/static/index.html
     - name: Playwright's browsers, kept between runs
       id: playwright
+      if: inputs.browsers != ''
       shell: bash
       run: echo "version=$(.venv/bin/python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.browsers != ''
       with:
         path: ~/Library/Caches/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ inputs.browsers }}
     - name: Playwright's browsers
+      if: inputs.browsers != ''
       shell: bash
       run: .venv/bin/playwright install ${{ inputs.browsers }}
