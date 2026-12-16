@@ -31,7 +31,9 @@ When things go wrong:
 - The Mac goes to sleep (a laptop's lid closed, Sleep from the Apple menu: Leadertape keeps it from sleeping by
   itself while it records). The record plays on, unrecorded, and the interface may go away or carry on after. So
   when the Mac last went to sleep (`kern.sleeptime`) is asked after too, every `DEVICE_EVERY`, and the take stops
-  (reason "slept"), keeping what's recorded, once it isn't what it was as the take started. (Not by the clocks: on
+  (reason "slept"), keeping what's recorded, once it isn't what it was as the take started. macOS often stops the
+  interface first, as it gets ready to sleep, seconds before that time is written: then it's "input_lost", whose
+  sentence asks about sleep too (issue #40). (Not by the clocks: on
   an Apple silicon Mac in Deep Idle, the one that doesn't count sleep counts these short sleeps all the same.)
 - Another app (a DAW on the same interface) changes its sample rate: a device has one at a time, for every app
   using it. Tried on 14 December 2026 with a UA Apollo, PortAudio's stream just stops ("cannot do in current

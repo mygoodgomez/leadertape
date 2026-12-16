@@ -583,7 +583,8 @@ def test_the_interface_unplugged_while_recording(server, tmp_path):
     status = server.recorder.wait(60)
     result = status["result"]
     assert result["reason"] == "input_lost" and result["job"] == rip
-    assert result["problem"].startswith("The interface, “Test input”, stopped at 0:20: was it unplugged")
+    assert result["problem"] == ("The interface, “Test input”, stopped at 0:20: was it unplugged or switched off, "
+                                 "or did the Mac go to sleep? What was recorded is kept.")
     assert audio.probe(server.inbox / result["file"])["duration"] == pytest.approx(20, abs=0.1)
     job = server.get(f"/api/jobs/{rip}").json()
     assert job["status"] == "recorded" and job["take_problem"] == result["problem"] and job["tracklist"]

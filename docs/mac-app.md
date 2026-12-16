@@ -332,9 +332,11 @@ macOS.
   shell holds one `ProcessInfo` activity (user-initiated, idle system sleep off) named in its words, so `pmset -g
   assertions` lists `PreventUserIdleSystemSleep named: "Recording"`. A line rather than polling: polling would list
   every rip every few seconds for as long as the app runs, and would itself be slowed by App Nap. Closing a laptop's
-  lid still sleeps it, and the recording then stops, keeping what's recorded, with the reason `slept`: "The Mac went
-  to sleep at 1:05, so the recording stopped there." (the record worker asks when the Mac last slept,
-  `kern.sleeptime`, as it asks whether the interface is there).
+  lid still sleeps it, and the recording then stops, keeping what's recorded. macOS usually stops the interface first,
+  as it gets ready to sleep, seconds before it says it slept (`kern.sleeptime`), so the reason is the interface's,
+  whose sentence asks "…was it unplugged or switched off, or did the Mac go to sleep?". When the sleep is seen first
+  (the record worker asks `kern.sleeptime` as it asks whether the interface is there), the reason is `slept`: "The Mac
+  went to sleep at 1:05, so the recording stopped there."
 
 
 ## Notifications
