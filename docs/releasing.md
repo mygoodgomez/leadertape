@@ -118,7 +118,8 @@ The build number (`CFBundleVersion`) is made from the version alone by `mac/buil
 From a checkout of `main`, with nothing uncommitted and the identities named:
 
 1. **Raise the version** in `pyproject.toml`, and write its entry in `CHANGELOG.md` (a `## <version>` heading, then a
-   few plain lines for the person updating): it's what the update window shows as what's new. Commit both.
+   few plain lines for the person updating, under `### New`, `### Improved` and `### Fixed`): it's what the update
+   window shows as what's new. Commit both.
 2. **`mac/release.sh`**, with `LEADERTAPE_APPCAST=https://leadertape.app/appcast.xml` once there's a release in the feed
    (unset for the first, which starts a new feed). Its header says each step. Before building it refuses a version
    tagged before (here or on origin), a build number not higher than the feed's newest (or, without a feed, the newest
