@@ -1,0 +1,39 @@
+/* The moving dots (moving-paper.js), for the app's page (index.css) and leadertape.app (site/public/index.html)
+ * alike. The page sets --paper, --dot and --dot-loud, and draws the still dots at --dot, for when they don't move,
+ * on a 16px grid whose first dot is at 0, 0 (a 16px tile with its dot in the middle, at `background-position: 8px
+ * 8px`).
+ *
+ * While <html> has paper-moving: the dots at their brightest, on <html> (whose background is under everything), and
+ * over them, behind everything else, a canvas of a pixel a dot in the paper's colour, scaled up smoothly to the
+ * window, that dims each, and the characters. */
+html.paper-moving {
+  background-image: radial-gradient(var(--dot-loud) 0.75px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: 8px 8px;
+}
+.paper {
+  position: fixed;
+  left: -8px;   /* a pixel's centre on its dot */
+  top: -8px;
+  z-index: -1;
+  pointer-events: none;
+}
+.paper-static {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  font: 11px/1 "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+}
+.paper-static > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.paper-static > span::before {
+  content: attr(data-c);
+}
+html:not(.paper-moving) :is(.paper, .paper-static) {
+  visibility: hidden;
+}

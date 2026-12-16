@@ -6,7 +6,10 @@
   "routes": [{ "pattern": "leadertape.app", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
+  // public/ as it is, with the app's moving dots (web/src/moving-paper.js and .css, copied in by the build below).
   "assets": { "directory": "public" },
+  // Before `wrangler dev` and `wrangler deploy`: the moving dots, from the app's page, as they are.
+  "build": { "command": "cp ../web/src/moving-paper.js ../web/src/moving-paper.css public/" },
   // The feed, as release.sh made and signed it (publish-feed.sh puts it here).
   "kv_namespaces": [{ "binding": "FEED", "id": "12479033e08643faa8bac17abaf864b5" }],
   // The day's checks for each version (schema.sql; users.sh reads them).

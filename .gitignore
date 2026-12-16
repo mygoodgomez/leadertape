@@ -22,3 +22,7 @@ web/tsconfig.tsbuildinfo
 src/leadertape/discogs-app.json
 site/node_modules/
 site/.wrangler/
+
+# The app's moving dots, copied from web/src by wrangler's build (site/wrangler.jsonc)
+site/public/moving-paper.js
+site/public/moving-paper.css

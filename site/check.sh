@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Worker on this Mac (wrangler dev, local: nothing online, its stores in a temporary folder): the home page with
-# its logo and links, the feed served byte for byte, only Sparkle's checks counted, by version, and /download.
+# its logo and links and the app's moving dots, the feed served byte for byte, only Sparkle's checks counted, by
+# version, and /download.
 #   site/check.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,7 +19,7 @@ stop() {
 }
 trap 'echo "FAIL: site/check.sh stopped at line $LINENO" >&2' ERR
 trap 'stop; rm -rf "$T"' EXIT
-fail() { echo "FAIL: $*" >&2; echo "--- the Worker's log:" >&2; tail -20 "$T/dev.log" >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; [ -f "$T/dev.log" ] && { echo "--- the Worker's log:" >&2; tail -20 "$T/dev.log" >&2; }; exit 1; }
 ok() { echo "  ok  $*"; }
 wr() { npx wrangler "$@" --local --persist-to "$T/state" >>"$T/wrangler.log" 2>&1 || { cat "$T/wrangler.log" >&2; exit 1; }; }
 start() {
@@ -37,6 +38,26 @@ DMG=https://github.com/$REPO/releases/download/v0.5.0/Leadertape-0.5.0.dmg
 python3 icons.py --check || fail "the logo"
 ok "public/logo.svg is the icon as it is (site/icons.py)"
 grep -q "^const REPO = \"$REPO\";" src/index.js || fail "src/index.js's REPO isn't mac/github-repo's ($REPO)"
+# The paper's colours, light and dark, the app's (web/src/index.css): the moving dots are drawn from them.
+python3 - ../web/src/index.css public/index.html <<'PY' || fail "the paper's colours aren't the app's"
+import re, sys
+app, site = (open(f).read() for f in sys.argv[1:])
+def block(text, *starts):                       # the rule after each of these in turn, to its first }
+    at = 0
+    for start in starts: at = text.index(start, at)
+    return text[at:text.index("}", at)]
+def colours(rule):
+    return {k: " ".join(v.split()) for k, v in re.findall(r"(--paper|--dot|--dot-loud):([^;]+);", rule)}
+bad = False
+for scheme, a, s in [("light", block(app, ":root {"), block(site, ":root {")),
+                     ("dark", block(app, ':root[data-theme="dark"] {'), block(site, "(prefers-color-scheme: dark)", ":root {"))]:
+    a, s = colours(a), colours(s)
+    if a != s or len(a) != 3:
+        print(f"  {scheme}: the app's {a}, the site's {s}", file=sys.stderr)
+        bad = True
+sys.exit(bad)
+PY
+ok "the paper's colours, light and dark, are the app's (web/src/index.css)"
 
 wr d1 execute COUNTS --file schema.sql
 start
@@ -47,6 +68,15 @@ for want in '<img src="/logo.svg"' '<link rel="icon" href="/logo.svg"' '<link re
   grep -qF "$want" "$T/body" || fail "the home page has no $want"
 done
 ok "the home page: the logo, the touch icon, the link preview's picture, Download, GitHub and Donate"
+for f in moving-paper.js moving-paper.css; do
+  curl -s -o "$T/$f" "$URL/$f"
+  cmp -s "$T/$f" "../web/src/$f" || fail "/$f isn't web/src/$f as it is"
+done
+for want in '<link rel="stylesheet" href="/moving-paper.css">' 'import { movingPaper } from "/moving-paper.js";' \
+    '<canvas class="paper" aria-hidden="true"></canvas>' '<div class="paper-static" aria-hidden="true"></div>'; do
+  grep -qF "$want" "$T/body" || fail "the home page has no $want"
+done
+ok "the app's moving dots: /moving-paper.js and .css are web/src's as they are, and the page uses them"
 curl -s -D "$T/headers" -o "$T/logo.svg" "$URL/logo.svg"
 grep -qi '^content-type: image/svg+xml' "$T/headers" && cmp -s "$T/logo.svg" public/logo.svg || fail "/logo.svg"
 [ "$(status "$URL/icon.png")" = 200 ] || fail "/icon.png"

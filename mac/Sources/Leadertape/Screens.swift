@@ -1,7 +1,7 @@
 // What the window shows when it isn't showing the page: the launch screen, while the engine starts, and the screen
 // for an engine that didn't start or stopped. Both in the page's own look (web/src/index.css): the dotted paper,
 // the mark, ink hairlines, square corners, one monospaced face. The launch screen's dots move, as the page's do
-// (web/src/Paper.tsx), livelier, while Leadertape starts.
+// (web/src/moving-paper.js), livelier, while Leadertape starts.
 
 import AppKit
 import CoreText
@@ -93,7 +93,7 @@ final class LaunchScreen: MovingPaper {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// The paper's dots moving as the page's do when it has just opened (web/src/Paper.tsx, at its liveliest, and the
+/// The paper's dots moving as the page's do when it has just opened (moving-paper.js, at its liveliest, and the
 /// same sums): haze, each dot's brightness drifting in large soft patches that slide across, and static, single dots
 /// turning into a character for under a second, as rarely as on the page. The haze is livelier than the page's
 /// calm: it's there while Leadertape starts, and the page settles from this to its calm. Still, as Paper draws it,
@@ -101,8 +101,8 @@ final class LaunchScreen: MovingPaper {
 class MovingPaper: Paper {
     private static let fps = 24.0
     private static let slot = 1.0 / 6, moment = 5
-    private static let offset = 0x7fffffff                        // Paper.tsx's OFFSET
-    private static let speed = 3.0, swing = 2.0, brighter = 0.92  // Paper.tsx's SPEED, SWING and BRIGHTER, lively
+    private static let offset = 0x7fffffff                        // moving-paper.js's OFFSET
+    private static let speed = 3.0, swing = 2.0, brighter = 0.92  // moving-paper.js's SPEED, SWING and BRIGHTER, lively
     private static let chance = 0.003                             // and its STATIC
     private static let chars = ["·", ":", "+", "×", "⠿", "∙", "⠂", "⠒"].map { c -> (CTLine, CGFloat, CGFloat) in
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: c, attributes: [
@@ -144,7 +144,7 @@ class MovingPaper: Paper {
         self.timer = timer
     }
 
-    /// Paper.tsx's `hash`, in the same whole-number arithmetic: a steady pseudo-random number in [0, 1).
+    /// moving-paper.js's `hash`, in the same whole-number arithmetic: a steady pseudo-random number in [0, 1).
     static func hash(_ i: Int, _ j: Int, _ k: Int) -> Double {
         func u(_ v: Int) -> UInt32 { UInt32(truncatingIfNeeded: v) }
         var h = (u(i) &* 0x27d4eb2d) ^ (u(j) &* 0x165667b1) ^ (u(k) &* 0x9e3779b1)

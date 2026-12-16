@@ -16,10 +16,24 @@
 <meta property="og:image:height" content="512">
 <meta property="og:image:alt" content="Leadertape's icon: a record drawn in squares, its label orange">
 <meta name="twitter:card" content="summary">
+<link rel="stylesheet" href="/moving-paper.css">
 <style>
-  :root { color-scheme: light dark; --ink: #111; --paper: #f7f7f5; --quiet: #666; }
-  @media (prefers-color-scheme: dark) { :root { --ink: #eee; --paper: #121212; --quiet: #999; } }
-  html { background: var(--paper); color: var(--ink); }
+  /* The app's colours (web/src/index.css: site/check.sh holds --paper, --dot and --dot-loud to the same), and its
+     dotted paper, still here and moving under moving-paper.js. On <html>, not <body>, as <body> is a column. */
+  :root { color-scheme: light dark; --ink: #111111; --paper: #f2f2f0; --mute: #6b6b6b;
+          --dot: rgb(0 0 0 / 0.14); --dot-loud: rgb(0 0 0 / 0.2688); }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #ececea; --paper: #0b0b0b; --mute: #8e8e8c;
+            --dot: rgb(255 255 255 / 0.09); --dot-loud: rgb(255 255 255 / 0.1728); }
+  }
+  html {
+    background-color: var(--paper);
+    background-image: radial-gradient(var(--dot) 0.75px, transparent 1px);
+    background-size: 16px 16px;
+    background-position: 8px 8px;
+    background-attachment: fixed;  /* with the canvas, which is fixed, if the page scrolls */
+    color: var(--ink);
+  }
   body { font: 16px/1.6 ui-monospace, "SF Mono", Menlo, monospace; max-width: 34rem; margin: 18vh auto; padding: 0 1.5rem; }
   header { display: flex; align-items: center; gap: 1rem; margin: 0 0 1.5rem; }
   header img { width: 72px; height: 72px; flex: none; }
@@ -27,9 +41,10 @@
   header p { margin: 0; }
   p { margin: 0 0 1rem; }
   a { color: var(--ink); text-underline-offset: .2em; }
-  .download { display: inline-block; padding: .5rem 1rem; border: 1px solid var(--ink); text-decoration: none; }
+  .download { display: inline-block; padding: .5rem 1rem; border: 1px solid var(--ink); text-decoration: none;
+              background: var(--paper); }
   .download:hover, .download:focus-visible { background: var(--ink); color: var(--paper); }
-  .quiet { color: var(--quiet); }
+  .quiet { color: var(--mute); }
 </style>
 </head>
 <body>
@@ -44,5 +59,21 @@
 <p><a class="download" href="/download">Download Leadertape</a></p>
 <p class="quiet">For macOS 14 or later, on a Mac with Apple silicon.</p>
 <p><a href="https://github.com/mygoodgomez/leadertape">GitHub</a> · <a href="https://github.com/sponsors/mygoodgomez">Donate</a></p>
+<canvas class="paper" aria-hidden="true"></canvas>
+<div class="paper-static" aria-hidden="true"></div>
+<script type="module">
+  // The app's moving dots (web/src/moving-paper.js), with its characters: none under Reduce motion, as it changes.
+  import { movingPaper } from "/moving-paper.js";
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const canvas = document.querySelector("canvas.paper"), noise = document.querySelector(".paper-static");
+  let paper = null;
+  const motion = () => {
+    paper?.stop();
+    paper = reduce.matches ? null : movingPaper(canvas, noise, () => true);
+  };
+  reduce.addEventListener("change", motion);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => paper?.recolour());
+  motion();
+</script>
 </body>
 </html>
