@@ -4,6 +4,17 @@ Each version's entry is what Leadertape's update window shows as "what's new": `
 into the update feed. An entry is a `## <version>` heading, then a few plain lines for the person updating: what they
 can do now, or what works better. No dates or commit names: the feed has the date.
 
+## 0.9.0
+
+The last beta before 1.0.
+
+- Tracks are found better when the release has no track lengths: the needle sitting in the run-out groove, and the side change, are no longer taken for gaps between tracks.
+- If the Mac goes to sleep while a side records (a laptop's lid closed), the recording stops and says so, instead of asking whether the interface was unplugged.
+- If the drive the files go on is ejected partway, Leadertape says to connect it, instead of saying it isn't allowed to use it.
+- In full screen, Leadertape's own title bar and sidebar button are at the top, with no grey bar over them.
+- Settings shows the update switch as soon as you answer whether to check for updates automatically.
+- The dots behind the page move gently, and keep still when Reduce motion is on.
+
 ## 0.5.0
 
 The first public beta of Leadertape. There are still bugs being worked out.
