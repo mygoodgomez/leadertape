@@ -1,8 +1,9 @@
 # The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, for every pull request and every push to
-# main. Only "All checks" is required before a pull request merges (the ruleset on main): it fails if any job here
-# failed or was cancelled. What no runner can do stays on the developer Mac: what's looked at by eye, a real interface,
-# mac/check.sh until it's reliable here, and everything to do with signing and releasing. No secrets: nothing here
-# signs, releases or asks Discogs.
+# main. "All checks" fails if any job here failed or was cancelled. It isn't required before a pull request merges:
+# "Checks on a Mac" is (the ruleset on main), posted by checks.sh, as macOS runners can keep a run waiting half an hour
+# or more. What no runner can do stays on the developer Mac: what's looked at by eye, a real interface, mac/check.sh
+# until it's reliable here, and everything to do with signing and releasing. No secrets: nothing here signs, releases
+# or asks Discogs.
 #
 # Quick, by running side by side what a Mac runs one after the other: the engine, the browser tests in Chromium, in
 # Safari's engine (split over two runners, as it's the slower), and the release tests, each on a runner of its own.
