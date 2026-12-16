@@ -243,7 +243,13 @@ say "The licences"
 L=$RES/licences
 mkdir -p "$L/python" "$L/python-packages" "$L/ffmpeg"
 cp "$ROOT/LICENSE" "$L/Leadertape-LICENSE.txt"
-tar -xf "$(fetch "$PBS_FULL" $PBS_FULL_SHA)" -C "$WORK" python/licenses
+# Unpacked by zstd itself, to a file, then taken from by tar. macOS's tar can't read .zst on its own and runs zstd
+# for it, and on a GitHub runner that failed with no more said than "Child process exited with status 1".
+command -v zstd >/dev/null || { echo "mac/build.sh needs zstd, for Python's licences: brew install zstd" >&2; exit 1; }
+FULL=$(fetch "$PBS_FULL" $PBS_FULL_SHA)
+zstd -q -d -f "$FULL" -o "$WORK/python-full.tar"
+tar -xf "$WORK/python-full.tar" -C "$WORK" python/licenses
+rm -f "$WORK/python-full.tar"
 # Tk and what it draws with (X11, fonts) were taken out, and their licences with them.
 for f in "$WORK"/python/licenses/LICENSE.*.txt; do
   case $(basename "$f") in
