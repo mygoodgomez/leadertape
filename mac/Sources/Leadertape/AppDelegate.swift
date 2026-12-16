@@ -253,6 +253,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             : theme == "dark" ? NSAppearance(named: .darkAqua) : nil
     }
 
+    /// Full screen: the empty toolbar that makes the title bar 38px is hidden with the menu bar, coming down with it,
+    /// as macOS would otherwise show it on its own over the top of the page, an opaque bar covering the page's title
+    /// bar (issue #43). (Not hidden by hand: shown again as full screen ends, it leaves the window's buttons too high.)
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = [])
+        -> NSApplication.PresentationOptions {
+        proposed.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+    }
+
     func windowWillEnterFullScreen(_ notification: Notification) {
         fullScreen = true
         send("window", ["fullscreen": true])

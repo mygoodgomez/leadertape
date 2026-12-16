@@ -216,8 +216,8 @@ interrupted on the next start.
 **The window.** One window. Full-size content, the title hidden, the window buttons in the page's 78px at the left of
 its 38px title bar (an empty toolbar in the unified compact style); at least 1100 × 700; its size and place
 remembered; its background, its buttons and the shell's own screens follow the page's theme (`themeChanged`), and
-start the next launch as the page last had them, so nothing flashes white. Full screen sends the page `window` as it
-begins and ends. Dragging the window by the page's title bar is decided by the shell in `mouseDown`, from where the
+start the next launch as the page last had them, so nothing flashes white. Full screen hides the toolbar with the menu bar (`.autoHideToolbar`: shown, macOS would put it over
+the page's title bar as an opaque bar), and sends the page `window` as it begins and ends. Dragging the window by the page's title bar is decided by the shell in `mouseDown`, from where the
 page says its title bar and the things in it to click are (`titleBar`): a message from the page would come after the
 press is over. A double-click there zooms, as the Mac's setting says.
 
