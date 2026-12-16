@@ -721,11 +721,12 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
 
 /** In the Mac app, when macOS doesn't let Leadertape record: its Microphone permission covers the interface too, and
  * refused, a recording is silent with nothing else to say why. Refused, macOS doesn't ask again by itself, so a
- * button has it asked again (or opens System Settings where it can't be). Nothing in a browser. */
+ * button has it asked again (or opens System Settings where it can't be). Where macOS asks only once Leadertape opens
+ * again (`reopen`: macOS 14), a button for that. Nothing in a browser. */
 function MicrophoneRefused() {
   const allowed = useMicrophoneAllowed();
   const microphone = useSystemSettings()?.microphone;
-  if (allowed !== "denied" && allowed !== "restricted") return null;
+  if (allowed !== "denied" && allowed !== "restricted" && allowed !== "reopen") return null;
   // Where macOS can't be made to ask again: System Settings, at Microphone in this macOS's words (systemSettings.ts).
   const otherwise = !microphone ? "System Settings opens."
     : microphone.opens ? `System Settings opens at ${microphone.pane}.`
@@ -738,6 +739,14 @@ function MicrophoneRefused() {
           {...help(`macOS asks again whether Leadertape may record. Where it can't, ${otherwise}`)}>
           Ask for permission again
         </Button>
+      ) : allowed === "reopen" ? (
+        <>
+          <span>macOS will ask when Leadertape opens again.</span>
+          <Button variant="ghost" onClick={host.openAgain}
+            {...help("Leadertape quits and opens again. If something's running, it asks first, as quitting does.")}>
+            Open Leadertape again
+          </Button>
+        </>
       ) : <span>This Mac's administrator decides that.</span>}
     </p>
   );

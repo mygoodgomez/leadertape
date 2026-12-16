@@ -47,6 +47,8 @@ extension AppDelegate: WKScriptMessageHandler {
             writeInfo()
         case "askForMicrophone":
             askForMicrophoneAgain()
+        case "openAgain":
+            openAgain()
         case "setAppSwitch":
             guard args.count == 2, let switchName = args[0] as? String, let on = (args[1] as? NSNumber)?.boolValue,
                   switchName.allSatisfy({ $0.isLetter || $0 == "_" }) else { return }
