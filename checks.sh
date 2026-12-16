@@ -9,24 +9,53 @@
 # tests and mac/check.sh, site/check.sh. Not the waiting tests three times: run those by hand when a test that waits
 # on something changes (AGENTS.md says how).
 #
-# The pull request's head commit is checked out in a temporary worktree with its own venv, so the page is built and
-# the tests run from exactly that commit, whatever is checked out or changed here: the status says that commit passed.
+# The commit checked is the pull request's branch as it is on GitHub when the run starts. Just after a push, GitHub
+# takes a few seconds to move the pull request on to it, so the run waits for that (up to two minutes), or it would
+# check, and post on, the commit before. Run from that branch, it stops if what's here isn't what's on GitHub: push
+# first. If the pull request moves on while it runs, it says so at the end: the status is the older commit's.
+#
+# That commit is checked out in a temporary worktree with its own venv, so the page is built and the tests run from
+# exactly that commit, whatever is checked out or changed here: the status says that commit passed.
 # The status is pending while it runs, then success or failure with the counts; a run stopped early says so. The log
 # is kept in ~/Library/Logs/leadertape-checks. The tests point Leadertape's folders at temporary ones themselves.
 set -euo pipefail
 
 CONTEXT="Checks on a Mac"
-MAIN=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the main checkout, for its caches
-cd "$MAIN"
-
+HERE_BRANCH=$(git rev-parse --abbrev-ref HEAD)     # what's checked out where it's run, before going to the main checkout
+HERE_SHA=$(git rev-parse HEAD)
 if [ $# -gt 0 ]; then
   PR=$1
 else
-  PR=$(gh pr view --json number --jq .number) || { echo "checks.sh: no pull request for this branch: give its number" >&2; exit 2; }
+  PR=$(gh pr view --json number --jq .number) \
+    || { echo "checks.sh: no pull request for $HERE_BRANCH: give its number" >&2; exit 2; }
 fi
-read -r SHA STATE <<<"$(gh pr view "$PR" --json headRefOid,state --jq '"\(.headRefOid) \(.state)"')"
+MAIN=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the main checkout, for its caches
+cd "$MAIN"
+
+IFS=$'\t' read -r STATE BRANCH HEAD_REPO FORK <<<"$(gh pr view "$PR" \
+  --json state,headRefName,headRepository,headRepositoryOwner,isCrossRepository \
+  --jq '[.state, .headRefName, "\(.headRepositoryOwner.login)/\(.headRepository.name)", .isCrossRepository] | @tsv')"
 [ "$STATE" = OPEN ] || { echo "checks.sh: pull request #$PR is $STATE" >&2; exit 2; }
-git fetch -q origin main "pull/$PR/head"
+if [ "$FORK" = true ]; then FROM="https://github.com/$HEAD_REPO.git"; else FROM=origin; fi
+
+# The branch as it is on GitHub now: a push changes it at once, the pull request a few seconds later.
+TIP=$(git ls-remote "$FROM" "refs/heads/$BRANCH" | cut -f1)
+[ -n "$TIP" ] || { echo "checks.sh: #$PR's branch, $BRANCH, isn't on GitHub" >&2; exit 2; }
+if [ "$HERE_BRANCH" = "$BRANCH" ] && [ "$HERE_SHA" != "$TIP" ]; then
+  echo "checks.sh: $BRANCH is at ${HERE_SHA:0:12} here and ${TIP:0:12} on GitHub: push (or pull), then run it again" >&2
+  exit 2
+fi
+waited=""
+for _ in $(seq 60); do
+  SHA=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+  [ "$SHA" = "$TIP" ] && break
+  [ -n "$waited" ] || { echo "Waiting for GitHub to move #$PR on to ${TIP:0:12}..."; waited=1; }
+  sleep 2
+done
+[ "$SHA" = "$TIP" ] \
+  || { echo "checks.sh: after two minutes #$PR is still at ${SHA:0:12} on GitHub, not ${TIP:0:12}: run it again" >&2; exit 2; }
+git fetch -q origin main
+git fetch -q "$FROM" "refs/heads/$BRANCH"
 git cat-file -e "$SHA^{commit}"
 
 LOGS=~/Library/Logs/leadertape-checks
@@ -150,4 +179,8 @@ else
 fi
 posted=1
 echo "Posted \"$CONTEXT\" on ${SHA:0:12}: $([ $failed = 0 ] && echo success || echo failure). Log: $LOG"
+now=$(gh pr view "$PR" --json headRefOid --jq .headRefOid || true)
+if [ -n "$now" ] && [ "$now" != "$SHA" ]; then
+  echo "#$PR has moved on to ${now:0:12} since this run began: this was ${SHA:0:12}'s. Run it again for the new one."
+fi
 exit $failed
