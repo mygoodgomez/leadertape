@@ -259,9 +259,9 @@ class RecordResult(Out):
     file: str | None                 # the recording's name, in the Recordings folder
     job: str | None                  # its rip
     seconds: float
-    # Why it stopped by itself (input_lost: unplugged; rate_changed: another app set the interface to another sample
-    # rate); null: Stop.
-    reason: Literal["end", "disk", "input_lost", "rate_changed"] | None
+    # Why it stopped by itself (input_lost: unplugged; slept: the Mac went to sleep; rate_changed: another app set the
+    # interface to another sample rate); null: Stop.
+    reason: Literal["end", "disk", "input_lost", "slept", "rate_changed"] | None
     problem: str | None              # what went wrong, when something did: Find tracks doesn't start
 
 

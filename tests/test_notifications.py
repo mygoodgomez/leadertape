@@ -8,7 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import LeadertapeError, events
+from leadertape import LeadertapeError, events, inputs
 from leadertape.server.app import create_app
 
 import takes as T
@@ -244,6 +244,17 @@ def test_a_take_whose_input_goes_away_notifies(client, sent, tmp_path):
     assert client.recorder.wait(60)["result"]["reason"] == "input_lost"
     name = client.get(f"/api/jobs/{rip}").json()
     assert heard(sent) == [f"Recording stopped at 0:20: the interface went away. {_name(name['created'])}"]
+
+
+def test_a_take_stopped_by_the_mac_sleeping_says_so(client, sent, tmp_path):
+    take = T.take(T.up(3), *T.side(music_secs=40))
+    client.fake.update(file=str(write(tmp_path / "take.wav", take)), speed=8, stall_at=20.0, sleep_at=19.5)
+    rip = client.post("/api/record", json={}).json()["job"]
+    result = client.recorder.wait(60)["result"]
+    assert result["reason"] == "slept"
+    name = client.get(f"/api/jobs/{rip}").json()
+    at = inputs.format_length(result["seconds"])                  # (asleep at 0:19.5, and quiet from 0:20)
+    assert heard(sent) == [f"Recording stopped at {at}: the Mac went to sleep. {_name(name['created'])}"]
 
 
 def test_check_level_losing_its_input_doesnt_notify(client, sent, tmp_path):

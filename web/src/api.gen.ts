@@ -458,7 +458,7 @@ export interface RecordResult {
   file: string | null;
   job: string | null;
   seconds: number;
-  reason: "end" | "disk" | "input_lost" | "rate_changed" | null;
+  reason: "end" | "disk" | "input_lost" | "slept" | "rate_changed" | null;
   problem: string | null;
 }
 
