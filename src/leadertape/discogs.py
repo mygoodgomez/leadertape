@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from . import LeadertapeError, paths
+from . import search as search_
 from .metadata import Release, Track, best_title_match, client, norm
 
 API = "https://api.discogs.com"
@@ -98,24 +99,39 @@ NO_KEY = ("Discogs needs a token to read a link or look a release up. Make a fre
 TURNED_AWAY = "Discogs turned Leadertape's key away. " + NO_KEY.split(". ", 1)[1]
 
 
-def _get(path: str, params: dict | None = None) -> dict:
-    global _turned_away
+QUICK_TIMEOUT = 5.0         # (s) a search from the release info box: one try, no longer
+REST = 60.0                 # (s) a search lets Discogs be, once it's said it's at its limit
+_rest_until = 0.0           # (time.monotonic) until when
+
+
+def _get(path: str, params: dict | None = None, *, quick: bool = False) -> dict:
+    """Discogs's answer. ID tracks is patient: it waits out the limit and tries again. A search from the release info
+    box (`quick`) asks once, for 5 s at most, and once Discogs says it's at its limit, it's let be for a minute."""
+    global _turned_away, _rest_until
     tok, app = token(), app_key()
     if not tok and (not app or _turned_away):
         raise LeadertapeError(TURNED_AWAY if app else NO_KEY)
+    if quick and time.monotonic() < _rest_until:
+        raise LeadertapeError("Discogs is at its limit for a minute.")
     url = f"{API}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
     headers = {"User-Agent": client(),
                "Authorization": f"Discogs token={tok}" if tok else f"Discogs key={app[0]}, secret={app[1]}"}
     req = urllib.request.Request(url, headers=headers)
-    for attempt in range(4):
+    for attempt in range(1 if quick else 4):
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=QUICK_TIMEOUT if quick else 30) as r:
                 if r.headers.get("X-Discogs-Ratelimit-Remaining") == "0":
-                    time.sleep(60)
+                    if quick:
+                        _rest_until = time.monotonic() + REST
+                    else:
+                        time.sleep(60)
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
+            if e.code == 429 and quick:
+                _rest_until = time.monotonic() + REST
+                raise LeadertapeError("Discogs is at its limit for a minute.") from e
             if e.code == 429 and attempt < 3:
                 time.sleep(20 * (attempt + 1))
                 continue
@@ -129,9 +145,13 @@ def _get(path: str, params: dict | None = None) -> dict:
                 raise LeadertapeError(f"Discogs has no {path.strip('/').replace('s/', ' ', 1)}; check the link.") from e
             raise LeadertapeError(f"Discogs API error {e.code} for {path}") from e
         except urllib.error.URLError as e:
-            if attempt == 3:
+            if quick or attempt == 3:
                 raise LeadertapeError(f"Couldn't reach Discogs: {e}") from e
             time.sleep(3)
+        except (OSError, ValueError) as e:      # (a timeout while reading, or not JSON)
+            if quick:
+                raise LeadertapeError(f"Couldn't reach Discogs: {e}") from e
+            raise
     raise AssertionError
 
 
@@ -181,8 +201,18 @@ def earliest_vinyl(master_id: int) -> int:
     return int(_get(f"/masters/{master_id}")["main_release"])
 
 
+_masters: dict[int, int] = {}       # a release read → its master, if it has one (for its other pressings)
+
+
+def master_of(release_id: int) -> int | None:
+    """The master of a release `get_release` read, if it has one."""
+    return _masters.get(release_id)
+
+
 def get_release(release_id: int) -> Release:
     d = _get(f"/releases/{release_id}")
+    if d.get("master_id"):
+        _masters[release_id] = int(d["master_id"])
     main_artist = credited(d.get("artists", [])) or "Various"
     tracks = []
     for t in d.get("tracklist", []):
@@ -240,3 +270,53 @@ def find_release(artist: str, album: str, titles: list[str], catno: str = "") ->
             if all(best_title_match(t, rel.tracks) for t in titles):
                 return rel
     return None
+
+
+# --- the search from the release info box (see search.py) ---------------------------------------------------------
+
+SITE = "https://www.discogs.com"
+
+
+def search(line: str) -> list[search_.Hit]:
+    """The pressings a line typed in the release info box finds: its words, and when it's short its catalogue number
+    without spaces or dashes too ("WARP CD 21" as "WARPCD21": the words alone find it as written only), and a barcode
+    as one. One request for the words; one more for each of the others it needs."""
+    want = search_.wanted(line)
+    asks = [{"q": want["words"]}]
+    if "catno" in want and search_.catno_key(want["catno"]) != want["catno"].upper():
+        asks.append({"catno": search_.catno_key(want["catno"])})
+    if "barcode" in want:
+        asks.append({"barcode": want["barcode"]})
+    hits: list[search_.Hit] = []
+    for ask in asks:
+        for r in _get("/database/search", {**ask, "type": "release", "per_page": 50}, quick=True).get("results", []):
+            if r.get("type", "release") == "release" and r.get("id") and not any(h.id == str(r["id"]) for h in hits):
+                hits.append(_hit(r))
+    return hits
+
+
+def pressings(master_id: int, artist: str) -> list[search_.Hit]:
+    """Every pressing of a master (its versions), as hits of `artist`'s: one request."""
+    got = _get(f"/masters/{master_id}/versions", {"per_page": 100, "sort": "released", "sort_order": "asc"}, quick=True)
+    return [_hit({**v, "title": f"{artist} - {v.get('title', '')}", "master_id": master_id,
+                  "format": [f.strip() for f in re.split(r",\s*", v.get("format") or "") if f.strip()]
+                            + list(v.get("major_formats") or []),
+                  "label": [v["label"]] if v.get("label") else [], "year": (v.get("released") or "")[:4]})
+            for v in got.get("versions", []) if v.get("id")]
+
+
+def _hit(r: dict) -> search_.Hit:
+    """A search's result (or a master's version) as a hit."""
+    artist, _, title = (r.get("title") or "").partition(" - ")
+    formats = list(dict.fromkeys(f for f in r.get("format") or [] if f))
+    barcode = next((d for b in r.get("barcode") or [] if len(d := re.sub(r"\D", "", b)) >= 8), "")
+    catno = (r.get("catno") or "").strip()
+    uri = r.get("uri") or f"/release/{r['id']}"
+    thumb = r.get("thumb") or ""
+    year = "" if str(r.get("year") or "0") == "0" else str(r["year"])
+    return search_.Hit(
+        source="discogs", id=str(r["id"]), link=uri if uri.startswith("http") else SITE + uri,
+        artist=clean_artist(artist), title=title or artist, year=year, date=year, country=r.get("country") or "", label=clean_artist((r.get("label") or [""])[0]),
+        catno="" if catno.lower() == "none" else catno, barcode=barcode, formats=formats,
+        vinyl="Vinyl" in formats, cover=search_.cover_path(thumb) if thumb and "spacer.gif" not in thumb else None,
+        album=f"discogs:master:{r['master_id']}" if r.get("master_id") else "")

@@ -7,6 +7,7 @@ import { host } from "./host";
 import type {
   Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, FoldersNow, InputDevices, Saved, Job, JobSettings, LocalRecording, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
+  AlbumFound, Lookup, SearchAnswer,
   SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
@@ -15,7 +16,7 @@ export type {
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
-  Split, Status, TracklistCheck, TracklistQuestion, Variant,
+  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, Lookup, Pressing, SearchAnswer,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -205,6 +206,16 @@ export const api = {
   report: (id: string) => call<Report>("GET", `/api/jobs/${id}/report/data`),
   /** What Leadertape makes of a tracklist (text or a release link), or what it needs added. */
   checkTracklist: (text: string) => call<TracklistCheck>("POST", "/api/tracklist/check", { text }),
+  /** The pressings a line typed in the release info box finds, grouped by album; `again`: what a catalog that hadn't
+   * answered yet adds. */
+  search: (line: string, again = false) => call<SearchAnswer>("POST", "/api/search", { line, again }),
+  /** Every pressing of an album found: for "N more pressings". */
+  pressings: (album: AlbumFound) => call<AlbumFound>("POST", "/api/search/pressings",
+    { artist: album.artist, title: album.title, albums: album.albums }),
+  /** For a typed list, the release ID tracks will look up. */
+  lookup: (text: string) => call<Lookup>("POST", "/api/tracklist/lookup", { text }),
+  /** "Keep it": the release picked stays, though it may not fit the recording. */
+  keepFit: (id: string) => call<Job>("POST", `/api/jobs/${id}/fit/keep`),
   /** Recording from the audio interface: the inputs there are now, and the take. */
   inputs: () => call<InputDevices>("GET", "/api/record/inputs"),
   recordStatus: () => call<RecordStatus>("GET", "/api/record"),

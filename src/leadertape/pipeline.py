@@ -799,7 +799,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
     unreached = []
     for cat in searched:
         try:
-            rel = cat.find(artist, album, titles, catno)
+            rel = looked_up(cat, artist, album, titles, catno, services)
         except LeadertapeError as e:          # offline, or the catalog is down: the tracklist is enough to go on
             log(f"  Couldn't search {cat.label}: {e}")
             unreached.append(cat.label)
@@ -819,6 +819,52 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
         why += f" ({' and '.join(unreached)} couldn't be reached)"
     report.warn(f"{album or first.title} {why}, so it's tagged from the tracklist alone. {hint}", "release")
     return tracklist_release(members)
+
+
+LOOKUPS_KEPT_FOR = 6 * 3600        # (s) a lookup's release is kept this long (Discogs's terms: 6 hours at most)
+
+
+def looked_up(cat, artist: str, album: str, titles: list[str], catno: str, services: Services
+              ) -> metadata.Release | None:
+    """`cat.find`'s release, kept a while in `services.lookups` when that's given: the same lookup isn't asked
+    for again (the page's, then ID tracks'). A copy each time: the release found is changed as it's used."""
+    if services.lookups is None:
+        return cat.find(artist, album, titles, catno)
+    key = (cat.name, artist, album, tuple(titles), catno)
+    now = time.monotonic()
+    for old in [k for k, (at, _) in services.lookups.items() if now - at > LOOKUPS_KEPT_FOR]:
+        del services.lookups[old]
+    if key not in services.lookups:
+        services.lookups[key] = (now, cat.find(artist, album, titles, catno))
+    return copy.deepcopy(services.lookups[key][1])
+
+
+def lookup(text: str, services: Services) -> tuple[metadata.Release | None, str]:
+    """The release ID tracks will look up for a typed list (one release, with its artist and album, and no link),
+    as `find_release` will find it, and the line searched for it ("Artist Album"); (None, "") for anything else, or
+    when no catalog finds it. A catalog that can't be reached raises, as in `find_release`."""
+    try:
+        t = tracklist.parse(text)
+    except tracklist.Unreadable:
+        return None, ""
+    if len(t.blocks) != 1 or t.blocks[0].link or not t.blocks[0].artist or not t.blocks[0].album:
+        return None, ""
+    block = t.blocks[0]
+    members = [item_of(r, block, "other") for r in filter_only(block.rows, block, None)]
+    if not members:
+        return None, ""
+    artist, titles = discogs.clean_artist(block.artist), [it.title for it in members]
+    line = f"{artist} {block.album}"
+    unreached = None
+    for cat in (c for c in services.catalogs if c.searchable):
+        try:
+            if rel := looked_up(cat, artist, block.album, titles, block.catno, services):
+                return rel, line
+        except LeadertapeError as e:
+            unreached = unreached or e
+    if unreached:
+        raise unreached
+    return None, line
 
 
 def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, report: Report) -> None:

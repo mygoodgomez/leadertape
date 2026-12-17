@@ -7,7 +7,7 @@ import { refreshActivity, ripName } from "./activity";
 import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
-import { ReleaseInfoField, sendable, useRipTracklist } from "./Tracklist";
+import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
 import { Button, Callout, Icon, Section, cx, useConfirmDelete, help, whatGoes } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
@@ -68,11 +68,13 @@ export function StageStrip({ job }: { job: Job }) {
 export function BeforeTracks({ job, onChanged, onJob, notice }: {
   job: Job; onChanged: () => void; onJob?: (job: Job) => void; notice?: ReactNode;
 }) {
-  const tracklist = useRipTracklist(job.id, onJob);
+  // A release picked is checked against the recording, once it's in: its stream is followed again for the answer.
+  const tracklist = useRipTracklist(job.id, (j) => { onJob?.(j); if (j.fit?.state === "checking") onChanged(); });
   const field = (empty?: ReactNode) => (
     <>
       <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} empty={empty}
-        cover={job.art_url} disabled={!tracklist.loaded} />
+        cover={job.art_url} disabled={!tracklist.loaded} memo={job.id} fit={job.fit}
+        onKeep={async () => { onJob?.(await api.keepFit(job.id)); onChanged(); }} />
       {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
     </>
   );
@@ -106,8 +108,11 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
   const confirmDelete = useConfirmDelete();
   const stopped = STOPPED.includes(job.status);
   const ready = tracklist.loaded && tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
+  const misfit = job.fit?.state === "misfit" && job.fit.link === tracklist.text.trim();
   const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Paste a link to the release, or its tracklist, first."
-    : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly." : null;
+    : isSearch(tracklist.text) ? "Pick the release from the results, or type its tracks."
+    : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly."
+    : misfit ? "The release picked may not be the one recorded: pick another, or keep it." : null;
   // What's needed first; otherwise, for a recording to check, what Start again does.
   const hint = why ?? (job.take_problem && job.recorded_here ? "The recording goes to the Trash; the rip stays, to record again." : null);
 
@@ -159,7 +164,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
           {hint && <p className="ml-2 min-w-0 truncate text-sm text-mute">{hint}</p>}
         </div>
         <span {...help(why ?? undefined)}>
-          <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || busy !== null}>
+          <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || misfit || busy !== null}>
             {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")
               : <>{job.take_problem ? "ID tracks anyway" : "ID tracks"} <span aria-hidden>→</span></>}
           </Button>

@@ -2,9 +2,10 @@
 // as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, problem, type Job, type ReleaseRead, type TracklistCheck } from "./api";
+import { api, problem, type FitCheck, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { everyWhileShown } from "./activity";
 import { useDiscogs } from "./discogs";
+import { FitLine, FitWarning, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useSearch } from "./ReleaseSearch";
 import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
 
 /** "How to type it": the release info's forms, in a modal, for anyone who'd rather read than guess. */
@@ -47,6 +48,12 @@ function FormatGuide() {
 https://www.discogs.com/release/…   (or /master/…)` : "") + `
 https://musicbrainz.org/release/…`}</div>
         <p className="text-mute">{discogs && "A Discogs master is read as its earliest vinyl pressing. "}A link to another shop can't be read: paste its page instead.</p>
+      </Part>
+
+      <Part title="A search">
+        <p>One line that isn't a link (the artist and album, the catalogue number on the spine, or the barcode) is searched for on {discogs ? "Discogs and MusicBrainz" : "MusicBrainz"} when you stop typing. Pick the pressing you have from what's found, and its link goes in the box. Press Return after the first line to type the tracks instead.</p>
+        <div className={code}>{`burial untrue
+HDBLP002`}</div>
       </Part>
 
       <Part title="A copied page">
@@ -95,10 +102,13 @@ export function useCheck(text: string): Checked | null {
 /** What Leadertape makes of `text`: the text it was asked about, which typing since may have changed. */
 export type Checked = TracklistCheck & { text: string };
 
-/** Whether the text can go to the rip: nothing (none), or something Leadertape reads. */
+/** Whether the text can go to the rip: nothing (none), or something Leadertape reads. A search isn't: it's words to
+ * find the release by, not the release info. */
 export function sendable(text: string, check: TracklistCheck | null): boolean {
-  return !text.trim() || (check !== null && check.readable);
+  return !text.trim() || (!isSearch(text) && check !== null && check.readable);
 }
+
+export { isSearch };
 
 /** The three ways to give it, side by side under the empty box, a link and a typed list each with an example. */
 const hints = (discogs: boolean): [string, string, string?][] => [
@@ -109,30 +119,57 @@ const hints = (discogs: boolean): [string, string, string?][] => [
     "DJ Koze – Pick Up\nA  Pick Up (12\" Extended Disco Version)  10:01\nB  The Love Truck  9:50"],
 ];
 
+/** The release info box's search, its pick and the pick's check against the recording, given to ReleaseInfoField:
+ * `memo` names the box (a rip's id, or "new"), so "Back to the results" outlives it being drawn anew; `fit` and
+ * `onKeep`, on a rip whose recording is in. */
+type SearchProps = { memo?: string; fit?: FitCheck | null; onKeep?: () => Promise<void> };
+
 /** The release info box, the same on New rip, while recording, and on a rip before its tracks are ID'd: a label
  * (with the guide by it), the field at full width, a line for a link and growing with typed lines; under it, what
  * Leadertape made of it. Empty: the three ways to give it (or `empty`, instead). A question (is this line the
  * artist or the album?): the question at the left, with a button for each answer, and the tracks as read so far
  * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
  * at the right (with no tracks listed, as for a link on its own, the releases across the whole width), then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
-export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false }: {
+export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false, memo = "new", fit = null, onKeep }: {
   text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
   cover?: string | null; disabled?: boolean;
-}) {
+} & SearchProps) {
   const discogs = useDiscogs();
+  const box = useRef<HTMLTextAreaElement>(null);
   const link = /^\s*\S+:\/\/\S+\s*$/.test(text);
   const rows = link ? 1 : Math.min(Math.max(text.split("\n").length + 1, 3), 14);
-  const now = text.trim() ? check : null;
+  const searching = useSearch(text);
+  const now = text.trim() && !searching ? check : null;
   const read = now?.readable ? now : null;
   // An answer is the whole text rewritten: asked only while the text is still the one the question is about.
   const question = now && !now.readable && now.text === text ? now.question : null;
+  // The pick (from this box's search), and how it fits the recording, when it's still what's in the box.
+  const pick = usePick(memo, text);
+  const fitNow = fit && fit.link === text.trim() ? fit : null;
+  const lookup = useLookup(text, !!read && read.listed.length > 0 && !/\S+:\/\//.test(text));
+  const back = pick.words ? () => onText(pick.words!) : null;
+  // With no words to go back to (the page was opened again since), the warning's button empties the box to search.
+  const searchAgain = () => { onText(""); box.current?.focus(); };
+  const warning = fitNow?.state === "misfit" && onKeep && (
+    <div className="mt-4"><FitWarning fit={fitNow} onBack={back ?? searchAgain} backLabel={back ? undefined : "Search again"} onKeep={onKeep} /></div>
+  );
+  function picked(link: string, words: string) {
+    pick.remember(words, link);
+    onText(link);
+    box.current?.blur();                 // so the next key doesn't edit the link
+  }
+  /** Another release for a typed list: its link on a Link: line under the first line, the tracks as typed. */
+  function linked(url: string) {
+    const lines = text.split("\n").filter((l) => !/^\s*link\s*:/i.test(l));
+    onText([lines[0], `Link: ${url}`, ...lines.slice(1)].join("\n"));
+  }
   return (
     <div className="@container">
       <div className="mb-2 flex items-baseline justify-between gap-4">
-        <Label>A release link, a copied Discogs page, or the tracks typed</Label>
+        <Label>A release link, the tracks typed, or what to search for</Label>
         <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
       </div>
-      <textarea value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
+      <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
         aria-label="Release info" placeholder="Paste or type here"
         className={cx("block w-full resize-y border border-ink bg-panel px-3 py-2 font-mono text-[13px] leading-relaxed",
           "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
@@ -155,7 +192,15 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
               </div>
             ))}
           </div>
-        )) : question ? (
+        )) : searching ? (
+          <SearchResults searching={searching} onPick={(p, words) => picked(p.link, words)} />
+        ) : read && pick.pressing ? (
+          <>
+            <PickedCard pressing={pick.pressing} onBack={back}>{fitNow && <FitLine fit={fitNow} />}</PickedCard>
+            {warning}
+            {note && <p className="mt-4 text-mute">{note}</p>}
+          </>
+        ) : question ? (
           <div className="grid grid-cols-2 gap-6">
             <Callout title={question.ask}>
               <p>{question.why}</p>
@@ -173,11 +218,14 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
             {/* The tracks at the right; with none listed (a link on its own), what was read takes the whole width. */}
             <div className={cx("grid gap-6", read.listed.length > 0 && "grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
               <div className="space-y-4">
-                {read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
+                {lookup ? <LookupCard found={lookup.found} line={lookup.line} onLink={linked} />
+                  : read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
+                {fitNow && <FitLine fit={fitNow} />}
                 {read.notes.map((n) => <p key={n} className="text-mute">{n}</p>)}
               </div>
               <Tracks check={read} />
             </div>
+            {warning}
             {note && <p className="mt-4 text-mute">{note}</p>}
           </>
         ) : null}

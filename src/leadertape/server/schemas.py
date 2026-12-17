@@ -443,6 +443,67 @@ class TracklistCheck(Out):
                                      # first answer that reads would have them
 
 
+class SearchLine(BaseModel):
+    line: str = Field(max_length=500)
+    again: bool = False              # asked again for what the catalogs still to answer add (see SearchAnswer.waiting)
+
+
+class Pressing(Out):
+    """One pressing found: Discogs's, MusicBrainz's, or both when they're the same pressing (then Discogs's data)."""
+    link: str                        # what a pick puts in the box: Discogs's, when it's there
+    discogs: str                     # its page at each catalog, or ""
+    musicbrainz: str
+    artist: str
+    title: str
+    year: str
+    country: str
+    label: str
+    catno: str
+    formats: list[str]               # as the catalog says them: ["Vinyl", '12"', "EP"]
+    vinyl: bool
+    tracks: int | None               # how many, when a catalog said
+    cover: str | None                # a small picture, from the engine (GET /api/search/cover)
+
+
+class AlbumFound(Out):
+    """One album's pressings found, vinyl first, then the earliest."""
+    artist: str
+    title: str
+    pressings: list[Pressing]
+    albums: list[str]                # for the rest of its pressings (POST /api/search/pressings)
+
+
+class SearchAnswer(Out):
+    line: str                        # the line searched, its spaces tidied
+    albums: list[AlbumFound]
+    waiting: list[str]               # catalogs still to answer ("MusicBrainz"): ask again, `again`, for what they add
+    failed: list[str]                # catalogs that couldn't answer
+    asked: list[str]                 # every catalog asked
+
+
+class AlbumAsked(BaseModel):
+    artist: str = Field(max_length=500)
+    title: str = Field(max_length=500)
+    albums: list[str] = Field(max_length=4)
+
+
+class Lookup(Out):
+    """The release ID tracks will look up for a typed list, as it will find it."""
+    found: Pressing | None           # None: none found, or the text isn't one release typed with its artist and album
+    line: str                        # what to search for the others ("Not this one?"): "" when there's none
+    problem: str                     # why it couldn't be looked up (a catalog that couldn't be reached), or ""
+
+
+class FitCheck(Out):
+    """The release picked (a link on its own), checked against the recording."""
+    link: str
+    state: Literal["checking", "fits", "misfit", "unknown", "kept"]
+    says: str                        # why it doesn't fit (naming a pressing that does, when one was found), or why it
+                                     # couldn't be told
+    other: str                       # the link of a pressing that fits, when one was found
+    hold: bool                       # ID tracks waits for it: it starts once it fits, can't be told, or is kept
+
+
 class CoverKept(Out):
     name: str                        # for PlanEdit.covers
 
@@ -511,6 +572,8 @@ class Job(Out):
     checksum: str | None             # the recording's sha256, once read: how "Locate…" knows it
     missing: bool                    # its recording isn't where it was (moved, renamed, deleted, a disk unplugged)
     not_allowed: str | None          # Leadertape isn't allowed to read its recording there: the sentence that says so
+    fit: FitCheck | None             # the release picked, checked against the recording: on a recorded rip, at the pick;
+                                     # after a take, before ID tracks starts
     version: int
 
 
