@@ -75,9 +75,9 @@ for want in '<img src="/logo.svg"' '<link rel="icon" href="/logo.svg"' '<link re
     '<meta property="og:image" content="https://leadertape.app/icon.png">' '<a class="btn" href="/download">' \
     "<a class=\"br\" href=\"https://github.com/$REPO\">GitHub</a>" \
     '<a class="br" href="https://github.com/sponsors/mygoodgomez">Donate</a>' \
-    '<meta name="description" content="Leadertape: rip vinyl into tagged tracks, on a Mac.">' \
+    '<meta name="description" content="Leadertape: rip vinyl into cleaned, tagged tracks.">' \
     '<meta property="og:title" content="Leadertape">' \
-    '<meta property="og:description" content="Rip vinyl into tagged tracks, on a Mac.">'; do
+    '<meta property="og:description" content="Rip vinyl into cleaned, tagged tracks.">'; do
   grep -qF "$want" "$T/body" || fail "the home page has no $want"
 done
 ok "the home page: the logo, the touch icon, the link preview's picture, title and words, Download, GitHub and Donate"
