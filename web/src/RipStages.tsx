@@ -112,6 +112,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
   const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Paste a link to the release, or its tracklist, first."
     : isSearch(tracklist.text) ? "Pick the release from the results, or type its tracks."
     : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly."
+    : misfit && job.fit?.speed ? "Part of the recording may be at the wrong speed: record it again, or keep it."
     : misfit ? "The release picked may not be the one recorded: pick another, or keep it." : null;
   // What's needed first; otherwise, for a recording to check, what Start again does.
   const hint = why ?? (job.take_problem && job.recorded_here ? "The recording goes to the Trash; the rip stays, to record again." : null);

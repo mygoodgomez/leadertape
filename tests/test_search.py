@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import LeadertapeError, discogs, musicbrainz, search
+from leadertape import LeadertapeError, discogs, fitting, musicbrainz, recorded, search
 from leadertape.metadata import Release, Track
 from leadertape.search import Hit
 from leadertape.server.app import create_app
@@ -388,6 +388,36 @@ def test_a_release_whose_lengths_couldnt_be_had_says_so_and_isnt_held(client, fe
     assert job["fit"]["says"] == ("Its lengths come from MusicBrainz, which couldn't be reached just now, so it can't "
                                   "be checked against the recording.")
     assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
+
+
+def test_a_side_at_the_wrong_speed_is_named():
+    """The release fits once a side is taken as played at the wrong speed: it says which side, and how long its music
+    runs against its tracks."""
+    tracks = [Track(number=i + 1, title=f"Track {i + 1}", artist="Ludwig A.F.", duration=d, position=p)
+              for i, (p, d) in enumerate([("A1", 482), ("A2", 407), ("B1", 286), ("B2", 257)])]
+    rel = Release(artist="Ludwig A.F.", album="Between Worlds", year="2019", genre="", total=4, art_url=None,
+                  source="discogs", source_url=EP, label="Exo", format="Vinyl", catnos=[("Exo", "XIN-003")],
+                  tracks=tracks)
+    fit = recorded.Fit(fits=False, kept=[0, 1, 2, 3], worst=10.3, speeds={"B": 45 / (100 / 3)}, music=[891, 721],
+                       runs=[(0, 2), (2, 4)])
+    assert fitting.wrong_speed(rel, fit) == (
+        "Side B looks to have been recorded at 33⅓ rpm, though it plays at 45: its music runs 12:01, where its tracks "
+        "add up to 9:03. Recorded at the right speed, it would fit; as it is, ID tracks could put starts and ends in "
+        "the wrong places.")
+    fit.speeds, fit.music, fit.runs = {"A": (100 / 3) / 45}, [261], [(0, 1)]
+    assert fitting.wrong_speed(rel, fit).startswith(
+        "Side A looks to have been recorded at 45 rpm, though it plays at 33⅓: its music runs 4:21, where its track "
+        "is 8:02.")
+
+
+def test_a_pick_at_the_wrong_speed_holds_id_tracks_and_says_so(client, monkeypatch):
+    slow = recorded.Fit(fits=False, kept=[0, 1], worst=5.0, speeds={"A": 45 / (100 / 3)}, music=[74.25], runs=[(0, 2)])
+    monkeypatch.setattr("leadertape.recorded.fit", lambda lengths, db, sides=None: slow)
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": EP}).json()["id"]
+    job = wait(client, job_id, checked)
+    assert job["fit"]["state"] == "misfit" and job["fit"]["speed"] and job["fit"]["hold"]
+    assert job["fit"]["says"].startswith("Side A looks to have been recorded at 33⅓ rpm, though it plays at 45")
+    assert job["status"] != "review"
 
 
 def test_while_recording_nothing_is_checked_and_at_stop_the_pick_is(client, tmp_path):

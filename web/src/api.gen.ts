@@ -148,6 +148,7 @@ export interface FitCheck {
   says: string;
   other: string;
   hold: boolean;
+  speed?: boolean;
 }
 
 export interface FolderNow {

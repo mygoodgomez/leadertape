@@ -342,7 +342,7 @@ export function FitWarning({ fit, onBack, backLabel = "Back to the results", onK
     }
   }
   return (
-    <Callout title="This pressing may not be the one you recorded">
+    <Callout title={fit.speed ? "Part of the recording may be at the wrong speed" : "This pressing may not be the one you recorded"}>
       <p className="text-sm leading-relaxed">{fit.says}</p>
       <p className="text-sm leading-relaxed">ID tracks waits until you choose.</p>
       {error && <p className="mt-2 text-accent-ink">{error}</p>}

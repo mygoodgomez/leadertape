@@ -502,6 +502,7 @@ class FitCheck(Out):
                                      # couldn't be told
     other: str                       # the link of a pressing that fits, when one was found
     hold: bool                       # ID tracks waits for it: it starts once it fits, can't be told, or is kept
+    speed: bool = False              # it doesn't fit as recorded, but would with a side at the right speed
 
 
 class CoverKept(Out):

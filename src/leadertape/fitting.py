@@ -6,6 +6,7 @@ with a bonus track, a radio edit): up to two other pressings are read, vinyl fir
 that fits is named. Each is a request to the catalog, so only the pick is checked, never every result.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,7 @@ class Checked:
     fits: bool | None       # None: it couldn't be told (no lengths, or the catalog couldn't be reached)
     says: str               # what the page says about it: why it doesn't fit, or why it couldn't be told
     other: str = ""         # a pressing that fits, when one was found: its link
+    speed: bool = False     # it doesn't fit as recorded, but would with a side at the right speed (`says` says which)
 
 
 def check(recording: Path, start: float, link: str, services: Services) -> Checked:
@@ -40,12 +42,14 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
     if not any(lengths):
         return Checked(fits=None, says="It has no track lengths, so it can't be checked against the recording.")
     db = sound(recording, start)
-    fit = recorded.fit(lengths, db)
+    fit = recorded.fit(lengths, db, [side(t.position) for t in rel.tracks])
     if fit.adds_up:
         return Checked(fits=None, says="Its lengths add up to the music on the recording, but some of its tracks run "
                                        "into each other with no gap, so they can't be checked one by one.")
     if fit.fits is not False:
         return Checked(fits=True, says="")
+    if fit.speeds:
+        return Checked(fits=False, says=wrong_speed(rel, fit), speed=True)
     other = next((o for o in others(rel, link, services) if recorded.fit([t.duration for t in o.tracks], db).fits), None)
     return Checked(fits=False, says=misfit(rel, other), other=other.source_url or "" if other else "")
 
@@ -56,6 +60,38 @@ def sound(recording: Path, start: float):
     cache.mkdir(parents=True, exist_ok=True)
     x, _, _ = pipeline.analysis_copy(recording.resolve(), cache, start)
     return audio.sound_db(x)
+
+
+def side(position: str) -> str:
+    """A track's side, from its position ("B" for B2), or "" for none."""
+    m = re.match(r"\s*([A-Za-z]+)", position or "")
+    return m.group(1).upper() if m else ""
+
+
+def wrong_speed(rel: Release, fit: recorded.Fit) -> str:
+    """"Side B looks to have been recorded at 33⅓ rpm, though it plays at 45: its music runs 12:01, where its tracks
+    add up to 9:03. …\""""
+    says = []
+    for name, ratio in fit.speeds.items():
+        at, plays = ("33⅓", "45") if ratio > 1 else ("45", "33⅓")
+        said = (f"{f'Side {name}' if name else 'The recording'} looks to have been recorded at {at} rpm, though it "
+                f"plays at {plays}")
+        # (The stretches of music that are only this side's tracks: one with another side's too says nothing of it.)
+        here = [(k, j, m) for (k, j), m in zip(fit.runs, fit.music)
+                if all(side(t.position) == name for t in rel.tracks[k:j])]
+        if here:
+            tracks = [t for k, j, _ in here for t in rel.tracks[k:j]]
+            listed = "its track is" if len(tracks) == 1 else "its tracks add up to"
+            said += (f": its music runs {clock(sum(m for *_, m in here))}, where {listed} "
+                     f"{clock(sum(t.duration or 0 for t in tracks))}")
+        says.append(said + ".")
+    return " ".join(says) + (" Recorded at the right speed, it would fit; as it is, ID tracks could put starts and "
+                             "ends in the wrong places.")
+
+
+def clock(seconds: float) -> str:
+    s = round(seconds)
+    return f"{s // 60}:{s % 60:02d}"
 
 
 def misfit(rel: Release, other: Release | None) -> str:

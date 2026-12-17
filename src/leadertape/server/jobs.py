@@ -645,7 +645,8 @@ class JobManager:
         the recording's analysis copy, which ID tracks keeps). `hold`: ID tracks waits for it, and starts once it fits,
         or can't be told; a release that doesn't fit holds it until it's kept ("Keep it"), or another is picked."""
         with self.lock:
-            self.update(job_id, fit={"link": link, "state": "checking", "says": "", "other": "", "hold": hold})
+            self.update(job_id, fit={"link": link, "state": "checking", "says": "", "other": "", "hold": hold,
+                                         "speed": False})
 
         def run() -> None:
             try:
@@ -662,7 +663,8 @@ class JobManager:
                 if not job.fit or job.fit["link"] != link or job.fit["state"] != "checking":
                     return                                     # another picked, or ID tracks started, meanwhile
                 state = {True: "fits", False: "misfit", None: "unknown"}[got.fits]
-                self.update(job_id, fit={**job.fit, "state": state, "says": got.says, "other": got.other})
+                self.update(job_id, fit={**job.fit, "state": state, "says": got.says, "other": got.other,
+                                                   "speed": got.speed})
                 if job.fit["hold"] and state != "misfit":
                     self._go_on(job_id)
         threading.Thread(target=run, name=f"fit-{job_id}", daemon=True).start()
