@@ -12,11 +12,24 @@ import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host, useHostEvent } from "./host";
 import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, colours, cx, num, pathText, size, help, useMenu } from "./ui";
 
-/** What a rip waiting its turn waits for: a recording (nothing runs while one does), or the rip before it. */
-export function useWaitingFor(): string {
-  const activity = useActivity();
-  return activity?.take ? "Waiting for the recording to stop: nothing else runs while a record plays."
-    : "Waiting for the rip before it to finish…";
+/** What a rip waiting its turn waits for: a recording (nothing runs while one does), which is a warning, or the
+ * rip before it, which is ordinary queueing. */
+export function useWaitingFor(): "recording" | "rip" {
+  return useActivity()?.take ? "recording" : "rip";
+}
+
+/** The plain words for a rip waiting for the rip before it. */
+export const WAITING_FOR_RIP = "Waiting for the rip before it to finish…";
+
+/** A rip held up while a record plays: a warning, so it's clear at a glance that nothing is happening yet, and
+ * why. It goes by itself once the recording stops and the rip starts. */
+export function WaitingForRecording({ stage }: { stage: Job["stage"] }) {
+  const what = stage === "render" ? "Making the files" : "“ID tracks”";
+  return (
+    <Callout title="Waiting for the recording to stop">
+      {`Nothing else runs while a record plays. ${what} starts by itself when the recording stops.`}
+    </Callout>
+  );
 }
 
 /** The events of the latest run: everything after the last "stage" marker (written when it's queued, and
@@ -205,9 +218,11 @@ export function MakingBox({ job, plan, events, title }: {
         <ProgressBar label="Files made" stopped={stopped}
           fraction={stopped || queued ? (job.overall ?? count / n) : (job.overall ?? 0)} />
       )}
-      {(running || queued) && (
+      {queued && waitingFor === "recording" ? (
+        <div className="mt-3"><WaitingForRecording stage={job.stage} /></div>
+      ) : (running || queued) && (
         <div className="mt-2 flex justify-between gap-3 text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          <span>{queued ? waitingFor : `Track ${on ?? 1} of ${n}`}</span>
+          <span>{queued ? WAITING_FOR_RIP : `Track ${on ?? 1} of ${n}`}</span>
           {left && <span>{left}</span>}
         </div>
       )}
