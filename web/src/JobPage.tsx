@@ -635,6 +635,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
   };
   return (
     <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
+      <p className="mr-auto text-xs text-mute">This writes the {files} anew, from the rip's current settings.</p>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       <Button variant="danger" onClick={onReplace}>Replace</Button>
     </>}>
@@ -650,7 +651,6 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
         ))}
       </ul>
       {error && <p role="alert" className="mt-3 text-sm text-accent-ink">{error}</p>}
-      <p className="mt-3 text-xs text-mute">Making the {files} writes them anew, from the rip as it is now.</p>
     </Modal>
   );
 }
