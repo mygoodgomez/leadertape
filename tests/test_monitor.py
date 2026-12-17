@@ -151,38 +151,42 @@ def test_the_ring_converts_the_rate_drops_when_too_full_and_repeats_when_dry():
 
 # --- with the recorder ---------------------------------------------------------------------------------
 
-def test_the_take_is_the_same_with_the_monitor_toggled_or_killed(server, tmp_path):
-    """The monitor can't reach the take: recorded while it's turned on and off every second, and again with it
-    killed partway through, the take is the one recorded without it, with no dropouts."""
-    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(2), *T.side(music_secs=24)))), speed=4)
-    takes = []
+@pytest.mark.parametrize("how", ["toggled", "killed"])
+def test_the_take_is_the_same_with_the_monitor_toggled_or_killed(server, tmp_path, how):
+    """The monitor can't reach the take: recorded while it's turned on and off every second, or with it killed partway
+    through, the take is the one recorded without it, with no dropouts. (The one without it is recorded as fast as the
+    file's read: the same samples, however long they take.)"""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(2), *T.side(music_secs=24)))))
+
+    def recorded_whole() -> np.ndarray:
+        status = server.recorder.wait(60)
+        assert status["result"]["reason"] == "end" and status["dropouts"] == 0
+        assert not monitor_running(server)                                                 # it ends with the take
+        return samples(server.inbox / status["result"]["file"])
+
     with server.recorder.watched():
-        for how in ("without", "toggled", "killed"):
-            if how != "without":
-                server.post("/api/record/monitor/on")
-            status = server.post("/api/record", json={"mode": "record"}).json()
-            assert status["monitor"] == (how != "without")
-            if how == "toggled":
-                on, toggles = True, 0
-                while server.get("/api/record").json()["phase"] == "recording":
-                    time.sleep(1.0)
-                    on = not on
-                    server.post(f"/api/record/monitor/{'on' if on else 'off'}")
-                    toggles += 1
-                assert toggles >= 4
-            elif how == "killed":
-                until(lambda: playing(server))
-                os.kill(server.recorder.monitor_proc.pid, signal.SIGKILL)
-                status = until(lambda: (s := server.get("/api/record").json())["monitor_problem"] and s)
-                assert status["phase"] == "recording" and status["monitor"] is False      # off, for this take
-                assert status["monitor_problem"] == "Monitoring stopped unexpectedly."
-                assert server.get("/api/settings").json()["monitor"] is True                # what's kept stays on
-            status = server.recorder.wait(60)
-            assert status["result"]["reason"] == "end" and status["dropouts"] == 0
-            assert not monitor_running(server)                                             # it ends with the take
-            takes.append(samples(server.inbox / status["result"]["file"]))
-            server.post("/api/record/monitor/off")
-    assert len(takes[0]) > 0 and all(np.array_equal(takes[0], t) for t in takes[1:])
+        assert server.post("/api/record", json={"mode": "record"}).json()["monitor"] is False
+        without = recorded_whole()
+        server.fake.update(speed=4)
+        server.post("/api/record/monitor/on")
+        assert server.post("/api/record", json={"mode": "record"}).json()["monitor"] is True
+        if how == "toggled":
+            on, toggles = True, 0
+            while server.get("/api/record").json()["phase"] == "recording":
+                time.sleep(1.0)
+                on = not on
+                server.post(f"/api/record/monitor/{'on' if on else 'off'}")
+                toggles += 1
+            assert toggles >= 4
+        else:
+            until(lambda: playing(server))
+            os.kill(server.recorder.monitor_proc.pid, signal.SIGKILL)
+            status = until(lambda: (s := server.get("/api/record").json())["monitor_problem"] and s)
+            assert status["phase"] == "recording" and status["monitor"] is False           # off, for this take
+            assert status["monitor_problem"] == "Monitoring stopped unexpectedly."
+            assert server.get("/api/settings").json()["monitor"] is True                     # what's kept stays on
+        took = recorded_whole()
+    assert len(without) > 0 and np.array_equal(without, took)
 
 
 def test_after_the_monitor_stopped_by_itself_the_next_take_starts_with_it_on(server, tmp_path):
