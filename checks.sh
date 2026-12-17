@@ -31,6 +31,10 @@ set -euo pipefail
 
 CONTEXT="Checks on a Mac"
 
+# The app is built and checked signed ad hoc, whoever runs this and whatever their shell sets: the maintainer's
+# Developer ID is for what's released or installed (mac/release.sh, mac/install.sh).
+unset LEADERTAPE_SIGN_IDENTITY LEADERTAPE_NOTARY_PROFILE
+
 # ---- What a change runs. In doubt, more: a file this doesn't know runs the engine's tests and the browser tests.
 #
 # The engine's tests of the audio itself, which nothing in web/ can change.

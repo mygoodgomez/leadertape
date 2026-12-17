@@ -63,6 +63,8 @@ need:
   runs every part, and so does `main`. A new test of how something looks is marked with the files in `web/src` it's
   of; a new test file of the audio goes in `checks.sh`'s `AUDIO_TESTS`.
 - **`mac/check.sh` needs the screen unlocked and no Leadertape open.** `checks.sh` asks first, and stops at once if not.
+- **`checks.sh` signs the app it builds ad hoc,** even where `LEADERTAPE_SIGN_IDENTITY` is set. `mac/build.sh` and
+  `mac/check.sh` run by hand use that identity if it's there: unset it first, unless you're the maintainer.
 - **On GitHub, every push to `main` runs the checks too** (`.github/workflows/checks.yml`), on a clean machine with the
   ffmpeg the app ships, side by side on several runners: the engine with the page's types and `swift test`, the browser
   tests, the release tests and `site/check.sh`. A failed run shows on `main`'s commit. One whose jobs were only
