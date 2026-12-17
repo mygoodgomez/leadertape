@@ -1603,6 +1603,7 @@ def ticks_lit(f: float, n: int) -> int:
     return 0 if f <= 0 else n if f >= 1 else max(1, min(n - 1, math.floor(f * n)))
 
 
+@pytest.mark.looks("ticks.ts")
 def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page):
     """The striped bar (here a make's, grey, as when it failed) shows each 4 px tick whole or not at all: as many as
     fit in the box (n take 6n − 2 px), centred; lit, the fraction of them rounded down, but one as soon as it has
@@ -1657,6 +1658,7 @@ WATCH_TICKS = """(bar) => {
 }"""
 
 
+@pytest.mark.looks("ticks.ts")
 def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page):
     """How far a make has got comes in jumps, but the bar never lights more than one tick at once: it catches up a
     tick at a time, spread over the wait for the next report (judged from how far apart they've come); a report that
