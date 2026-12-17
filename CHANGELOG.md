@@ -5,6 +5,20 @@ into the update feed. An entry is a `## <version>` heading, then a few plain lin
 under `### New` (what they can do now), `### Improved` (what works better) and `### Fixed` (what went wrong and
 doesn't now), leaving out a group with nothing in it. No dates or commit names: the feed has the date.
 
+## 1.0.1
+
+Small improvements after 1.0.
+
+### Improved
+
+- Settings › Files & Output lists Output format first, then Folders, then Names.
+- Help balloons are wider, so what they say takes fewer lines.
+- "Drawing the waveform" has its spinner on the left, as Leadertape's other waits do.
+
+### Fixed
+
+- Leadertape only ever runs its own code, even when it's started from a folder that holds other code by the same name.
+
 ## 1.0.0
 
 Leadertape 1.0, out of beta.
