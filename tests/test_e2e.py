@@ -2915,9 +2915,8 @@ def test_settings_panes_in_the_browser(server, page):
         page.goto(server + f"#/settings/{old}")
         expect(page).to_have_url(re.compile(r"#/settings/files-and-output$"))
         expect(tabs.get_by_role("link", name="Files & Output")).to_have_attribute("aria-current", "page")
-        expect(page.get_by_role("heading", name="Folders")).to_be_visible()
-        expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
-        expect(page.get_by_role("heading", name="Names")).to_be_visible()
+        expect(page.get_by_role("main").get_by_role("heading", level=2)).to_have_text(
+            ["Output format", "Folders", "Names"], ignore_case=True)      # what's made first, then where, then names
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Interface")).click()
     expect(page).to_have_url(re.compile(r"#/settings/recording$"))
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")

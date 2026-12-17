@@ -129,8 +129,8 @@ export function RecordingBox({ job }: { job: Job }) {
         <canvas ref={canvas} className="block" />
         <div ref={line} aria-hidden className="pointer-events-none absolute inset-y-0 hidden w-0.5 bg-accent" />
         {!peaks && (
-          <span className="absolute inset-0 grid place-items-center text-xs text-mute">
-            {failed ? "No waveform: the recording can't be read." : <span>Drawing the waveform<Spinner /></span>}
+          <span className="absolute inset-0 flex items-center justify-center gap-2 px-6 text-center text-sm text-mute">
+            {failed ? "No waveform: the recording can't be read." : <><Spinner /> Drawing the waveform</>}
           </span>
         )}
       </div>
