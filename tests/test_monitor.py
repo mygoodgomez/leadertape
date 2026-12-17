@@ -162,7 +162,7 @@ def test_the_take_is_the_same_with_the_monitor_toggled_or_killed(server, tmp_pat
                 os.kill(server.recorder.monitor_proc.pid, signal.SIGKILL)
                 status = until(lambda: (s := server.get("/api/record").json())["monitor_problem"] and s)
                 assert status["phase"] == "recording" and status["monitor"] is False      # off, for this take
-                assert status["monitor_problem"] == "The monitor stopped unexpectedly."
+                assert status["monitor_problem"] == "Monitoring stopped unexpectedly."
                 assert server.get("/api/settings").json()["monitor"] is True                # what's kept stays on
             status = server.recorder.wait(60)
             assert status["result"]["reason"] == "end" and status["dropouts"] == 0
@@ -228,7 +228,7 @@ def test_the_monitor_moves_with_the_macs_output_and_the_take_carries_on(server, 
         until(lambda: playing(server) == "Pretend headphones")
         # No output left to move to: off for this take, and the take carries on.
         status = until(lambda: (s := server.get("/api/record").json())["monitor_problem"] and s)
-        assert status["monitor_problem"] == "The monitor stopped: there's no output to play to."
+        assert status["monitor_problem"] == "Monitoring stopped: there's no output to play to."
         assert status["phase"] == "recording" and status["monitor"] is False
         status = server.recorder.wait(60)
         assert status["result"]["reason"] == "end" and status["dropouts"] == 0
@@ -262,7 +262,7 @@ def test_never_the_macs_microphone(server, tmp_path):
         time.sleep(1.0)
         assert server.recorder.monitor_proc is None
         r = server.post("/api/record/monitor/on")
-        assert r.status_code == 400 and "doesn't play the Mac's own microphone" in r.json()["detail"]
+        assert r.status_code == 400 and "doesn't play the computer's own microphone" in r.json()["detail"]
         server.post("/api/record/stop-check")
         server.recorder.wait(30)
 

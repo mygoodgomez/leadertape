@@ -56,10 +56,10 @@ QUIET_S = 3.0              # (s) at start, how long a take left behind must have
 MONITOR_STOP_S = 3.0       # (s) the most the monitor may take to stop when asked, before it's stopped
 
 # Why the monitor stopped by itself, as the Monitor button says it (`monitor_problem`).
-BUILTIN = ("Leadertape doesn't play the Mac's own microphone, so it can't howl through the speakers or play the room "
-           "into headphones.")
-MONITOR_STOPPED = {"input_lost": "The monitor stopped: the interface went away.",
-                   "output_lost": "The monitor stopped: there's no output to play to.",
+BUILTIN = ("Leadertape doesn't play the computer's own microphone, so it can't feed back through the speakers or play "
+           "the room into headphones.")
+MONITOR_STOPPED = {"input_lost": "Monitoring stopped: the interface went away.",
+                   "output_lost": "Monitoring stopped: there's no output to play to.",
                    "builtin": BUILTIN}
 
 # What's happening, in a few words, as the Recording page's status line and the Mac app's menu bar item give it
@@ -485,7 +485,7 @@ class Recorder:
             if reason != "end" and self.phase in ("checking", "recording"):
                 # Stopped by itself: off for this take; what's kept stays on.
                 self.monitor_problem = (MONITOR_STOPPED.get(reason) or
-                                        (f"The monitor stopped: {error}" if error else "The monitor stopped unexpectedly."))
+                                        (f"Monitoring stopped: {error}" if error else "Monitoring stopped unexpectedly."))
             self._event("status", self.status())
 
     # --- what the worker says ------------------------------------------------------------------------
