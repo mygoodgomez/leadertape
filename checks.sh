@@ -256,7 +256,9 @@ if [ "$check_app" = true ]; then
   beside "app and swift" "${APP[@]}"                  # (never "before": the app is made anew for each run)
   cd "$TREE"
 fi
-if [ "$suite" = true ] || [ "$release" = true ]; then
+# The venv, the page and its tools: for the suite, the types and the release tests, if any of them is to run.
+if { [ "$suite" = true ] && needed suite "${SUITE[@]}"; } || { [ "$types" = true ] && needed types "${TYPES[@]}"; } ||
+   { [ "$release" = true ] && needed release "${RELEASE[@]}"; }; then
   "$(brew --prefix)/bin/python3.13" -m venv .venv
   .venv/bin/pip install -q --upgrade pip
   .venv/bin/pip install -q -e '.[dev]'                                   # builds the page too
