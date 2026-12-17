@@ -294,13 +294,16 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
 
 // --- Files & Output -----------------------------------------------------------------------------------
 
-/** Where things go, and what new rips make: the two folders, the format, and what the files and their folders are
+/** What new rips make, and where things go: the format, the two folders, and what the files and their folders are
  * called. */
 function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
   const [now, askNow] = useFoldersNow();
   const saved = (settings: AppSettings) => { onSaved(settings); askNow(); };
   return (
     <>
+      <Section title="Output format">
+        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
+      </Section>
       <Section title="Folders">
         <div className="space-y-5">
           <Row label="Recordings" hint="What “Record” records, and copies of the files you drop on New rip.">
@@ -312,9 +315,6 @@ function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSa
               flag={s.files_folder_by_flag} now={now?.files_folder ?? null} onSaved={saved} onAsk={askNow} />
           </Row>
         </div>
-      </Section>
-      <Section title="Output format">
-        <OutputFields value={s.output} onChange={(output) => save({ output })} labels="grid-cols-[10rem_1fr]" />
       </Section>
       <Section title="Names">
         <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2 gap-y-4 [&_[tabindex]]:leading-8">
