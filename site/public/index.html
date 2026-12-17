@@ -103,7 +103,7 @@
   td.what { width: 12rem; font-weight: 700; white-space: nowrap; }
   td.fact { width: 14rem; text-align: right; color: var(--mute); font-size: .82rem; }
 
-  .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; margin-top: 3rem; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; margin-top: 3rem; }
   .facts h3 { margin: 0 0 .4rem; font-size: .95rem; }
   .facts p { margin: 0; color: var(--ink-2); font-size: .88rem; }
 
@@ -137,18 +137,18 @@
 
 <section class="hero">
   <div>
-    <h1>Rip vinyl into tagged tracks, on a Mac.</h1>
-    <p>Record a side of a record you have, and Leadertape finds where each track starts and ends, cleans up the clicks and crackle if you ask it to, and makes tagged files with the cover in them. It's free, and it all happens on your Mac.</p>
+    <h1>Rip vinyl into cleaned, tagged tracks.</h1>
+    <p>Record a side of a record you have, and Leadertape finds where each track starts and ends, cleans up the clicks and crackle, brings it up to volume, and makes tagged files with cover art. And it's free!</p>
   </div>
   <div class="get">
     <a class="btn" href="/download">Download Leadertape <span aria-hidden="true">↓</span></a>
-    <small>Free <span class="sep">//</span> macOS 14 or later <span class="sep">//</span> Apple silicon</small>
+    <small>Free <span class="sep">//</span> macOS 14+ <span class="sep">//</span> Apple silicon</small>
   </div>
 </section>
 
 <figure class="shot">
   <img src="/readme-window.png" width="2510" height="1582" alt="Leadertape's window: a rip's review, with the recording's waveform split into its five tracks, the track list below it, and the cleanup, EQ and output settings at the right">
-  <figcaption>A rip ready to review: five tracks found on one side, the gap between two of them up close.</figcaption>
+  <figcaption>A rip that's ready to review: five tracks found, the gap between two of them up close.</figcaption>
 </figure>
 
 <section class="how" id="how">
@@ -156,23 +156,23 @@
   <table>
     <thead><tr><th>#</th><th>Step</th><th>What happens</th><th aria-label="In short"></th></tr></thead>
     <tbody>
-      <tr><td class="n">1</td><td class="what">Record</td><td>Record a side from your audio interface, with a meter and advice while it plays (clipping, hum, a dead channel). Or drop a recording you already have.</td><td class="fact">24-bit WAV <span class="sep">//</span> WAV, AIFF, FLAC, MP3</td></tr>
-      <tr><td class="n">2</td><td class="what">Release info</td><td>Paste a Discogs or Bandcamp link, a copied Discogs page, or type the tracklist as loosely as you like.</td><td class="fact">Titles, label, year, styles, cover</td></tr>
-      <tr><td class="n">3</td><td class="what">ID tracks</td><td>It works out which of the release's tracks you recorded, and where each one starts and ends. The lead-in, run-out and needle drops are left out.</td><td class="fact">Measured, not guessed</td></tr>
-      <tr><td class="n">4</td><td class="what">Review</td><td>Listen, move a track's start or end, fix a tag or the cover. For a dirty record, choose how much of the clicks, crackle, hiss and rumble to take out, and hear what was removed.</td><td class="fact">Original <span class="sep">//</span> Cleaned <span class="sep">//</span> Removed</td></tr>
-      <tr><td class="n">5</td><td class="what">Make files</td><td>Tagged files with the cover, in Music › Leadertape, and a short report of anything worth a listen. Your recording is never changed.</td><td class="fact">MP3 320, AIFF, WAV, FLAC, ALAC</td></tr>
+      <tr><td class="n">1</td><td class="what">Record / Import</td><td>Record a side from your audio interface, with a meter and advice while it plays (clipping, hum, a dead channel). Or import a recording you already have.</td><td class="fact">24-bit WAV <span class="sep">//</span> WAV, AIFF, FLAC, MP3</td></tr>
+      <tr><td class="n">2</td><td class="what">Release info</td><td>Paste a Discogs, MusicBrainz or Bandcamp link, a copied Discogs page, or type the tracklist as loosely as you like.</td><td class="fact">Titles, label, year, genre, cover</td></tr>
+      <tr><td class="n">3</td><td class="what">ID tracks</td><td>Leadertape works out which of the release's tracks you recorded, and where each one starts and ends. The lead-in, run-out and needle drops are left out.</td><td class="fact">Measured, not guessed</td></tr>
+      <tr><td class="n">4</td><td class="what">Review</td><td>Listen, move a track's start or end, fix a tag or the cover. For a dirty record, choose how much of the clicks, crackle, hiss and rumble to take out, and preview what will be removed.</td><td class="fact">Clean it up</td></tr>
+      <tr><td class="n">5</td><td class="what">Make files</td><td>Export into the filetype you prefer, and get a short report of how it went. Your original recording is never changed.</td><td class="fact">MP3 320, AIFF, WAV, FLAC, ALAC</td></tr>
     </tbody>
   </table>
 </section>
 
 <div class="facts">
   <div><h3>Nothing to sign in to</h3><p>No account, no subscription. It asks Discogs, MusicBrainz and Bandcamp about releases, and leadertape.app for updates. Nothing about you or your records is sent.</p></div>
-  <div><h3>No AI model</h3><p>Every start and end is measured from the recording and the release's track lengths. When it isn't sure, it says so, rather than guessing.</p></div>
   <div><h3>Free software</h3><p>Under the GPL. The source is on GitHub, and if Leadertape saves you an afternoon, you can chip in.</p></div>
 </div>
 
 <footer class="foot">
-  <p>Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.</p>
+  <p>© 2026 Nikki Gomez. Free software: <a href="https://github.com/mygoodgomez/leadertape/blob/main/LICENSE">GPL-3.0-or-later</a>.<br>
+    Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.</p>
   <p><a class="br" href="https://github.com/mygoodgomez/leadertape">GitHub</a> <a class="br" href="https://github.com/sponsors/mygoodgomez">Donate</a></p>
 </footer>
 </div>

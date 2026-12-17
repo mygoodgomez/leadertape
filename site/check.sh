@@ -69,7 +69,7 @@ ok "the page's colours, light and dark, are the app's (web/src/index.css)"
 
 wr d1 execute COUNTS --file schema.sql
 start
-[ "$(status "$URL/")" = 200 ] && grep -qF "<h1>Rip vinyl into tagged tracks, on a Mac.</h1>" "$T/body" &&
+[ "$(status "$URL/")" = 200 ] && grep -qF "<h1>Rip vinyl into cleaned, tagged tracks.</h1>" "$T/body" &&
   grep -q "<title>Leadertape" "$T/body" || fail "the home page"
 for want in '<img src="/logo.svg"' '<link rel="icon" href="/logo.svg"' '<link rel="apple-touch-icon" href="/icon.png">' \
     '<meta property="og:image" content="https://leadertape.app/icon.png">' '<a class="btn" href="/download">' \
