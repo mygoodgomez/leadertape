@@ -23,8 +23,9 @@
   LEADERTAPE_MACOS, and the ready line's `settings` are the places in System Settings for it, by name (macos.py:
   `microphone`, `files_and_folders`, `notifications`), each `{"words", "pane", "address"}`, for the shell's buttons
   to open. `{bundle_id}` in an address is the app's.
-- **Show in Finder is the shell's**: `{"t": "reveal", "path": "…"}`, for the shell to show the file in the Finder,
-  so a launch of the app for a check can say what it would have shown instead of opening a Finder window.
+- **Show in Finder is the shell's**: `{"t": "reveal", "paths": ["…", …]}`, for the shell to show the files in the
+  Finder, selected together (in one folder: a rip's files, or its releases' folders), so a launch of the app for a
+  check can say what it would have shown instead of opening a Finder window.
 """
 
 import importlib.metadata
@@ -69,9 +70,10 @@ class Shell:
         """A notification, for the shell to show (see notices.Notifier)."""
         self.line(t="notify", kind=kind, text=text, rip=rip)
 
-    def reveal(self, path: Path) -> None:
-        """A file or folder, for the shell to show in the Finder, selected (as `open -R` does without the app)."""
-        self.line(t="reveal", path=str(path))
+    def reveal(self, path: Path, *more: Path) -> None:
+        """A file or folder, or several in one folder, for the shell to show in the Finder, selected (as `open -R`
+        does one without the app)."""
+        self.line(t="reveal", paths=[str(p) for p in (path, *more)])
 
     def on_stdin_closed(self, stop: Callable[[], None]) -> None:
         """Calls `stop` once stdin is closed (the shell quit or crashed), from a thread of its own. Anything the

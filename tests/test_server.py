@@ -1218,6 +1218,41 @@ def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
     assert r.status_code == 400 and "aren't there" in r.json()["detail"]
 
 
+def test_a_rips_files_are_shown_together_in_the_finder(client, monkeypatch, tmp_path):
+    """The review's "Made" line shows the folder the files went in, with all of the rip's in it selected: with one
+    release, its files; with a folder for each release, those folders. Only those still there; none, the folder;
+    that gone too, it says so. `open -R` (a browser) selects the first."""
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append([Path(f) for f in p]))
+    reveal = lambda job_id: client.post(f"/api/jobs/{job_id}/reveal", json={"all": True})  # noqa: E731
+    one = start(client)
+    assert wait(client, one, ("review", "failed"))["status"] == "review"
+    assert reveal(one).status_code == 404                              # nothing made yet
+    assert client.post(f"/api/jobs/{one}/render").status_code == 200
+    assert wait(client, one, ("done", "failed"))["status"] == "done"
+    out = client.app.state.jobs.plan(one).out_dir
+    first, second = out / "TEST Artist - First.mp3", out / "TEST Artist - Second.mp3"
+    r = reveal(one)
+    assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [[first, second]]
+    first.unlink()
+    assert reveal(one).json()["opened"] == str(second) and shown[-1] == [second]
+    second.unlink()
+    assert reveal(one).json()["opened"] == str(out) and shown[-1] == [out]
+    shutil.rmtree(out)
+    r = reveal(one)
+    assert r.status_code == 400 and "aren't there" in r.json()["detail"] and len(shown) == 3
+
+    two = start(client, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Same   0:35\n\n"
+                                       "Artist: TEST Artist\nAlbum: TEST LP\n\nB1  Same  0:20\n")
+    assert wait(client, two, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{two}/render").status_code == 200
+    assert wait(client, two, ("done", "failed"))["status"] == "done"
+    ep, lp = (tmp_path / "out" / f"TEST Artist - {album}" for album in ("TEST EP", "TEST LP"))
+    assert client.get(f"/api/jobs/{two}/plan").json()["folder"] == str(tmp_path / "out")
+    r = reveal(two)
+    assert r.status_code == 200 and r.json()["opened"] == str(ep) and shown[-1] == [ep, lp]
+
+
 def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch):
     """The question before replacing files shows each of those it lists, and their folder, in the Finder: whatever
     they are, as a rip that has made nothing yet may ask about files that were there before it."""
@@ -1983,12 +2018,13 @@ def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
 
 
 def test_the_app_shows_a_made_file_in_the_finder_itself(tmp_path, catalogs, monkeypatch):
-    """In the Mac app, Show in Finder is the shell's: the engine hands it the file, and doesn't run `open -R`,
-    so a launch for a check can say what it would have shown."""
-    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: pytest.fail(f"open -R {p}"))
+    """In the Mac app, Show in Finder is the shell's: the engine hands it the file, or the files to select together,
+    and doesn't run `open -R`, so a launch for a check can say what it would have shown."""
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: pytest.fail(f"open -R {p}"))
     shown = []
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(catalogs=catalogs), app_shell=True, show_in_finder=shown.append)
+                     services=lambda opts: offline(catalogs=catalogs), app_shell=True,
+                     show_in_finder=lambda *p: shown.append(list(p)))
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as client:
         job_id = client.post("/api/inbox/local", json={"path": str(theirs(tmp_path)),
                                                        "tracklist_text": TRACKLIST}).json()["id"]
@@ -1997,7 +2033,9 @@ def test_the_app_shows_a_made_file_in_the_finder_itself(tmp_path, catalogs, monk
         assert wait(client, job_id, ("done", "failed"))["status"] == "done"
         r = client.post(f"/api/jobs/{job_id}/reveal")
         first = client.app.state.jobs.plan(job_id).out_dir / "TEST Artist - First.mp3"
-        assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [first]
+        assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [[first]]
+        r = client.post(f"/api/jobs/{job_id}/reveal", json={"all": True})
+        assert r.status_code == 200 and shown[-1] == [first, first.with_name("TEST Artist - Second.mp3")]
     stop_jobs(app.state.jobs)
 
 

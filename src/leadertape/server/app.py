@@ -149,7 +149,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                services: Callable[[pipeline.Options], Services] | None = None,
                fake_input: dict | None = None, show_notification: Show | None = None,
                fake_host: bool = False, app_shell: bool = False,
-               show_in_finder: Callable[[Path], None] | None = None) -> FastAPI:
+               show_in_finder: Callable[..., None] | None = None) -> FastAPI:
     """`recordings`, `files`: the folders recordings and the made files go in, for this run, whatever Settings says
     (`leadertape serve --folder` and `--out`); without them, Settings' (see folders.py).
     `notify`: false under --no-notify, when no notification is sent, whatever Settings says.
@@ -158,7 +158,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     `fake_host`: the page is given a pretend Mac app (`--fake-host`: web/src/fakehost.tsx).
     `app_shell`: started by the Mac app (`--app`). With it, or `fake_host`, a recording can be used where it is, by
     its path (`inbox/local`), and found again where it was moved (`locate`): only the app can hand over a path.
-    `show_in_finder`: how a file is shown in the Finder, instead of `open -R` (the Mac app's: server/shell.py).
+    `show_in_finder`: how a file, or several in one folder, are shown in the Finder, selected, instead of `open -R`
+    (the Mac app's: server/shell.py).
     With `app_shell`, every request needs the token, in the header or the shell's cookie (TOKEN_COOKIE), and the
     page doesn't have it written in (see the top of this file)."""
     native = app_shell or fake_host
@@ -838,12 +839,24 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def reveal(job_id: str, body: schemas.Reveal | None = None) -> schemas.Opened:
         """Show a made file in the Finder, selected: the one named (as the plan lists it), or the first. With
         `there`, a file that making the files would replace, before they're made (it may be from an earlier make, or
-        anything else of that name)."""
+        anything else of that name). With `all`, the folder the files are in (the plan's `folder`, the one its
+        releases' folders share), with all of the rip's in it selected: the releases' folders, with a folder each,
+        else the files (or their formats' folders); `open -R` selects only the first."""
         job_or_404(job_id)
         there = bool(body and body.there)
         plan = jobs.plan_to_make(job_id) if there else jobs.plan(job_id)
         if plan is None or (not there and jobs.made_plan(job_id) is None):
             raise HTTPException(404, "Nothing made yet.")
+        if body and body.all and not there:
+            # What's in the folder on the way to each file still there (they're the person's, to move or delete).
+            shown = list(dict.fromkeys(plan.folder / f.relative_to(plan.folder).parts[0]
+                                       for _, f in made_files(plan).values() if f.exists() and f.is_relative_to(plan.folder)))
+            if not shown:
+                if not plan.folder.exists():
+                    raise LeadertapeError("The files aren't there any more.")
+                shown = [plan.folder]
+            (show_in_finder or inputs.reveal)(*shown)
+            return {"opened": str(shown[0])}
         if there:
             tracks, _ = jobs.would_write(plan)         # (not the report, which isn't asked about)
             named = {name_in(plan.folder, f): f for made in tracks for f in made}

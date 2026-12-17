@@ -14,7 +14,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, pathText, showAndFlash, useConfirmDelete, when, help } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, PathButton, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, pathText, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -256,9 +256,10 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )} />}
 
-      {/* Over the review of a rip whose files are made: that they were, and how (the report). Nothing about the
-          files as they are now: they're the person's. */}
-      {reviewing && job.status === "done" && <MadeLine onReport={() => setReport(true)} />}
+      {/* Over the review of a rip whose files are made: that they were, where to, and how (the report). Nothing
+          about the files as they are now: they're the person's. */}
+      {reviewing && job.status === "done" && <MadeLine folder={plan.folder} onReport={() => setReport(true)}
+        onShow={() => act("reveal", () => api.revealAll(id), () => {})} />}
       <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: playing it, then Delete rip and what's next. */}
@@ -594,11 +595,16 @@ function NotAllowed({ sentence }: { sentence: string }) {
   );
 }
 
-function MadeLine({ onReport }: { onReport: () => void }) {
+/** Over the review of a rip whose files are made: "✓ Made · Music › Leadertape › … · [ View report ]". The folder
+ * is the one the files went in (with several releases, the one their folders share); pressing it shows it in the
+ * Finder, with the rip's files in it selected (or its releases' folders). */
+function MadeLine({ folder, onShow, onReport }: { folder: string; onShow: () => void; onReport: () => void }) {
   return (
     <p className="mb-4 flex min-w-0 items-center gap-x-3 text-sm text-mute">
       <Icon name="check" className="size-3.5 shrink-0" />
       <span>Made</span>
+      <span aria-hidden>·</span>
+      <PathButton path={folder} onShow={onShow} className="min-w-0 shrink text-ink-2" />
       <span aria-hidden>·</span>
       <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReport}>
         <Brackets>View report</Brackets>

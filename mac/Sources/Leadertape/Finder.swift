@@ -15,8 +15,9 @@
 //   keeps the paths of each drop as it lets it through to the page (WebView.swift), and the page asks for them
 //   (`dropped`, web/src/host.ts) to rip the recording where it is. Anything else dropped (a cover image, a .txt for
 //   the release info) is the page's, as ever.
-// - Show in Finder: what the engine asks the shell to show (`{"t": "reveal", "path"}`: File › Show in Finder, and the
-//   paths on the success screen), and the engine's log ("Show the log"), shown in the Finder with the file selected.
+// - Show in Finder: what the engine asks the shell to show (`{"t": "reveal", "paths"}`: File › Show in Finder, the
+//   paths on the success screen, and the folder on a made rip's review, which selects several), and the engine's log
+//   ("Show the log"), shown in the Finder with the files selected. The paths are the engine's; the shell only shows them.
 //
 // For mac/check.sh (a launch with LEADERTAPE_SHELL_INFO), what's written into the info file (`finder`): each file
 // opened (its path, and the rip it went to or the engine's refusal), the Dock's bar (Dock.swift), what the page was
@@ -49,7 +50,7 @@ extension AppDelegate {
     /// Called once at launch.
     func followFinderAndDock() {
         engine.onProgress = { progress in opening.dock.engine(progress) }
-        engine.onReveal = { [weak self] path in self?.showInFinder(URL(fileURLWithPath: path)) }
+        engine.onReveal = { [weak self] paths in self?.showInFinder(paths.map { URL(fileURLWithPath: $0) }) }
         opening.dock.changed = { [weak self] in self?.writeInfo() }
         opening.dock.start()
     }
@@ -190,12 +191,13 @@ extension AppDelegate {
 
     // MARK: Show in Finder
 
-    /// A file shown in the Finder, selected; in a check, only noted.
-    func showInFinder(_ file: URL) {
-        opening.revealed.append(file.path)
+    /// Files shown in the Finder, selected together; in a check, only noted.
+    func showInFinder(_ files: [URL]) {
+        opening.revealed += files.map(\.path)
         writeInfo()
-        guard !keepsNothing else { return note("not shown in the Finder (a check): \(file.path)") }
-        NSWorkspace.shared.activateFileViewerSelecting([file])
+        let paths = files.map(\.path).joined(separator: ", ")
+        guard !keepsNothing else { return note("not shown in the Finder (a check): \(paths)") }
+        NSWorkspace.shared.activateFileViewerSelecting(files)
     }
 
     // MARK: for mac/check.sh

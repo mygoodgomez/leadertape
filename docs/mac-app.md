@@ -82,7 +82,7 @@ Decisions that shape the rest:
 | Where it's built | Decision: on the developer Mac, where releases are signed, so the update key never goes to GitHub. |
 | A recording the person already has | Decision: used where it is, never copied, never trashed |
 | A recording that has moved | Decision: "Locate…", checked by its checksum; no bookmarks |
-| The files made | Decision: not followed after the success screen. File › Show in Finder only there; no dragging them out of the window |
+| The files made | Decision: not followed after the success screen. File › Show in Finder only there, and the review's "Made" folder; no dragging them out of the window |
 | Rips made from a checkout | Decision: not brought over. The app starts empty; a checkout's rips still open with `leadertape serve` |
 | Closing the window | Decision: doesn't quit |
 | Open at login | Decision: none. It was built, then removed: no need for it, and it can only complicate things. Don't add it back |
@@ -104,7 +104,8 @@ Decisions that shape the rest:
 - **No secrets in the repo.** Signing identities, notarisation credentials and the update key live in the login
   keychain and are named, not written, in scripts.
 - **The files made aren't followed.** After the success screen nothing in the app or the engine looks for them,
-  checks them or offers them. The recording is the only file a rip keeps track of.
+  checks them or offers them, beyond the review's "Made" line, whose folder shows them in the Finder when it's
+  pressed (the engine finds what's still there then). The recording is the only file a rip keeps track of.
 - **A change to the shell shows what it did:** `mac/check.sh` ([checking it](#checking-it)), a screenshot of the
   window, and, for what a script can't see (the menu bar, the Dock, a notification, a permission question), a list in
   the pull request of what was looked at by eye and what wasn't.
@@ -150,8 +151,9 @@ in `cli.py`, with `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE=1` a
   `~/Library/Logs/Leadertape/engine.log`, started afresh at 5 MB; the shell's own log is `shell.log` beside it.
 - **The lines:** `ready`; `notify` (`{"t": "notify", "kind", "text", "rip"}`: [notifications](#notifications));
   `activity` (`busy`, `recording`, `progress`: what's running, as it changes:
-  [closing, quitting and sleeping](#closing-quitting-and-sleeping)); `reveal` (`{"t": "reveal", "path"}`: a file to
-  show in the Finder, which the engine doesn't do itself under `--app`).
+  [closing, quitting and sleeping](#closing-quitting-and-sleeping)); `reveal` (`{"t": "reveal", "paths"}`: a file,
+  or several in one folder, to show in the Finder selected together, which the engine doesn't do itself under
+  `--app`).
 - **It stops when the shell does.** stdin closing stops the server as Ctrl-C does, with status 0, and the record worker
   keeps what's recorded. So an app that crashes leaves nothing running. Anything written on stdin is ignored.
 - **The token, every time.** The shell makes a token each launch (`SecRandomCopyBytes`, 32 bytes) and gives it to the
@@ -399,8 +401,11 @@ in the page's orange; redrawn ten times a second as the meters come, even with t
   with the release info in the box, and a cover still reaches the cover. If the shell has no path for it, the page
   says "Leadertape couldn't tell where “…” was dropped from. Use “Choose a file” instead."
 - **Show in Finder is the shell's.** Under `--app` the engine doesn't run `open -R`: it sends a `reveal` line
-  (`create_app`'s `show_in_finder`), and the shell shows the file selected. File › Show in Finder, the success screen's
-  paths and "Show the log" go that way.
+  (`create_app`'s `show_in_finder`), and the shell shows the files selected
+  (`NSWorkspace.activateFileViewerSelecting`). File › Show in Finder, the success screen's paths, the review's "Made"
+  folder (the rip's files, or with a folder for each release, those folders, all selected) and "Show the log" go that
+  way. The paths are the engine's: the shell is given them and nothing more. `leadertape serve` in a browser runs
+  `open -R`, which selects one: the first.
 - **Progress on the Dock icon** while ID'ing tracks or making files, when its switch is on: the page's own
   `ProgressBar` (orange upright stripes in a hairline box) drawn across the foot of the icon. No badge. The fraction is
   the engine's: `/api/activity`'s `progress`, also on the `activity` line, which goes again as it changes by a
