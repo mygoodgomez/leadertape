@@ -147,6 +147,8 @@ class Defaults(BaseModel):
     record_first: int = Field(1, ge=1, le=64)    # the first of the pair of inputs recorded (1 = inputs 1 and 2)
     record_stop_at_end: bool = False             # auto-stop: a recording stops by itself when the record ends...
     record_stop_after_s: float = Field(60, ge=30, le=300)   # ...once the music's been over this long (s)
+    # The Monitor button, as it was left (not shown among the settings: /api/record/monitor/on and off set it).
+    monitor: bool = False
     notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
     recordings_folder: str | None = Field(None, max_length=2000)   # where recordings go; None: the default folder
     files_folder: str | None = Field(None, max_length=2000)        # where the made files go; None: the default one
@@ -216,6 +218,8 @@ class Make(BaseModel):
 class Reveal(BaseModel):
     name: str | None = None          # a made file's name, as the plan lists it; none, the first file
     there: bool = False              # instead, a file Make files would replace, as `FilesThere` lists it
+    all: bool = False                # instead, all of the rip's in the plan's `folder`, selected together: its
+                                     # releases' folders, with a folder each; else its files
 
 
 class FilesThere(Out):
@@ -239,6 +243,7 @@ class InputDevice(Out):
     channels: int
     default_rate: int                # the rate it's set to now: the one it records at (Leadertape doesn't set it)
     default: bool                    # the Mac's default input
+    builtin: bool                    # the Mac's own microphone: the monitor never plays it
 
 
 class InputDevices(Out):
@@ -286,6 +291,10 @@ class RecordStatus(Out):
     job: str | None                  # the rip the take is for
     error: str | None
     result: RecordResult | None      # how the last take ended
+    builtin: bool                    # the input listened to is the Mac's own microphone: no monitor
+    monitor: bool                    # the Monitor button: on as it was left, unless it stopped by itself this take
+    monitor_problem: str | None      # why it stopped by itself (it's off for this take; the next starts it again)
+    monitor_output: str | None       # the output it plays to, while it plays
 
 
 class RecordWave(Out):
@@ -373,6 +382,7 @@ class AppSettings(Out):
     record_first: int
     record_stop_at_end: bool
     record_stop_after_s: float
+    monitor: bool                                # the Monitor button, as it was left
     notify: NotifySettings
     notify_off_by_flag: bool                     # started with --no-notify: none are sent, whatever's switched on
     discogs_token_set: bool

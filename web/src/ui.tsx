@@ -1,10 +1,11 @@
 // Small building blocks shared by the screens.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { YOUR_TURN, type Job, type Status } from "./api";
 import { ditherCover, type CoverPixels } from "./dither";
 import { host } from "./host";
+import { TickPacer } from "./ticks";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -87,6 +88,7 @@ const paths = {
   sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
   plus: "M8 3v10M3 8h10",
   chevron: "M4 6.5l4 4 4-4",
+  headphones: "M2.5 10.5V8a5.5 5.5 0 0 1 11 0v2.5M2.5 9.5h2.5v4h-2.5zM11 9.5h2.5v4H11z",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
@@ -415,17 +417,64 @@ export function Chip({ look, children }: { look: "working" | "waiting" | "done" 
   );
 }
 
-/** How far something has got, 0–1: upright stripes filling a hairline box, orange while it goes, grey once it
- * has stopped. */
+/** How far something has got, 0–1: upright ticks filling a hairline box, orange while it goes, grey once it has
+ * stopped. A tick (4 px, then a gap of 2) shows whole or not at all: as many whole ticks as fit in the box make a
+ * row (n of them take 6n − 2 px), centred, the spare split between the ends (in CSS, worked out again as the box
+ * changes width). Lit, the fraction of them rounded down, but one as soon as it has started, and all only at 1, so
+ * it never looks done early; and never more than one tick lit at once: when how far it has got jumps, the bar
+ * catches up a tick at a time (`TickPacer` in ticks.ts, which counts the ticks the row holds as it changes). The
+ * Dock icon's bar steps the same way (`DockBar` in mac/Sources/Leadertape/Dock.swift). `aria-valuenow` is the true
+ * percentage. */
 export function ProgressBar({ fraction, label, stopped = false, className }: {
   fraction: number; label: string; stopped?: boolean; className?: string;
 }) {
-  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  const f = Math.min(1, Math.max(0, fraction));
+  const percent = Math.round(f * 100);
+  const row = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(0);
+  const [pacer] = useState(() => new TickPacer());
+  const [lit, setLit] = useState(0);
+  // The ticks the row holds (its width is 6n − 2 px), now and as it changes width.
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const measure = () => setFits(Math.max(0, Math.round((el.getBoundingClientRect().width + 2) / 6)));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  // Lit at once as far as the pacer says, then a tick at a time as it's due, each in a frame of its own.
+  useLayoutEffect(() => {
+    let timer: number | undefined, frame: number | undefined;
+    const next = () => {
+      const due = pacer.due;
+      if (due === null) return;
+      timer = window.setTimeout(() => {
+        frame = requestAnimationFrame(() => {
+          pacer.step(performance.now());
+          flushSync(() => setLit(pacer.lit));
+          next();
+        });
+      }, Math.max(0, due - performance.now()));
+    };
+    pacer.fit(fits);
+    pacer.report(f, performance.now());
+    setLit(pacer.lit);
+    next();
+    return () => {
+      window.clearTimeout(timer);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [pacer, fits, f]);
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
       className={cx("h-4 border border-ink bg-panel p-px", className)}>
-      <div className="h-full transition-[width] duration-500 ease-linear" style={{ width: `${percent}%`,
-        backgroundImage: `repeating-linear-gradient(to right, var(${stopped ? "--mute" : "--accent"}) 0 4px, transparent 4px 6px)` }} />
+      <div ref={row} className="h-full" style={{ width: "calc(round(down, 100% + 2px, 6px) - 2px)",
+        marginLeft: "round(down, (100% + 2px - round(down, 100% + 2px, 6px)) / 2, 1px)" }}>
+        <div className="h-full" style={{ width: lit > 0 ? `${6 * lit - 2}px` : "0px",
+          backgroundImage: `repeating-linear-gradient(to right, var(${stopped ? "--mute" : "--accent"}) 0 4px, transparent 4px 6px)` }} />
+      </div>
     </div>
   );
 }

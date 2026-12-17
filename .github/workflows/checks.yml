@@ -7,10 +7,14 @@
 # looked at by eye, a real interface, mac/check.sh until it's reliable here, and everything to do with signing and
 # releasing. No secrets: nothing here signs, releases or asks Discogs.
 #
-# Quick, by running side by side what a Mac runs one after the other: the engine, the browser tests in Chromium, in
-# Safari's engine (split over two runners, as it's the slower), and the release tests, each on a runner of its own.
-# The browser tests run one at a time on each: side by side on a runner's three cores, they starve the page.
-# GitHub runs five macOS jobs at once on a free public repo, and this is five: one more would wait for a runner.
+# Side by side: the engine, the browser tests in Safari's engine (split over two runners), and the release tests, each
+# on a runner of its own. The browser tests run one at a time on each: side by side on a runner's three cores, they
+# starve the page. Every test runs here, those of how things look too, which a pull request's checks mostly leave out.
+#
+# Four macOS jobs, and no more than needed: GitHub runs five at once on a free public repo, and when it has no Mac to
+# give, a job waits 15 minutes and ends as cancelled ("The job was not acquired by Runner of type hosted"), and the run
+# as failed, though no test did. Ten of forty runs ended so in December 2026. Nothing here can make such a run say
+# otherwise: look at its jobs, and "Re-run failed jobs".
 name: Checks
 on:
   push:
@@ -48,29 +52,26 @@ jobs:
         run: mac/sparkle.sh && cd mac && swift test
 
   browsers:
-    name: Browser tests, ${{ matrix.browser }}${{ matrix.shard != '1/1' && format(' {0}', matrix.shard) || '' }}
+    name: Browser tests, ${{ matrix.shard }}
     if: github.event_name == 'push' || inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { browser: chromium, shard: 1/1 }
-          - { browser: webkit, shard: 1/2 }
-          - { browser: webkit, shard: 2/2 }
+        shard: [1/2, 2/2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         with:
-          browsers: ${{ matrix.browser }}
+          browsers: webkit
       # LEADERTAPE_E2E_ON_A_RUNNER skips one test, a made file playing on: its timing can't be met on these runners.
+      # And it gives two others longer (how fast a cover is revealed, how soon a save is answered): issue #73.
       # It runs on a Mac; the note above it in tests/test_e2e.py says why.
       # Re-run with "Enable debug logging" ticked, a failed test's trace, screenshots and console are kept (recording
       # them slows the tests by a third, so not every time), for `npx playwright show-trace`.
       - name: The browser tests, one at a time
         env:
-          LEADERTAPE_E2E_BROWSER: ${{ matrix.browser }}
           LEADERTAPE_SHARD: ${{ matrix.shard }}
           LEADERTAPE_E2E_ON_A_RUNNER: "1"
           LEADERTAPE_REQUIRE_E2E: "1"
@@ -79,7 +80,7 @@ jobs:
       - if: failure() && runner.debug == '1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: failed-${{ matrix.browser }}-${{ strategy.job-index }}
+          name: failed-${{ strategy.job-index }}
           path: ${{ runner.temp }}/failed
           if-no-files-found: ignore
 

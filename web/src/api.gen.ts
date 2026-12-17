@@ -49,6 +49,7 @@ export interface AppSettings {
   record_first: number;
   record_stop_at_end: boolean;
   record_stop_after_s: number;
+  monitor: boolean;
   notify: NotifySettings;
   notify_off_by_flag: boolean;
   discogs_token_set: boolean;
@@ -143,6 +144,7 @@ export interface InputDevice {
   channels: number;
   default_rate: number;
   default: boolean;
+  builtin: boolean;
 }
 
 export interface InputDevices {
@@ -482,6 +484,10 @@ export interface RecordSnapshot {
   job: string | null;
   error: string | null;
   result: RecordResult | null;
+  builtin: boolean;
+  monitor: boolean;
+  monitor_problem: string | null;
+  monitor_output: string | null;
   wave: RecordWave;
   seq: number;
 }
@@ -518,6 +524,10 @@ export interface RecordStatus {
   job: string | null;
   error: string | null;
   result: RecordResult | null;
+  builtin: boolean;
+  monitor: boolean;
+  monitor_problem: string | null;
+  monitor_output: string | null;
 }
 
 export interface RecordWave {
@@ -608,6 +618,7 @@ export interface ReportTrack {
 export interface Reveal {
   name?: string | null;
   there?: boolean;
+  all?: boolean;
 }
 
 /** A rip as the sidebar lists it: enough for its cover, name and status chip. */
@@ -644,6 +655,7 @@ export interface SettingsEdit {
   record_first?: number;
   record_stop_at_end?: boolean;
   record_stop_after_s?: number;
+  monitor?: boolean;
   notify?: NotifyEdit;
   recordings_folder?: string | null;
   files_folder?: string | null;

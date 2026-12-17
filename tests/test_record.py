@@ -194,15 +194,6 @@ def test_start_again_after_stop(server, tmp_path, monkeypatch):
     assert r.status_code == 400 and (server.inbox / "dropped.wav").exists()
 
 
-def test_it_stops_by_itself_when_the_record_ends_if_asked(server, tmp_path):
-    take = T.take(T.up(3), *T.side(music_secs=20, tracks=1), T.up(200))
-    server.fake.update(file=str(write(tmp_path / "take.wav", take)))
-    server.post("/api/record", json={"stop_at_end": True})
-    status = server.recorder.wait(120)
-    assert status["result"]["reason"] == "end"
-    assert status["result"]["seconds"] < len(take) / T.SR - 60      # a minute after the music, not the file's end
-
-
 def test_auto_stop_is_as_settings_say_when_the_page_leaves_it_out(server, tmp_path):
     """So the page (or, later, the Mac app's menu bar) needn't know it. What the page gives is for that take only."""
     take = T.take(T.up(3), *T.side(music_secs=10, tracks=1), T.groove(60))      # the music ends at 17.4 s

@@ -4,6 +4,10 @@
 #   mac/check.sh                 # builds the app for checks, then checks it
 #   mac/check.sh --no-build      # checks dist/Leadertape.app as it is (built for checks)
 #   mac/check.sh --screenshot    # and takes a screenshot of the window (with --no-build too)
+#   mac/check.sh --can-run       # only says whether it can run now (below), and why not
+#
+# It can't run with the screen locked (the page draws nothing while its window can't be seen, so it never says it's
+# ready) or with a Leadertape open, so it looks for both before it builds anything, and stops with the reason.
 #
 # First, what the bundle holds for the Dock and About: the icon Info.plist names, with its sizes (and with Liquid
 # Glass, in Assets.car), the licences About's "Acknowledgements" opens, and the build number mac/build-number.sh makes;
@@ -96,14 +100,28 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 APP=$(cd .. && pwd)/dist/Leadertape.app
-build=1 shot=
+build=1 shot= only_whether=
 for arg in "$@"; do
   case $arg in
     --no-build) build= ;;
     --screenshot) shot=1 ;;
-    *) echo "mac/check.sh [--no-build] [--screenshot]"; exit 2 ;;
+    --can-run) only_whether=1 ;;
+    *) echo "mac/check.sh [--no-build] [--screenshot] | --can-run"; exit 2 ;;
   esac
 done
+# Any Leadertape of this user's, found by its process's name: a command line that only names the app's path (a script
+# waiting for it to quit, say) isn't one. Another user account's doesn't count: each account runs its own (issue vinylrip#140).
+can_run() {
+  if ioreg -n Root -d1 | grep '"CGSSessionScreenIsLocked" *= *Yes' >/dev/null; then      # (not -q: with pipefail, ioreg cut off would be a no)
+    echo "The screen is locked: unlock it and run this again."
+    return 1
+  fi
+  local running
+  running=$(for pid in $(pgrep -x -U "$(id -u)" Leadertape); do ps -o pid=,command= -p "$pid"; done)
+  [ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; return 1; }
+}
+can_run || exit 1
+[ -z "$only_whether" ] || exit 0
 [ -z "$build" ] || ./build.sh --check-hooks
 [ -d "$APP" ] || { echo "There's no app at $APP: mac/build.sh --check-hooks makes it."; exit 1; }
 ./check-hooks.sh "$APP" >/dev/null || {
@@ -161,10 +179,7 @@ forget_plain() {
 }
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 trap on_exit EXIT
-# Any Leadertape of this user's, found by its process's name: a command line that only names the app's path (a script
-# waiting for it to quit, say) isn't one. Another user account's doesn't count: each account runs its own (issue vinylrip#140).
-running=$(for pid in $(pgrep -x -U "$(id -u)" Leadertape); do ps -o pid=,command= -p "$pid"; done)
-[ -z "$running" ] || { echo "A Leadertape app is running already, and only one may be: quit it first. ($running)"; exit 1; }
+can_run || exit 1                            # (again: the build took a minute)
 
 # A field of a JSON file: field FILE a.b.0.c (empty for null, or when there's no such field).
 field() {
@@ -866,6 +881,14 @@ SHOWN=$(field "$I" finder.revealed.0)
 case $SHOWN in "$T/Processed Rips/TEST Artist - TEST EP/"*.mp3) ;; *) fail "Show in Finder showed $SHOWN" ;; esac
 grep -q "not shown in the Finder (a check): $SHOWN" "$T/logs/shell.log" || fail "the shell's log doesn't say it showed nothing"
 ok "File › Show in Finder, on the success screen: “$(basename "$SHOWN")” noted, not shown (a check opens no Finder window)"
+# The review's "Made" folder: the rip's files, given to the shell together, to select in one Finder window.
+api POST "/api/jobs/$RIP/reveal" '{"all": true}'
+until_set "$I" finder.revealed.2 10
+ALL="$(field "$I" finder.revealed.1), $(field "$I" finder.revealed.2)"
+[ "$ALL" = "$T/Processed Rips/TEST Artist - TEST EP/TEST Artist - First.mp3, $T/Processed Rips/TEST Artist - TEST EP/TEST Artist - Second.mp3" ] ||
+  fail "the “Made” folder showed $ALL"
+grep -qF "not shown in the Finder (a check): $ALL" "$T/logs/shell.log" || fail "the shell's log doesn't say it showed the two together"
+ok "the review's “Made” folder: both files given to the shell at once, noted, not shown"
 all_quit
 [ -z "$(field "$I" asked)" ] || fail "with nothing running, quitting asked: $(field "$I" asked.0.heading)"
 ok "quit: nothing of the app's left running"

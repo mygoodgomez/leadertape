@@ -48,4 +48,5 @@ timeout = 300
 markers = [
     "cold_cache: the test's cache starts empty, without the synthetic recording's scan that offline_rip copies in",
     "slow: rips, serves or records, or takes over about a second; `-m \"not slow\"` leaves these out",
+    "looks(files): a browser test of how something looks or moves, and what in web/src it's of (tests/test_e2e.py)",
 ]

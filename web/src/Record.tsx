@@ -23,7 +23,7 @@ import {
 } from "./ui";
 
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
-const TARGET: [number, number] = [-12, -6];   // where the loudest parts should peak (levels.TARGET)
+const TARGET: [number, number] = [-16, -6];   // where the loudest parts should peak (levels.TARGET)
 const HOLD_MS = 2000;                 // how long a meter holds its peak
 const FRAME_S = 0.05;                 // a meter frame
 const BYTES_PER_SAMPLE = 3;           // 24-bit
@@ -172,7 +172,7 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
         {hold !== null && hold > 0 && <div className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: `calc(${hold * 100}% - 1px)` }} />}
       </div>
       <span className="tabular w-12 text-right text-xs">{ch && Number.isFinite(ch.hold) && ch.hold > FLOOR_DB ? num(ch.hold) : "−∞"}</span>
-      <button type="button" onClick={onResetClip} {...help(ch?.clip ? "It reached the top: clipped. Click to reset." : "Lights when it clips")}
+      <button type="button" onClick={onResetClip} {...help(ch?.clip ? "It reached the top: clipped. Click to reset." : "Clipping indicator: Lights up when the audio is too loud")}
         aria-label={`${label} clip light${ch?.clip ? ": clipped" : ""}`}
         className={cx("size-4 shrink-0 border", ch?.clip ? "border-clip bg-clip" : "border-line-strong bg-panel")} />
     </div>
@@ -180,7 +180,7 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
 }
 
 function Scale() {
-  const marks = [-60, -48, -36, -24, -12, -6, 0];
+  const marks = [-60, -48, -36, -24, -16, -12, -6, 0];
   return (
     <div className="flex items-center gap-2" aria-hidden>
       <span className="w-3" />
@@ -201,6 +201,47 @@ export function Meters({ channels, meters, onResetClips }: { channels: number; m
     <div className="space-y-1.5">
       {labels.map((l, i) => <Meter key={l} label={l} ch={meters[i]} onResetClip={onResetClips} />)}
       <Scale />
+    </div>
+  );
+}
+
+// --- the monitor -------------------------------------------------------------------------------------
+
+const MONITOR_TIP = "Plays the input through the system's output as it comes in. Your interface may already let "
+  + "you hear its inputs with no delay (direct monitoring). Use that if it does: Leadertape's monitor is a little "
+  + "behind.";
+const BUILTIN_TIP = "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
+  + "speakers or play the room into headphones.";
+
+/** Monitor: the input played through the Mac's current output while the page listens or records (see
+ * server/recorder.py). One state for every page, kept as it was left; off for this take if it stopped by itself,
+ * saying why. Greyed out for the Mac's own microphone (`builtin`). */
+export function MonitorButton({ status, builtin, setStatus }: {
+  status: RecordStatus; builtin: boolean; setStatus: (s: RecordStatus) => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const on = status.monitor && !builtin;
+  const why = builtin ? null : status.monitor_problem ?? error;
+  const tip = builtin ? BUILTIN_TIP
+    : on && status.monitor_output ? `Playing to “${status.monitor_output}”. Press to stop monitoring.`
+    : MONITOR_TIP;
+  const press = () => {
+    setError(null);
+    api.monitor(!on).then(setStatus).catch((e) => setError(problem(e)));
+  };
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      {why && <p className="max-w-64 text-right text-xs text-accent-ink" aria-live="polite">{why}</p>}
+      {/* (A disabled button can't give its reason itself in every browser: the wrapper does.) */}
+      <span {...help(tip)}>
+        <button type="button" aria-pressed={on} disabled={builtin} onClick={press}
+          className={cx("inline-flex h-7 items-center gap-1.5 border px-2 text-xs transition-colors select-none",
+            "disabled:cursor-not-allowed disabled:opacity-50",
+            on ? "border-ink bg-ink text-paper"
+              : "border-ink bg-panel text-ink enabled:hover:bg-ink enabled:hover:text-paper")}>
+          <Icon name="headphones" className="size-3.5" /> Monitor
+        </button>
+      </span>
     </div>
   );
 }
@@ -439,51 +480,49 @@ function inputLine(dev: InputDevice, c: InputChoice) {
   return [dev.name, dev.channels > 2 && `inputs ${c.first}–${c.first + 1}`, khz(dev.default_rate)].filter(Boolean).join(" · ");
 }
 
-/** Set up and press Record, for a rip waiting for its take (New rip has RecordItNow, below). The input doesn't
- * listen until Record, or Check level. (`rip` not given: a new rip, as New rip was before its live meter.) `tracklist` is the tracklist's field; a new rip's text goes with
- * Record. Record waits while a rip's files are made (the two never run at once), or another take records. */
+/** Set up and press Record, for a rip waiting for its take (New rip has RecordItNow, below), with the same live meter
+ * (see listening.ts). (`rip` not given: a new rip, as New rip was before its live meter.) `tracklist` is the
+ * tracklist's field; a new rip's text goes with Record. Record waits while a rip's files are made (the two never run
+ * at once), or another take records. */
 export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, onRecording }: {
   rip?: Job; tracklist: ReactNode; tracklistText: string | null; tracklistProblem: string | null;
   onRecording: (job: string) => void;
 }) {
   const { status, meters, setStatus, resetClips } = useTake();
   const { devices, why, reload, choice, setChoice, dev } = useInputChoice();
+  const recordPressed = useRef(false);
+  const live = useLiveCheck({ status, setStatus, devices, choice, dev, recordPressed });
   const activity = useActivity();
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function act(name: string, fn: () => Promise<RecordStatus>) {
-    setBusy(name);
+  const record = async () => {
+    recordPressed.current = true;
+    setBusy("record");
     setError(null);
     try {
-      const s = await fn();
+      const s = await api.record({
+        mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
+        job: rip?.id ?? null,     // auto-stop: as Settings says
+        tracklist_text: !rip ? tracklistText : null,
+      });
       setStatus(s);
-      return s;
+      if (s.job) {
+        refreshActivity();
+        onRecording(s.job);
+      }
     } catch (e) {
       setError(problem(e));
-      return null;
+      recordPressed.current = false;
     } finally {
       setBusy(null);
-    }
-  }
-
-  const start = async (mode: "check" | "record") => {
-    const s = await act(mode, () => api.record({
-      mode, device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-      job: rip?.id ?? null,     // auto-stop: as Settings says
-      tracklist_text: mode === "record" && !rip ? tracklistText : null,
-    }));
-    if (s?.job && mode === "record") {
-      refreshActivity();
-      onRecording(s.job);
     }
   };
 
   if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
 
   const phase = status.phase;
-  const checking = status.mode === "check" && phase !== "idle";
   const elsewhere = status.mode === "record" && phase !== "idle" ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
@@ -495,8 +534,9 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   return (
     <Section title="Record" aside={<DiskLeft seconds={diskLeft} />}>
       {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
-      {/* What went wrong with the last take, said once (Record may have said it already). */}
-      {status.error && phase === "idle" && status.error !== error && (
+      {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
+          the meter says). */}
+      {status.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
         <div className="mb-5"><Callout tone="red" title={status.error} onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
       )}
       <div className="space-y-6">
@@ -507,37 +547,33 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
               <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
             ) : changing || !dev ? (
               <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={checking} /></div>
-                <Button variant="ghost" className="text-xs" onClick={reload} disabled={checking} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
+                <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={busy === "record"} /></div>
+                <Button variant="ghost" className="text-xs" onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
                 {dev && <Button variant="ghost" className="text-xs" onClick={() => setChanging(false)}>Done</Button>}
               </div>
             ) : (
               <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
                 <span className="font-medium">{inputLine(dev, choice)}</span>
-                <button type="button" className={cx(LINK, "text-xs text-mute")} onClick={() => setChanging(true)} disabled={checking}>Change</button>
+                <button type="button" className={cx(LINK, "text-xs text-mute")} onClick={() => setChanging(true)}>Change</button>
               </p>
             )}
-          <div className="mt-4">
-            <Meters channels={checking ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={checking ? meters : []} onResetClips={resetClips} />
-          </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-            {checking ? (
-              <>
-                <p className="min-w-0 flex-1 font-medium" aria-live="polite">
-                  {status.peak_hold !== null && <span className="tabular mr-2 text-mute">Peak {num(status.peak_hold)} dBFS ·</span>}
-                  {status.gain_advice ?? "Play the loudest part of the record…"}
-                </p>
-                <button type="button" className={cx(LINK, "text-xs")} onClick={() => { resetClips(); act("hold", async () => { await api.resetHold(); return api.recordStatus(); }); }}>Measure again</button>
-                <button type="button" className={cx(LINK, "text-xs")} onClick={() => act("stop", api.stopCheck)}>Stop checking</button>
-              </>
-            ) : (
-              <p className="text-xs text-mute">
-                The interface listens once you press “Record”. <button type="button" className={LINK} disabled={!dev || phase !== "idle"}
-                  onClick={() => start("check")}>Check level</button>{busy === "check" && <Spinner />} first, if the gain wants setting (nothing is saved).
-              </p>
-            )}
-          </div>
-          {checking && <p className="mt-1 text-xs text-mute">The meter holds the peak (clicks don't count). Leadertape can't change the interface's gain: turn its knob by about that much.</p>}
+          {dev && (
+            <>
+              <div className="mt-4">
+                <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev.channels)} meters={live.ours ? meters : []}
+                  onResetClips={resetClips} />
+              </div>
+              <div className="mt-3 flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <CheckLine status={status} live={live} onMeasureAgain={() => {
+                    resetClips();
+                    api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                  }} />
+                </div>
+                <MonitorButton status={status} setStatus={setStatus} builtin={dev.builtin || (live.ours && status.builtin)} />
+              </div>
+            </>
+          )}
         </div>
 
         <div>
@@ -548,8 +584,8 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
 
       <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dotted border-line-strong pt-4">
         <span {...help(waitFor ?? undefined)}>
-          <Button variant="primary" onClick={() => start("record")} busy={busy === "record"}
-            disabled={!!waitFor || !(phase === "idle" || phase === "checking")}>
+          <Button variant="primary" onClick={record} busy={busy === "record"}
+            disabled={!!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
             <span aria-hidden className="size-2.5 bg-clip" /> Record
           </Button>
         </span>
@@ -564,24 +600,20 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
 
 // --- New rip: the live meter and Record -------------------------------------------------------------
 
-/** What the live meter says under it: the advice for the loudest peak held, or why it isn't listening. */
-export function CheckLine({ status, live, kept, onMeasureAgain }: {
-  status: RecordStatus; live: Listening; kept: InputChoice | null; onMeasureAgain: () => void;
+/** What the live meter says under it (New rip, a rip's own Record box, Settings › Recording): the advice for the
+ * loudest peak held, or why it isn't listening. It listens all the time (see listening.ts). */
+export function CheckLine({ status, live, onMeasureAgain }: {
+  status: RecordStatus; live: Listening; onMeasureAgain: () => void;
 }) {
   const quiet = "text-mute";
   const button = cx(LINK, "text-xs");
   if (!live.ours) {
-    const asked = status.mode === "check" && status.phase === "starting" || live.pending;
     return (
-      <p className={cx("text-sm", quiet)}>
+      <p className={cx("text-sm", quiet)} aria-live="polite">
         {status.mode === "record" && status.phase !== "idle" ? "The interface is recording."
-          : !live.listen ? <>
-              {kept?.device ? `“${kept.device}” isn't plugged in now. ` : ""}Not listening.{" "}
-              <button type="button" className={button} onClick={live.start}>Listen</button>
-            </>
-          : asked ? <>Listening to the interface<Spinner /></>
+          : live.error ? <span className="text-accent-ink">{live.error}</span>
           : live.elsewhere ? `Another window is listening to “${live.elsewhere}”.`
-          : <>Not listening. <button type="button" className={button} onClick={live.start}>Listen again</button></>}
+          : <>Listening to the interface<Spinner /></>}
       </p>
     );
   }
@@ -594,9 +626,7 @@ export function CheckLine({ status, live, kept, onMeasureAgain }: {
         {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
         <Tip tip={advice && !right ? "Leadertape can't change the interface's gain: turn its knob by about that much." : undefined}
           className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
-        <span className={quiet}>The meter holds the peak; clicks don't count.</span>{" "}
-        <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>{" "}
-        <button type="button" className={cx(button, "text-mute")} onClick={live.stop}>Stop listening</button>
+        <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>
       </span>
     </p>
   );
@@ -613,7 +643,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
   const { devices, why, reload, choice, choose, kept, dev } = useInputChoice();
   const activity = useActivity();
   const recordPressed = useRef(false);
-  const live = useLiveCheck({ status, setStatus, devices, kept, choice, dev, recordPressed });
+  const live = useLiveCheck({ status, setStatus, devices, choice, dev, recordPressed });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -649,19 +679,14 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
     : tracklistProblem ? "The release info can't be read: fix it, or empty the box." : null;
   const rate = dev?.default_rate ?? 48000;
   const diskLeft = status ? status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE) : null;
-  const problemNow = error ?? live.error;
-  const reloadAll = () => {
-    reload();
-    if (live.listen) live.start();
-  };
 
   return (
     <>
       <Section title="Record it now" aside={diskLeft !== null && <DiskLeft seconds={diskLeft} />} className={className}>
-        {problemNow && <div className="mb-5"><Callout tone="red" title={problemNow}
-          onDismiss={() => (error ? setError(null) : live.dismiss())} /></div>}
-        {/* What went wrong with the last take, said once (Record may have said it already). */}
-        {status?.error && phase === "idle" && status.error !== problemNow && (
+        {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+        {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
+            the meter says). */}
+        {status?.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
           <div className="mb-5"><Callout tone="red" title={status.error}
             onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
         )}
@@ -671,7 +696,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               {why && <p className="mb-2 text-mute">{why}</p>}
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
-                <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
+                <Button variant="ghost" className="h-6" onClick={reload} aria-label="Refresh the list"
                   {...help("List the interfaces again")}>
                   <Icon name="reset" className="size-3.5" />
                 </Button>
@@ -681,7 +706,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
             <>
               <div className="mb-2 flex items-center justify-between">
                 <Label>Interface</Label>
-                <button type="button" onClick={reloadAll} aria-label="Refresh the list"
+                <button type="button" onClick={reload} aria-label="Refresh the list"
                   {...help("List the interfaces again (one just plugged in)")}
                   className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
                   <Icon name="reset" className="size-3.5" />
@@ -692,11 +717,14 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
               <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />
-              <div className="mt-3">
-                <CheckLine status={status} live={live} kept={kept} onMeasureAgain={() => {
-                  resetClips();
-                  api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                }} />
+              <div className="mt-3 flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <CheckLine status={status} live={live} onMeasureAgain={() => {
+                    resetClips();
+                    api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                  }} />
+                </div>
+                <MonitorButton status={status} setStatus={setStatus} builtin={!!dev?.builtin || (live.ours && status.builtin)} />
               </div>
             </>
           )}
@@ -846,6 +874,9 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           </div>
           <div className="min-w-0 flex-1">
             <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
+            <div className="mt-3 flex justify-end">
+              <MonitorButton status={status} setStatus={setStatus} builtin={status.builtin} />
+            </div>
           </div>
         </div>
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>

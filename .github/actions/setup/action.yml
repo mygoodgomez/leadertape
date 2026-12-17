@@ -9,7 +9,7 @@ description: Python 3.13, Node.js, the app's ffmpeg, Leadertape with its page, a
 inputs:
   browsers:
     description: Playwright's browsers to install, space-separated; none if empty
-    default: chromium
+    default: webkit
   app:
     description: Also build the app when mac/.cache wasn't found ("true"), so it has everything the release tests'
       builds use, and save the cache

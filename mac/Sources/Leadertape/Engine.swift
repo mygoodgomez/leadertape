@@ -79,8 +79,8 @@ final class Engine {
     /// How far an ID or a make has got, 0 to 1, as it changes (the same lines' `progress`: Dock.swift), on the main
     /// queue; nil while none is running, as also once the engine has ended.
     var onProgress: ((Double?) -> Void)?
-    /// A file to show in the Finder (`{"t": "reveal", "path"}`: Finder.swift), on the main queue.
-    var onReveal: ((String) -> Void)?
+    /// Files to show in the Finder, selected together (`{"t": "reveal", "paths"}`: Finder.swift), on the main queue.
+    var onReveal: (([String]) -> Void)?
 
     /// System Settings' places for this Mac's macOS, from the ready line: each one's words and address, by name
     /// (SystemSettings.swift). Nil until the engine is ready.
@@ -214,9 +214,10 @@ final class Engine {
             onRecording?(recording)
             onProgress?(progress)
         case "reveal":
-            guard let path = obj["path"] as? String, path.hasPrefix("/") else { return }
-            note("engine: show in the Finder, \(path)")
-            onReveal?(path)
+            let paths = (obj["paths"] as? [String] ?? []).filter { $0.hasPrefix("/") }
+            guard !paths.isEmpty else { return }
+            note("engine: show in the Finder, \(paths.joined(separator: ", "))")
+            onReveal?(paths)
         default:
             note("engine sent \(t)")
         }

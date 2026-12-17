@@ -120,7 +120,7 @@ def test_a_fake_input_is_a_pretend_interface_that_records_its_file_in_real_time(
     with serving(tmp_path, "--fake-input", str(take)) as call:
         status, inputs = call("GET", "/api/record/inputs")
         assert inputs == {"devices": [{"name": "Pretend interface (TEST take.wav)", "hostapi": "Test", "channels": 2,
-                                       "default_rate": 48000, "default": True}], "problem": None}
+                                       "default_rate": 48000, "default": True, "builtin": False}], "problem": None}
         status, started = call("POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
                                                         "hostapi": "Test"})
         assert status == 200 and started["device"] == "Pretend interface (TEST take.wav)", started
@@ -318,6 +318,21 @@ def test_the_app_is_told_how_far_an_id_or_a_make_has_got(capfd):
     assert out == [{"t": "activity", "busy": "ID'ing tracks", "recording": False, "progress": 0},
                    {"t": "activity", "busy": "ID'ing tracks", "recording": False, "progress": 0.43},
                    {"t": "activity", "busy": None, "recording": False, "progress": None}]
+
+
+def test_the_app_is_handed_what_to_show_in_the_finder(capfd):
+    """Show in Finder is the shell's: a file, or several in one folder to select together, on a `reveal` line."""
+    from pathlib import Path
+    from leadertape.server.shell import Shell
+    shell = Shell()
+    try:
+        shell.reveal(Path("/Music/Leadertape/TEST Artist - TEST EP/TEST Artist - First.mp3"))
+        shell.reveal(Path("/Music/Leadertape/TEST Artist - TEST EP"), Path("/Music/Leadertape/TEST Artist - TEST LP"))
+    finally:
+        os.dup2(shell._out.fileno(), 1)                 # (stdout back as it was, for the tests after)
+    out = [json.loads(line) for line in capfd.readouterr().out.splitlines()]
+    assert out == [{"t": "reveal", "paths": ["/Music/Leadertape/TEST Artist - TEST EP/TEST Artist - First.mp3"]},
+                   {"t": "reveal", "paths": ["/Music/Leadertape/TEST Artist - TEST EP", "/Music/Leadertape/TEST Artist - TEST LP"]}]
 
 
 def test_what_the_app_asks_before_quitting():

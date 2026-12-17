@@ -17,8 +17,16 @@ stuck: it's stopped if it hasn't started within READY_S or finished stopping wit
 stopped), it's made whole up to where it stopped and given to its rip (`_settle`): at once, or when Leadertape
 starts again.
 
-A check of the level (New rip's meter, while it's the page in front) saves nothing. It has a lease: once no page
-is watching the event stream (a tab closed, a browser gone, a Mac gone to sleep), it stops within LEASE_S.
+A check of the level (the meter on New rip, Settings › Recording and a rip waiting for its take, while the page is
+open) saves nothing. It has a lease: once no page is watching the event stream (a tab closed, a browser gone, a Mac
+gone to sleep), it stops within LEASE_S.
+
+The monitor (the Monitor button) plays the input through the Mac's output while a check or a take listens: a process
+of its own (`monitor_worker`), never in the recorder's, so it can't make the take drop out. Started and stopped here
+as the button was left (`monitor_on`, kept in the settings), with the take or check: once no page watches, it stops
+within LEASE_S, as a check does (and starts again when one does), and always when the take or check ends. Stopped by
+itself (the output gone, say), it's off for that take, and what's kept stays on: the next starts with it on. Never
+on the Mac's own microphone (`builtin`).
 """
 
 import contextlib
@@ -45,6 +53,14 @@ LEASE_S = 5.0              # (s) how long a check carries on once no page is wat
 LET_GO_S = 15.0            # (s) the most Record waits for a check to stop
 QUIET_S = 3.0              # (s) at start, how long a take left behind must have been still: a recorder that outlived
                            # Leadertape may still be saving it
+MONITOR_STOP_S = 3.0       # (s) the most the monitor may take to stop when asked, before it's stopped
+
+# Why the monitor stopped by itself, as the Monitor button says it (`monitor_problem`).
+BUILTIN = ("Leadertape doesn't play the computer's own microphone, so it can't feed back through the speakers or play "
+           "the room into headphones.")
+MONITOR_STOPPED = {"input_lost": "Monitoring stopped: the interface went away.",
+                   "output_lost": "Monitoring stopped: there's no output to play to.",
+                   "builtin": BUILTIN}
 
 # What's happening, in a few words, as the Recording page's status line and the Mac app's menu bar item give it
 # (`status_line`). The state is the take's as `live` hears it.
@@ -90,10 +106,16 @@ class Wave:
 
 class Recorder:
     def __init__(self, recordings: Folder, jobs: JobManager, settings: Callable[[], Settings],
-                 fake: dict | None = None) -> None:
+                 fake: dict | None = None, *, monitor: bool = False,
+                 builtin: Callable[[str], bool] = lambda name: False) -> None:
         """`recordings`: the folder takes go in. `settings`: what a rip started by Record is started with. `fake`: a
-        file to play in instead of the interface (the tests', and `leadertape serve --fake-input`'s)."""
+        file to play in instead of the interface (the tests', and `leadertape serve --fake-input`'s), which the
+        monitor plays to a null output. `monitor`: the Monitor button, as it was left. `builtin`: whether the input
+        of that name is the Mac's own microphone."""
         self.recordings, self.jobs, self.settings, self.fake = recordings, jobs, settings, fake
+        self.monitor_on = monitor
+        self.is_builtin = builtin
+        self.monitor_proc: subprocess.Popen | None = None
         self.lock = threading.RLock()
         self.log: deque[tuple[int, str, dict]] = deque(maxlen=LOG)
         self.seq = 0
@@ -130,6 +152,9 @@ class Recorder:
         self.text: str | None = None         # a new rip's tracklist
         self.name: str | None = None         # the take's file name, asked for
         self.wave = Wave()
+        self.builtin = False                 # the input listened to is the Mac's own microphone
+        self.monitor_problem: str | None = None   # why the monitor stopped by itself, this take
+        self.monitor_output: str | None = None    # the output it plays to
 
     # --- what the page sees --------------------------------------------------------------------------
 
@@ -142,7 +167,10 @@ class Recorder:
                     "free_bytes": free_bytes(self.folder if self.busy else self.recordings.path),
                     "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
                     "stop_at_end": self.stop_at_end, "stop_after_s": self.stop_after_s, "job": self.job,
-                    "error": self.error, "result": self.result}
+                    "error": self.error, "result": self.result, "builtin": self.builtin,
+                    "monitor": self.monitor_on and not self.monitor_problem,
+                    "monitor_problem": self.monitor_problem,
+                    "monitor_output": self.monitor_output if self.monitor_proc else None}
 
     def _line(self) -> str | None:
         return status_line(self.phase, self.state) if self.mode == "record" else None
@@ -232,6 +260,7 @@ class Recorder:
             with self.lock:
                 if self.proc is proc and self.phase == "starting":
                     self.phase = "idle"
+                    self._monitor_sync()
                     proc.kill()
                     self._event("status", self.status())
             raise LeadertapeError("The audio interface didn't start. Unplug it and plug it in again, or restart it.")
@@ -248,6 +277,7 @@ class Recorder:
         if self.phase in ("starting", "checking"):
             self.phase = "stopping"
             self._command("stop")
+            self._monitor_sync()
             self._event("status", self.status())
         self.lock.release()
         try:
@@ -271,6 +301,7 @@ class Recorder:
         """A page watching the event stream, while it does. Once none is, a check stops after LEASE_S."""
         with self.lock:
             self.watchers += 1
+            self._monitor_sync()
         try:
             yield
         finally:
@@ -285,6 +316,7 @@ class Recorder:
         with self.lock:
             if self.watchers == 0 and self.mode == "check":
                 self._end("stop", ("starting", "checking"))
+            self._monitor_sync()
 
     def discard(self) -> dict:
         """Start again: the take is thrown away."""
@@ -295,6 +327,7 @@ class Recorder:
             if self.phase in phases:
                 self.phase = "stopping"
                 self._command(cmd)
+                self._monitor_sync()
                 self._event("status", self.status())
                 # A daemon, as the lease's: otherwise Leadertape, stopping, would wait the whole STOP_S for it after
                 # every recording or level check. Stopping, close() sees the recorder stopped instead.
@@ -311,6 +344,7 @@ class Recorder:
             proc.kill()
             self.error = "The recorder didn't stop when asked, so it was stopped. What it recorded is kept on its rip."
             self.phase = "idle"
+            self._monitor_sync()
             self._event("status", self.status())
 
     def clear(self) -> dict:
@@ -333,7 +367,9 @@ class Recorder:
             self._command("reset_hold")
 
     def close(self, wait: float = 30.0) -> None:
-        """Leadertape is stopping: stop the take, keeping what's recorded."""
+        """Leadertape is stopping: stop the take, keeping what's recorded (and the monitor)."""
+        with self.lock:
+            self._monitor_stop()
         proc = self.proc
         if proc and proc.poll() is None:
             self._command("stop")
@@ -360,6 +396,98 @@ class Recorder:
             except (BrokenPipeError, OSError, ValueError):
                 pass
 
+    # --- the monitor --------------------------------------------------------------------------------
+
+    def _builtin(self, device: str | None) -> bool:
+        try:
+            return bool(device) and self.is_builtin(device)
+        except Exception:  # noqa: BLE001  (Core Audio can't be asked: the monitor asks again itself)
+            return False
+
+    def set_monitor(self, on: bool) -> dict:
+        """The Monitor button, pressed: on or off, for every page, for this take and the ones after (the caller keeps
+        it in the settings). On again after it stopped by itself, it's tried again. Never on the Mac's microphone."""
+        with self.lock:
+            if on and self.busy and self.builtin:
+                raise LeadertapeError(BUILTIN)
+            self.monitor_on = on
+            self.monitor_problem = None
+            self._monitor_sync()
+            self._event("status", self.status())
+            return self.status()
+
+    def _monitor_sync(self) -> None:
+        """(Holding the lock.) The monitor playing if, and only if, it's on, hasn't stopped by itself this take, a
+        check or a take is listening (not stopping), a page is watching, and the input isn't the Mac's microphone.
+        Stopped by itself, it's off for that take only: once it's over, the button's as it was left."""
+        if self.phase == "idle":
+            self.monitor_problem = None
+        wanted = (self.monitor_on and not self.monitor_problem and self.phase in ("checking", "recording")
+                  and self.watchers > 0 and not self.builtin and self.device is not None)
+        running = self.monitor_proc is not None and self.monitor_proc.poll() is None
+        if wanted and not running:
+            self._monitor_start()
+        elif not wanted and self.monitor_proc is not None:
+            self._monitor_stop()
+
+    def _monitor_start(self) -> None:
+        order = self.order
+        # A pretend input is played again from where the take is, into a null output: nothing real, ever.
+        fake = None if self.fake is None else {**self.fake, "start_at": self.seconds}
+        job = {"device": self.device, "hostapi": order.get("hostapi"), "first": order.get("first", 1),
+               "channels": self.channels or 2, "fake": fake}
+        proc = subprocess.Popen([sys.executable, "-m", "leadertape.monitor_worker"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        try:
+            proc.stdin.write(json.dumps(job) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        self.monitor_proc, self.monitor_output = proc, None
+        threading.Thread(target=self._monitor_listen, args=(proc,), daemon=True, name="leadertape-monitor").start()
+
+    def _monitor_stop(self) -> None:
+        """(Holding the lock.) Asked to stop, and stopped if it doesn't within MONITOR_STOP_S."""
+        proc, self.monitor_proc, self.monitor_output = self.monitor_proc, None, None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.stdin.write(json.dumps({"cmd": "stop"}) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        stop = threading.Timer(MONITOR_STOP_S, lambda: proc.poll() is None and proc.kill())
+        stop.daemon = True
+        stop.start()
+
+    def _monitor_listen(self, proc: subprocess.Popen) -> None:
+        reason = error = None
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            with self.lock:
+                if self.monitor_proc is not proc:
+                    continue
+                if msg.get("t") == "playing":
+                    self.monitor_output = msg.get("output")
+                    self._event("status", self.status())
+                elif msg.get("t") == "stopped":
+                    reason = msg.get("reason")
+                elif msg.get("t") == "error":
+                    error = msg.get("text")
+        proc.wait()
+        with self.lock:
+            if self.monitor_proc is not proc:              # stopped when asked
+                return
+            self.monitor_proc, self.monitor_output = None, None
+            if reason != "end" and self.phase in ("checking", "recording"):
+                # Stopped by itself: off for this take; what's kept stays on.
+                self.monitor_problem = (MONITOR_STOPPED.get(reason) or
+                                        (f"Monitoring stopped: {error}" if error else "Monitoring stopped unexpectedly."))
+            self._event("status", self.status())
+
     # --- what the worker says ------------------------------------------------------------------------
 
     def _listen(self, proc: subprocess.Popen, mode: str, folder: Path, name: str) -> None:
@@ -381,6 +509,7 @@ class Recorder:
             if current and self.phase != "idle":         # it stopped without saying so
                 self.error = "The recorder stopped unexpectedly." + (f" {err.strip()[-400:]}" if err.strip() else "")
                 self.phase = "idle"
+                self._monitor_sync()
                 self.ready.set()
             result = None
             if mode == "record":                         # if the take didn't finish, its rip is told
@@ -410,6 +539,7 @@ class Recorder:
                 if not (self.mode == "check" and self.phase == "stopping"):     # (stopped while it started)
                     self.phase = "checking" if self.mode == "check" else "recording"
                 self.device, self.rate, self.channels, self.file = msg["device"], msg["rate"], msg["channels"], msg["file"]
+                self.builtin = self._builtin(self.device)
                 if self.mode == "record":
                     try:
                         self.job = self.jobs.take_started(self.folder / self.file, self.settings(), self.text, self.job).id
@@ -417,6 +547,7 @@ class Recorder:
                         self.job, self.error, self.phase = None, f"The rip couldn't be started: {e}", "stopping"
                         self._command("discard")
                 self.ready.set()
+                self._monitor_sync()
                 self._event("status", self.status())
             elif t == "meter":
                 for p in msg["peaks"]:
@@ -440,11 +571,13 @@ class Recorder:
                 if self.job:
                     self._to_rip(lambda: self.jobs.take_gone(self.job))
                 self.phase = "idle"
+                self._monitor_sync()
                 self._event("status", self.status())
             elif t == "error":
                 # The folder refused (macOS, or its permissions): said as Settings says it.
                 self.error = str(NotAllowed(self.folder, self.recordings.app, "settings")) if msg.get("refused") else msg["text"]
                 self.phase = "idle"
+                self._monitor_sync()
                 self.ready.set()
                 self._event("status", self.status())
         if notice:                               # once the lock's let go: osascript can take a moment
@@ -483,6 +616,7 @@ class Recorder:
                            "problem": problem}
         self.seconds = msg.get("seconds", self.seconds)
         self.phase = "idle"
+        self._monitor_sync()
         self._event("status", self.status())
         if self.mode != "record" or not self.job:   # a Check level that stops says so on the page in front of you
             return None

@@ -55,7 +55,7 @@ def test_clipping_is_said_but_not_a_needle_drop_that_clips():
     _, _, said = record(T.take(T.up(3), T.thump(level=1.5).clip(-1, 1), T.groove(4), T.music(30), T.groove(3)))
     assert not said
     _, _, said = record(T.take(T.up(3), T.thump(), T.groove(4), T.clipped_music(20), T.groove(3)))
-    assert set(said) == {"clipping"} and "Turn the gain down by about 9 dB" in said["clipping"]
+    assert set(said) == {"clipping"} and "Turn the gain down by about 11 dB" in said["clipping"]     # 0 dBFS to −11
 
 
 def test_close_to_clipping_is_fine():
@@ -66,7 +66,8 @@ def test_close_to_clipping_is_fine():
 
 def test_too_quiet_after_the_first_track_change():
     take, _, said = record(T.take(T.up(3), *T.side(music_secs=50, peak=0.01)))
-    assert set(said) == {"quiet"} and "peaks at −38 dBFS" in said["quiet"] and "up by about 29 dB" in said["quiet"]
+    assert set(said) == {"quiet"} and "peaks at −38 dBFS" in said["quiet"] and "up by about 27 dB" in said["quiet"]
+    assert "so the loudest parts peak between −16 and −6 dBFS" in said["quiet"]
     assert "phono preamp" not in said["quiet"]
     assert take.messages["quiet"].at > 60            # not before the track change, 50 s of music in
 
@@ -341,14 +342,38 @@ def test_dropouts_and_dismissing():
 
 def test_check_level_says_how_to_set_the_gain():
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.05)), check=True)
-    assert take.gain_advice() == "Turn the input gain up by about 17 dB."     # −26 dBFS to −9
+    assert take.gain_advice() == "Turn the input gain up by about 15 dB."     # −26 dBFS to −11, the middle of the range
     assert not take.messages
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.25)), check=True)
     assert take.gain_advice().startswith("The level's right")
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.75)), check=True)   # loud, but not clipped: fine
     assert take.gain_advice() == "The level's right: the loudest part peaks at −2.5 dBFS, and nothing clipped."
     take, _, _ = record(T.take(T.up(1), T.clipped_music(5)), check=True)
-    assert "clipped" in take.gain_advice()
+    assert take.gain_advice() == "It clipped: turn the input gain down by about 11 dB, and play the loudest part again."
+
+
+def test_check_level_says_turn_it_up_only_under_minus_16():
+    """The ideal range is −16 to −6 dBFS: the gain wants turning up only below it."""
+    take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.14)), check=True)       # −17 dBFS
+    assert take.gain_advice() == "Turn the input gain up by about 6 dB."
+    take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.18)), check=True)       # −15 dBFS: in the range
+    assert take.gain_advice().startswith("The level's right")
+
+
+def test_measure_again_forgets_a_clip_before_it():
+    """"Measure again" counts only what comes after it: a clip before it isn't said again, with the record quiet or
+    stopped since (it was, as a new peak was held within 50 ms and the whole check's clips were looked at)."""
+    take = live.Take(T.SR, 2, check=True)
+    take.add(T.take(T.up(1), T.clipped_music(5)))
+    assert take.gain_advice().startswith("It clipped")
+    take.reset_hold()
+    take.add(T.take(T.up(2)))                                                     # nothing playing
+    assert take.gain_advice() == "Nothing loud enough yet: play the loudest part of the record."
+    take.add(T.music(3, peak=0.05))                                               # quietly
+    assert take.gain_advice() == "Turn the input gain up by about 15 dB."
+    take.reset_hold()
+    take.add(T.clipped_music(3))                                                  # a clip after it is said
+    assert take.gain_advice().startswith("It clipped")
 
 
 def test_the_scan_while_recording_is_the_files(tmp_path):

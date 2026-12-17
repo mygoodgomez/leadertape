@@ -82,7 +82,7 @@ Decisions that shape the rest:
 | Where it's built | Decision: on the developer Mac, where releases are signed, so the update key never goes to GitHub. |
 | A recording the person already has | Decision: used where it is, never copied, never trashed |
 | A recording that has moved | Decision: "Locate…", checked by its checksum; no bookmarks |
-| The files made | Decision: not followed after the success screen. File › Show in Finder only there; no dragging them out of the window |
+| The files made | Decision: not followed after the success screen. File › Show in Finder only there, and the review's "Made" folder; no dragging them out of the window |
 | Rips made from a checkout | Decision: not brought over. The app starts empty; a checkout's rips still open with `leadertape serve` |
 | Closing the window | Decision: doesn't quit |
 | Open at login | Decision: none. It was built, then removed: no need for it, and it can only complicate things. Don't add it back |
@@ -104,7 +104,8 @@ Decisions that shape the rest:
 - **No secrets in the repo.** Signing identities, notarisation credentials and the update key live in the login
   keychain and are named, not written, in scripts.
 - **The files made aren't followed.** After the success screen nothing in the app or the engine looks for them,
-  checks them or offers them. The recording is the only file a rip keeps track of.
+  checks them or offers them, beyond the review's "Made" line, whose folder shows them in the Finder when it's
+  pressed (the engine finds what's still there then). The recording is the only file a rip keeps track of.
 - **A change to the shell shows what it did:** `mac/check.sh` ([checking it](#checking-it)), a screenshot of the
   window, and, for what a script can't see (the menu bar, the Dock, a notification, a permission question), a list in
   the pull request of what was looked at by eye and what wasn't.
@@ -150,8 +151,9 @@ in `cli.py`, with `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE=1` a
   `~/Library/Logs/Leadertape/engine.log`, started afresh at 5 MB; the shell's own log is `shell.log` beside it.
 - **The lines:** `ready`; `notify` (`{"t": "notify", "kind", "text", "rip"}`: [notifications](#notifications));
   `activity` (`busy`, `recording`, `progress`: what's running, as it changes:
-  [closing, quitting and sleeping](#closing-quitting-and-sleeping)); `reveal` (`{"t": "reveal", "path"}`: a file to
-  show in the Finder, which the engine doesn't do itself under `--app`).
+  [closing, quitting and sleeping](#closing-quitting-and-sleeping)); `reveal` (`{"t": "reveal", "paths"}`: a file,
+  or several in one folder, to show in the Finder selected together, which the engine doesn't do itself under
+  `--app`).
 - **It stops when the shell does.** stdin closing stops the server as Ctrl-C does, with status 0, and the record worker
   keeps what's recorded. So an app that crashes leaves nothing running. Anything written on stdin is ignored.
 - **The token, every time.** The shell makes a token each launch (`SecRandomCopyBytes`, 32 bytes) and gives it to the
@@ -363,7 +365,7 @@ macOS.
 
 `MenuBar.swift`. While a record is being recorded, and its switch is on: a dot in the page's orange and the time,
 `● 07:42` (`1:02:03` past an hour), in the menu bar's own font with fixed-width digits. Clicking it opens a menu: the
-status line (greyed), the levels as two bars (L and R, M for one channel; −60 to 0 dBFS, the target −12 to −6 shaded
+status line (greyed), the levels as two bars (L and R, M for one channel; −60 to 0 dBFS, the target −16 to −6 shaded
 in the page's orange; redrawn ten times a second as the meters come, even with the menu open), “Stop Recording” and
 “Open Leadertape” (the window, at the rip being recorded).
 
@@ -399,11 +401,18 @@ in the page's orange; redrawn ten times a second as the meters come, even with t
   with the release info in the box, and a cover still reaches the cover. If the shell has no path for it, the page
   says "Leadertape couldn't tell where “…” was dropped from. Use “Choose a file” instead."
 - **Show in Finder is the shell's.** Under `--app` the engine doesn't run `open -R`: it sends a `reveal` line
-  (`create_app`'s `show_in_finder`), and the shell shows the file selected. File › Show in Finder, the success screen's
-  paths and "Show the log" go that way.
+  (`create_app`'s `show_in_finder`), and the shell shows the files selected
+  (`NSWorkspace.activateFileViewerSelecting`). File › Show in Finder, the success screen's paths, the review's "Made"
+  folder (the rip's files, or with a folder for each release, those folders, all selected) and "Show the log" go that
+  way. The paths are the engine's: the shell is given them and nothing more. `leadertape serve` in a browser runs
+  `open -R`, which selects one: the first.
 - **Progress on the Dock icon** while ID'ing tracks or making files, when its switch is on: the page's own
-  `ProgressBar` (orange upright stripes in a hairline box) drawn across the foot of the icon. No badge. The fraction is
-  the engine's: `/api/activity`'s `progress`, also on the `activity` line, which goes again as it changes by a
+  `ProgressBar` (orange upright ticks in a hairline box, each whole or not at all) drawn across the foot of the icon
+  (`DockBar`, its sums in `DockTicks`). It never lights more than one tick at once: when the fraction jumps (a track
+  made, a step done), it catches up a tick at a time, spread over the wait for the next report, judged from how far
+  apart they've come (`TickPacer`, the page's own pacing in `web/src/ticks.ts`), and is drawn again only when a tick
+  more is lit. No badge. The fraction is the engine's (and is what the bar reports, `finder.dock` in the info file; only the
+  drawing is stepped): `/api/activity`'s `progress`, also on the `activity` line, which goes again as it changes by a
   hundredth (`shell.progress`). A make goes by its tracks; an ID by its steps, each an equal part
   (`shell.ANALYSE_STEPS`). A recording has no bar (it has no end to go by; the menu bar item is its).
 
@@ -437,8 +446,10 @@ Processed Rips (`folders.py`). The environment variables still move everything, 
 
 **The microphone.** macOS counts recording from an audio interface as using the microphone, and asks in Leadertape's
 name (`NSMicrophoneUsageDescription`: "Leadertape records from your audio interface."). Only the app has the
-audio-input entitlement; the record worker, two processes down, gets the audio all the same. With the entitlement on
-`python3` alone, the recording is silent (−180 dBFS) and nothing says why.
+audio-input entitlement; the record worker, two processes down, gets the audio all the same, as does the monitor
+(`monitor_worker`, beside it: playing to the Mac's output needs nothing more). With the entitlement on `python3` alone,
+the recording is silent (−180 dBFS) and nothing says why. The page listens all the time New rip, Settings › Recording
+or a rip waiting for its recording is open, so macOS shows its orange microphone dot then. Decision: that's accepted.
 - **Refused:** New rip says "Leadertape isn't allowed to record from your interface." where Record is, with “Ask for
   permission again” (`MicrophoneRefused` in `Record.tsx`). The shell only says what macOS allows: in
   `window.leadertapeHost.microphone`, in answer to `microphone`, and as the `microphone` event whenever it changes
@@ -632,14 +643,14 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
 
 | What | How |
 |---|---|
-| The engine and the page | `.venv/bin/pytest` (`LEADERTAPE_REQUIRE_E2E=1` so the browser tests can't be skipped) |
-| The page in Safari's engine | `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (`.venv/bin/playwright install webkit` once). The app's window is WebKit, and the tests grew up in Chromium, so keep this run passing; four at a time, as the recording tests need the cores |
+| The engine and the page | `.venv/bin/pytest` (`LEADERTAPE_REQUIRE_E2E=1` so the browser tests can't be skipped). The browser tests run in Safari's engine (`.venv/bin/playwright install webkit` once), as the app's window is WebKit |
 | The shell's logic | `swift test` in `mac/` (`mac/Tests/LeadertapeTests`: the lines, the ports, the token, the menu bar item, System Settings, where it's running from, updates) |
 | The app itself | `mac/check.sh` |
 | Only the app shows it | in a browser: `leadertape serve --fake-host` ([the pretend app](#the-bridge)), with `--fake-input` for a pretend interface |
 
 **`mac/check.sh`** builds the app for checks (`--no-build` checks `dist/Leadertape.app` as it is; `--screenshot` takes
-one of the window, which needs Screen Recording for the app the script runs in) and launches it on a pretend interface
+one of the window, which needs Screen Recording for the app the script runs in), first making sure that the screen isn't
+locked and no Leadertape is open (`--can-run` says only that), and launches it on a pretend interface
 (a made-up side, played in real time), with everything Leadertape keeps and its logs in a temporary folder, never the
 person's own. Its header lists everything it sees: the bundle's icon, licences and build number; the launch screen and
 the page's `ready`; recording, stopping and the rip; the Mac kept awake; notifications; the switches; the menu bar

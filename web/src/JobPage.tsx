@@ -4,7 +4,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
-import { FilesBox, MakingBox, StoppedNote, rowsOf, useWaitingFor } from "./Files";
+import { FilesBox, MakingBox, StoppedNote, WAITING_FOR_RIP, WaitingForRecording, rowsOf, useWaitingFor } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, useTurning, watchRip } from "./activity";
@@ -14,7 +14,7 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, pathText, showAndFlash, useConfirmDelete, when, help } from "./ui";
+import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, PathButton, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, pathText, showAndFlash, useConfirmDelete, when, help } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -255,9 +255,10 @@ export function JobPage({ id }: { id: string }) {
         </div>
       )} />}
 
-      {/* Over the review of a rip whose files are made: that they were, and how (the report). Nothing about the
-          files as they are now: they're the person's. */}
-      {reviewing && job.status === "done" && <MadeLine onReport={() => setReport(true)} />}
+      {/* Over the review of a rip whose files are made: that they were, where to, and how (the report). Nothing
+          about the files as they are now: they're the person's. */}
+      {reviewing && job.status === "done" && <MadeLine folder={plan.folder} onReport={() => setReport(true)}
+        onShow={() => act("reveal", () => api.revealAll(id), () => {})} />}
       <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: playing it, then Delete rip and what's next. */}
@@ -432,18 +433,18 @@ function plainDetail(text: string): string {
 }
 
 /** ID'ing (or, until its rows can show, making the files) as it goes. Waiting its turn: what for, and that it
- * starts by itself. Then the steps as a checklist, under a bar for how far it's got. */
+ * starts by itself (a warning while a record plays). Then the steps as a checklist, under a bar for how far it's
+ * got. */
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
   const waitingFor = useWaitingFor();
-  const take = !!useActivity()?.take;
   if (job.status === "queued") {
+    if (waitingFor === "recording") return <div className="mt-5"><WaitingForRecording stage={job.stage} /></div>;
     return (
       <Section title="Waiting" className="mt-5">
-        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{waitingFor}</p>
+        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{WAITING_FOR_RIP}</p>
         <p className="mt-2 text-xs text-mute">
-          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself
-          {take ? " when the recording stops." : " once it's done."}
+          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself once it's done.
         </p>
       </Section>
     );
@@ -594,11 +595,16 @@ function NotAllowed({ sentence }: { sentence: string }) {
   );
 }
 
-function MadeLine({ onReport }: { onReport: () => void }) {
+/** Over the review of a rip whose files are made: "✓ Made · Music › Leadertape › … · [ View report ]". The folder
+ * is the one the files went in (with several releases, the one their folders share); pressing it shows it in the
+ * Finder, with the rip's files in it selected (or its releases' folders). */
+function MadeLine({ folder, onShow, onReport }: { folder: string; onShow: () => void; onReport: () => void }) {
   return (
     <p className="mb-4 flex min-w-0 items-center gap-x-3 text-sm text-mute">
       <Icon name="check" className="size-3.5 shrink-0" />
       <span>Made</span>
+      <span aria-hidden>·</span>
+      <PathButton path={folder} onShow={onShow} className="min-w-0 shrink text-ink-2" />
       <span aria-hidden>·</span>
       <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReport}>
         <Brackets>View report</Brackets>
@@ -635,6 +641,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
   };
   return (
     <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
+      <p className="mr-auto text-xs text-mute">This writes the {files} anew, from the rip's current settings.</p>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       <Button variant="danger" onClick={onReplace}>Replace</Button>
     </>}>
@@ -642,7 +649,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
         {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already
         in {there && <ShownPath path={there.path} onShow={() => show()} className="font-medium">{pathText(there.path)}</ShownPath>}. Replace {n === 1 ? "it" : "them"}?
       </p>
-      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-y border-dashed border-line-strong py-1.5 text-xs text-ink-2">
+      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-t border-dashed border-line-strong py-1.5 text-xs text-ink-2">
         {there?.files.map((f) => (
           <li key={f} className="flex">
             <ShownPath path={`${there.path}/${f}`} onShow={() => show(f)} className="min-w-0 truncate py-0.5">{f}</ShownPath>
@@ -650,7 +657,6 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
         ))}
       </ul>
       {error && <p role="alert" className="mt-3 text-sm text-accent-ink">{error}</p>}
-      <p className="mt-3 text-xs text-mute">Making the {files} writes them anew, from the rip as it is now.</p>
     </Modal>
   );
 }

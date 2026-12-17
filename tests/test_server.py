@@ -494,13 +494,15 @@ def test_retry_after_a_failure(client, monkeypatch):
 def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeypatch):
     """A make stopped half-way leaves files of its own: the track it finished, and the one it was on, part-written.
     Trying it again replaces those without asking, but asks about any other file of those names: one it hadn't
-    got to, and one of its own that's been changed since."""
+    got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written anew."""
     from leadertape import events, pipeline
     real, hold = pipeline.encode_track, threading.Event()
     hold.set()
 
+    held_at = ["First"]
+
     def held(it, *a, **k):
-        if it.out_title == "Second" and hold.is_set():
+        if it.out_title == held_at[0] and hold.is_set():
             it.files["mp3"].write_bytes(b"part-written")
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
@@ -514,10 +516,11 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     (first, second), report = jobs.would_write(jobs.plan(job_id))
     first, second = first[0], second[0]
 
-    def stop_at_the_second():
+    def stop_at(track: int):
+        on = (first, second)[track - 1]
         deadline = time.monotonic() + 60
-        while not (second.exists() and second.read_bytes() == b"part-written"
-                   and jobs.get(job_id).track == 2 and jobs.get(job_id).step == "encode"):
+        while not (on.exists() and on.read_bytes() == b"part-written"
+                   and jobs.get(job_id).track == track and jobs.get(job_id).step == "encode"):
             assert time.monotonic() < deadline
             time.sleep(0.02)
         client.post(f"/api/jobs/{job_id}/cancel")
@@ -527,27 +530,34 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
         return client.post(f"/api/jobs/{job_id}/retry", json=body)
 
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
-    stop_at_the_second()
-    assert first.exists() and not report.exists()
-    # A file of the person's where the make hadn't got to: asked about, and only that one.
+    stop_at(1)
+    assert not second.exists() and not report.exists()
+    # A file of the person's where the make hadn't got to: asked about, and only that one. Not a file at the
+    # report's name, whoever wrote it: that's Leadertape's.
+    second.write_text("the person's own")
     report.write_text("the person's own")
     r = retry()
-    assert r.status_code == 409 and r.json()["files"] == [report.name]
-    assert jobs.get(job_id).status == "cancelled" and report.read_text() == "the person's own"
+    assert r.status_code == 409 and r.json()["files"] == [second.name]
+    assert jobs.get(job_id).status == "cancelled" and second.read_text() == "the person's own"
+    # Moved out of the way: tried again, and stopped at the second track.
+    second.unlink()
+    held_at[0] = "Second"
+    assert retry().status_code == 200
+    stop_at(2)
+    assert first.exists() and report.read_text() == "the person's own"           # (written once they're made)
     # The finished one changed since it was made (tagged again, say): the person's too now.
     with first.open("ab") as f:
         f.write(b"tagged again")
-    assert retry().json()["files"] == [first.name, report.name]
+    assert retry().json()["files"] == [first.name]
     # As if Leadertape had been quit there: the same.
     jobs.update(job_id, status="interrupted")
-    assert retry().json()["files"] == [first.name, report.name]
+    assert retry().json()["files"] == [first.name]
 
     # Replace: made again, and stopped at the same place. Its own two files aren't asked about, and nor are they
     # when that one's stopped in turn while it waits, before it's written anything.
-    report.unlink()
     second.unlink()
     assert retry(replace=True).status_code == 200
-    stop_at_the_second()
+    stop_at(2)
     jobs.hold = lambda: True
     try:
         assert retry().status_code == 200
@@ -558,8 +568,9 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     assert retry().status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     assert second.read_bytes() != b"part-written"
+    assert report.read_text() != "the person's own"                               # written anew, unasked
     # Made to the end, they're the person's: Make files asks about them all.
-    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [first.name, second.name, report.name]
+    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [first.name, second.name]
 
 
 def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
@@ -957,10 +968,13 @@ def test_output_edits_and_files_left_behind(client):
     assert plan["first_file"].endswith("/FLAC/TEST Artist - First.flac")
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"output": {**flac, "rate": "22050"}}).status_code in (400, 422)
-    # New names for the tracks, but the report's is the same: asked, and replaced.
-    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == ["TEST Artist - TEST EP - Leadertape report.md"]
-    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
+    # New names for the tracks, but the report's is the same: not asked, made, and the report written anew.
+    report = client.app.state.jobs.plan(job_id).report_file
+    was = report.read_text()
+    assert "FLAC" not in was
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert report.read_text() != was and "FLAC" in report.read_text()
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     track = plan["tracks"][0]
     assert (track["file"], track["format"]) == ("TEST Artist - First.mp3", "mp3")     # the one the page plays
@@ -1124,20 +1138,28 @@ def test_the_files_made_are_exports(client, tmp_path):
     there = r.json()
     plan = jobs.plan(job_id)
     out, files = plan.out_dir, tmp_path / "out"
-    assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
-                              "TEST Artist - TEST EP - Leadertape report.md"]
+    assert there["files"] == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]      # the tracks, not the report
     assert there["path"] == str(out) == str(files / "TEST Artist - TEST EP")
-    assert there["detail"] == f"3 files with these names are already in {out}."
+    assert there["detail"] == f"2 files with these names are already in {out}."
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
     # Asked on disk, now: a file moved away isn't asked about.
     (out / "TEST Artist - Second.mp3").rename(out.parent / "TEST moved.mp3")
-    assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [
-        "TEST Artist - First.mp3", "TEST Artist - TEST EP - Leadertape report.md"]
+    assert client.post(f"/api/jobs/{job_id}/render").json() == {
+        "detail": f"1 file with this name is already in {out}.", "path": str(out), "files": ["TEST Artist - First.mp3"]}
     # Replace: made, and the success screen is to be shown again.
     r = client.post(f"/api/jobs/{job_id}/render", json={"replace": True})
     assert r.status_code == 200 and not r.json()["made_seen"]
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     assert (out / "TEST Artist - Second.mp3").exists()
+    # With only the report there (the tracks moved or deleted by the person), nothing asked: the report's written
+    # anew, whoever wrote it.
+    report = plan.report_file
+    for f in out.glob("*.mp3"):
+        f.unlink()
+    report.write_text("the person's own")
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert report.read_text().startswith("# ") and (out / "TEST Artist - First.mp3").exists()
     # With nothing of the same names there (moved or deleted by the person), nothing asked.
     for f in list(out.iterdir()):
         f.unlink()
@@ -1196,6 +1218,41 @@ def test_a_made_file_is_shown_in_the_finder(client, monkeypatch):
     assert r.status_code == 400 and "aren't there" in r.json()["detail"]
 
 
+def test_a_rips_files_are_shown_together_in_the_finder(client, monkeypatch, tmp_path):
+    """The review's "Made" line shows the folder the files went in, with all of the rip's in it selected: with one
+    release, its files; with a folder for each release, those folders. Only those still there; none, the folder;
+    that gone too, it says so. `open -R` (a browser) selects the first."""
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append([Path(f) for f in p]))
+    reveal = lambda job_id: client.post(f"/api/jobs/{job_id}/reveal", json={"all": True})  # noqa: E731
+    one = start(client)
+    assert wait(client, one, ("review", "failed"))["status"] == "review"
+    assert reveal(one).status_code == 404                              # nothing made yet
+    assert client.post(f"/api/jobs/{one}/render").status_code == 200
+    assert wait(client, one, ("done", "failed"))["status"] == "done"
+    out = client.app.state.jobs.plan(one).out_dir
+    first, second = out / "TEST Artist - First.mp3", out / "TEST Artist - Second.mp3"
+    r = reveal(one)
+    assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [[first, second]]
+    first.unlink()
+    assert reveal(one).json()["opened"] == str(second) and shown[-1] == [second]
+    second.unlink()
+    assert reveal(one).json()["opened"] == str(out) and shown[-1] == [out]
+    shutil.rmtree(out)
+    r = reveal(one)
+    assert r.status_code == 400 and "aren't there" in r.json()["detail"] and len(shown) == 3
+
+    two = start(client, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  Same   0:35\n\n"
+                                       "Artist: TEST Artist\nAlbum: TEST LP\n\nB1  Same  0:20\n")
+    assert wait(client, two, ("review", "failed"))["status"] == "review"
+    assert client.post(f"/api/jobs/{two}/render").status_code == 200
+    assert wait(client, two, ("done", "failed"))["status"] == "done"
+    ep, lp = (tmp_path / "out" / f"TEST Artist - {album}" for album in ("TEST EP", "TEST LP"))
+    assert client.get(f"/api/jobs/{two}/plan").json()["folder"] == str(tmp_path / "out")
+    r = reveal(two)
+    assert r.status_code == 200 and r.json()["opened"] == str(ep) and shown[-1] == [ep, lp]
+
+
 def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch):
     """The question before replacing files shows each of those it lists, and their folder, in the Finder: whatever
     they are, as a rip that has made nothing yet may ask about files that were there before it."""
@@ -1207,31 +1264,31 @@ def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch)
     jobs, render, reveal = client.app.state.jobs, f"/api/jobs/{job_id}/render", f"/api/jobs/{job_id}/reveal"
     plan = jobs.plan(job_id)
     tracks, report = jobs.would_write(plan)
-    theirs = [tracks[0][1], tracks[1][0], report]              # in two formats' folders, and beside them
-    for f in theirs:
+    theirs = [tracks[0][1], tracks[1][0]]                      # in two formats' folders
+    for f in (*theirs, report):                                # (and the report beside them, which isn't asked about)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text("the person's own")
     names = client.post(render).json()["files"]
-    assert len(names) == 3
+    assert len(names) == 2
     for name, f in zip(names, theirs):
         r = client.post(reveal, json={"there": True, "name": name})
         assert r.status_code == 200 and shown[-1] == f, name
     # No name (the folder): its first file, selected.
     assert client.post(reveal, json={"there": True}).json()["opened"] == str(theirs[0])
     # Only what making would write; and nothing has been made, so without `there` there's nothing to show.
-    for other in ("../job.json", str(report), "something else.mp3"):
+    for other in ("../job.json", str(report), report.name, "something else.mp3"):
         assert client.post(reveal, json={"there": True, "name": other}).status_code == 404, other
     assert client.post(reveal, json={"name": names[0]}).status_code == 404
     # Moved away since it was asked about: it says so.
-    report.unlink()
-    r = client.post(reveal, json={"there": True, "name": names[2]})
-    assert r.status_code == 404 and r.json()["detail"] == f"“{report.name}” isn't there any more."
-    assert len(shown) == 4
+    theirs[1].unlink()
+    r = client.post(reveal, json={"there": True, "name": names[1]})
+    assert r.status_code == 404 and r.json()["detail"] == f"“{theirs[1].name}” isn't there any more."
+    assert len(shown) == 3
 
 
 def test_the_cue_sheet_beside_the_recording_isnt_asked_about(client, tmp_path):
     """The cue sheet and the splits go beside the recording, with no FLAC anywhere. They're Leadertape's own, so
-    making again doesn't ask about them: only about the files and the report."""
+    making again doesn't ask about them: only about the tracks' files."""
     output = {**client.get("/api/settings").json()["output"], "archive": True}
     job_id = start(client, tracklist_text=TRACKLIST, output=output)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
@@ -1241,8 +1298,7 @@ def test_the_cue_sheet_beside_the_recording_isnt_asked_about(client, tmp_path):
         "TEST recording - splits.json", "TEST recording.aif", "TEST recording.cue"]
     assert not list(tmp_path.rglob("*.flac"))
     names = client.post(f"/api/jobs/{job_id}/render").json()["files"]
-    assert names == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3",
-                     "TEST Artist - TEST EP - Leadertape report.md"]
+    assert names == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]
 
 
 def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
@@ -1962,12 +2018,13 @@ def test_a_recording_used_where_it_is(app_client, tmp_path, trash):
 
 
 def test_the_app_shows_a_made_file_in_the_finder_itself(tmp_path, catalogs, monkeypatch):
-    """In the Mac app, Show in Finder is the shell's: the engine hands it the file, and doesn't run `open -R`,
-    so a launch for a check can say what it would have shown."""
-    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: pytest.fail(f"open -R {p}"))
+    """In the Mac app, Show in Finder is the shell's: the engine hands it the file, or the files to select together,
+    and doesn't run `open -R`, so a launch for a check can say what it would have shown."""
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: pytest.fail(f"open -R {p}"))
     shown = []
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(catalogs=catalogs), app_shell=True, show_in_finder=shown.append)
+                     services=lambda opts: offline(catalogs=catalogs), app_shell=True,
+                     show_in_finder=lambda *p: shown.append(list(p)))
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as client:
         job_id = client.post("/api/inbox/local", json={"path": str(theirs(tmp_path)),
                                                        "tracklist_text": TRACKLIST}).json()["id"]
@@ -1976,7 +2033,9 @@ def test_the_app_shows_a_made_file_in_the_finder_itself(tmp_path, catalogs, monk
         assert wait(client, job_id, ("done", "failed"))["status"] == "done"
         r = client.post(f"/api/jobs/{job_id}/reveal")
         first = client.app.state.jobs.plan(job_id).out_dir / "TEST Artist - First.mp3"
-        assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [first]
+        assert r.status_code == 200 and r.json()["opened"] == str(first) and shown == [[first]]
+        r = client.post(f"/api/jobs/{job_id}/reveal", json={"all": True})
+        assert r.status_code == 200 and shown[-1] == [first, first.with_name("TEST Artist - Second.mp3")]
     stop_jobs(app.state.jobs)
 
 

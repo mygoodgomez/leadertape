@@ -73,7 +73,8 @@ POLARITY_AFTER_S = 30.0     # (s) of music with bass before saying a channel is 
 BALANCE_AFTER_S = 180.0     # (s) of music before saying the channels are unbalanced...
 BALANCE_PIECE_S = 30.0      # ...one quieter than the other in every piece this long
 BASS_PRESENT_DB = 40.0      # a 100 ms bin has bass when its bass is no more than this under the music's peak
-AIM_DB = -9.0               # the middle of levels.TARGET, what gain advice aims the loudest parts at
+AIM_DB = -11.0              # the middle of levels.TARGET, what gain advice aims the loudest parts at
+LOW_DB = -16.0              # the bottom of levels.TARGET: Check level says to turn the gain up under it
 TARGET_TOP_DB = -6.0        # the top of levels.TARGET: where music should peak, for hum before there's music
 RUN_OUT_S = 20.0            # (s) of only groove noise after music: the side has finished
 NEEDLE_UP_SAY_S = 120.0     # (s) of only the interface's noise after music: said, in case the record's done
@@ -643,16 +644,18 @@ class Take:
 
     def gain_advice(self) -> str | None:
         """Check level's advice for the loudest peak held: down only if it clipped (loud is fine), up if it's
-        too quiet."""
+        too quiet. Both since the hold was last reset ("Measure again"): a clip before it isn't counted."""
         if self.peak_hold is None:
             return None
-        clipped = len(self.scanner.overs()[0]) > 0
+        since = self.hold_from * self.scanner.hop / self.rate         # (s) where the hold was reset
+        clipped = bool((self.scanner.overs()[0] >= since).any())
         if clipped:
-            return "It clipped: turn the input gain down by about 9 dB, and play the loudest part again."
+            return (f"It clipped: turn the input gain down by about {round(-AIM_DB)} dB, and play the loudest part "
+                    "again.")
         p = self.peak_hold
         if p < -60:
             return "Nothing loud enough yet: play the loudest part of the record."
-        if p < -12:
+        if p < LOW_DB:
             return f"Turn the input gain up by about {max(round(AIM_DB - p), 1)} dB."
         return f"The level's right: the loudest part peaks at {db(p, 1)} dBFS, and nothing clipped."
 

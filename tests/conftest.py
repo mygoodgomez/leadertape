@@ -1,5 +1,8 @@
+import ast
 import base64
+import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -218,6 +221,10 @@ def pytest_configure(config):
 
     if hasattr(config, "workerinput"):          # an xdist worker: the main process has done this already
         return
+    # A shell starts what it runs in the background (`pytest &`, a step beside another in checks.sh) with Ctrl-C ignored,
+    # and everything started from there inherits that: a `leadertape serve` sent Ctrl-C would then not stop by it.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     problem = None
     if (webbuild.WEB / "package.json").exists() and not webbuild.up_to_date():
         problem = webbuild.build()
@@ -290,7 +297,56 @@ def pytest_collection_modifyitems(config, items):
             slow = name in SLOW_WITHOUT_THEM.get(item.path.name, ())
         if slow:
             item.add_marker(pytest.mark.slow)
+    leave_out_looks(config, items)
     shard(config, items)
+
+
+# What every page is made with or tested by: changed, every `looks` test runs.
+ALL_LOOKS = re.compile(r"web/src/(ui|main)\.tsx|web/src/index\.css|web/[^/]+"
+                       r"|tests/conftest\.py|pyproject\.toml|checks\.sh|\.github/.*")
+
+
+def leave_out_looks(config, items):
+    """For a pull request's checks (checks.sh): with LEADERTAPE_CHANGED_SINCE=<commit>, the tests marked `looks` run only
+    if one of their files in web/src has changed since it, or they have themselves. Unset, they all run, as on main."""
+    import os
+    since = os.environ.get("LEADERTAPE_CHANGED_SINCE")
+    if not since:
+        return
+    root = Path(__file__).parents[1]
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+
+    changed = set(git("diff", "--name-only", since).splitlines())
+    if any(ALL_LOOKS.fullmatch(f) for f in changed):
+        return
+    sources: dict[Path, tuple[dict, dict]] = {}              # each test file's tests, as they are and as they were
+
+    def changed_itself(item) -> bool:
+        name = item.path.relative_to(root).as_posix()
+        if name not in changed:
+            return False
+        if item.path not in sources:
+            try:
+                before = tests_in(git("show", f"{since}:{name}"))
+            except subprocess.CalledProcessError:            # a new file
+                before = {}
+            sources[item.path] = (tests_in(item.path.read_text()), before)
+        now, before = sources[item.path]
+        return now[item.originalname] != before.get(item.originalname)
+
+    out = [item for item in items if (mark := item.get_closest_marker("looks"))
+           and not changed & {f"web/src/{f}" for f in mark.args} and not changed_itself(item)]
+    config.hook.pytest_deselected(items=out)
+    gone = set(out)
+    items[:] = [item for item in items if item not in gone]
+
+
+def tests_in(source: str) -> dict[str, str]:
+    """Each test in a file, by name: its code, with its decorators and without its comments."""
+    return {node.name: ast.dump(node) for node in ast.parse(source).body
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")}
 
 
 def shard(config, items):

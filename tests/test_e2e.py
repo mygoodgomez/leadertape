@@ -4,7 +4,12 @@ Screenshots of each screen, light and dark, at two window sizes, go to $LEADERTA
 What a failed test saw (a screenshot of each page, the console, a trace) goes to $LEADERTAPE_FAILURES if set,
 or to failed/ in $LEADERTAPE_SHOTS.
 
-The browser is Chromium, or $LEADERTAPE_E2E_BROWSER: `webkit`, the engine of Safari and of the Mac app's window.
+The browser is WebKit, the engine of Safari and of the Mac app's window. $LEADERTAPE_E2E_BROWSER names another, by hand
+(`chromium`, once Playwright has installed it): no check runs in one.
+
+A test marked `looks(FILE, …)` checks how something looks or moves, or that playback never stands still, not what
+Leadertape does. They all run on main and in a plain `pytest`; on a pull request, only those whose files (in web/src)
+it changes, or that it changes themselves (conftest.py, LEADERTAPE_CHANGED_SINCE).
 """
 
 import contextlib
@@ -34,7 +39,10 @@ pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 # How long Record may take to answer, and so to open the rip's page: as long as the app lets the recorder take to
 # start (a process of its own, which on a busy machine can take more than the 5 s an expect waits by default).
 STARTS = READY_S * 1000
-ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
+ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "webkit"        # what the tests run in
+# On one of GitHub's runners (checks.yml), where a test can take five times as long as on a Mac: the few limits on how
+# long something may take that a runner can't keep to are longer there (issue #73). On a Mac they're what they were.
+ON_A_RUNNER = os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1"
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
 # Nothing the pages play reaches the speakers. Chromium is started muted; WebKit can't be, so in every page the
@@ -351,6 +359,7 @@ def two_lines(choice, *fields) -> bool:
 
 
 RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s Recordings folder
+WAITING_FOR_RIP = "Waiting for the rip before it to finish…"    # a rip waiting its turn behind another (Files.tsx)
 
 
 def choose(page, path) -> None:
@@ -644,9 +653,11 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
         page.goto(f"{record_server}#/rip/{job}")
         expect(page.get_by_role("main").get_by_text("Waiting", exact=True).first).to_be_visible()
         expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
-        waiting = "Waiting for the recording to stop: nothing else runs while a record plays."
-        expect(page.get_by_text(waiting)).to_be_visible()
-        expect(page.get_by_text("“ID tracks” starts by itself when the recording stops.")).to_be_visible()
+        # A warning: held up by the recording, and why (the amber Callout, found by its words: it has no role).
+        expect(page.get_by_text("Waiting for the recording to stop", exact=True)).to_be_visible()
+        expect(page.get_by_text("Nothing else runs while a record plays. “ID tracks” starts by itself when the "
+                                "recording stops.", exact=True)).to_be_visible()
+        expect(page.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
         shoot(page, "1d-waiting")
         page.get_by_role("button", name="Cancel").click()
         expect(page.get_by_role("main").get_by_text("Recorded", exact=True)).to_be_visible()
@@ -657,6 +668,66 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
     finally:
         page.request.post(record_server + "api/record/discard", headers=headers)
         until_idle(page, record_server, 10)
+
+
+def test_a_rip_waiting_for_the_rip_before_it_in_the_browser(server, tmp_path, page, monkeypatch):
+    """A rip waiting its turn behind another rip is ordinary queueing, not a warning: its page says so in plain
+    words, and that “ID tracks” starts by itself once it's done."""
+    from playwright.sync_api import expect
+    go_on = analysis_held(monkeypatch)
+    try:
+        token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+        headers = {"x-leadertape-token": token}
+        r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        shutil.copy(tmp_path / "inbox" / RECORDING, tmp_path / "inbox" / "TEST other.aif")
+        r = page.request.post(server + "api/jobs", headers=headers,
+                              data={"recording": "TEST other.aif", "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        job = r.json()["id"]
+        assert r.json()["status"] == "queued"
+        page.goto(f"{server}#/rip/{job}")
+        expect(page.get_by_text(WAITING_FOR_RIP)).to_be_visible()
+        expect(page.get_by_text("“ID tracks” starts by itself once it's done.", exact=True)).to_be_visible()
+        expect(page.get_by_text("Waiting for the recording to stop")).to_have_count(0)
+        shoot(page, "1d2-waiting-for-the-rip-before")
+        go_on.set()
+        expect(page.get_by_text(WAITING_FOR_RIP)).to_be_hidden(timeout=60_000)
+        until(page, server, job, "review", timeout=60)
+    finally:
+        go_on.set()
+
+
+def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
+    """Make MP3s pressed while a record plays: the "Making files" box warns that the make waits for the recording
+    to stop, in place of its line under the bar and above the tracks. The warning goes by itself once the recording
+    stops and the make starts. (The Trash is macOS's: the take thrown away is deleted.)"""
+    from playwright.sync_api import expect
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
+    job, headers = found(page, server)
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    r = page.request.post(server + "api/record", headers=headers, data={"device": "Test input", "hostapi": "Test"})
+    assert r.ok, r.text()
+    making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    title = making.get_by_text("Waiting for the recording to stop", exact=True)
+    try:
+        page.get_by_role("button", name="Make MP3s").click()
+        expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
+        # A warning: held up by the recording, and why (the amber Callout, found by its words: it has no role).
+        expect(title).to_be_visible()
+        expect(making.get_by_text("Nothing else runs while a record plays. Making the files starts by itself when "
+                                  "the recording stops.", exact=True)).to_be_visible()
+        expect(making.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
+        tracks = making.get_by_role("listitem")
+        expect(tracks).to_have_count(2)
+        assert title.bounding_box()["y"] < tracks.first.bounding_box()["y"]       # above the tracks
+        shoot(page, "3x-waiting-for-the-recording")
+    finally:
+        page.request.post(server + "api/record/discard", headers=headers)
+        until_idle(page, server, 10)
+    expect(title).to_be_hidden(timeout=10_000)
+    until(page, server, job, "done", timeout=120)
 
 
 def test_review_by_keyboard_in_the_browser(server, page):
@@ -694,6 +765,7 @@ def test_review_by_keyboard_in_the_browser(server, page):
     saved = page.get_by_text("Saved · Undo with ⌘Z")
     idle = page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    answered = 20_000 if ON_A_RUNNER else 5_000          # how long a save or an undo may take to be answered
 
     def undo(timeout):
         with page.expect_response(is_edit, timeout=timeout) as answer:
@@ -727,10 +799,10 @@ def test_review_by_keyboard_in_the_browser(server, page):
             return answer;
         };
     }""")
-    with page.expect_response(is_edit, timeout=5_000):
+    with page.expect_response(is_edit, timeout=answered):
         page.keyboard.press("Shift+ArrowLeft")
     assert first()["start_set"]                         # the server has it, and the page doesn't know yet
-    undo(5_000)
+    undo(answered)
     assert len(edits) == 2
     page.evaluate("() => window.unhurried()")
     assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
@@ -742,11 +814,11 @@ def test_review_by_keyboard_in_the_browser(server, page):
     def nudged(key, track, edge):
         page.keyboard.press(key)
         page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
-        expect(saved).to_be_visible(timeout=5_000)
+        expect(saved).to_be_visible(timeout=answered)
         got = tracks()
         assert got[track][f"{edge}_set"], (key, track, edge)
         assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
-        undo(5_000)
+        undo(answered)
         assert not any(t["start_set"] or t["end_set"] for t in tracks())
 
     nudged("k", 0, "end")
@@ -800,6 +872,7 @@ def test_cleanup_in_the_browser(server, page):
     shoot(page, "2c-review-cleanup")
 
 
+@pytest.mark.looks("Cleanup.tsx", "Review.tsx", "Eq.tsx")
 def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     """The Cleanup box is in the inspector, 300 px wide whatever the window: Loudness's fields stay inside it, on
     one line under the choice, and nothing in the inspector is wider than it, at each width. The box keeps its
@@ -1026,12 +1099,12 @@ def test_making_the_files_in_the_browser(server, page):
     expect(page.locator("audio[data-mp3]")).to_have_count(0)
     expect(page.get_by_role("button", name="Back to the files")).to_have_count(0)
     shoot(page, "3-review-made")
-    # Make MP3s (never "again") asks before replacing the ones there: Cancel leaves everything as it was.
+    # Make MP3s (never "again") asks before replacing the ones there, the tracks (not the report, which is written
+    # anew with them): Cancel leaves everything as it was.
     page.get_by_role("button", name="Make MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
-    expect(ask).to_contain_text("3 files with these names are already in")
-    expect(ask.get_by_role("listitem")).to_have_count(3)
-    expect(ask.get_by_role("listitem").last).to_have_text("TEST Artist - TEST EP - Leadertape report.md")
+    expect(ask).to_contain_text("2 files with these names are already in")
+    expect(ask.get_by_role("listitem")).to_have_text(["TEST Artist - First.mp3", "TEST Artist - Second (Edit).mp3"])
     shoot(page, "3-replace")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
@@ -1055,7 +1128,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     is only ever a menu item, and a page open on another device offers none of it."""
     from playwright.sync_api import expect
     shown = []
-    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: shown.append(Path(p).name))
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(", ".join(Path(f).name for f in p)))
     made(page, server)
     files = files_box(page)
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
@@ -1114,9 +1187,16 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3", "TEST Artist - First.mp3",
                                   "TEST Artist - Second.mp3"])
 
-    # Asked before replacing them: the folder and each file listed show it in the Finder, and the question stays. One
-    # moved away meanwhile says so, in the dialog.
+    # On the review, the "Made" line's folder shows it with the files selected, both of them.
     page.get_by_role("button", name="Back to review").click()
+    made_in = page.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))
+    expect(made_in).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out/TEST Artist - TEST EP$"))
+    shown.clear()
+    made_in.click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3, TEST Artist - Second.mp3"])
+
+    # Asked before replacing them: the folder and each file listed show it in the Finder, and the question stays. One
+    # moved away meanwhile says so, in the dialog. (The report isn't listed: it's written anew without asking.)
     page.get_by_role("button", name="Make MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
     shown.clear()
@@ -1126,10 +1206,12 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     expect(second).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/TEST Artist - Second\.mp3$"))
     second.click()
     shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"])
+    expect(ask.get_by_role("listitem")).to_have_count(2)
     report = live_jobs(server).plan(page.url.rsplit("/", 1)[1]).report_file
-    report.unlink()
-    ask.get_by_role("button", name=report.name).click()
-    expect(ask.get_by_role("alert")).to_have_text(f"“{report.name}” isn't there any more.")
+    assert report.exists()
+    (report.parent / "TEST Artist - Second.mp3").unlink()
+    second.click()
+    expect(ask.get_by_role("alert")).to_have_text("“TEST Artist - Second.mp3” isn't there any more.")
     shoot(page, "3-replace-shown")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
@@ -1145,6 +1227,7 @@ def cursor(button) -> str:
     return over[0]
 
 
+@pytest.mark.looks("Files.tsx", "Review.tsx")
 def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
     """Over a play or pause button the pointer's a hand, whichever it is now: on Done and in the review. A button
     of another kind keeps the arrow."""
@@ -1223,6 +1306,7 @@ def test_playing_a_made_file_in_the_browser(server, page):
 LEVELS = "[...document.querySelectorAll('[data-meter] [data-level]')].map((b) => +b.dataset.level)"
 
 
+@pytest.mark.looks("Files.tsx", "listening.ts", "player.ts")
 def test_a_playing_file_s_button_is_a_meter_in_the_browser(server, page):
     """Done: while a file plays, its play button shows three bars, low, mid and high, from what's playing; under
     the pointer it shows the pause it is. It's still the same button. No bars while it's paused, when the page is
@@ -1273,6 +1357,7 @@ def test_a_playing_file_s_button_is_a_meter_in_the_browser(server, page):
     assert page.evaluate(f"{AUDIO}.paused")
 
 
+@pytest.mark.looks("RecordingBox.tsx", "listening.ts", "player.ts")
 def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path, page):
     """A rip with no tracklist yet: while its recording plays, the Recording box's play button shows the three bars,
     as a made file's does; under the pointer, the pause it is. No bars with motion reduced, or once it's paused."""
@@ -1336,6 +1421,7 @@ def plays_on(page, where: str) -> None:
     assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
 
 
+@pytest.mark.looks("player.ts", "RecordingBox.tsx", "Review.tsx", "Waveform.tsx")
 def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
     """A click in a waveform plays from there, and it plays on: the playhead doesn't stop a moment after it starts and
     then carry on, in the Recording box nor in the review's zoomed view. (In WebKit, the engine of the Mac app's window,
@@ -1381,10 +1467,11 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
 # every time there (with Apple's virtual sound device as the output, and with BlackHole), never on a Mac, even with
 # every core busy. In Chromium it passed there twice, then failed: the runner was so starved that the page's own
 # 50 ms timer fired every 60–100 ms. Making the page guess the time between reports would hide a real stand-still,
-# which is what this test is for. So it runs on a Mac in both browsers: in the whole suite, and in AGENTS.md's WebKit
-# step. Only .github/workflows/checks.yml sets LEADERTAPE_E2E_ON_A_RUNNER. The test before (the recording, played
-# through Web Audio, not an <audio> element) still runs on the runners.
-@pytest.mark.skipif(os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1",
+# which is what this test is for. So it runs on a Mac. Only .github/workflows/checks.yml sets
+# LEADERTAPE_E2E_ON_A_RUNNER. The test before (the recording, played through Web Audio, not an <audio> element) still
+# runs on the runners.
+@pytest.mark.looks("Files.tsx")
+@pytest.mark.skipif(ON_A_RUNNER,
                     reason="its timing can't be met on GitHub's runners (see the note above it): run it on a Mac")
 def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
     """Done: a file played from its play button plays on: where it's got to doesn't stop a moment after it starts and
@@ -1477,10 +1564,14 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
     shoot(page, "3f-failed")
 
-    # A file of the person's where the make hadn't got to: “Try again” asks before replacing it (and not about the
-    # track the make had finished). Cancel leaves it.
-    theirs = jobs.plan(job).report_file
-    theirs.write_text("the person's own")
+    # The track the make had finished, changed since (tagged again, say), is the person's: “Try again” asks before
+    # replacing it (and not about a file at the report's name, whoever wrote it: that's Leadertape's). Cancel
+    # leaves it.
+    jobs.plan(job).report_file.write_text("the person's own")
+    theirs = jobs.would_write(jobs.plan_to_make(job))[0][0][0]           # the first track's MP3
+    with theirs.open("ab") as f:
+        f.write(b"the person's own")
+    kept = theirs.read_bytes()
     page.get_by_role("button", name="Try again").click()
     ask = page.get_by_role("dialog", name="Replace file")
     expect(ask).to_contain_text("1 file with this name is already in")
@@ -1488,13 +1579,161 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
-    assert theirs.read_text() == "the person's own"
+    assert theirs.read_bytes() == kept
 
     # Made again, this time to the end.
     go_on.set()
     page.get_by_role("button", name="Try again").click()
     ask.get_by_role("button", name="Replace").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
+
+
+# The progress bar's box, its row of ticks and the ticks lit, in px, relative to the inside of the box.
+TICKS = """(bar) => {
+  const box = bar.getBoundingClientRect(), row = bar.firstElementChild, lit = row.firstElementChild;
+  const r = row.getBoundingClientRect(), l = lit.getBoundingClientRect();
+  return { inside: box.width - 4, row: r.width, start: r.left - (box.left + 2), lit: l.width, litStart: l.left - r.left,
+           now: Number(bar.getAttribute("aria-valuenow")) };
+}"""
+
+
+def ticks_lit(f: float, n: int) -> int:
+    """How many of a bar's `n` ticks `f` lights: rounded down, but one once it has started and all only at 1."""
+    import math
+    return 0 if f <= 0 else n if f >= 1 else max(1, min(n - 1, math.floor(f * n)))
+
+
+@pytest.mark.looks("ticks.ts")
+def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page):
+    """The striped bar (here a make's, grey, as when it failed) shows each 4 px tick whole or not at all: as many as
+    fit in the box (n take 6n − 2 px), centred; lit, the fraction of them rounded down, but one as soon as it has
+    started and all only once it's done; at whichever width the window is (once it has caught up: the next test).
+    aria-valuenow is the true percentage."""
+    import math
+    from playwright.sync_api import expect
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    jobs.update(job, status="failed", stage="render", error="the disk filled up")
+    bar = page.get_by_role("progressbar", name="Files made")
+    near = lambda a, b: abs(a - b) < 0.02         # noqa: E731  (layout's own fractions of a pixel)
+    spares = set()
+    page.goto(f"{server}#/rip/{job}")
+    for f in (0, 0.0004, 0.0043, 0.371, 0.5, 0.913, 0.9961, 1):   # (f × n a whole number only at 0.5, exactly)
+        jobs.update(job, overall=f)
+        page.reload()
+        expect(bar).to_have_attribute("aria-valuenow", str(round(f * 100)))
+        for width in (1320, 1100, 1013, 1209):
+            resize(page, width)
+            deadline = time.monotonic() + 10
+            while True:             # caught up (at once on coming, and at a new width if it had caught up before)
+                got = bar.evaluate(TICKS)
+                n = math.floor((got["inside"] + 2) / 6)
+                lit = ticks_lit(f, n)
+                if near(got["lit"], max(0, 6 * lit - 2)) or time.monotonic() > deadline:
+                    break
+                page.wait_for_timeout(50)
+            assert n > 15 and near(got["row"], 6 * n - 2), (f, width, got)
+            spare = got["inside"] - got["row"]
+            spares.add(round(spare))
+            assert near(got["start"], math.floor(spare / 2)), (f, width, got)       # centred, to the pixel
+            assert lit < n or f == 1, (f, width, got)
+            assert near(got["litStart"], 0) and near(got["lit"], max(0, 6 * lit - 2)), (f, width, lit, got)
+    assert len(spares) > 1, spares          # the row was fitted to the box at more than one width
+
+
+# Every count of ticks lit, in order, as the page changes it (each change's old value and the new: none missed even
+# if two came together) and as each frame is drawn, with the time (ms) of each.
+WATCH_TICKS = """(bar) => {
+  const lit = bar.firstElementChild.firstElementChild;
+  const count = (style) => { const w = parseFloat(/width:\\s*([\\d.]+)px/.exec(style || "")?.[1] ?? "0");
+                             return w > 0 ? Math.round((w + 2) / 6) : 0; };
+  const log = window.ticksSeen = { changes: [[count(lit.getAttribute("style")), performance.now()]], frames: [] };
+  new MutationObserver((records) => {
+    for (const r of records) log.changes.push([count(r.oldValue), performance.now()]);
+    log.changes.push([count(lit.getAttribute("style")), performance.now()]);
+  }).observe(lit, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+  const frame = (t) => { log.frames.push([Math.round((lit.getBoundingClientRect().width + 2) / 6), t]);
+                         requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+}"""
+
+
+@pytest.mark.looks("ticks.ts")
+def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page):
+    """How far a make has got comes in jumps, but the bar never lights more than one tick at once: it catches up a
+    tick at a time, spread over the wait for the next report (judged from how far apart they've come); a report that
+    comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the rest in
+    quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage at once,
+    whatever the bar shows."""
+    jobs = live_jobs(server)
+    job, _ = found(page, server)
+    jobs.update(job, status="rendering", stage="render", overall=0.1)
+    resize(page, 1320)
+    page.goto(f"{server}#/rip/{job}")
+    bar = page.get_by_role("progressbar", name="Files made")
+    n = round((bar.evaluate("b => b.firstElementChild.getBoundingClientRect().width") + 2) / 6)
+    assert n > 100, n
+    lit = lambda: bar.evaluate(TICKS)["lit"]        # noqa: E731
+
+    def shows(f: float, timeout: float = 15) -> None:
+        """Waits for the bar to have caught up on `f`."""
+        want = max(0, 6 * ticks_lit(f, n) - 2)
+        deadline = time.monotonic() + timeout
+        while abs(lit() - want) > 0.02:
+            assert time.monotonic() < deadline, (f, ticks_lit(f, n), lit())
+            page.wait_for_timeout(20)
+
+    def report(f: float):
+        """`f` reported, and as soon as the page has it (aria-valuenow, at once), the ticks it shows."""
+        jobs.update(job, overall=f)
+        return page.wait_for_function(
+            f"""(bar) => bar.getAttribute("aria-valuenow") === "{round(f * 100)}" &&
+                         {{ lit: bar.firstElementChild.firstElementChild.getBoundingClientRect().width }}""",
+            arg=bar.element_handle()).json_value()["lit"]
+
+    shows(0.1)                                      # a bar that comes shows how far it has got
+    bar.evaluate(WATCH_TICKS)
+    # Reports about a second apart, a tick or less each; then a jump of 4 ticks: spread over the wait, not at once.
+    for f in (0.105, 0.11):
+        page.wait_for_timeout(1000)
+        report(f)
+        shows(f)
+    page.wait_for_timeout(1000)
+    small = (ticks_lit(0.11, n) + 4.5) / n
+    report(small)
+    shows(small)
+    changes = page.evaluate("window.ticksSeen.changes")
+    steps = [t for (k, t), (j, _) in zip(changes[1:], changes) if k == j + 1][-4:]
+    assert steps[-1] - steps[0] > 300, steps        # 4 ticks over the wait (3 × 30 ms, had they raced)
+    # A jump of many: caught up a tick at a time, nowhere near there as the page has it.
+    k = ticks_lit(small, n)
+    assert ticks_lit(0.6, n) - k > 50
+    jumped = report(0.6)
+    assert 6 * k - 2 - 0.02 <= jumped <= 6 * (k + 3) - 2 + 0.02, (jumped, k, n)
+    # Another before it has caught up: it goes on from where it is.
+    on = report(0.75)
+    assert on < 6 * ticks_lit(0.6, n) - 2, (on, n)
+    shows(0.75)
+    # Done: the rest quickly, still one at a time.
+    report(1)
+    shows(1, timeout=n * 0.03 + 10)
+    seen = page.evaluate("window.ticksSeen")
+    # A new run: less far, shown at once.
+    report(0.02)
+    shows(0.02, timeout=2)
+    after = page.evaluate("window.ticksSeen.changes")[len(seen["changes"]):]
+    assert after and all(k == ticks_lit(0.02, n) for k, _ in after if k != n), after
+
+    counts = [k for k, _ in seen["changes"]]
+    assert counts[0] == ticks_lit(0.1, n) and counts[-1] == n, (counts[0], counts[-1], n)
+    rises = [b - a for a, b in zip(counts, counts[1:]) if b != a]
+    assert rises and set(rises) == {1}, sorted(set(rises))         # each change one tick more
+    assert len(rises) == n - ticks_lit(0.1, n)
+    frames = [k for k, _ in seen["frames"]]
+    assert all(0 <= b - a <= 1 for a, b in zip(frames, frames[1:])), [(a, b) for a, b in zip(frames, frames[1:]) if not 0 <= b - a <= 1]
+    times = [t for (k, t), (j, _) in zip(seen["changes"][1:], seen["changes"]) if k != j]
+    assert all(b - a >= 25 for a, b in zip(times, times[1:])), min(b - a for a, b in zip(times, times[1:]))
+    assert bar.evaluate(TICKS)["now"] == 2
 
 
 def test_a_make_waiting_its_turn_in_the_browser(server, page):
@@ -1798,6 +2037,7 @@ def test_help_balloons_in_a_modal_in_the_browser(server, page):
     expect(report).to_be_hidden()
 
 
+@pytest.mark.looks("Record.tsx", "Settings.tsx")
 def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     """What was the browser's tooltip is a help balloon everywhere, not only a label's. A button's comes up later
     than a label's, so moving to a button to press it doesn't bring one up on the way; just after one has gone the
@@ -1813,6 +2053,9 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     # Greyed out by release info that can't be read: its wrapper says why, after a button's wait.
     page.get_by_label("Release info").fill("1. First 1:00")
     expect(record).to_be_disabled()
+    # Once the input's level has been said, a second or two in: it goes over two lines, which moves Record down, out
+    # from under a pointer that's there already, and the balloon (rightly) doesn't come.
+    expect(page.get_by_text("The level's right")).to_be_visible(timeout=15_000)
     page.evaluate(BALLOON_TIMES)
     page.locator("[data-tip]", has=record).hover()
     expect(balloon).to_have_text("The release info can't be read: fix it, or empty the box.")
@@ -1851,17 +2094,17 @@ def tail_at(page) -> float:
     return page.get_by_role("tooltip").locator("svg").bounding_box()["x"]
 
 
+@pytest.mark.looks("Record.tsx")
 def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page):
     """On something wide, a balloon's tail points where the pointer is, not at its start, and a button in a line
     of advice brings up no balloon of the line's: the advice explains itself, the buttons are only buttons."""
     from playwright.sync_api import expect
     resize(page, 1320, 840)
-    page.goto(record_server)
+    page.goto(record_server)                                   # (it listens by itself)
     balloon = page.get_by_role("tooltip")
-    page.get_by_role("button", name="Listen", exact=True).click()
-    advice = page.get_by_text("It clipped: turn the input gain down by about 9 dB")
+    advice = page.get_by_text("It clipped: turn the input gain down by about 11 dB")
     expect(advice).to_be_visible(timeout=15_000)
-    for name in ("Measure again", "Stop listening"):
+    for name in ("Measure again",):
         page.mouse.move(*AWAY)
         page.get_by_role("button", name=name).hover()
         page.wait_for_timeout(1200)
@@ -1882,7 +2125,6 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
     advice.focus()
     expect(balloon).to_have_count(1)
     assert box["x"] <= tail_at(page) <= box["x"] + 12
-    page.get_by_role("button", name="Stop listening").click()
 
 
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
@@ -2066,6 +2308,7 @@ WATCH_DECODES = """() => {
 }"""
 
 
+@pytest.mark.looks("RipStages.tsx", "Shell.tsx", "Rips.tsx")
 def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
     """A chip whose words change shows the new ones coming out of braille noise, its width held, the real words in the
     page throughout. Not a chip that's just been put on screen, and not for anyone who'd rather nothing moved."""
@@ -2122,6 +2365,7 @@ def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
     assert still.evaluate("window.decodes") == [] and not still.evaluate("window.brailleInText")
 
 
+@pytest.mark.looks("Ticker.tsx", "Shell.tsx")
 def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     """A recent rip's name too long for the sidebar scrolls, a character a step, while its row is pointed at or has
     the keyboard's focus, and snaps back to its ellipsis after. One that fits never moves. Nothing else in the row
@@ -2473,6 +2717,7 @@ REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disc
     window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx")
 def test_a_cover_safari_hasnt_decoded_yet_in_the_browser(server, tmp_path, new_context):
     """Safari can say an image has loaded before its pixels can be read: drawn then, it's black. The cover's dither is
     made from a bitmap of it instead, so here, where every image drawn straight onto a canvas is black, it's still
@@ -2502,6 +2747,7 @@ def test_a_cover_safari_hasnt_decoded_yet_in_the_browser(server, tmp_path, new_c
     assert blue[2] > 150 and blue[0] < 90, small
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx", "Rips.tsx")
 def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     """A cover is shown as a dither of itself in four of its own colours, made at the size it's shown, over the
     image itself, which shows instead when the cover is pointed at or focused with the keyboard. One that was there
@@ -2539,6 +2785,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
 
     # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
     # all in well under a second (by the page's clock); and back down the same steps when the pointer leaves.
+    at_most = 3000 if ON_A_RUNNER else 1000
     visibility = "(el) => getComputedStyle(el).visibility"
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     cover.hover()
@@ -2548,7 +2795,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     steps = page.evaluate("() => window.revealSteps")
     assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
     assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
-    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < at_most, steps
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     page.mouse.move(600, 10)
     expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
@@ -2556,7 +2803,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     steps = page.evaluate("() => window.revealSteps")
     assert [s["step"] for s in steps] == ["3", "2", "1", "dither"], steps
     assert [s["width"] for s in steps] == [2 * small["width"], 2 * small["width"], small["width"], small["width"]], steps
-    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < at_most, steps
     # With reduced motion, straight to the image and straight back.
     page.emulate_media(reduced_motion="reduce")
     page.evaluate(REVEAL_STEPS, cover.element_handle())
@@ -2597,6 +2844,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     assert "done" in stages and not {"placeholder", "coarse", "finer"} & set(stages), stages
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx", "Rips.tsx")
 @pytest.mark.parametrize("dpr", [1, 2, 1.5])
 def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path, new_context, dpr):
     """Pointed at, a cover's image shows exactly where its dither was, at every size a cover is shown, on a screen of
@@ -2624,6 +2872,7 @@ def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path,
             lined_up(c)
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx")
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
 def test_a_cover_develops_when_it_arrives(server, tmp_path, new_context, motion):
     """Art that arrives where there was none develops: the drawn record, a coarse dither, a finer one, the cover's
@@ -2862,6 +3111,7 @@ def test_what_the_browser_kept_under_the_old_name_in_the_browser(server, page):
         "another-app": "vinylrip-theme"}
 
 
+@pytest.mark.looks("Settings.tsx", "Record.tsx")
 def test_settings_recording_grows_with_the_pane_in_the_browser(server, page):
     """Settings › Recording: the interface's fields, its meters and their words are as wide as the pane, up to a
     width that reads well (56 rem for the fields, 100 characters for a hint), not a narrow column with room beside
@@ -2898,7 +3148,7 @@ def test_settings_panes_in_the_browser(server, page):
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("heading", name="The end of the record")).to_be_visible()
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
-    expect(page.get_by_text("Not listening.")).to_be_visible()             # none kept yet: only when asked
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # it listens, kept or not
     page.goto(server + "#/settings/nothing-here")
     expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
@@ -3100,9 +3350,14 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     shoot(page, "f3-3-new-rip")
 
 
-def test_two_releases_have_a_folder_each_in_the_browser(server, page):
-    """A recording with two releases on it: Done lists both folders, and plays two files of one name."""
+def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatch):
+    """A recording with two releases on it: Done lists both folders, and plays two files of one name. Its review's
+    "Made" line has the folder they share, which shows them in the Finder with both selected. (And the success
+    screen's flourish, not fixed here, is one of the five.)"""
     from playwright.sync_api import expect
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(", ".join(Path(f).name for f in p)))
+    page.add_init_script(FLOURISHES_ASKED)
     html = page.request.get(server).text()
     headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
@@ -3121,7 +3376,15 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page):
     with page.expect_response(lambda r: "/files/" in r.url and "/peaks" not in r.url) as got:
         play.click()
     assert got.value.ok
+    page.wait_for_function(f"() => ({ASKED})().length > 0")
+    assert page.evaluate(ASKED)[0]["kind"] in ("ripple", "burst", "groove", "pinwheel", "sparks")
     shoot(page, "f3-4-two-releases")
+    page.get_by_role("button", name="Back to review").click()
+    made_in = page.get_by_role("button", name=re.compile(r"› out$"))
+    expect(made_in).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out$"))
+    made_in.click()
+    shown_in_finder(page, shown, ["TEST Artist - TEST EP, TEST Artist - TEST LP"])
+    shoot(page, "f3-4-two-releases-made")
 
 
 def test_settings_in_the_mac_app(server, new_context):
@@ -3291,8 +3554,8 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
 
 
 def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, page):
-    """The Recording pane's meter is New rip's: with the interface Settings keeps plugged in, it listens without
-    being asked while the pane is open, and stops when another pane is chosen."""
+    """The Recording pane's meter is New rip's: it listens without being asked while the pane is open, and stops
+    when another pane is chosen."""
     from playwright.sync_api import expect
     token = page.request.get(record_server).text()
     token = re.search(r'name="leadertape-token" content="([^"]+)"', token)[1]
@@ -3300,25 +3563,24 @@ def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, pa
                          data={"record_device": "Test input", "record_hostapi": "Test"})
     assert r.ok, r.text()
     page.goto(record_server + "#/settings/recording")
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     assert record_phase(page, record_server) == "checking"
     shoot(page, "5-settings-recording-listening")
-    # Another pane: it stops. Back: it listens again, until "Stop listening".
+    # Another pane: it stops. Back: it listens again, until another pane is chosen again.
     tabs = page.get_by_role("navigation", name="Settings")
     tabs.get_by_role("link", name="Cleanup").click()
     expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()
     until_idle(page, record_server, 4)
     tabs.get_by_role("link", name="Recording").click()
-    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
-    page.get_by_role("button", name="Stop listening").click()
-    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    tabs.get_by_role("link", name="Cleanup").click()
     until_idle(page, record_server, 4)
 
 
 def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
-    """With no interface kept, Settings and New rip show the Mac's default, and listen only when asked; choosing
-    that one, though it's already shown, keeps it, and from then on they listen by themselves."""
+    """With no interface kept, Settings and New rip show the Mac's default, and listen to it; choosing that one,
+    though it's already shown, keeps it."""
     from playwright.sync_api import expect
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(record_server).text())[1]
     kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
@@ -3328,14 +3590,13 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
         assert r.ok, r.text()
         page.goto(record_server + where)
         expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
-        expect(page.get_by_text("Not listening.")).to_be_visible()
-        assert record_phase(page, record_server) == "idle"
+        expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
+        assert kept() is None
         page.get_by_role("combobox", name="Interface").click()
         page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
-        expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+        expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
         assert kept() == "Test input"
-        page.get_by_role("button", name="Stop listening").click()
-        expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+        page.goto(record_server + "#/rips")                       # left: it stops
         until_idle(page, record_server, 4)
 
 
@@ -3353,7 +3614,7 @@ def until_idle(page, url, timeout: float) -> None:
 
 def test_record_in_the_browser(record_server, page):
     """New rip's meter, record (on the rip's own page at once), see the meters, what's happening and the advice,
-    stop: the rip asks what it was. Start again keeps the rip, waiting for another take, and its Check level."""
+    stop: the rip asks what it was. Start again keeps the rip, waiting for another take, its meter listening."""
     from playwright.sync_api import expect
     page.goto(record_server)                                          # New rip: recording starts here
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
@@ -3361,11 +3622,8 @@ def test_record_in_the_browser(record_server, page):
     # The rate the interface is set to, to read, not to choose: Leadertape doesn't set it.
     expect(page.get_by_label("Sample rate")).to_have_text("48 kHz")
     expect(page.get_by_role("combobox", name="Sample rate")).to_have_count(0)
-    # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens when asked.
-    expect(page.get_by_text("Not listening.")).to_be_visible()
-    assert record_phase(page, record_server) == "idle"
-    page.get_by_role("button", name="Listen", exact=True).click()
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens to that.
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     shoot(page, "7b-record-check")
     # Its list of interfaces: the one chosen ticked, the Mac's default input said so.
@@ -3375,11 +3633,7 @@ def test_record_in_the_browser(record_server, page):
     page.keyboard.press("Escape")
     expect(page.get_by_role("listbox", name="Interface")).to_be_hidden()
     expect(page.get_by_role("combobox", name="Interface")).to_be_focused()
-    page.get_by_role("button", name="Stop listening").click()
-    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
-    until_idle(page, record_server, 5)
-    page.get_by_role("button", name="Listen", exact=True).click()
-    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Stop listening")).to_have_count(0)    # it listens all the time
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)   # the rip exists from Record
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
@@ -3413,12 +3667,14 @@ def test_record_in_the_browser(record_server, page):
     expect(page.get_by_text("Waiting for its recording")).to_be_visible()
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     expect(stages.locator("[aria-current=step]")).to_have_text("Record")
-    # Waiting for its take, the rip has its own Check level, which listens until it's stopped.
-    page.get_by_role("button", name="Check level").click()
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
-    page.get_by_role("button", name="Stop checking").click()
-    expect(page.get_by_role("button", name="Check level")).to_be_visible()
-    until_idle(page, record_server, 5)
+    # Waiting for its take, the rip's own Record box listens, as New rip does, with the same line under its meter.
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible()
+    expect(page.get_by_role("button", name="Check level")).to_have_count(0)
+    expect(page.get_by_role("button", name="Stop checking")).to_have_count(0)
+    shoot(page, "9b-rip-record-box-listening")
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    until_idle(page, record_server, 5)                         # left: it stops
 
 
 # What the waveform's canvas shows, in its own pixels: the Now line (the column in light mode's accent, near the top),
@@ -3482,6 +3738,7 @@ WHERE = """els => Promise.all(els.map(async (el) => { const [a] = el.getAnimatio
     return [a.playState, a.currentTime, getComputedStyle(el).transform]; }))"""
 
 
+@pytest.mark.looks("ReleaseCover.tsx", "Record.tsx", "Rips.tsx", "Shell.tsx")
 def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar,
     in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
@@ -3522,17 +3779,16 @@ def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
 
 
 def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):
-    """With the interface Settings keeps plugged in, New rip listens without being asked, and stops when it's
-    left."""
+    """With the interface Settings keeps plugged in (or not: see test_keeping_the_macs_default_interface), New rip
+    listens without being asked, and stops when it's left."""
     from playwright.sync_api import expect
     page.goto(record_server)
-    expect(page.get_by_text("Not listening.")).to_be_visible()
     token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
     r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                          data={"record_device": "Test input", "record_hostapi": "Test"})
     assert r.ok, r.text()
     page.reload()
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     assert record_phase(page, record_server) == "checking"
     # Left, it stops listening.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
@@ -3540,13 +3796,201 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     until_idle(page, record_server, 4)
     # Back, it listens again; a second window on New rip shares the check, and neither says anything's wrong.
     page.go_back()
-    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     other = page.context.new_page()
     other.goto(record_server)
-    expect(other.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    expect(other.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     for p in (page, other):
         expect(p.get_by_text("Leadertape is already checking the level")).to_have_count(0)
     other.close()
+
+
+def test_the_monitor_button_in_the_browser(record_server, page):
+    """Monitor, beside the meters on New rip, Settings › Recording, a rip's own Record box and while it records: off
+    until first turned on, then as it was left, the same on every page (and no row for it among the settings).
+    Killed partway through a take, it turns off for that take, saying why; the next starts with it on. (The pretend
+    interface's monitor plays to a null output.)"""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    monitor = page.get_by_role("button", name="Monitor", exact=True)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    expect(monitor.locator("xpath=..")).to_have_attribute("aria-description", re.compile(r"direct monitoring"))
+    page.mouse.move(*AWAY)
+    shoot(page, "7d-record-monitor-off")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    recorder = served[record_server].state.recorder
+    until_true(lambda: page.request.get(record_server + "api/record").json()["monitor_output"] == "Pretend output")
+    page.mouse.move(*AWAY)
+    shoot(page, "7e-record-monitor-on")
+    # Settings › Recording: on there too, with no row of its own; turned off there, it's off on New rip.
+    page.goto(record_server + "#/settings/recording")
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("Monitor", exact=True)).to_have_count(1)                # only the button
+    expect(page.get_by_role("switch", name=re.compile("Monitor"))).to_have_count(0)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    page.mouse.move(*AWAY)
+    shoot(page, "5b-settings-recording-monitor")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    page.goto(record_server)
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    # Another window shows it as it is, and pressed there, it's off here too.
+    other = page.context.new_page()
+    other.goto(record_server + "#/settings/recording")
+    there = other.get_by_role("button", name="Monitor", exact=True)
+    expect(there).to_have_attribute("aria-pressed", "true")
+    there.click()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    other.close()
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    # Recording: on, as it was left; killed, it turns off for the take and says why; on again for the next.
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    until_true(lambda: recorder.mode == "record" and recorder.monitor_proc is not None
+          and page.request.get(record_server + "api/record").json()["monitor_output"])
+    page.mouse.move(*AWAY)
+    shoot(page, "8c-recording-monitor-on")
+    os.kill(recorder.monitor_proc.pid, signal.SIGKILL)
+    expect(monitor).to_have_attribute("aria-pressed", "false", timeout=10_000)
+    expect(page.get_by_text("Monitoring stopped unexpectedly.")).to_be_visible()
+    page.mouse.move(*AWAY)
+    shoot(page, "8d-recording-monitor-stopped")
+    page.get_by_role("button", name="Start again").click()
+    expect(page.get_by_text("Waiting for its recording")).to_be_visible()
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    expect(monitor).to_have_attribute("aria-pressed", "true")                      # the next starts with it on
+    expect(page.get_by_text("Monitoring stopped unexpectedly.")).to_have_count(0)
+    page.mouse.move(*AWAY)
+    shoot(page, "9c-rip-record-box-monitor")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    until_idle(page, record_server, 5)
+
+
+def until_true(what, timeout: float = 15.0):
+    """Until `what()` is true; its value."""
+    deadline = time.monotonic() + timeout
+    while not (got := what()):
+        assert time.monotonic() < deadline, "not in time"
+        time.sleep(0.1)
+    return got
+
+
+@pytest.fixture
+def microphone_server(tmp_path):
+    """A server whose pretend interface is the Mac's own microphone."""
+    import subprocess
+    import takes as T
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), T.music(60, peak=0.3)).astype("float32").tobytes(),
+                   check=True)
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(),
+                     fake_input={"file": str(take), "speed": 1, "name": "MacBook Pro Microphone", "builtin": True})
+    yield from serve(app)
+
+
+def test_the_monitor_is_greyed_out_for_the_macs_microphone_in_the_browser(microphone_server, page):
+    """It listens to the Mac's own microphone, as to anything selected, but never plays it: the button is greyed out,
+    saying why, and the server refuses to start the monitor."""
+    from playwright.sync_api import expect
+    server = microphone_server
+    page.goto(server)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    monitor = page.get_by_role("button", name="Monitor", exact=True)
+    expect(monitor).to_be_disabled()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    expect(monitor.locator("xpath=..")).to_have_attribute(
+        "aria-description", "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
+        "speakers or play the room into headphones.")
+    page.mouse.move(*AWAY)
+    shoot(page, "7f-record-monitor-microphone")
+    token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
+    r = page.request.post(server + "api/record/monitor/on", headers={"x-leadertape-token": token})
+    assert r.status == 400 and "doesn't play the computer's own microphone" in r.json()["detail"]
+    assert served[server].state.recorder.monitor_proc is None
+    page.goto(server + "#/settings/recording")
+    expect(monitor).to_be_disabled()
+    page.goto(server + "#/rips")
+    until_idle(page, server, 5)
+
+
+@pytest.fixture
+def fake_input_server(tmp_path):
+    """make(**fake): a server whose pretend interface is `fake` (record_worker.FakeInput), playing a quiet side."""
+    import subprocess
+    import takes as T
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), T.music(60, peak=0.3)).astype("float32").tobytes(),
+                   check=True)
+    running = []
+
+    def make(**fake):
+        here = tmp_path / f"server-{len(running)}"
+        app = create_app(here / "inbox", here / "out", home=here / "home", notify=False,
+                         services=lambda opts: offline(), fake_input={"file": str(take), **fake})
+        running.append(serve(app))
+        return next(running[-1])
+    yield make
+    for server in running:
+        next(server, None)
+
+
+def checks_started(url) -> list:
+    """Each check the server at `url` is asked to start, from now on."""
+    recorder = served[url].state.recorder
+    asked, start = [], recorder.start
+
+    def counted(mode, **kw):
+        if mode == "check":
+            asked.append(time.monotonic())
+        return start(mode, **kw)
+    recorder.start = counted
+    return asked
+
+
+def test_a_check_that_stops_by_itself_starts_again_in_the_browser(fake_input_server, page):
+    """With no button to start it, a check that stops by itself (the interface unplugged, here a pretend one that
+    stops sending anything) starts again by itself."""
+    from playwright.sync_api import expect
+    server = fake_input_server(speed=2, stall_at=8.0)
+    asked = checks_started(server)
+    page.goto(server)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    until_true(lambda: len(asked) >= 2, timeout=30)             # (8 s at twice the speed, then 3 s with nothing)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    page.goto(server + "#/rips")
+    until_idle(page, server, 5)
+
+
+def test_a_check_that_cant_listen_says_why_and_tries_again_in_the_browser(fake_input_server, page):
+    """One that stops by itself straight away (here the pretend interface is gone from the start) isn't started
+    again in a loop: the line under the meter says why, and it's tried again when the window comes back to the
+    front."""
+    from playwright.sync_api import expect
+    server = fake_input_server(speed=1, gone_at=0.0)
+    asked = checks_started(server)
+    page.goto(server)
+    why = page.get_by_text(re.compile(r"^The interface, “Test input”, stopped at 0:0\d: was it unplugged"))
+    expect(why).to_be_visible(timeout=15_000)
+    page.mouse.move(*AWAY)
+    shoot(page, "7g-record-cant-listen")
+    page.wait_for_timeout(3000)
+    assert len(asked) == 1                                  # not again by itself
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    until_true(lambda: len(asked) == 2)
+    expect(why).to_be_visible(timeout=15_000)
+    page.goto(server + "#/rips")
+    until_idle(page, server, 5)
 
 
 def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server, page):
@@ -4308,7 +4752,7 @@ def test_recording_where_leadertape_isnt_allowed_in_the_browser(record_server, t
     with refusing(inbox, 0o500):
         page.get_by_role("button", name="Record", exact=True).click()
         expect(page.get_by_text(f"Leadertape isn't allowed to use {shown(inbox)}.", exact=True)).to_be_visible()
-    assert record_phase(page, record_server) == "idle"
+    assert served[record_server].state.recorder.order.get("mode") != "record"       # (the page listens, as ever)
     shoot(page, "b8-record-refused-in-a-browser")
 
 
@@ -4332,6 +4776,7 @@ PAPER = """() => {
 }"""
 
 
+@pytest.mark.looks("Paper.tsx", "moving-paper.js", "moving-paper.css")
 def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_browser(server, page):
     """The page's dots move: the CSS's dots at their brightest, under a canvas in the paper's colour, light and dark,
     that covers the window and changes, in place of the CSS's still dots, not over them. While the window isn't the
@@ -4366,6 +4811,7 @@ def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_
 STATIC = "() => [...document.querySelectorAll('.paper-static > span')].filter((s) => !s.hidden).length"
 
 
+@pytest.mark.looks("Paper.tsx", "moving-paper.js")
 def test_the_dots_turn_into_characters_only_on_rips_and_to_review_in_the_browser(server, page):
     """The static (dots that turn into characters for a moment) is on Rips and To review, and not on New rip, where
     the haze alone moves: it's there at once on going to Rips, and gone at once on going back."""
@@ -4384,3 +4830,72 @@ def test_the_dots_turn_into_characters_only_on_rips_and_to_review_in_the_browser
         page.wait_for_timeout(1000 / 6)
         assert page.evaluate(STATIC) == 0
     assert page.evaluate(PAPER)["print"] != first               # while the haze moves
+
+
+# Each flourish asked for (Paper.tsx's `flourish` events), with when.
+FLOURISHES_ASKED = """window.flourishes = [];
+window.addEventListener("flourish", (e) => window.flourishes.push({ ...e.detail, at: performance.now() }));"""
+ASKED = "() => window.flourishes.filter((f) => f.kind)"
+CHECK_CENTRE = """(h) => { const r = h.parentElement.previousElementSibling.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2]; }"""
+
+
+@pytest.mark.looks("Paper.tsx", "moving-paper.js")
+def test_each_flourish_runs_and_ends_in_the_browser(server, page):
+    """Each of the five flourishes runs out across the dots as characters, and ends, leaving the dots as they were
+    (New rip has no characters of its own); none throws (a page error fails the test)."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    expect(page.get_by_role("heading", name="Record it now")).to_be_visible()
+    page.wait_for_function(f"({PAPER})().moving")
+    for kind in ("ripple", "burst", "groove", "pinwheel", "sparks"):
+        page.evaluate("(kind) => window.dispatchEvent(new CustomEvent('flourish', { detail: { kind, x: 400, y: 300 } }))", kind)
+        page.wait_for_function(f"({STATIC})() > 0")
+        page.wait_for_function(f"({STATIC})() === 0")
+    assert page.evaluate(PAPER)["moving"]
+
+
+@pytest.mark.looks("Paper.tsx", "moving-paper.js", "Files.tsx")
+def test_the_success_screen_runs_a_flourish_from_its_check_in_the_browser(server, new_context):
+    """The success screen has a check and "MP3s made" over the files, and a flourish runs out across the dots from
+    the check: the one picked when the screen appeared (here fixed, Groove), asked for then, and again five seconds
+    later as the same one, while a file plays. None under Reduce motion, and the same one again once it's off; none
+    once the screen goes."""
+    from playwright.sync_api import expect
+    context = new_context(viewport={"width": 1200, "height": 900})
+    context.add_init_script("window.leadertapeFlourish = 'groove';" + FLOURISHES_ASKED)
+    page = context.new_page()
+    made(page, server)
+    heading = page.get_by_role("heading", name="MP3s made")
+    expect(heading).to_be_visible()
+    expect(page.get_by_text(re.compile(r"^2 MP3s // 0:56 // \d+ (KB|MB)$"))).to_be_visible()
+    page.wait_for_function(f"() => ({ASKED})().length === 1")
+    first = page.evaluate(ASKED)[0]
+    assert first["kind"] == "groove", first
+    assert [first["x"], first["y"]] == pytest.approx(heading.evaluate(CHECK_CENTRE), abs=1)
+    page.wait_for_function(f"({STATIC})() > 0")               # on the dots (a rip's page has none of its own)
+    files_box(page).get_by_role("button", name="Play “First”").click()
+    page.wait_for_function(f"({STATIC})() === 0")             # it ends
+    page.wait_for_function(f"() => ({ASKED})().length === 2", timeout=10_000)
+    second = page.evaluate(ASKED)[1]
+    assert second["kind"] == "groove" and 4900 <= second["at"] - first["at"] <= 6000, (first, second)
+    page.wait_for_function(f"({STATIC})() > 0")
+    expect(files_box(page).get_by_role("button", name="Pause “First”")).to_be_visible()
+
+    # Reduce motion: no dots, and none asked for, the check and heading as they were. Off again: the same one.
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function(f"() => !({PAPER})().canvas")
+    page.wait_for_timeout(5500)
+    assert len(page.evaluate(ASKED)) == 2
+    expect(heading).to_be_visible()
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_function(f"() => ({ASKED})().length === 3")
+    assert page.evaluate(ASKED)[2]["kind"] == "groove"
+
+    # The screen gone: the one running ends there, and no more are asked for.
+    page.get_by_role("button", name="Back to review").click()
+    expect(page.get_by_text("Made", exact=True)).to_be_visible()
+    page.wait_for_function("() => window.flourishes.at(-1).kind === null")
+    page.wait_for_function(f"({STATIC})() === 0")
+    page.wait_for_timeout(5500)
+    assert len(page.evaluate(ASKED)) == 3
