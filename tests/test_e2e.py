@@ -4042,6 +4042,38 @@ def host_send(page, name, **detail):
     page.evaluate("([name, detail]) => window.leadertapeHost.send(name, detail)", [name, detail])
 
 
+# Whether the title's font was there as the page told the pretend app it's ready.
+WATCH_READY = """(() => {
+  let calls;
+  Object.defineProperty(window, "leadertapeHostCalls", { get: () => calls, set: (list) => {
+    calls = list;
+    list.push = (call) => {
+      if (call.name === "ready") window.fontAtReady = document.fonts.check('700 1rem "JetBrains Mono Variable"', "Leadertape");
+      return Array.prototype.push.call(list, call);
+    };
+  } });
+})()"""
+
+
+@pytest.mark.parametrize("font", ["slow", "missing"])
+def test_the_page_is_ready_once_its_title_is_in_its_font_in_the_browser(fake_host_server, page, font):
+    """The app's launch screen lands its name on the page's own title as the page says it's ready: so not before the
+    title's font has loaded, however slowly it comes. One that can't be had doesn't hold the page up."""
+    page.add_init_script(WATCH_READY)
+
+    def serve_font(route):
+        if font == "missing":
+            return route.abort()
+        time.sleep(0.4)
+        route.continue_()
+    page.route("**/jetbrains-mono-latin-wght-normal-*.woff2", serve_font)
+    page.goto(fake_host_server)
+    host_told(page, "ready")
+    assert len(host_calls(page, "ready")) == 1
+    if font == "slow":
+        assert page.evaluate("window.fontAtReady") is True
+
+
 def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     """Of its own accord, the page tells the app the theme and that it has drawn, once, and where its title bar is
     and the things to click in it (the app drags the window by the rest), again whenever they move. It obeys the

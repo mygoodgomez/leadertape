@@ -198,16 +198,22 @@ view), `Engine.swift`, `Screens.swift` (the launch screen, and the engine that d
 `Bridge.swift`, `Menus.swift`, `Quitting.swift`, `Notifications.swift`, `MenuBar.swift`, `Dock.swift`, `Finder.swift`,
 `Switches.swift`, `SystemSettings.swift`, `Applications.swift`, `OneCopy.swift`, `About.swift` and `Updates.swift`.
 
-**Starting.** A launch screen in the page's colours (the dotted paper and the mark, drawn natively) is there from the
-first moment, so there's no blank second while Python starts, and goes at the page's `ready`. Its dots move as the
-page's do (`web/src/moving-paper.js`: brightness drifting in soft patches, and single dots flickering into
-characters), the brightness livelier, and the page starts as lively and settles to its calm within a couple of
-seconds, so nothing jumps at the hand-over. The characters are only on Rips and To review: New rip and a rip's own
-pages have the drifting brightness alone. Both are still under the system's Reduce motion. First the shell checks
-where it's running from ([opened where it can't be updated](#opened-where-it-cant-be-updated)). Then, while the engine
-starts, it asks for the microphone (`AVCaptureDevice.requestAccess`), and the page waits for the answer, so Record
-can't be pressed while macOS's question is up: with the question on the screen, the interface doesn't start. Not on
-the pretend interface (`LEADERTAPE_FAKE_INPUT`), so `check.sh` never puts the question on the screen.
+**Starting.** A launch screen in the page's colours, drawn natively, is there from the first moment, so there's no
+blank second while Python starts: the dotted paper, the title bar's mark and name at 2.5 times their size in the
+middle under the title bar, and the version. At the page's `ready` it turns into the page in 0.58 s
+(`LaunchScreen.handOff`): the version goes, the mark and name shrink up onto the page's own title, at the page's zoom,
+and the paper fades. For that the name is in the page's own font, read from the engine's files
+(`Palette.pageFontFile`; SF Mono if it isn't there), at the sizes the page has it (`LaunchTitle`: change the title in
+`Shell.tsx`, and change them too), and the page says `ready` only once its font has loaded. Under Reduce motion it
+fades, over 0.2 s, and nothing moves. Its dots move as the page's do (`web/src/moving-paper.js`: brightness drifting
+in soft patches, and single dots flickering into characters), the brightness livelier, and the page starts as lively
+and settles to its calm within a couple of seconds, so nothing jumps at the hand-over. The characters are only on Rips
+and To review: New rip and a rip's own pages have the drifting brightness alone. Both are still under the system's
+Reduce motion. First the shell checks where it's running from ([opened where it can't be
+updated](#opened-where-it-cant-be-updated)). Then, while the engine starts, it asks for the microphone
+(`AVCaptureDevice.requestAccess`), and the page waits for the answer, so Record can't be pressed while macOS's
+question is up: with the question on the screen, the interface doesn't start. Not on the pretend interface
+(`LEADERTAPE_FAKE_INPUT`), so `check.sh` never puts the question on the screen.
 
 **An engine that didn't start, or stopped:** "Leadertape couldn't start" or "Leadertape stopped", the reason in a
 sentence (stopped before it was ready; stopped; not ready within a minute; couldn't be started at all), the end of what
@@ -272,7 +278,7 @@ Page → shell:
 
 | Name | Does | Answer |
 |---|---|---|
-| `ready` | The page has drawn; the launch screen goes | |
+| `ready` | The page has drawn, its title in its own font; the launch screen hands over to it | |
 | `setAppSwitch(name, on)` | One of the app's switches ([the app's switches](#the-apps-switches)) | |
 | `titleBar(place)` | Where the title bar is and the things to click in it, `{height, holes: [[x, y, width, height], …]}` in CSS pixels, sent whenever they may have moved (at most once a frame) | |
 | `chooseFolder(current)` | The Mac's folder panel, opened at `current`, "New Folder" allowed | the path, or `null` |
