@@ -23,6 +23,8 @@ src/leadertape/discogs-app.json
 site/node_modules/
 site/.wrangler/
 
-# The app's moving dots, copied from web/src by wrangler's build (site/wrangler.jsonc)
+# The app's moving dots and font and the README's picture, copied in by wrangler's build (site/wrangler.jsonc)
 site/public/moving-paper.js
 site/public/moving-paper.css
+site/public/jetbrains-mono-latin-wght-normal.woff2
+site/public/readme-window.png

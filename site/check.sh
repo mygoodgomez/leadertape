@@ -1,11 +1,12 @@
 #!/bin/bash
 # The Worker on this Mac (wrangler dev, local: nothing online, its stores in a temporary folder): the home page with
-# its logo and links and the app's moving dots, the feed served byte for byte, only Sparkle's checks counted, by
-# version, and /download.
+# its logo and links, the app's moving dots and font and the README's picture, the feed served byte for byte, only
+# Sparkle's checks counted, by version, and /download.
 #   site/check.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 [ -d node_modules ] || npm ci --silent --no-fund --no-audit
+[ -d ../web/node_modules ] || (cd ../web && npm ci --silent --no-fund --no-audit)      # the app's font is in them
 T=$(mktemp -d "${TMPDIR:-/tmp}/leadertape-site.XXXXXX")
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 URL=http://127.0.0.1:$PORT
@@ -38,8 +39,8 @@ DMG=https://github.com/$REPO/releases/download/v0.5.0/Leadertape-0.5.0.dmg
 python3 icons.py --check || fail "the logo"
 ok "public/logo.svg is the icon as it is (site/icons.py)"
 grep -q "^const REPO = \"$REPO\";" src/index.js || fail "src/index.js's REPO isn't mac/github-repo's ($REPO)"
-# The paper's colours, light and dark, the app's (web/src/index.css): the moving dots are drawn from them.
-python3 - ../web/src/index.css public/index.html <<'PY' || fail "the paper's colours aren't the app's"
+# Every colour the page names, light and dark, is the app's (web/src/index.css): the moving dots are drawn from them too.
+python3 - ../web/src/index.css public/index.html <<'PY' || fail "the page's colours aren't the app's"
 import re, sys
 app, site = (open(f).read() for f in sys.argv[1:])
 def block(text, *starts):                       # the rule after each of these in turn, to its first }
@@ -47,27 +48,39 @@ def block(text, *starts):                       # the rule after each of these i
     for start in starts: at = text.index(start, at)
     return text[at:text.index("}", at)]
 def colours(rule):
-    return {k: " ".join(v.split()) for k, v in re.findall(r"(--paper|--dot|--dot-loud):([^;]+);", rule)}
-bad = False
+    return {k: " ".join(v.split()) for k, v in re.findall(r"(--[a-z0-9-]+):([^;]+);", rule)}
+bad, named = False, []
 for scheme, a, s in [("light", block(app, ":root {"), block(site, ":root {")),
                      ("dark", block(app, ':root[data-theme="dark"] {'), block(site, "(prefers-color-scheme: dark)", ":root {"))]:
     a, s = colours(a), colours(s)
-    if a != s or len(a) != 3:
-        print(f"  {scheme}: the app's {a}, the site's {s}", file=sys.stderr)
+    named.append(set(s))
+    for k, v in s.items():
+        if a.get(k) != v:
+            print(f"  {scheme}: {k} is {a.get(k)} in the app, {v} on the site", file=sys.stderr)
+            bad = True
+used = set(re.findall(r"var\((--[a-z0-9-]+)\)", site)) | {"--paper", "--dot", "--dot-loud"}     # (the dots' own three)
+for scheme, has in zip(("light", "dark"), named):
+    if has != used:
+        print(f"  {scheme}: used but not set {sorted(used - has)}, set but not used {sorted(has - used)}", file=sys.stderr)
         bad = True
 sys.exit(bad)
 PY
-ok "the paper's colours, light and dark, are the app's (web/src/index.css)"
+ok "the page's colours, light and dark, are the app's (web/src/index.css)"
 
 wr d1 execute COUNTS --file schema.sql
 start
-[ "$(status "$URL/")" = 200 ] && grep -q "<h1>Leadertape</h1>" "$T/body" || fail "the home page"
+[ "$(status "$URL/")" = 200 ] && grep -qF "<h1>Rip vinyl into tagged tracks, on a Mac.</h1>" "$T/body" &&
+  grep -q "<title>Leadertape" "$T/body" || fail "the home page"
 for want in '<img src="/logo.svg"' '<link rel="icon" href="/logo.svg"' '<link rel="apple-touch-icon" href="/icon.png">' \
-    '<meta property="og:image" content="https://leadertape.app/icon.png">' '<a class="download" href="/download">' \
-    "<a href=\"https://github.com/$REPO\">GitHub</a>" '<a href="https://github.com/sponsors/mygoodgomez">Donate</a>'; do
+    '<meta property="og:image" content="https://leadertape.app/icon.png">' '<a class="btn" href="/download">' \
+    "<a class=\"br\" href=\"https://github.com/$REPO\">GitHub</a>" \
+    '<a class="br" href="https://github.com/sponsors/mygoodgomez">Donate</a>' \
+    '<meta name="description" content="Leadertape: rip vinyl into tagged tracks, on a Mac.">' \
+    '<meta property="og:title" content="Leadertape">' \
+    '<meta property="og:description" content="Rip vinyl into tagged tracks, on a Mac.">'; do
   grep -qF "$want" "$T/body" || fail "the home page has no $want"
 done
-ok "the home page: the logo, the touch icon, the link preview's picture, Download, GitHub and Donate"
+ok "the home page: the logo, the touch icon, the link preview's picture, title and words, Download, GitHub and Donate"
 for f in moving-paper.js moving-paper.css; do
   curl -s -o "$T/$f" "$URL/$f"
   cmp -s "$T/$f" "../web/src/$f" || fail "/$f isn't web/src/$f as it is"
@@ -77,6 +90,14 @@ for want in '<link rel="stylesheet" href="/moving-paper.css">' 'import { movingP
   grep -qF "$want" "$T/body" || fail "the home page has no $want"
 done
 ok "the app's moving dots: /moving-paper.js and .css are web/src's as they are, and the page uses them"
+FONT=jetbrains-mono-latin-wght-normal.woff2
+for from in "../web/node_modules/@fontsource-variable/jetbrains-mono/files/$FONT" ../docs/readme-window.png; do
+  f=$(basename "$from")
+  [ "$(status "$URL/$f")" = 200 ] && cmp -s "$T/body" "$from" || fail "/$f isn't $from as it is"
+done
+[ "$(status "$URL/")" = 200 ] && grep -qF "url(\"/$FONT\")" "$T/body" && grep -qF '<img src="/readme-window.png"' "$T/body" ||
+  fail "the home page doesn't use the font and the picture"
+ok "the app's font and the README's picture of the window, as they are, and the page uses them"
 curl -s -D "$T/headers" -o "$T/logo.svg" "$URL/logo.svg"
 grep -qi '^content-type: image/svg+xml' "$T/headers" && cmp -s "$T/logo.svg" public/logo.svg || fail "/logo.svg"
 [ "$(status "$URL/icon.png")" = 200 ] || fail "/icon.png"
