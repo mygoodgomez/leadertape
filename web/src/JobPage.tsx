@@ -4,7 +4,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
-import { FilesBox, MakingBox, StoppedNote, rowsOf, useWaitingFor } from "./Files";
+import { FilesBox, MakingBox, StoppedNote, WAITING_FOR_RIP, WaitingForRecording, rowsOf, useWaitingFor } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, ripName, useActivity, useTurning, watchRip } from "./activity";
@@ -432,18 +432,18 @@ function plainDetail(step: string, text: string, count: number): string {
 }
 
 /** ID'ing (or, until its rows can show, making the files) as it goes. Waiting its turn: what for, and that it
- * starts by itself. Then the steps as a checklist, under a bar for how far it's got. */
+ * starts by itself (a warning while a record plays). Then the steps as a checklist, under a bar for how far it's
+ * got. */
 function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   const list = useMemo(() => steps(job, events), [job, events]);
   const waitingFor = useWaitingFor();
-  const take = !!useActivity()?.take;
   if (job.status === "queued") {
+    if (waitingFor === "recording") return <div className="mt-5"><WaitingForRecording stage={job.stage} /></div>;
     return (
       <Section title="Waiting" className="mt-5">
-        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{waitingFor}</p>
+        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{WAITING_FOR_RIP}</p>
         <p className="mt-2 text-xs text-mute">
-          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself
-          {take ? " when the recording stops." : " once it's done."}
+          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself once it's done.
         </p>
       </Section>
     );

@@ -351,6 +351,7 @@ def two_lines(choice, *fields) -> bool:
 
 
 RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s Recordings folder
+WAITING_FOR_RIP = "Waiting for the rip before it to finish…"    # a rip waiting its turn behind another (Files.tsx)
 
 
 def choose(page, path) -> None:
@@ -644,9 +645,11 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
         page.goto(f"{record_server}#/rip/{job}")
         expect(page.get_by_role("main").get_by_text("Waiting", exact=True).first).to_be_visible()
         expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
-        waiting = "Waiting for the recording to stop: nothing else runs while a record plays."
-        expect(page.get_by_text(waiting)).to_be_visible()
-        expect(page.get_by_text("“ID tracks” starts by itself when the recording stops.")).to_be_visible()
+        # A warning: held up by the recording, and why (the amber Callout, found by its words: it has no role).
+        expect(page.get_by_text("Waiting for the recording to stop", exact=True)).to_be_visible()
+        expect(page.get_by_text("Nothing else runs while a record plays. “ID tracks” starts by itself when the "
+                                "recording stops.", exact=True)).to_be_visible()
+        expect(page.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
         shoot(page, "1d-waiting")
         page.get_by_role("button", name="Cancel").click()
         expect(page.get_by_role("main").get_by_text("Recorded", exact=True)).to_be_visible()
@@ -657,6 +660,66 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
     finally:
         page.request.post(record_server + "api/record/discard", headers=headers)
         until_idle(page, record_server, 10)
+
+
+def test_a_rip_waiting_for_the_rip_before_it_in_the_browser(server, tmp_path, page, monkeypatch):
+    """A rip waiting its turn behind another rip is ordinary queueing, not a warning: its page says so in plain
+    words, and that “ID tracks” starts by itself once it's done."""
+    from playwright.sync_api import expect
+    go_on = analysis_held(monkeypatch)
+    try:
+        token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+        headers = {"x-leadertape-token": token}
+        r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        shutil.copy(tmp_path / "inbox" / RECORDING, tmp_path / "inbox" / "TEST other.aif")
+        r = page.request.post(server + "api/jobs", headers=headers,
+                              data={"recording": "TEST other.aif", "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        job = r.json()["id"]
+        assert r.json()["status"] == "queued"
+        page.goto(f"{server}#/rip/{job}")
+        expect(page.get_by_text(WAITING_FOR_RIP)).to_be_visible()
+        expect(page.get_by_text("“ID tracks” starts by itself once it's done.", exact=True)).to_be_visible()
+        expect(page.get_by_text("Waiting for the recording to stop")).to_have_count(0)
+        shoot(page, "1d2-waiting-for-the-rip-before")
+        go_on.set()
+        expect(page.get_by_text(WAITING_FOR_RIP)).to_be_hidden(timeout=60_000)
+        until(page, server, job, "review", timeout=60)
+    finally:
+        go_on.set()
+
+
+def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
+    """Make MP3s pressed while a record plays: the "Making files" box warns that the make waits for the recording
+    to stop, in place of its line under the bar and above the tracks. The warning goes by itself once the recording
+    stops and the make starts. (The Trash is macOS's: the take thrown away is deleted.)"""
+    from playwright.sync_api import expect
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
+    job, headers = found(page, server)
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    r = page.request.post(server + "api/record", headers=headers, data={"device": "Test input", "hostapi": "Test"})
+    assert r.ok, r.text()
+    making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    title = making.get_by_text("Waiting for the recording to stop", exact=True)
+    try:
+        page.get_by_role("button", name="Make MP3s").click()
+        expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
+        # A warning: held up by the recording, and why (the amber Callout, found by its words: it has no role).
+        expect(title).to_be_visible()
+        expect(making.get_by_text("Nothing else runs while a record plays. Making the files starts by itself when "
+                                  "the recording stops.", exact=True)).to_be_visible()
+        expect(making.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
+        tracks = making.get_by_role("listitem")
+        expect(tracks).to_have_count(2)
+        assert title.bounding_box()["y"] < tracks.first.bounding_box()["y"]       # above the tracks
+        shoot(page, "3x-waiting-for-the-recording")
+    finally:
+        page.request.post(server + "api/record/discard", headers=headers)
+        until_idle(page, server, 10)
+    expect(title).to_be_hidden(timeout=10_000)
+    until(page, server, job, "done", timeout=120)
 
 
 def test_review_by_keyboard_in_the_browser(server, page):
