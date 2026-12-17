@@ -174,7 +174,8 @@ def find_release(artist: str, album: str, titles: list[str], catno: str = "") ->
 def same_pressing(rel: Release) -> Release | None:
     """The release here that's the very pressing `rel` is (another catalog's, as Discogs's): found by its barcode,
     else by its label and catalogue number together, and only when exactly one Vinyl release has them, with as many
-    tracks, at the same positions (A1, A2, B1…), and titles that match as a lookup matches them. Else None."""
+    tracks, at the same positions (A1, A2, B1…), and titles that match as a lookup matches them. Many vinyl releases
+    here are numbered 1, 2, 3… with no sides: those are the same positions, in order. Else None."""
     if code := rel.barcode.lstrip("0"):
         query = f"barcode:{rel.barcode}"
         same = lambda r: re.sub(r"\D", "", r.get("barcode") or "").lstrip("0") == code      # noqa: E731
@@ -190,11 +191,27 @@ def same_pressing(rel: Release) -> Release | None:
     if len(found) != 1:
         return None
     other = get_release(found[0]["id"])
+    numbered = _numbered_through(other)
     if len(other.tracks) != len(rel.tracks) or not all(
-            _position(a.position) == _position(b.position) and best_title_match(a.title, [b])
+            (numbered or _position(a.position) == _position(b.position)) and best_title_match(a.title, [b])
             for a, b in zip(rel.tracks, other.tracks)):
         return None
     return other
+
+
+def _numbered_through(rel: Release) -> bool:
+    """Whether its tracks are numbered 1, 2, 3… in order, with no sides. On a second disc (2-1, 2-2…) they may go on
+    from the first's, or start at 1 again."""
+    disc, last = None, 0
+    for t in rel.tracks:
+        m = re.fullmatch(r"(?:(\d+)-)?(\d+)", _position(t.position))
+        if not m:
+            return False
+        on, number = m.group(1), int(m.group(2))
+        if number != last + 1 and not (number == 1 and on != disc):
+            return False
+        disc, last = on, number
+    return True
 
 
 def _catno(text: str) -> str:
