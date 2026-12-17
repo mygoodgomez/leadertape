@@ -39,12 +39,26 @@ onHost("navigate", ({ hash }) => {
 });
 onHost("undo", () => undoInField());
 
-/** Tells the Mac app what it needs to know of the page as a whole: that it has drawn (the app takes its launch
- * screen away), and the theme chosen, at once and as it changes (the window's own parts follow it). */
+/** The title bar's name can be drawn in the page's font. Asked for by name: `document.fonts.ready` is ready already
+ * while nothing laid out has asked for a font yet. One that doesn't load, or takes a second, holds nothing up. */
+function titleFont(): Promise<unknown> {
+  return Promise.race([
+    document.fonts.load('700 1rem "JetBrains Mono Variable"', "Leadertape"),
+    new Promise((done) => setTimeout(done, 1000)),
+  ]).catch(() => {});
+}
+
+/** Tells the Mac app what it needs to know of the page as a whole: that it has drawn, its title in its own font (the
+ * app's launch screen lands its mark and name on it, and goes), and the theme chosen, at once and as it changes (the
+ * window's own parts follow it). */
 function ToTheApp() {
   const { choice } = useTheme();
   useEffect(() => host.themeChanged(choice), [choice]);
-  useEffect(() => host.ready(), []);
+  useEffect(() => {
+    let here = true;
+    titleFont().then(() => { if (here) host.ready(); });
+    return () => { here = false; };
+  }, []);
   return null;
 }
 

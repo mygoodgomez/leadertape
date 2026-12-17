@@ -1,7 +1,8 @@
 // What the window shows when it isn't showing the page: the launch screen, while the engine starts, and the screen
 // for an engine that didn't start or stopped. Both in the page's own look (web/src/index.css): the dotted paper,
-// the mark, ink hairlines, square corners, one monospaced face. The launch screen's dots move, as the page's do
-// (web/src/moving-paper.js), livelier, while Leadertape starts.
+// the mark, ink hairlines, square corners, one monospaced face. The launch screen has the title bar's mark and name,
+// larger, with the version under them, on dots that move as the page's do (web/src/moving-paper.js), livelier; once
+// the page has drawn, the mark and name shrink up into the title bar, onto the page's own, as the page fades in.
 
 import AppKit
 import CoreText
@@ -27,6 +28,34 @@ enum Palette {
 
     static func font(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
         .monospacedSystemFont(ofSize: size, weight: weight)
+    }
+
+    /// The bold of the page's own face, JetBrains Mono, for the launch screen's name, which lands on the page's: from
+    /// the page's own font file, as the engine serves it. SF Mono's bold if it can't be found or loaded.
+    static func pageBold(_ size: CGFloat, from file: URL?) -> NSFont {
+        guard let file else { return font(size, .bold) }
+        CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)         // (no matter if it was already)
+        guard let face = (CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor])?.first else {
+            return font(size, .bold)
+        }
+        let weight = NSNumber(value: 0x77676874)                               // “wght”, the variable font's one axis
+        return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithVariation(face, weight, 700), size, nil) as NSFont
+    }
+
+    /// The page's font file among the engine's, in `python` (the app's Resources/python): its name ends in a hash that
+    /// changes with each build of the page.
+    static func pageFontFile(in python: URL) -> URL? {
+        let files = FileManager.default
+        func inside(_ folder: URL) -> [URL] {
+            (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        }
+        for lib in inside(python.appendingPathComponent("lib")) where lib.lastPathComponent.hasPrefix("python3") {
+            let assets = lib.appendingPathComponent("site-packages/leadertape/server/static/assets")
+            if let file = inside(assets).first(where: {
+                $0.lastPathComponent.hasPrefix("jetbrains-mono-latin-wght-normal-") && $0.pathExtension == "woff2"
+            }) { return file }
+        }
+        return nil
     }
 }
 
@@ -62,35 +91,203 @@ final class MarkView: NSView {
     ]
     override var isFlipped: Bool { true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let u = bounds.width / 16
+    override func draw(_ dirtyRect: NSRect) { Self.paint(in: bounds) }
+
+    /// The mark in `box`, in whatever flipped context is being drawn in.
+    static func paint(in box: NSRect) {
+        let u = box.width / 16
+        func fill(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+            NSRect(x: box.minX + x * u, y: box.minY + y * u, width: w * u, height: h * u).fill()
+        }
         Palette.ink.setFill()
-        for (x, y, w, h) in Self.ink { NSRect(x: x * u, y: y * u, width: w * u, height: h * u).fill() }
+        for (x, y, w, h) in ink { fill(x, y, w, h) }
         Palette.accent.setFill()
-        NSRect(x: 6 * u, y: 6 * u, width: 2 * u, height: 4 * u).fill()
+        fill(6, 6, 2, 4)
     }
 
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
 }
 
-/// Shown from the moment the window opens until the page says it has drawn (`ready`), so there's no blank window
-/// while Python starts.
-final class LaunchScreen: MovingPaper {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        let mark = MarkView()
-        mark.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(mark)
-        NSLayoutConstraint.activate([
-            mark.widthAnchor.constraint(equalToConstant: 64), mark.heightAnchor.constraint(equalToConstant: 64),
-            mark.centerXAnchor.constraint(equalTo: centerXAnchor),
-            mark.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -19),     // the middle under the title bar
-        ])
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel("Leadertape is starting")
+/// Where the launch screen has the title bar's mark and name: their centre, from the window's top left, and how many
+/// times the title bar's own size they are.
+struct TitlePlace: Equatable {
+    var centre: CGPoint
+    var scale: CGFloat
+
+    /// While Leadertape starts: 2.5 times the size, in the middle of the window under its 38pt title bar.
+    static func waiting(in window: CGSize) -> TitlePlace {
+        TitlePlace(centre: CGPoint(x: window.width / 2, y: 38 + (window.height - 38) / 2), scale: 2.5)
+    }
+
+    /// Where the page has its own, at its zoom: in the middle of the title bar, whatever's on either side.
+    static func inTitleBar(of window: CGSize, zoom: CGFloat) -> TitlePlace {
+        TitlePlace(centre: CGPoint(x: window.width / 2, y: 18.5 * zoom), scale: zoom)
+    }
+}
+
+/// The title bar's mark and name, drawn as the page draws them (`TitleBar` in web/src/Shell.tsx), in a layer that's
+/// moved and scaled as it is, so the name keeps its shape. The sizes are the page's at zoom 1, whose rem is 15px: a
+/// 16px mark, a gap of half a rem, and the name at 0.875 rem, its letters 0.025 em closer.
+final class LaunchTitle: NSView {
+    /// What's drawn. Nothing in it animates by itself: only `land` does.
+    final class Group: CALayer {
+        var paint: (CGContext) -> Void = { _ in }
+        override func draw(in ctx: CGContext) { paint(ctx) }
+        override func action(forKey event: String) -> CAAction? { nil }
+    }
+    private static let mark: CGFloat = 16, gap: CGFloat = 7.5, size: CGFloat = 13.125, tracking: CGFloat = -0.025
+    private static let height: CGFloat = 20, baseline: CGFloat = 14.5     // the name's baseline is 4.5 under the centre
+    let font: NSFont
+    let group = Group()
+    private let name: CTLine
+
+    init(fontFile: URL?) {
+        font = Palette.pageBold(Self.size, from: fontFile)
+        name = CTLineCreateWithAttributedString(NSAttributedString(string: "Leadertape", attributes: [
+            .font: font, .kern: Self.tracking * Self.size,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        super.init(frame: .zero)
+        wantsLayer = true
+        let width = Self.mark + Self.gap + CGFloat(CTLineGetTypographicBounds(name, nil, nil, nil))
+        group.bounds = CGRect(x: 0, y: 0, width: width, height: Self.height)
+        group.minificationFilter = .trilinear                 // drawn at its largest, and smooth as it shrinks
+        group.paint = { [weak self] in self?.paint(in: $0) }
+        layer?.addSublayer(group)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let place = TitlePlace.waiting(in: bounds.size)
+        group.position = position(place)
+        group.transform = CATransform3DMakeScale(place.scale, place.scale, 1)
+        sharpen()
+    }
+    override func viewDidChangeBackingProperties() { sharpen() }
+    override func viewDidChangeEffectiveAppearance() { group.setNeedsDisplay() }
+
+    private var pixels: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    private func sharpen() {
+        let scale = pixels * TitlePlace.waiting(in: bounds.size).scale
+        if group.contentsScale != scale || group.contents == nil {
+            group.contentsScale = scale
+            group.setNeedsDisplay()
+        }
+    }
+
+    /// `place`'s centre in this view, whose y goes up; its left edge on a whole pixel, so the mark's edges are sharp.
+    private func position(_ place: TitlePlace) -> CGPoint {
+        let half = group.bounds.width * place.scale / 2
+        let left = ((place.centre.x - half) * pixels).rounded() / pixels
+        return CGPoint(x: left + half, y: bounds.height - place.centre.y)
+    }
+
+    private func paint(in ctx: CGContext) {
+        ctx.translateBy(x: 0, y: Self.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.setShouldSmoothFonts(false)                       // as the page's text is (`antialiased`)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            MarkView.paint(in: NSRect(x: 0, y: (Self.height - Self.mark) / 2, width: Self.mark, height: Self.mark))
+            Palette.ink.setFill()
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            ctx.textPosition = CGPoint(x: Self.mark + Self.gap, y: Self.baseline)
+            CTLineDraw(name, ctx)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Moves and shrinks to the page's own title at `zoom`, and is gone as it lands: the page's is there, and both at
+    /// once would look bold.
+    func land(zoom: CGFloat, over time: TimeInterval) {
+        let start = group.convertTime(CACurrentMediaTime(), from: nil)
+        let from = TitlePlace.waiting(in: bounds.size), to = TitlePlace.inTitleBar(of: bounds.size, zoom: zoom)
+        func animate(_ key: String, _ a: Any, _ b: Any, at: TimeInterval, for time: TimeInterval) {
+            let move = CABasicAnimation(keyPath: key)
+            (move.fromValue, move.toValue, move.beginTime, move.duration) = (a, b, start + at, time)
+            move.timingFunction = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)       // cubic, in and out
+            move.fillMode = .forwards
+            move.isRemovedOnCompletion = false
+            group.add(move, forKey: key)
+        }
+        animate("position", NSValue(point: position(from)), NSValue(point: position(to)), at: 0, for: time)
+        animate("transform.scale", from.scale, to.scale, at: 0, for: time)
+        animate("opacity", 0, 0, at: time, for: 0.01)
+    }
+}
+
+/// Shown from the moment the window opens until the page says it has drawn (`ready`), so there's no blank window
+/// while Python starts: the title bar's mark and name, larger, and the version. Then `handOff` turns it into the page.
+final class LaunchScreen: NSView {
+    let paper = MovingPaper(frame: .zero)
+    let title: LaunchTitle
+    let version: NSTextField?
+    private(set) var leaving = false
+
+    convenience init() { self.init(version: appVersion, fontFile: Self.fontFile) }
+    private static let fontFile = Palette.pageFontFile(in: resources.appendingPathComponent("python"))
+
+    /// `version` is “?” when it isn't known: then it isn't said.
+    init(version number: String, fontFile: URL?) {
+        title = LaunchTitle(fontFile: fontFile)
+        version = number == "?" ? nil : NSTextField(labelWithAttributedString: NSAttributedString(
+            string: "Version \(number)", attributes: [.font: Palette.font(12), .foregroundColor: Palette.mute, .kern: 0.04 * 12]))
+        super.init(frame: .zero)
+        wantsLayer = true
+        for view in [paper, version, title].compactMap({ $0 }) {
+            view.wantsLayer = true
+            addSubview(view)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(number == "?" ? "Leadertape is starting" : "Leadertape \(number) is starting")
+        setAccessibilityChildren([])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// All of it is paper to press: it moves the window.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+
+    override func layout() {
+        super.layout()
+        paper.frame = bounds
+        title.frame = bounds
+        guard let version else { return }
+        let size = version.fittingSize, centre = TitlePlace.waiting(in: bounds.size).centre
+        version.frame = NSRect(x: centre.x - size.width / 2, y: bounds.height - centre.y - 34 - size.height,
+                               width: size.width, height: size.height)
+    }
+
+    /// The page has drawn: the version goes, the mark and name move up into the title bar, onto the page's own, and
+    /// the paper fades off the page. Under Reduce motion nothing moves: all of it fades. Then `done`, once.
+    func handOff(zoom: CGFloat, still: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                 done: @escaping () -> Void) {
+        guard !leaving else { return }
+        leaving = true
+        layoutSubtreeIfNeeded()
+        if still {
+            fade(self, after: 0, over: 0.2)
+        } else {
+            if let version { fade(version, after: 0, over: 0.16) }
+            title.land(zoom: zoom, over: 0.48)
+            fade(paper, after: 0.22, over: 0.36)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0.2 : 0.58), execute: done)
+    }
+
+    private func fade(_ view: NSView, after wait: TimeInterval, over time: TimeInterval) {
+        guard let layer = view.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        (fade.fromValue, fade.toValue, fade.duration) = (1, 0, time)
+        fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + wait
+        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1)           // cubic, out
+        fade.fillMode = .forwards                              // gone until the launch screen is taken away
+        fade.isRemovedOnCompletion = false
+        layer.add(fade, forKey: "fade")
+    }
 }
 
 /// The paper's dots moving as the page's do when it has just opened (moving-paper.js, at its liveliest, and the

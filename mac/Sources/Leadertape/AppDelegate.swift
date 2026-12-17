@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// after); and each in turn since launch, for mac/check.sh.
     var screen = "launch" { didSet { if screen != oldValue { screens.append(screen) }; writeInfo() } }
     var screens = ["launch"]
+    var launchFont = ""                       // the font of the name on the launch screen, for mac/check.sh
     var failure: String?
     var loaded = false
     var microphoneAnswered = false
@@ -255,7 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         web.autoresizingMask = [.width, .height]
         content.addSubview(web)
         window.contentView = content
-        show(LaunchScreen())
+        let launch = LaunchScreen()
+        launchFont = launch.title.font.fontName
+        show(launch)
         if keepsNothing {
             window.center()
         } else {
@@ -281,6 +284,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         view.frame = content.bounds
         view.autoresizingMask = [.width, .height]
         content.addSubview(view, positioned: .above, relativeTo: web)
+    }
+
+    /// The page has drawn: the launch screen hands over to it, and is taken away, unless something else has taken its
+    /// place meanwhile (the engine's failure, or another launch screen).
+    func uncover() {
+        guard let launch = cover as? LaunchScreen else { return show(nil) }
+        launch.handOff(zoom: web.pageZoom) { [weak self, weak launch] in
+            guard let self, let launch, self.cover === launch else { return }
+            self.show(nil)
+            self.writeInfo()
+        }
     }
 
     /// The window's own parts (its buttons, its background, the screens here) follow the page's theme.
@@ -374,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "port": engine.port ?? NSNull(), "token": engine.token, "engine_pid": engine.pid ?? NSNull(),
             "shell_pid": ProcessInfo.processInfo.processIdentifier, "window": window?.windowNumber ?? NSNull(),
             "loaded": loaded, "screen": screen, "screens": screens, "failure": failure ?? NSNull(),
+            "covered": cover != nil, "launch_font": launchFont,
             "microphone": microphone, "theme": theme, "title_bar": web.map { $0.titleBar.height } ?? NSNull(),
             "title_bar_holes": web.map { $0.titleBar.holes.map { [$0.minX, $0.minY, $0.width, $0.height] } } ?? [],
             "microphone_told": microphoneTold ?? NSNull(),

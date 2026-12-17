@@ -403,7 +403,11 @@ PORT=$(field "$T/shell.json" port)
 TOKEN=$(field "$T/shell.json" token)
 ok "launched: the engine ready on port $PORT and the page drawn, $(( $(date +%s) - started )) s after open"
 [ "$(field "$T/shell.json" screens)" = launch,page ] || fail "the window showed $(field "$T/shell.json" screens)"
-ok "the launch screen first, gone once the page said it was ready"
+until_said "$T/shell.json" covered False 5
+ok "the launch screen first, handed over to the page once it said it was ready, and gone"
+[ "$(field "$T/shell.json" launch_font)" = JetBrainsMonoRoman-Bold ] ||
+  fail "the launch screen's name is in $(field "$T/shell.json" launch_font), not the page's own font"
+ok "its name in the page's own font, from the engine's files: JetBrains Mono, bold"
 [ "$(field "$T/shell.json" placement.is)|$(field "$T/shell.json" placement.heading)" = "fine|" ] ||
   fail "run from dist/, it's $(field "$T/shell.json" placement.is): “$(field "$T/shell.json" placement.heading)”"
 ok "run from dist/: not asked to be moved into Applications"

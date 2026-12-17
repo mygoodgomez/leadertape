@@ -679,6 +679,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
     : tracklistProblem ? "The release info can't be read: fix it, or empty the box." : null;
   const rate = dev?.default_rate ?? 48000;
   const diskLeft = status ? status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE) : null;
+  const listed = status !== null && devices !== null && choice !== null;
 
   return (
     <>
@@ -690,8 +691,9 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
           <div className="mb-5"><Callout tone="red" title={status.error}
             onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
         )}
-        {!status || devices === null || choice === null ? <LoadingInterfaces className="h-8" />
-          : devices.length === 0 ? (
+        {/* (While the interfaces are asked for, everything's in its place but the interface, so the box doesn't jump
+            as the app opens.) */}
+        {devices?.length === 0 ? (
             <Callout title="No audio interface found">
               {why && <p className="mb-2 text-mute">{why}</p>}
               <p className="flex flex-wrap items-center gap-x-2">
@@ -706,25 +708,32 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
             <>
               <div className="mb-2 flex items-center justify-between">
                 <Label>Interface</Label>
-                <button type="button" onClick={reload} aria-label="Refresh the list"
-                  {...help("List the interfaces again (one just plugged in)")}
-                  className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
-                  <Icon name="reset" className="size-3.5" />
-                </button>
+                {listed && (
+                  <button type="button" onClick={reload} aria-label="Refresh the list"
+                    {...help("List the interfaces again (one just plugged in)")}
+                    className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
+                    <Icon name="reset" className="size-3.5" />
+                  </button>
+                )}
               </div>
-              <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
-                fallback={!kept || !keptIsHere(devices, kept)} />
+              {listed ? <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
+                fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-8" />}
               <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
-              <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
+              <Meters channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />
-              <div className="mt-3 flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <CheckLine status={status} live={live} onMeasureAgain={() => {
-                    resetClips();
-                    api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                  }} />
-                </div>
-                <MonitorButton status={status} setStatus={setStatus} builtin={!!dev?.builtin || (live.ours && status.builtin)} />
+              {/* (As tall as the Monitor button, for while it isn't there.) */}
+              <div className="mt-3 flex min-h-7 items-start gap-3">
+                {listed && (
+                  <>
+                    <div className="min-w-0 flex-1">
+                      <CheckLine status={status} live={live} onMeasureAgain={() => {
+                        resetClips();
+                        api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                      }} />
+                    </div>
+                    <MonitorButton status={status} setStatus={setStatus} builtin={!!dev?.builtin || (live.ours && status.builtin)} />
+                  </>
+                )}
               </div>
             </>
           )}
