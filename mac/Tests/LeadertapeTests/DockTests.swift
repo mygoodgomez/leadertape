@@ -1,5 +1,5 @@
 // The Dock icon's bar (Dock.swift) steps a whole tick at a time, as the page's `ProgressBar` does: the sums of
-// `DockTicks`, which `DockBar` draws by.
+// `DockTicks`, which `DockBar` draws by; and catches up on how far it has got one tick at a time (`TickPacer`).
 
 import AppKit
 import Testing
@@ -34,3 +34,138 @@ import Testing
     #expect(bar.ticks(at: 1) == DockTicks(width: 90, fraction: 1))
     #expect(bar.ticks(at: 0.3).lit == 4)
 }
+
+// `TickPacer`: the bar catches up a whole tick at a time, never more than one at once.
+
+/// Steps `pacer` at each time it's due until it has caught up, or `until`: the times each tick was lit. Each step
+/// lights exactly one tick.
+private func catchUp(_ pacer: inout TickPacer, until end: TimeInterval = .infinity) -> [TimeInterval] {
+    var times: [TimeInterval] = []
+    while let due = pacer.due, due <= end {
+        let before = pacer.lit
+        pacer.step(at: due)
+        #expect(pacer.lit == before + 1)
+        times.append(due)
+    }
+    return times
+}
+
+@Test func theFirstReportShowsHowFarItHasGotAndATickMoreIsAtOnce() {
+    var pacer = TickPacer()
+    pacer.fit(15)
+    pacer.report(0.5, at: 100)                          // a bar that comes mid-way shows how far it has got
+    #expect(pacer.lit == 7 && pacer.due == nil)
+    pacer.report(0.52, at: 100.5)                       // the same tick: nothing to do
+    #expect(pacer.lit == 7 && pacer.due == nil)
+    pacer.report(8.5 / 15, at: 101)                     // one tick more, after a while caught up: at once
+    #expect(pacer.lit == 7 && pacer.target == 8 && pacer.due == 101)
+    #expect(catchUp(&pacer) == [101] && pacer.lit == 8)
+}
+
+@Test func aJumpIsSteppedInOneTickAtATimeSpreadOverTheWait() {
+    var pacer = TickPacer()
+    pacer.fit(100)
+    pacer.report(0.1, at: 0)
+    pacer.report(0.11, at: 0.5)                         // reports half a second apart
+    _ = catchUp(&pacer)
+    pacer.report(0.12, at: 1)
+    _ = catchUp(&pacer)
+    #expect(pacer.lit == 12)
+    pacer.report(0.22, at: 1.5)                         // 10 ticks more: one each 0.05 s
+    #expect(pacer.lit == 12 && pacer.target == 22)
+    #expect(abs(pacer.every - 0.05) < 1e-9)
+    let times = catchUp(&pacer)
+    #expect(times.count == 10 && pacer.lit == 22 && pacer.due == nil)
+    #expect(times.first == 1.5)
+    for (a, b) in zip(times, times.dropFirst()) { #expect(abs(b - a - 0.05) < 1e-9) }
+    #expect(times.last! < 2)                            // caught up as the next report is due
+}
+
+@Test func theWaitIsJudgedFromHowFarApartTheReportsHaveCome() {
+    var pacer = TickPacer()
+    pacer.fit(100)
+    pacer.report(0.1, at: 0)
+    pacer.report(0.15, at: 2)                           // 2 s apart: 5 ticks over 2 s
+    #expect(abs(pacer.every - 0.4) < 1e-9)
+    _ = catchUp(&pacer)
+    pacer.report(0.25, at: 6)                           // 4 s apart, averaged with 2: 10 ticks over 3 s
+    #expect(abs(pacer.every - 0.3) < 1e-9)
+}
+
+@Test func theTicksNeitherRaceNorStall() {
+    var pacer = TickPacer()
+    pacer.fit(150)
+    pacer.report(0.01, at: 0)
+    pacer.report(0.02, at: 0.01)                        // reports 10 ms apart
+    pacer.report(0.9, at: 0.02)
+    #expect(pacer.every == TickPacer.fastest)
+    let fast = catchUp(&pacer)
+    #expect(fast.count == 134 && pacer.lit == 135)
+    for (a, b) in zip(fast, fast.dropFirst()) { #expect(b - a >= TickPacer.fastest - 1e-9) }
+    var slow = TickPacer()
+    slow.fit(15)
+    slow.report(0.1, at: 0)
+    slow.report(0.11, at: 300)                          // five minutes apart
+    slow.report(0.5, at: 300.1)
+    #expect(slow.every == TickPacer.slowest)
+    let times = catchUp(&slow)
+    #expect(times.count == 6 && times.last! - 300.1 <= 5 * TickPacer.slowest + 1e-9)
+}
+
+@Test func aReportBeforeItHasCaughtUpGoesOnFromTheTickItsAt() {
+    var pacer = TickPacer()
+    pacer.fit(100)
+    pacer.report(0.1, at: 0)
+    pacer.report(0.11, at: 0.5)
+    _ = catchUp(&pacer)
+    pacer.report(0.3, at: 1)                            // 19 ticks more
+    let part = catchUp(&pacer, until: 1.2)
+    let at = pacer.lit
+    #expect(part.count > 1 && at > 11 && at < 30)
+    pacer.report(0.6, at: 1.2)                          // a new target on the way: no jump
+    #expect(pacer.lit == at && pacer.target == 60)
+    #expect(pacer.due! > part.last!)
+    let rest = catchUp(&pacer)
+    #expect(rest.count == 60 - at && pacer.lit == 60)
+}
+
+@Test func doneStepsTheRestInQuicklyStillOneAtATime() {
+    var pacer = TickPacer()
+    pacer.fit(15)
+    pacer.report(0.2, at: 0)
+    pacer.report(0.3, at: 20)                           // reports far apart: slow
+    _ = catchUp(&pacer)
+    pacer.report(1, at: 25)
+    #expect(pacer.lit == 4 && pacer.target == 15 && pacer.every == TickPacer.fastest)
+    let times = catchUp(&pacer)
+    #expect(times.count == 11 && pacer.lit == 15)
+    #expect(times.last! - 25 < 0.5)
+}
+
+@Test func aNewRunGoesStraightBack() {
+    var pacer = TickPacer()
+    pacer.fit(15)
+    pacer.report(1, at: 0)
+    #expect(pacer.lit == 15)
+    pacer.report(0.02, at: 1)
+    #expect(pacer.lit == 1 && pacer.due == nil)
+    pacer.report(0, at: 2)
+    #expect(pacer.lit == 0)
+}
+
+@Test func aNewCountOfTicksKeepsItCaughtUpOrScalesWhatsShown() {
+    var pacer = TickPacer()
+    pacer.fit(100)
+    pacer.report(0.5, at: 0)
+    pacer.fit(150)                                      // caught up: caught up at the new count
+    #expect(pacer.lit == 75 && pacer.due == nil)
+    pacer.report(0.51, at: 0.5)
+    _ = catchUp(&pacer)
+    pacer.report(0.9, at: 1)                            // behind: 76 of 135
+    #expect(pacer.lit == 76)
+    pacer.fit(100)                                      // scaled, rounded down: 50 of 90
+    #expect(pacer.lit == 50 && pacer.target == 90)
+    pacer.fit(1)
+    #expect(pacer.lit == 1 && pacer.target == 1)
+}
+

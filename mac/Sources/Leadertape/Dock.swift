@@ -5,8 +5,9 @@
 // go by, and the menu bar item is its.
 //
 // The bar is drawn as the page draws its own (`ProgressBar` in web/src/ui.tsx): orange upright ticks in a hairline
-// box, in the page's colours, each tick whole or not at all, so the bar steps a tick at a time (`DockTicks`). What it
-// reports (`shown`, `values`) is the engine's fraction all the same: only the drawing is stepped.
+// box, in the page's colours, each tick whole or not at all (`DockTicks`), and never more than one lit at once: when
+// how far it has got jumps, the bar catches up a tick at a time (`TickPacer`, as the page's own in web/src/ticks.ts).
+// What it reports (`shown`, `values`) is the engine's fraction all the same: only the drawing is stepped.
 //
 // A launch for mac/check.sh (LEADERTAPE_UNSEEN) is an accessory app, with no Dock icon: what the bar would show is
 // written into the info file (`finder.dock`), as it's drawn.
@@ -22,6 +23,9 @@ final class DockProgress {
     private(set) var came = 0
     private(set) var values: [Double] = []
     private var bar: DockBar?
+    /// The ticks the bar shows, catching up on `shown` a tick at a time, and the timer of its next step.
+    private var pacer = TickPacer()
+    private var stepper: Timer?
     /// Called each time what's shown changes.
     var changed: () -> Void = {}
 
@@ -45,25 +49,23 @@ final class DockProgress {
         guard now != shown else { return }
         let tile = NSApp.dockTile
         if let now {
-            // Drawn when it comes, then only when a tick more (or fewer) is lit: most of the engine's hundredths
-            // light none.
-            let redraw: Bool
-            if let bar {
-                redraw = bar.ticks(at: now).lit != bar.ticks(at: bar.fraction).lit
-                bar.fraction = now
-            } else {
+            let fresh = bar == nil
+            if fresh {
                 let made = DockBar(frame: NSRect(origin: .zero, size: tile.size))
-                made.fraction = now
                 bar = made
+                pacer = TickPacer()
+                pacer.fit(made.ticks(at: 1).fit)
                 tile.contentView = made
                 came += 1
                 note("Dock progress shown")
-                redraw = true
             }
             values.append(now)
             shown = now
-            if redraw { tile.display() }
+            pacer.report(now, at: ProcessInfo.processInfo.systemUptime)
+            draw(fresh)
         } else {
+            stepper?.invalidate()
+            stepper = nil
             tile.contentView = nil
             bar = nil
             note("Dock progress gone")
@@ -71,6 +73,26 @@ final class DockProgress {
             tile.display()
         }
         changed()
+    }
+
+    /// The ticks the pacer has lit drawn, when they've changed (most of the engine's hundredths light none) or the
+    /// bar has just come; then the next tick's step set going, if it's behind.
+    private func draw(_ anyway: Bool = false) {
+        stepper?.invalidate()
+        stepper = nil
+        guard let bar else { return }
+        if anyway || bar.lit != pacer.lit {
+            bar.lit = pacer.lit
+            NSApp.dockTile.display()
+        }
+        guard let due = pacer.due else { return }
+        let timer = Timer(timeInterval: max(0, due - ProcessInfo.processInfo.systemUptime), repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.pacer.step(at: ProcessInfo.processInfo.systemUptime)
+            self.draw()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        stepper = timer
     }
 
     /// For the info file.
@@ -82,8 +104,7 @@ final class DockProgress {
 /// The bar's ticks, as the page's `ProgressBar` has them: a tick is 4 wide, then a gap of 2, at every size. `fit`,
 /// how many whole ticks fit in the box's inside, `width` wide (n of them take 6n − 2: no gap after the last); `start`,
 /// where that row starts, from the inside's left edge, centred to the whole point (the spare, at most 5, split
-/// between the two ends); `lit`, how many of them `fraction` lights: rounded down, but one as soon as it has started
-/// (above 0) and all only once it's done (1), so it never looks finished early.
+/// between the two ends); `lit`, how many of them `fraction` lights (`DockTicks.lit`).
 struct DockTicks: Equatable {
     static let tick: CGFloat = 4, gap: CGFloat = 2
     let fit: Int
@@ -94,15 +115,95 @@ struct DockTicks: Equatable {
         let step = Self.tick + Self.gap
         fit = max(0, Int(((width + Self.gap) / step).rounded(.down)))
         start = fit == 0 ? 0 : ((width - (CGFloat(fit) * step - Self.gap)) / 2).rounded(.down)
+        lit = Self.lit(fraction, of: fit)
+    }
+
+    /// How many of `fit` ticks `fraction` lights: rounded down, but one as soon as it has started (above 0) and all
+    /// only once it's done (1), so it never looks finished early. (web/src/ticks.ts's `ticksLit`.)
+    static func lit(_ fraction: Double, of fit: Int) -> Int {
         let f = min(1, max(0, fraction))
-        let down = Int((f * Double(fit)).rounded(.down))
-        lit = f <= 0 || fit == 0 ? 0 : f >= 1 ? fit : max(1, min(fit - 1, down))
+        if f <= 0 || fit <= 0 { return 0 }
+        if f >= 1 { return fit }
+        return max(1, min(fit - 1, Int((f * Double(fit)).rounded(.down))))
+    }
+}
+
+/// The ticks a bar shows (`lit`), catching up a whole tick at a time on how far it has got, never more than one at
+/// once, as the page's bar does (web/src/ticks.ts's `TickPacer`: the same rules and numbers). The engine reports in
+/// jumps (a track made, a step done), so when the ticks a report lights are several more than are shown, they're
+/// stepped in evenly over the wait for the next report, judged from how far apart the reports have come (each new
+/// gap averaged with the wait judged before), at least `fastest` and at most `slowest` apart. A report that comes
+/// before the bar has caught up sets a new target, and the stepping goes on from the tick it's at. Done (1), with no
+/// next report to wait for, steps the rest in at `fastest`. Fewer ticks than are shown (a new run) are shown at
+/// once, as is the first report: a bar that comes shows how far it has got.
+///
+/// Times are in seconds, from a steady clock. Its owner calls `fit` as the count of ticks that fit changes, `report`
+/// as the fraction changes, and `step` at `due`.
+struct TickPacer {
+    /// The shortest and longest time between two ticks while the bar catches up. The shortest is more than a
+    /// frame, so no two ticks are ever drawn at once.
+    static let fastest: TimeInterval = 0.03, slowest: TimeInterval = 1
+
+    private(set) var lit = 0
+    private var fits = 0
+    private var fraction: Double?
+    private var reported: TimeInterval = 0   // when the last report came
+    private var wait: TimeInterval?          // how far apart the reports have come
+    private var stepped = -TimeInterval.infinity     // when the last tick was lit
+    private(set) var every = fastest         // how far apart the ticks go, catching up on the last report
+
+    /// The ticks how far it has got lights.
+    var target: Int { DockTicks.lit(fraction ?? 0, of: fits) }
+
+    /// When the next tick is lit, or nil while the bar has caught up: `every` after the last, and at once (when the
+    /// report came) after a while caught up.
+    var due: TimeInterval? { lit < target ? max(stepped + every, reported) : nil }
+
+    mutating func report(_ fraction: Double, at now: TimeInterval) {
+        let f = min(1, max(0, fraction))
+        guard f != self.fraction else { return }
+        defer { reported = now }
+        guard self.fraction != nil else {
+            self.fraction = f
+            lit = target
+            return
+        }
+        let gap = now - reported, wait = self.wait.map { ($0 + gap) / 2 } ?? gap
+        self.wait = wait
+        self.fraction = f
+        let behind = target - lit
+        if behind < 0 {
+            lit = target
+        } else if behind > 0 {
+            every = f >= 1 ? Self.fastest : min(Self.slowest, max(Self.fastest, wait / Double(behind)))
+        }
+    }
+
+    /// `n` ticks fit the bar now. Caught up, it's caught up at the new count; otherwise what's shown is scaled to it
+    /// (rounded down, still one once there was one, never past the target), and goes on stepping from there.
+    mutating func fit(_ n: Int) {
+        guard n != fits else { return }
+        let old = fits, caughtUp = lit >= target
+        fits = n
+        if old <= 0 || fraction == nil || caughtUp {
+            lit = target
+        } else {
+            lit = min(target, max(lit > 0 ? 1 : 0, lit * n / old))
+        }
+    }
+
+    /// One tick more, if it's behind.
+    mutating func step(at now: TimeInterval) {
+        guard lit < target else { return }
+        lit += 1
+        stepped = now
     }
 }
 
 /// The app's icon, with the bar across its foot.
 final class DockBar: NSView {
-    var fraction: Double = 0
+    /// How many ticks are lit (`TickPacer`'s).
+    var lit = 0
 
     /// The bar's box, and inside its hairline, the room for the ticks.
     private var box: NSRect {
@@ -124,9 +225,9 @@ final class DockBar: NSView {
         edge.lineWidth = 2
         edge.stroke()
         // Whole ticks, as far as it's got: 4 of orange, 2 of the box, as the page's 4 and 2 px.
-        let inside = inside, ticks = ticks(at: fraction)
+        let inside = inside, ticks = ticks(at: 1)
         Palette.accent.setFill()
-        for i in 0..<ticks.lit {
+        for i in 0..<min(lit, ticks.fit) {
             NSRect(x: inside.minX + ticks.start + CGFloat(i) * (DockTicks.tick + DockTicks.gap), y: inside.minY,
                    width: DockTicks.tick, height: inside.height).fill()
         }

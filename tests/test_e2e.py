@@ -1582,10 +1582,17 @@ TICKS = """(bar) => {
 }"""
 
 
+def ticks_lit(f: float, n: int) -> int:
+    """How many of a bar's `n` ticks `f` lights: rounded down, but one once it has started and all only at 1."""
+    import math
+    return 0 if f <= 0 else n if f >= 1 else max(1, min(n - 1, math.floor(f * n)))
+
+
 def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page):
     """The striped bar (here a make's, grey, as when it failed) shows each 4 px tick whole or not at all: as many as
     fit in the box (n take 6n − 2 px), centred; lit, the fraction of them rounded down, but one as soon as it has
-    started and all only once it's done; at whichever width the window is. aria-valuenow is the true percentage."""
+    started and all only once it's done; at whichever width the window is (once it has caught up: the next test).
+    aria-valuenow is the true percentage."""
     import math
     from playwright.sync_api import expect
     job, _ = found(page, server)
@@ -1601,16 +1608,115 @@ def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page
         expect(bar).to_have_attribute("aria-valuenow", str(round(f * 100)))
         for width in (1320, 1100, 1013, 1209):
             resize(page, width)
-            got = bar.evaluate(TICKS)
-            n = math.floor((got["inside"] + 2) / 6)
+            deadline = time.monotonic() + 10
+            while True:             # caught up (at once on coming, and at a new width if it had caught up before)
+                got = bar.evaluate(TICKS)
+                n = math.floor((got["inside"] + 2) / 6)
+                lit = ticks_lit(f, n)
+                if near(got["lit"], max(0, 6 * lit - 2)) or time.monotonic() > deadline:
+                    break
+                page.wait_for_timeout(50)
             assert n > 15 and near(got["row"], 6 * n - 2), (f, width, got)
             spare = got["inside"] - got["row"]
             spares.add(round(spare))
             assert near(got["start"], math.floor(spare / 2)), (f, width, got)       # centred, to the pixel
-            lit = 0 if f == 0 else n if f == 1 else max(1, math.floor(f * n))
             assert lit < n or f == 1, (f, width, got)
             assert near(got["litStart"], 0) and near(got["lit"], max(0, 6 * lit - 2)), (f, width, lit, got)
     assert len(spares) > 1, spares          # the row was fitted to the box at more than one width
+
+
+# Every count of ticks lit, in order, as the page changes it (each change's old value and the new: none missed even
+# if two came together) and as each frame is drawn, with the time (ms) of each.
+WATCH_TICKS = """(bar) => {
+  const lit = bar.firstElementChild.firstElementChild;
+  const count = (style) => { const w = parseFloat(/width:\\s*([\\d.]+)px/.exec(style || "")?.[1] ?? "0");
+                             return w > 0 ? Math.round((w + 2) / 6) : 0; };
+  const log = window.ticksSeen = { changes: [[count(lit.getAttribute("style")), performance.now()]], frames: [] };
+  new MutationObserver((records) => {
+    for (const r of records) log.changes.push([count(r.oldValue), performance.now()]);
+    log.changes.push([count(lit.getAttribute("style")), performance.now()]);
+  }).observe(lit, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+  const frame = (t) => { log.frames.push([Math.round((lit.getBoundingClientRect().width + 2) / 6), t]);
+                         requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+}"""
+
+
+def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page):
+    """How far a make has got comes in jumps, but the bar never lights more than one tick at once: it catches up a
+    tick at a time, spread over the wait for the next report (judged from how far apart they've come); a report that
+    comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the rest in
+    quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage at once,
+    whatever the bar shows."""
+    jobs = live_jobs(server)
+    job, _ = found(page, server)
+    jobs.update(job, status="rendering", stage="render", overall=0.1)
+    resize(page, 1320)
+    page.goto(f"{server}#/rip/{job}")
+    bar = page.get_by_role("progressbar", name="Files made")
+    n = round((bar.evaluate("b => b.firstElementChild.getBoundingClientRect().width") + 2) / 6)
+    assert n > 100, n
+    lit = lambda: bar.evaluate(TICKS)["lit"]        # noqa: E731
+
+    def shows(f: float, timeout: float = 15) -> None:
+        """Waits for the bar to have caught up on `f`."""
+        want = max(0, 6 * ticks_lit(f, n) - 2)
+        deadline = time.monotonic() + timeout
+        while abs(lit() - want) > 0.02:
+            assert time.monotonic() < deadline, (f, ticks_lit(f, n), lit())
+            page.wait_for_timeout(20)
+
+    def report(f: float):
+        """`f` reported, and as soon as the page has it (aria-valuenow, at once), the ticks it shows."""
+        jobs.update(job, overall=f)
+        return page.wait_for_function(
+            f"""(bar) => bar.getAttribute("aria-valuenow") === "{round(f * 100)}" &&
+                         {{ lit: bar.firstElementChild.firstElementChild.getBoundingClientRect().width }}""",
+            arg=bar.element_handle()).json_value()["lit"]
+
+    shows(0.1)                                      # a bar that comes shows how far it has got
+    bar.evaluate(WATCH_TICKS)
+    # Reports about a second apart, a tick or less each; then a jump of 4 ticks: spread over the wait, not at once.
+    for f in (0.105, 0.11):
+        page.wait_for_timeout(1000)
+        report(f)
+        shows(f)
+    page.wait_for_timeout(1000)
+    small = (ticks_lit(0.11, n) + 4.5) / n
+    report(small)
+    shows(small)
+    changes = page.evaluate("window.ticksSeen.changes")
+    steps = [t for (k, t), (j, _) in zip(changes[1:], changes) if k == j + 1][-4:]
+    assert steps[-1] - steps[0] > 300, steps        # 4 ticks over the wait (3 × 30 ms, had they raced)
+    # A jump of many: caught up a tick at a time, nowhere near there as the page has it.
+    k = ticks_lit(small, n)
+    assert ticks_lit(0.6, n) - k > 50
+    jumped = report(0.6)
+    assert 6 * k - 2 - 0.02 <= jumped <= 6 * (k + 3) - 2 + 0.02, (jumped, k, n)
+    # Another before it has caught up: it goes on from where it is.
+    on = report(0.75)
+    assert on < 6 * ticks_lit(0.6, n) - 2, (on, n)
+    shows(0.75)
+    # Done: the rest quickly, still one at a time.
+    report(1)
+    shows(1, timeout=n * 0.03 + 10)
+    seen = page.evaluate("window.ticksSeen")
+    # A new run: less far, shown at once.
+    report(0.02)
+    shows(0.02, timeout=2)
+    after = page.evaluate("window.ticksSeen.changes")[len(seen["changes"]):]
+    assert after and all(k == ticks_lit(0.02, n) for k, _ in after if k != n), after
+
+    counts = [k for k, _ in seen["changes"]]
+    assert counts[0] == ticks_lit(0.1, n) and counts[-1] == n, (counts[0], counts[-1], n)
+    rises = [b - a for a, b in zip(counts, counts[1:]) if b != a]
+    assert rises and set(rises) == {1}, sorted(set(rises))         # each change one tick more
+    assert len(rises) == n - ticks_lit(0.1, n)
+    frames = [k for k, _ in seen["frames"]]
+    assert all(0 <= b - a <= 1 for a, b in zip(frames, frames[1:])), [(a, b) for a, b in zip(frames, frames[1:]) if not 0 <= b - a <= 1]
+    times = [t for (k, t), (j, _) in zip(seen["changes"][1:], seen["changes"]) if k != j]
+    assert all(b - a >= 25 for a, b in zip(times, times[1:])), min(b - a for a, b in zip(times, times[1:]))
+    assert bar.evaluate(TICKS)["now"] == 2
 
 
 def test_a_make_waiting_its_turn_in_the_browser(server, page):

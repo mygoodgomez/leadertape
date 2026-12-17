@@ -407,9 +407,11 @@ in the page's orange; redrawn ten times a second as the meters come, even with t
   way. The paths are the engine's: the shell is given them and nothing more. `leadertape serve` in a browser runs
   `open -R`, which selects one: the first.
 - **Progress on the Dock icon** while ID'ing tracks or making files, when its switch is on: the page's own
-  `ProgressBar` (orange upright ticks in a hairline box, each whole or not at all, so it steps a tick at a time)
-  drawn across the foot of the icon (`DockBar`, its sums in `DockTicks`), and drawn again only when a tick more is
-  lit. No badge. The fraction is the engine's (and is what the bar reports, `finder.dock` in the info file; only the
+  `ProgressBar` (orange upright ticks in a hairline box, each whole or not at all) drawn across the foot of the icon
+  (`DockBar`, its sums in `DockTicks`). It never lights more than one tick at once: when the fraction jumps (a track
+  made, a step done), it catches up a tick at a time, spread over the wait for the next report, judged from how far
+  apart they've come (`TickPacer`, the page's own pacing in `web/src/ticks.ts`), and is drawn again only when a tick
+  more is lit. No badge. The fraction is the engine's (and is what the bar reports, `finder.dock` in the info file; only the
   drawing is stepped): `/api/activity`'s `progress`, also on the `activity` line, which goes again as it changes by a
   hundredth (`shell.progress`). A make goes by its tracks; an ID by its steps, each an equal part
   (`shell.ANALYSE_STEPS`). A recording has no bar (it has no end to go by; the menu bar item is its).
