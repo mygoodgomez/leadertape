@@ -21,12 +21,16 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 OUT=$(mkdir -p "${1:-$DIR/../build/icon}" && cd "${1:-$DIR/../build/icon}" && pwd)
 MACOS=${MACOS:-14.0}                 # the oldest macOS the app runs on (build.sh's), for actool's drawing for it
-cd "$DIR"
+# Everything below is started from /, with whole paths, never from this checkout. actool hands its work to ibtoold, which
+# can stay running after it, for the next build, anyone's, in the folder it was started in. That folder removed (a
+# checkout in a temporary folder, as the release tests and checks.sh build in), every icon build after it failed with
+# "currentDirectoryPath is unexpectedly nil", until ibtoold ended (issue #73). / is never removed.
+cd /
 rm -rf "$OUT/Assets.car" "$OUT/Leadertape.icns" "$OUT/Leadertape.iconset" "$OUT/previews" "$OUT/partial.plist"
 
 if [ -z "${LEADERTAPE_FLAT_ICON:-}" ] && xcrun --find actool >/dev/null 2>&1; then
   # actool says what went wrong on its output, and may still exit 0.
-  log=$(xcrun actool Leadertape.icon --compile "$OUT" --app-icon Leadertape --platform macosx --target-device mac \
+  log=$(xcrun actool "$DIR/Leadertape.icon" --compile "$OUT" --app-icon Leadertape --platform macosx --target-device mac \
           --minimum-deployment-target "$MACOS" --output-partial-info-plist "$OUT/partial.plist" \
           --output-format human-readable-text --errors --warnings 2>&1) || { echo "$log" >&2; exit 1; }
   if grep -q -E '(error|warning):' <<<"$log" || [ ! -s "$OUT/Assets.car" ] || [ ! -s "$OUT/Leadertape.icns" ]; then
@@ -39,12 +43,12 @@ if [ -z "${LEADERTAPE_FLAT_ICON:-}" ] && xcrun --find actool >/dev/null 2>&1; th
   if [ -x "$ICTOOL" ]; then
     mkdir -p "$OUT/previews"
     for r in Default Dark ClearLight ClearDark TintedLight TintedDark; do
-      "$ICTOOL" Leadertape.icon --export-image --output-file "$OUT/previews/$r.png" --platform macOS --rendition $r \
+      "$ICTOOL" "$DIR/Leadertape.icon" --export-image --output-file "$OUT/previews/$r.png" --platform macOS --rendition $r \
         --width 1024 --height 1024 --scale 1 >/dev/null
     done
   fi
 else
-  swift render.swift Leadertape.icon "$OUT/Leadertape.iconset" 2>&1 | { grep -v "search path .* not found" || true; } >&2
+  swift "$DIR/render.swift" "$DIR/Leadertape.icon" "$OUT/Leadertape.iconset" 2>&1 | { grep -v "search path .* not found" || true; } >&2
   [ -f "$OUT/Leadertape.iconset/icon_512x512@2x.png" ] || exit 1
   iconutil -c icns -o "$OUT/Leadertape.icns" "$OUT/Leadertape.iconset"
 fi

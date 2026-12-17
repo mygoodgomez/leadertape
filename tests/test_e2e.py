@@ -35,6 +35,9 @@ pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 # start (a process of its own, which on a busy machine can take more than the 5 s an expect waits by default).
 STARTS = READY_S * 1000
 ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
+# On one of GitHub's runners (checks.yml), where a test can take five times as long as on a Mac: the few limits on how
+# long something may take that a runner can't keep to are longer there (issue #73). On a Mac they're what they were.
+ON_A_RUNNER = os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1"
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
 # Nothing the pages play reaches the speakers. Chromium is started muted; WebKit can't be, so in every page the
@@ -757,6 +760,7 @@ def test_review_by_keyboard_in_the_browser(server, page):
     saved = page.get_by_text("Saved · Undo with ⌘Z")
     idle = page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    answered = 20_000 if ON_A_RUNNER else 5_000          # how long a save or an undo may take to be answered
 
     def undo(timeout):
         with page.expect_response(is_edit, timeout=timeout) as answer:
@@ -790,10 +794,10 @@ def test_review_by_keyboard_in_the_browser(server, page):
             return answer;
         };
     }""")
-    with page.expect_response(is_edit, timeout=5_000):
+    with page.expect_response(is_edit, timeout=answered):
         page.keyboard.press("Shift+ArrowLeft")
     assert first()["start_set"]                         # the server has it, and the page doesn't know yet
-    undo(5_000)
+    undo(answered)
     assert len(edits) == 2
     page.evaluate("() => window.unhurried()")
     assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
@@ -805,11 +809,11 @@ def test_review_by_keyboard_in_the_browser(server, page):
     def nudged(key, track, edge):
         page.keyboard.press(key)
         page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
-        expect(saved).to_be_visible(timeout=5_000)
+        expect(saved).to_be_visible(timeout=answered)
         got = tracks()
         assert got[track][f"{edge}_set"], (key, track, edge)
         assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
-        undo(5_000)
+        undo(answered)
         assert not any(t["start_set"] or t["end_set"] for t in tracks())
 
     nudged("k", 0, "end")
@@ -1456,7 +1460,7 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
 # which is what this test is for. So it runs on a Mac in both browsers: in the whole suite, and in AGENTS.md's WebKit
 # step. Only .github/workflows/checks.yml sets LEADERTAPE_E2E_ON_A_RUNNER. The test before (the recording, played
 # through Web Audio, not an <audio> element) still runs on the runners.
-@pytest.mark.skipif(os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1",
+@pytest.mark.skipif(ON_A_RUNNER,
                     reason="its timing can't be met on GitHub's runners (see the note above it): run it on a Mac")
 def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
     """Done: a file played from its play button plays on: where it's got to doesn't stop a moment after it starts and
@@ -1889,6 +1893,9 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     # Greyed out by release info that can't be read: its wrapper says why, after a button's wait.
     page.get_by_label("Release info").fill("1. First 1:00")
     expect(record).to_be_disabled()
+    # Once the input's level has been said, a second or two in: it goes over two lines, which moves Record down, out
+    # from under a pointer that's there already, and the balloon (rightly) doesn't come.
+    expect(page.get_by_text("The level's right")).to_be_visible(timeout=15_000)
     page.evaluate(BALLOON_TIMES)
     page.locator("[data-tip]", has=record).hover()
     expect(balloon).to_have_text("The release info can't be read: fix it, or empty the box.")
@@ -2613,6 +2620,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
 
     # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
     # all in well under a second (by the page's clock); and back down the same steps when the pointer leaves.
+    at_most = 3000 if ON_A_RUNNER else 1000
     visibility = "(el) => getComputedStyle(el).visibility"
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     cover.hover()
@@ -2622,7 +2630,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     steps = page.evaluate("() => window.revealSteps")
     assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
     assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
-    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < at_most, steps
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     page.mouse.move(600, 10)
     expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
@@ -2630,7 +2638,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     steps = page.evaluate("() => window.revealSteps")
     assert [s["step"] for s in steps] == ["3", "2", "1", "dither"], steps
     assert [s["width"] for s in steps] == [2 * small["width"], 2 * small["width"], small["width"], small["width"]], steps
-    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < at_most, steps
     # With reduced motion, straight to the image and straight back.
     page.emulate_media(reduced_motion="reduce")
     page.evaluate(REVEAL_STEPS, cover.element_handle())

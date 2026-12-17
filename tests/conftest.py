@@ -1,5 +1,6 @@
 import base64
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -222,6 +223,10 @@ def pytest_configure(config):
 
     if hasattr(config, "workerinput"):          # an xdist worker: the main process has done this already
         return
+    # A shell starts what it runs in the background (`pytest &`, a step beside another in checks.sh) with Ctrl-C ignored,
+    # and everything started from there inherits that: a `leadertape serve` sent Ctrl-C would then not stop by it.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     problem = None
     if (webbuild.WEB / "package.json").exists() and not webbuild.up_to_date():
         problem = webbuild.build()

@@ -23,6 +23,7 @@ set -euo pipefail
 CONTEXT="Checks on a Mac"
 HERE_BRANCH=$(git rev-parse --abbrev-ref HEAD)     # what's checked out where it's run, before going to the main checkout
 HERE_SHA=$(git rev-parse HEAD)
+HERE=$(cd "$(dirname "$0")" && pwd)                # this checks.sh's own checkout, whose mac/check.sh it asks
 if [ $# -gt 0 ]; then
   PR=$1
 else
@@ -119,6 +120,14 @@ release=$(either touched '^(mac/|pyproject\.toml|CHANGELOG\.md|LICENSE|tests/tes
 swift=$(either touched '^mac/(Sources|Tests|Package)')
 app=$(either touched '^mac/')
 site=$(either touched '^(site/|web/src/moving-paper\.|web/src/index\.css)')     # the site has the page's moving dots
+
+# What can't pass is said now, not after the rest: mac/check.sh, with the screen locked or a Leadertape open.
+if [ "$app" = true ] && ! why=$("$HERE/mac/check.sh" --can-run); then
+  echo; echo "== Not run: mac/check.sh can't be, now. $why"
+  status error "Not run: $why"
+  posted=1
+  exit 1
+fi
 
 echo; echo "== Setting up, from ${SHA:0:12}"
 git worktree add -q --detach "$TREE" "$SHA"
