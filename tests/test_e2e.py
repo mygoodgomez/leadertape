@@ -1118,7 +1118,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     is only ever a menu item, and a page open on another device offers none of it."""
     from playwright.sync_api import expect
     shown = []
-    monkeypatch.setattr("leadertape.inputs.reveal", lambda p: shown.append(Path(p).name))
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(", ".join(Path(f).name for f in p)))
     made(page, server)
     files = files_box(page)
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
@@ -1177,9 +1177,16 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3", "TEST Artist - First.mp3",
                                   "TEST Artist - Second.mp3"])
 
+    # On the review, the "Made" line's folder shows it with the files selected, both of them.
+    page.get_by_role("button", name="Back to review").click()
+    made_in = page.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))
+    expect(made_in).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out/TEST Artist - TEST EP$"))
+    shown.clear()
+    made_in.click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3, TEST Artist - Second.mp3"])
+
     # Asked before replacing them: the folder and each file listed show it in the Finder, and the question stays. One
     # moved away meanwhile says so, in the dialog. (The report isn't listed: it's written anew without asking.)
-    page.get_by_role("button", name="Back to review").click()
     page.get_by_role("button", name="Make MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
     shown.clear()
@@ -3167,9 +3174,14 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     shoot(page, "f3-3-new-rip")
 
 
-def test_two_releases_have_a_folder_each_in_the_browser(server, page):
-    """A recording with two releases on it: Done lists both folders, and plays two files of one name."""
+def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatch):
+    """A recording with two releases on it: Done lists both folders, and plays two files of one name. Its review's
+    "Made" line has the folder they share, which shows them in the Finder with both selected. (And the success
+    screen's flourish, not fixed here, is one of the five.)"""
     from playwright.sync_api import expect
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(", ".join(Path(f).name for f in p)))
+    page.add_init_script(FLOURISHES_ASKED)
     html = page.request.get(server).text()
     headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
@@ -3188,7 +3200,15 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page):
     with page.expect_response(lambda r: "/files/" in r.url and "/peaks" not in r.url) as got:
         play.click()
     assert got.value.ok
+    page.wait_for_function(f"() => ({ASKED})().length > 0")
+    assert page.evaluate(ASKED)[0]["kind"] in ("ripple", "burst", "groove", "pinwheel", "sparks")
     shoot(page, "f3-4-two-releases")
+    page.get_by_role("button", name="Back to review").click()
+    made_in = page.get_by_role("button", name=re.compile(r"› out$"))
+    expect(made_in).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out$"))
+    made_in.click()
+    shown_in_finder(page, shown, ["TEST Artist - TEST EP, TEST Artist - TEST LP"])
+    shoot(page, "f3-4-two-releases-made")
 
 
 def test_settings_in_the_mac_app(server, new_context):
@@ -4631,3 +4651,70 @@ def test_the_dots_turn_into_characters_only_on_rips_and_to_review_in_the_browser
         page.wait_for_timeout(1000 / 6)
         assert page.evaluate(STATIC) == 0
     assert page.evaluate(PAPER)["print"] != first               # while the haze moves
+
+
+# Each flourish asked for (Paper.tsx's `flourish` events), with when.
+FLOURISHES_ASKED = """window.flourishes = [];
+window.addEventListener("flourish", (e) => window.flourishes.push({ ...e.detail, at: performance.now() }));"""
+ASKED = "() => window.flourishes.filter((f) => f.kind)"
+CHECK_CENTRE = """(h) => { const r = h.parentElement.previousElementSibling.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2]; }"""
+
+
+def test_each_flourish_runs_and_ends_in_the_browser(server, page):
+    """Each of the five flourishes runs out across the dots as characters, and ends, leaving the dots as they were
+    (New rip has no characters of its own); none throws (a page error fails the test)."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    expect(page.get_by_role("heading", name="Record it now")).to_be_visible()
+    page.wait_for_function(f"({PAPER})().moving")
+    for kind in ("ripple", "burst", "groove", "pinwheel", "sparks"):
+        page.evaluate("(kind) => window.dispatchEvent(new CustomEvent('flourish', { detail: { kind, x: 400, y: 300 } }))", kind)
+        page.wait_for_function(f"({STATIC})() > 0")
+        page.wait_for_function(f"({STATIC})() === 0")
+    assert page.evaluate(PAPER)["moving"]
+
+
+def test_the_success_screen_runs_a_flourish_from_its_check_in_the_browser(server, new_context):
+    """The success screen has a check and "MP3s made" over the files, and a flourish runs out across the dots from
+    the check: the one picked when the screen appeared (here fixed, Groove), asked for then, and again five seconds
+    later as the same one, while a file plays. None under Reduce motion, and the same one again once it's off; none
+    once the screen goes."""
+    from playwright.sync_api import expect
+    context = new_context(viewport={"width": 1200, "height": 900})
+    context.add_init_script("window.leadertapeFlourish = 'groove';" + FLOURISHES_ASKED)
+    page = context.new_page()
+    made(page, server)
+    heading = page.get_by_role("heading", name="MP3s made")
+    expect(heading).to_be_visible()
+    expect(page.get_by_text(re.compile(r"^2 MP3s // 0:56 // \d+ (KB|MB)$"))).to_be_visible()
+    page.wait_for_function(f"() => ({ASKED})().length === 1")
+    first = page.evaluate(ASKED)[0]
+    assert first["kind"] == "groove", first
+    assert [first["x"], first["y"]] == pytest.approx(heading.evaluate(CHECK_CENTRE), abs=1)
+    page.wait_for_function(f"({STATIC})() > 0")               # on the dots (a rip's page has none of its own)
+    files_box(page).get_by_role("button", name="Play “First”").click()
+    page.wait_for_function(f"({STATIC})() === 0")             # it ends
+    page.wait_for_function(f"() => ({ASKED})().length === 2", timeout=10_000)
+    second = page.evaluate(ASKED)[1]
+    assert second["kind"] == "groove" and 4900 <= second["at"] - first["at"] <= 6000, (first, second)
+    page.wait_for_function(f"({STATIC})() > 0")
+    expect(files_box(page).get_by_role("button", name="Pause “First”")).to_be_visible()
+
+    # Reduce motion: no dots, and none asked for, the check and heading as they were. Off again: the same one.
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function(f"() => !({PAPER})().canvas")
+    page.wait_for_timeout(5500)
+    assert len(page.evaluate(ASKED)) == 2
+    expect(heading).to_be_visible()
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_function(f"() => ({ASKED})().length === 3")
+    assert page.evaluate(ASKED)[2]["kind"] == "groove"
+
+    # The screen gone: the one running ends there, and no more are asked for.
+    page.get_by_role("button", name="Back to review").click()
+    expect(page.get_by_text("Made", exact=True)).to_be_visible()
+    page.wait_for_function("() => window.flourishes.at(-1).kind === null")
+    page.wait_for_function(f"({STATIC})() === 0")
+    page.wait_for_timeout(5500)
+    assert len(page.evaluate(ASKED)) == 3

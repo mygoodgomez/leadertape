@@ -364,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func showLog() {
-        showInFinder(engineLog)                             // (Finder.swift)
+        showInFinder([engineLog])                           // (Finder.swift)
     }
 
     /// LEADERTAPE_SHELL_INFO, for mac/check.sh: readable by this user only, as it holds the token.

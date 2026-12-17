@@ -21,6 +21,11 @@
 // `energy` at 1), and settles to the calm version within a couple of seconds, so the launch screen hands over to the
 // page without a jump in how the dots move. While the page is hidden, nothing is drawn. The page using it leaves it
 // out under the system's Reduce motion, and the CSS's still dots stay.
+//
+// A flourish (the success screen's, Files.tsx) is a couple of seconds of characters running out across the dots from
+// a point, then fading: `flourish(kind, x, y)`. While one runs, which dots are characters is worked out every frame,
+// up to 40 a second, not once a slot; when it's over, it's back to the calm rate. With none running, nothing of it is
+// looked at, and the dots are as they are without.
 
 const STEP = 16;                // CSS px between dots, across and down (moving-paper.css), the first at 0, 0
 const FPS = [6, 24];            // frames a second, calm and lively: calm, a frame a character change, as a dot's
@@ -40,6 +45,88 @@ const BRIGHTER = [0.344, 0.92]; // and brighter
 const STATIC = 0.003;           // the chance a dot is a character in a moment, at average haze
 /** @param {number[]} range calm and lively @param {number} energy */
 const mix = ([calm, lively], energy) => calm + (lively - calm) * energy;
+
+// The flourishes, each in keeping with the rest: characters on the dots, in hard steps from bright to faint (⠿, ×, +,
+// :, ·), as a dot's character and Decode's noise (ui.tsx) are. Ripple: a ring of characters running out, ⠿ at its
+// leading edge, then +, then ·. Burst: sixteen straight rays, each a comet with a bright head and a fading tail.
+// Groove: a record's spiral groove unwinding outward, bright where it's got to, the groove behind it faint. Pinwheel:
+// sixteen comets on gently curving arms, a pinwheel given one spin. Sparks: Burst made irregular, sparks at scattered
+// angles, speeds and times, a few at a time; the quietest of the five.
+export const FLOURISHES = /** @type {const} */ (["ripple", "burst", "groove", "pinwheel", "sparks"]);
+/** @typedef {typeof FLOURISHES[number]} Flourish */
+const FLOURISH_FPS = 40;
+const FROM = 24;                // px from its point that a flourish starts: the success screen's check is 48 px square
+const FADE = 0.5;               // s: each fades out over its last half second
+/** @type {[number, string][]} */
+const LADDER = [[0.85, "⠿"], [0.65, "×"], [0.45, "+"], [0.25, ":"], [0, "·"]];   // a flourish's strength, as a character
+const TAU = 2 * Math.PI;
+
+/** A flourish's shape: how long it lasts (s), and `at(x, y, t)`, how strong it is (0 to 1, 0 for nothing) at a point
+ * x, y px from where it started, t s after. `seed` turns it a different way each time (and scatters Sparks).
+ * @param {Flourish} kind @param {number} seed
+ * @returns {{ life: number, at: (x: number, y: number, t: number) => number }} */
+function shapeOf(kind, seed) {
+  const turn = hash(seed, 1, 2) * TAU;
+  if (kind === "ripple") {
+    // About 820 px a second; ⠿, then +, then ·, about 56 px deep in all.
+    return { life: 1.9, at: (x, y, t) => {
+      const d = FROM + 820 * t - Math.hypot(x, y);
+      return d < 0 || d >= 56 ? 0 : d < 16 ? 1 : d < 36 ? 0.5 : 0.2;
+    } };
+  }
+  if (kind === "burst") return { life: 1.9, at: rays(turn, 0, 18, 900, 220) };
+  if (kind === "pinwheel") return { life: 1.9, at: rays(turn, 1 / 760, 26, 820, 380) };
+  if (kind === "groove") {
+    // An Archimedean spiral, 80 px between turns, uncovered from the point out at about 620 px a second: the
+    // groove's last 260 px out bright, ⠿ at its edge, and the groove behind faint, until it fades.
+    const c = 80 / TAU;                                     // px out a radian round
+    return { life: 2.4, at: (x, y, t) => {
+      const r = Math.hypot(x, y), d = FROM + 620 * t - r;
+      if (r < FROM || d < 0) return 0;
+      const u = (((Math.atan2(y, x) - turn) % TAU) + TAU) % TAU;
+      const th = u + TAU * Math.round((r / c - u) / TAU);  // the turn of the groove nearest the point
+      if (Math.abs(r - c * th) >= 9) return 0;
+      return d < 260 ? 1 - (0.8 * d) / 260 : 0.12;
+    } };
+  }
+  // Sparks: 28, in six goes up to 1.1 s apart, each at its own angle and speed (550 to 1300 px a second), a comet
+  // with a short tail, fading out over its second.
+  const sparks = Array.from({ length: 28 }, (_, k) => {
+    const angle = hash(seed, k, 3) * TAU;
+    return { dx: Math.cos(angle), dy: Math.sin(angle), speed: 550 + 750 * hash(seed, k, 4),
+             start: (1.1 * Math.floor(hash(seed, k, 5) * 6)) / 5 + 0.08 * hash(seed, k, 6), tail: 140 + 80 * hash(seed, k, 7) };
+  });
+  return { life: 2.2, at: (x, y, t) => {
+    let most = 0;
+    for (const s of sparks) {
+      const age = t - s.start, along = x * s.dx + y * s.dy;
+      if (age <= 0 || age >= 1 || along < FROM || Math.abs(x * s.dy - y * s.dx) >= 9) continue;
+      const d = FROM + s.speed * age - along;
+      if (d >= 0 && d < s.tail) most = Math.max(most, 0.9 * (1 - d / s.tail) * (1 - age * age));
+    }
+    return most;
+  } };
+}
+
+/** Sixteen comets running out from the point, each a bright head and a fading tail on an arm of its own: straight
+ * (`bend` 0), or curving `bend` radians a px out. `width`, `speed` (along the arm, a second) and `tail` in px.
+ * @param {number} turn @param {number} bend @param {number} width @param {number} speed @param {number} tail
+ * @returns {(x: number, y: number, t: number) => number} */
+function rays(turn, bend, width, speed, tail) {
+  const step = TAU / 16;
+  /** Along an arm, from the point out to `r`. @param {number} r */
+  const arc = (r) => (bend ? (r * Math.sqrt(1 + (bend * r) ** 2) + Math.asinh(bend * r) / bend) / 2 : r);
+  const from = arc(FROM);
+  return (x, y, t) => {
+    const r = Math.hypot(x, y);
+    if (r < FROM) return 0;
+    const phi = Math.atan2(y, x) - turn - bend * r;
+    const off = phi - Math.round(phi / step) * step;       // how far round from the nearest arm, this far out
+    if ((r * Math.abs(Math.sin(off))) / Math.sqrt(1 + (bend * r) ** 2) >= width / 2) return 0;
+    const d = from + speed * t - arc(r);
+    return d < 0 || d >= tail ? 0 : 1 - d / tail;
+  };
+}
 
 /** A steady pseudo-random number in [0, 1) for three whole numbers (Screens.swift's `hash` is the same).
  * @param {number} i @param {number} j @param {number} k */
@@ -66,9 +153,10 @@ function colourOf(ctx, name) {
 
 /** Moves the dots on `canvas` (`.paper`) and `noise` (`.paper-static`), moving-paper.css's: behind everything.
  * `characters()` says, each frame, whether the static is wanted too, not the haze alone.
- * `recolour()` after the page's colours change (light and dark); `stop()` to end it.
+ * `recolour()` after the page's colours change (light and dark); `flourish(kind, x, y)` runs one from x, y (CSS px
+ * in the window), in place of any running, and `flourish(null)` ends it; `stop()` to end it all.
  * @param {HTMLCanvasElement} canvas @param {HTMLElement} noise @param {() => boolean} characters
- * @returns {{ recolour: () => void, stop: () => void }} */
+ * @returns {{ recolour: () => void, flourish: (kind: Flourish | null, x?: number, y?: number) => void, stop: () => void }} */
 export function movingPaper(canvas, noise, characters) {
   const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
   const root = document.documentElement;
@@ -83,6 +171,12 @@ export function movingPaper(canvas, noise, characters) {
   let last = performance.now(), clock = 0, timer = 0, lastSlot = -1, lastCharacters = false;
   /** @type {HTMLSpanElement[]} */
   const spans = [];
+  /** What each span shows now (where, how bright, which character), so a frame changes only what's changed.
+   * @type {string[][]} */
+  const shown = [];
+  /** The flourish running, if one is: its shape, where from, and when it started (performance.now()).
+   * @type {{ shape: ReturnType<typeof shapeOf>, x: number, y: number, start: number } | null} */
+  let running = null;
 
   // The paper's colour (the canvas's), a dot's own alpha and its brightest; the characters in the dots' colour.
   let paper = [0, 0, 0], base = 0.14, loud = 0.42;
@@ -114,7 +208,11 @@ export function movingPaper(canvas, noise, characters) {
   // one that draws nothing, keeps the browser's drawing busy.
   const draw = () => {
     const now = performance.now();
-    timer = window.setTimeout(draw, 1000 / (now < SETTLE * 1000 ? FPS[1] : FPS[0]));
+    if (running && now - running.start >= running.shape.life * 1000) {
+      running = null;
+      lastSlot = -1;                                      // the characters again, without it
+    }
+    timer = window.setTimeout(draw, 1000 / (running ? FLOURISH_FPS : now < SETTLE * 1000 ? FPS[1] : FPS[0]));
     if (document.hidden) return;
     const elapsed = now / 1000;
     const settle = Math.min(1, elapsed / SETTLE);
@@ -129,15 +227,41 @@ export function movingPaper(canvas, noise, characters) {
     /** @param {number} i @param {number} j */
     const haze = (i, j) => (cols[i] + rows[j] + diagonals[i - j + ny]) / 3;
 
-    // The characters, once a slot (and at once when the page changes to one with them, or without): which dots,
-    // which characters, how bright.
+    // The characters, once a slot (and at once when the page changes to one with them, or without), or every frame
+    // while a flourish runs: which dots, which characters, how bright.
     const slot = Math.floor(elapsed / SLOT), wanted = characters();
-    if (slot !== lastSlot || wanted !== lastCharacters) {
+    if (running || slot !== lastSlot || wanted !== lastCharacters) {
       lastSlot = slot;
       lastCharacters = wanted;
       let used = 0;
+      /** A character on dot (i, j), `opacity` bright. @param {number} i @param {number} j @param {number} opacity
+       * @param {string} c */
+      const put = (i, j, opacity, c) => {
+        let span = spans[used];
+        if (!span) {
+          span = document.createElement("span");
+          spans.push(span);
+          shown.push(["", "", ""]);
+          noise.append(span);
+        }
+        const was = shown[used++], at = `translate(${i * STEP}px, ${j * STEP}px) translate(-50%, -50%)`;
+        const bright = String(opacity);
+        span.hidden = false;
+        if (was[0] !== at) span.style.transform = was[0] = at;
+        if (was[1] !== bright) span.style.opacity = was[1] = bright;
+        if (was[2] !== c) span.dataset.c = was[2] = c;
+      };
+      const t = running ? (now - running.start) / 1000 : 0;
+      const fade = running ? Math.min(1, (running.shape.life - t) / FADE) : 0;
       for (let j = 0; j < ny; j++) {
         for (let i = 0; i < nx; i++) {
+          // Over the static, a flourish's characters, in steps from bright to faint as it fades.
+          const level = running ? fade * running.shape.at(i * STEP - running.x, j * STEP - running.y, t) : 0;
+          if (level > 0.05) {
+            isStatic[j * nx + i] = 1;
+            put(i, j, Math.min(0.9, base * (1.5 + 4.5 * level)), LADDER.find(([l]) => level >= l)?.[1] ?? "·");
+            continue;
+          }
           // Each dot's moments start at a slot of its own, so the characters come and go a few at a time, not
           // all together on the same slot.
           const own = slot + Math.floor(hash(i, j, OFFSET) * MOMENT);
@@ -146,17 +270,8 @@ export function movingPaper(canvas, noise, characters) {
           const on = wanted && hash(i, j, moment) < STATIC * (1 + n);
           isStatic[j * nx + i] = on ? 1 : 0;
           if (!on) continue;
-          let span = spans[used++];
-          if (!span) {
-            span = document.createElement("span");
-            spans.push(span);
-            noise.append(span);
-          }
-          span.hidden = false;
-          span.style.transform = `translate(${i * STEP}px, ${j * STEP}px) translate(-50%, -50%)`;
-          span.style.opacity = String(Math.min(0.9, base * 3 * (1 - age / 6) * (1 + 0.5 * n)));
           // (~slot: below every moment, so which character is never tied to whether there is one)
-          span.dataset.c = CHARS[Math.floor(hash(i, j, ~slot) * CHARS.length)];
+          put(i, j, Math.min(0.9, base * 3 * (1 - age / 6) * (1 + 0.5 * n)), CHARS[Math.floor(hash(i, j, ~slot) * CHARS.length)]);
         }
       }
       for (let k = used; k < spans.length; k++) spans[k].hidden = true;
@@ -185,6 +300,12 @@ export function movingPaper(canvas, noise, characters) {
 
   return {
     recolour: colours,
+    flourish(kind, x = 0, y = 0) {
+      running = kind ? { shape: shapeOf(kind, Math.floor(Math.random() * 0x7fffffff)), x, y, start: performance.now() } : null;
+      lastSlot = -1;
+      clearTimeout(timer);
+      draw();                                             // now, not at the calm rate's next frame
+    },
     stop() {
       clearTimeout(timer);
       window.removeEventListener("resize", size);

@@ -159,6 +159,9 @@ export const api = {
   reveal: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, name ? { name } : {}),
   /** The same for a file Make files would replace, named as `FilesThere` lists it; or, with no name, their folder. */
   revealThere: (id: string, name?: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, { there: true, ...(name && { name }) }),
+  /** The folder the files went in (the plan's `folder`), with all of the rip's in it selected: its releases'
+   * folders, with a folder each, else its files. (In a browser, only the first.) */
+  revealAll: (id: string) => call<Opened>("POST", `/api/jobs/${id}/reveal`, { all: true }),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (body: SettingsEdit) =>
     call<AppSettings>("PUT", "/api/settings", body),

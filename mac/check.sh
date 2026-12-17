@@ -866,6 +866,14 @@ SHOWN=$(field "$I" finder.revealed.0)
 case $SHOWN in "$T/Processed Rips/TEST Artist - TEST EP/"*.mp3) ;; *) fail "Show in Finder showed $SHOWN" ;; esac
 grep -q "not shown in the Finder (a check): $SHOWN" "$T/logs/shell.log" || fail "the shell's log doesn't say it showed nothing"
 ok "File › Show in Finder, on the success screen: “$(basename "$SHOWN")” noted, not shown (a check opens no Finder window)"
+# The review's "Made" folder: the rip's files, given to the shell together, to select in one Finder window.
+api POST "/api/jobs/$RIP/reveal" '{"all": true}'
+until_set "$I" finder.revealed.2 10
+ALL="$(field "$I" finder.revealed.1), $(field "$I" finder.revealed.2)"
+[ "$ALL" = "$T/Processed Rips/TEST Artist - TEST EP/TEST Artist - First.mp3, $T/Processed Rips/TEST Artist - TEST EP/TEST Artist - Second.mp3" ] ||
+  fail "the “Made” folder showed $ALL"
+grep -qF "not shown in the Finder (a check): $ALL" "$T/logs/shell.log" || fail "the shell's log doesn't say it showed the two together"
+ok "the review's “Made” folder: both files given to the shell at once, noted, not shown"
 all_quit
 [ -z "$(field "$I" asked)" ] || fail "with nothing running, quitting asked: $(field "$I" asked.0.heading)"
 ok "quit: nothing of the app's left running"

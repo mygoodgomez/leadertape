@@ -45,8 +45,9 @@ def trash(path: Path) -> None:
         raise LeadertapeError(f"Couldn't move {path.name} to the Trash.")
 
 
-def reveal(path: Path | str) -> None:
-    """Show a file in the Finder: its folder opened, with the file selected (`open -R`)."""
+def reveal(path: Path | str, *more: Path | str) -> None:
+    """Show a file in the Finder: its folder opened, with the file selected (`open -R`). `open -R` selects one, so
+    given several (in one folder), it shows the first."""
     subprocess.run(["open", "-R", str(path)], check=False)
 
 

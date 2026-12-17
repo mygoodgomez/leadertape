@@ -218,6 +218,8 @@ class Make(BaseModel):
 class Reveal(BaseModel):
     name: str | None = None          # a made file's name, as the plan lists it; none, the first file
     there: bool = False              # instead, a file Make files would replace, as `FilesThere` lists it
+    all: bool = False                # instead, all of the rip's in the plan's `folder`, selected together: its
+                                     # releases' folders, with a folder each; else its files
 
 
 class FilesThere(Out):

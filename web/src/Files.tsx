@@ -1,16 +1,19 @@
 // Making a rip's files, and the files once they're made: the "Making files" box (a row per track, made, being
 // made or waiting), which stays as it was when a make stops (failed, stopped, or Leadertape quit), and Done's
-// "Files" box, with what the report has to say.
+// "Files" box, with what the report has to say, under a check and "MP3s made", from which a flourish runs out
+// across the dots.
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useActivity } from "./activity";
 import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
 import { MeterBars, useMeter, type Bands } from "./Meter";
+import { flourish, pickFlourish } from "./Paper";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
+import { useReducedMotion } from "./Ticker";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host, useHostEvent } from "./host";
-import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, colours, cx, num, pathText, size, help, useMenu } from "./ui";
+import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, Stripes, colours, cx, duration, num, pathText, size, help, useMenu } from "./ui";
 
 /** What a rip waiting its turn waits for: a recording (nothing runs while one does), which is a warning, or the
  * rip before it, which is ordinary queueing. */
@@ -306,6 +309,54 @@ const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".wav", flac: ".flac", alac: ".m4a" };
 
+const FLOURISH_FIRST_MS = 150;          // from the success screen appearing to its first flourish
+const FLOURISH_EVERY_MS = 5000;         // and again, while it's up
+
+/** Over Done's files: the check in an ink square, "MP3s made" and what was made ("2 MP3s // 0:56 // 2 MB"),
+ * hairlines to the right. From the check, a flourish runs out across the dots (Paper.tsx), one of the five picked
+ * when this appears, the same one again every five seconds from wherever the check is then, until it goes. None
+ * under Reduce motion. */
+function Made({ plan }: { plan: Plan }) {
+  const check = useRef<HTMLSpanElement>(null);
+  const reduced = useReducedMotion();
+  const [kind] = useState(pickFlourish);
+  useEffect(() => {
+    if (reduced) return;
+    const run = () => {
+      const box = check.current?.getBoundingClientRect();
+      if (box) flourish(kind, box.left + box.width / 2, box.top + box.height / 2);
+    };
+    let every = 0;
+    const first = window.setTimeout(() => {
+      run();
+      every = window.setInterval(run, FLOURISH_EVERY_MS);
+    }, FLOURISH_FIRST_MS);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+      flourish(null);
+    };
+  }, [kind, reduced]);
+  const files = plan.settings.output.formats.length * plan.tracks.length;
+  const one = plan.files_word.replace(/s$/, "");                     // "MP3s": "MP3"; "ALAC files": "ALAC file"
+  const length = plan.tracks.reduce((sum, t) => sum + t.length, 0);
+  const bytes = plan.tracks.reduce((sum, t) => sum + t.size, 0);
+  return (
+    <div className="mt-6 flex min-w-0 items-center gap-4">
+      <span ref={check} className="grid size-12 shrink-0 place-items-center bg-ink text-paper">
+        <Icon name="check" className="size-7" />
+      </span>
+      <div className="min-w-0 shrink-0">
+        <h2 className="text-xl font-bold">{plan.files_word[0].toUpperCase() + plan.files_word.slice(1)} made</h2>
+        <p className="tabular mt-0.5 text-sm text-mute">
+          {[`${files} ${files === 1 ? one : plan.files_word}`, duration(length), bytes ? size(bytes) : null].filter(Boolean).join(" // ")}
+        </p>
+      </div>
+      <Stripes />
+    </div>
+  );
+}
+
 /** Done: a row per file (play, its number, its name, how long and how loud), the folder they're in and what
  * was kept beside them; then what the report has to say, if anything. Playing a file opens its row on the
  * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one.
@@ -347,6 +398,7 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
   const aside = [count, bytes ? size(bytes) : null].filter(Boolean).join(" // ");
   return (
     <>
+      <Made plan={plan} />
       <Section title="Files" aside={<span className="tabular">{aside}</span>} className="mt-5">
         <ol className="border-t border-dashed border-line-strong">
           {plan.tracks.map((t, i) => {
