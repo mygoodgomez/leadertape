@@ -646,7 +646,8 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
 | Only the app shows it | in a browser: `leadertape serve --fake-host` ([the pretend app](#the-bridge)), with `--fake-input` for a pretend interface |
 
 **`mac/check.sh`** builds the app for checks (`--no-build` checks `dist/Leadertape.app` as it is; `--screenshot` takes
-one of the window, which needs Screen Recording for the app the script runs in) and launches it on a pretend interface
+one of the window, which needs Screen Recording for the app the script runs in), first making sure that the screen isn't
+locked and no Leadertape is open (`--can-run` says only that), and launches it on a pretend interface
 (a made-up side, played in real time), with everything Leadertape keeps and its logs in a temporary folder, never the
 person's own. Its header lists everything it sees: the bundle's icon, licences and build number; the launch screen and
 the page's `ready`; recording, stopping and the rip; the Mac kept awake; notifications; the switches; the menu bar

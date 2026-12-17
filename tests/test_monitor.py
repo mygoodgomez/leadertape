@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -67,19 +68,30 @@ def samples(path) -> np.ndarray:
 
 # --- the worker -----------------------------------------------------------------------------------------
 
-def worker(job: dict, seconds: float) -> list[dict]:
-    """The monitor worker's lines, run for `seconds` (or until it stops by itself)."""
+def worker(job: dict, timeout: float, asked=lambda said: False) -> list[dict]:
+    """The monitor worker's lines, run until it stops by itself, or until what it has said is `asked` for, when it's
+    asked to stop. Not for a time of its own: how far it gets in one depends on how busy the machine is."""
     proc = subprocess.Popen([sys.executable, "-m", "leadertape.monitor_worker"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True)
-    proc.stdin.write(json.dumps(job) + "\n")
-    proc.stdin.flush()
+    late = threading.Timer(timeout, proc.kill)
+    late.start()
+    said: list[dict] = []
+    stopping = False
     try:
-        proc.wait(seconds)
-    except subprocess.TimeoutExpired:
-        proc.stdin.write(json.dumps({"cmd": "stop"}) + "\n")
+        proc.stdin.write(json.dumps(job) + "\n")
         proc.stdin.flush()
-    out, _ = proc.communicate(timeout=10)
-    return [json.loads(line) for line in out.splitlines()]
+        for line in proc.stdout:
+            said.append(json.loads(line))
+            if not stopping and asked(said):
+                stopping = True
+                proc.stdin.write(json.dumps({"cmd": "stop"}) + "\n")
+                proc.stdin.flush()
+        assert proc.wait() == 0, f"the monitor worker was still going after {timeout} s, or failed: {said}"
+    finally:
+        late.cancel()
+        proc.kill()
+        proc.communicate()
+    return said
 
 
 def test_the_monitor_plays_the_input_and_moves_with_the_macs_output(tmp_path):
@@ -87,7 +99,8 @@ def test_the_monitor_plays_the_input_and_moves_with_the_macs_output(tmp_path):
     x = T.take(T.music(8, peak=0.5))
     take = write(tmp_path / "take.wav", x)
     said = worker({"device": "Test input", "channels": 2, "fake": {
-        "file": str(take), "speed": 2, "outputs": [[0, "Pretend speakers"], [3.0, "Pretend headphones"]]}}, 3.0)
+        "file": str(take), "speed": 2, "outputs": [[0, "Pretend speakers"], [3.0, "Pretend headphones"]]}}, 15,
+        asked=lambda said: sum(m["t"] == "playing" for m in said) == 2)
     assert [m["output"] for m in said if m["t"] == "playing"] == ["Pretend speakers", "Pretend headphones"]
     report = next(m for m in said if m["t"] == "report")
     assert report["played"] > 2 and 0.8 * np.abs(x).max() < report["peak"] <= np.abs(x).max() + 1e-6   # no gain

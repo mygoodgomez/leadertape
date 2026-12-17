@@ -210,7 +210,7 @@ class FakeInput:
         self.fake, self.q = fake, q
         self.stopped = threading.Event()
         self.stall_at = fake.get("stall_at")
-        self.played = 0.0                    # (s) of the file sent
+        self.played = 0.0                    # (s) of the file handed over: never ahead of what's on the queue
         self.started_at = self.rate
         self.thread = threading.Thread(target=self._play, daemon=True)
 
@@ -237,12 +237,12 @@ class FakeInput:
                 while overflows and overflows[0] < end:
                     overflows.pop(0)
                 done += len(x)
-                self.played = end
                 if self.fake.get("speed"):
                     time.sleep(max(0.0, t0 + end / self.fake["speed"] - time.monotonic()))
                 while not self.stopped.is_set():
                     try:
                         self.q.put((x, flag), timeout=0.1)
+                        self.played = end             # (after it's handed over: a real device changes when it does)
                         break
                     except queue.Full:
                         pass

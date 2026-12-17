@@ -65,6 +65,7 @@ jobs:
         with:
           browsers: ${{ matrix.browser }}
       # LEADERTAPE_E2E_ON_A_RUNNER skips one test, a made file playing on: its timing can't be met on these runners.
+      # And it gives two others longer (how fast a cover is revealed, how soon a save is answered): issue #73.
       # It runs on a Mac; the note above it in tests/test_e2e.py says why.
       # Re-run with "Enable debug logging" ticked, a failed test's trace, screenshots and console are kept (recording
       # them slows the tests by a third, so not every time), for `npx playwright show-trace`.
