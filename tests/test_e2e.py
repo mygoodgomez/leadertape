@@ -3805,6 +3805,29 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     other.close()
 
 
+@pytest.mark.looks("Record.tsx", "Shell.tsx")
+def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server, page):
+    """The Mac takes a moment to list its interfaces as the app opens: until then New rip's "Record it now" and the
+    sidebar's Interface are as tall as they'll be with one, so nothing under or over them moves as it's found."""
+    from playwright.sync_api import expect
+    held, listed = [], []
+    page.route("**/api/record/inputs*", lambda route: route.continue_() if listed else held.append(route))
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(record_server)
+    foot = page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile("^Interface"))
+    record = page.get_by_role("button", name="Record", exact=True)
+    expect(page.get_by_text("Loading interfaces")).to_have_count(2)
+    expect(page.get_by_text("of disk space")).to_be_visible()
+    places = lambda: (foot.bounding_box()["height"], record.bounding_box()["y"])  # noqa: E731
+    waiting = places()
+    listed.append(True)
+    for route in held:
+        route.continue_()
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    expect(foot).to_contain_text("Test input")
+    assert places() == pytest.approx(waiting, abs=0.5)
+
+
 def test_the_monitor_button_in_the_browser(record_server, page):
     """Monitor, beside the meters on New rip, Settings › Recording, a rip's own Record box and while it records: off
     until first turned on, then as it was left, the same on every page (and no row for it among the settings).
