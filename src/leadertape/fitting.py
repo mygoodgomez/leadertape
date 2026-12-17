@@ -32,7 +32,7 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
         return Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
     lengths = [t.duration for t in rel.tracks]
     if not any(lengths):
-        return Checked(fits=None, says="Its tracks have no lengths, so it can't be checked against the recording.")
+        return Checked(fits=None, says="It has no track lengths, so it can't be checked against the recording.")
     db = sound(recording, start)
     fit = recorded.fit(lengths, db)
     if fit.adds_up:

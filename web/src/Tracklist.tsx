@@ -166,11 +166,11 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
   return (
     <div className="@container">
       <div className="mb-2 flex items-baseline justify-between gap-4">
-        <Label>A release link, the tracks typed, or what to search for</Label>
+        <Label>Search for the release, or paste its link, or type its tracks</Label>
         <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
       </div>
       <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
-        aria-label="Release info" placeholder="Paste or type here"
+        aria-label="Release info" placeholder="Artist and album, or the catalogue number"
         className={cx("block w-full resize-y border border-ink bg-panel px-3 py-2 font-mono text-[13px] leading-relaxed",
           "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
       <div className="mt-4 text-xs" aria-live="polite">

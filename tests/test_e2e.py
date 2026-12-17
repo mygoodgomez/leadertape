@@ -5021,7 +5021,7 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     server, ferric, brainz = search_server
     page.goto(server)
     box = page.get_by_label("Release info")
-    expect(page.get_by_text("A release link, the tracks typed, or what to search for")).to_be_visible()
+    expect(page.get_by_text("Search for the release, or paste its link, or type its tracks")).to_be_visible()
     box.fill("hal")
     expect(page.get_by_text("Keep typing to search: 4 characters or more.")).to_be_visible()
     box.fill("halden ross night shift")
@@ -5057,7 +5057,7 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     rows.nth(0).get_by_role("button").click()
     expect(box).to_have_value(EP)
     expect(box).not_to_be_focused()
-    expect(page.get_by_text("Its tracks, their lengths and the cover come with it.")).to_be_visible()
+    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible()      # (TEST releases have no cover)
     expect(page.get_by_text("Ferric Records // FER004 // 2019")).to_be_visible()
     expect(page.get_by_text("“ID tracks” will start by itself when the recording is in.")).to_be_visible()
     box.evaluate("(el) => el.scrollIntoView()")                 # (for the screenshots)

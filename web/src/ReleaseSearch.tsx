@@ -303,7 +303,9 @@ export function PickedCard({ pressing: p, onBack, children }: { pressing: Pressi
         <p className="truncate text-sm">{p.artist}</p>
         <p className="truncate text-mute">{[p.label, p.catno, p.year].filter(Boolean).join(" // ")}</p>
         <Format pressing={p} country />
-        <p className="flex items-baseline gap-1.5 text-ink-2"><Icon name="check" className="size-3 shrink-0 translate-y-0.5" />Its tracks, their lengths and the cover come with it.</p>
+        <p className="flex items-baseline gap-1.5 text-ink-2"><Icon name="check" className="size-3 shrink-0 translate-y-0.5" />{p.cover ? "Its tracks and the cover come with it." : "Its tracks come with it."}</p>
+        {/* (Not "their lengths": whether it has them isn't known until it's read, which the check against the
+            recording does, and says so when it hasn't.) */}
         {children}
         <Credit pressing={p} className="pt-1" />
       </div>

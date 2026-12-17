@@ -363,7 +363,7 @@ def test_a_release_with_no_lengths_isnt_held(client, ferric):
     job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif",
                                             "tracklist_text": TEST_PRESSING}).json()["id"]
     job = wait(client, job_id, checked)
-    assert job["fit"]["state"] == "unknown" and "no lengths" in job["fit"]["says"]
+    assert job["fit"]["state"] == "unknown" and "no track lengths" in job["fit"]["says"]
     assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
 
 
