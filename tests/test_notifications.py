@@ -270,6 +270,7 @@ def test_a_take_that_stops_at_the_end_of_the_record_notifies(client, sent, tmp_p
     client.post("/api/record", json={"stop_at_end": True})
     result = client.recorder.wait(120)["result"]
     assert result["reason"] == "end"
+    assert result["seconds"] < len(take) / T.SR - 60                # a minute after the music, not the file's end
     assert len(heard(sent)) == 1 and sent[0].startswith("Needle's up: Recording, ") and sent[0].endswith(" recorded")
 
 

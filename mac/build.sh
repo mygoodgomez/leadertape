@@ -323,17 +323,21 @@ if [ "$IDENTITY" = - ]; then
   echo "ad hoc (LEADERTAPE_SIGN_IDENTITY is unset)"
 else
   entitlements > "$WORK/python.entitlements"
-  stamp=(--timestamp)
+  # The time comes from Apple, asked for each file: most of signing's time. A build for checks is never handed out, so
+  # it goes without.
+  if [ -n "$CHECK_HOOKS" ]; then stamp=(--timestamp=none); else stamp=(--timestamp); fi
   echo "as $IDENTITY"
 fi
 sign() { codesign --force --sign "$IDENTITY" --options runtime "${stamp[@]}" "$@" 2>&1 | { grep -v "replacing existing signature" || true; } >&2; }
+# The libraries, and then the programs that load them. `file` is asked of every file at once: asked of each on its own,
+# over four thousand times, it took most of the build. (A universal one has a line for each architecture too.)
 n=0
-while IFS= read -r -d '' f; do
-  case $(file -b "$f") in
-    *Mach-O*executable*) ;;                                     # the programs after the libraries they load
-    *Mach-O*) sign "$f"; n=$((n + 1)) ;;
-  esac
-done < <(find "$RES" -type f -print0)
+while IFS= read -r f; do
+  sign "$f"
+  n=$((n + 1))
+done < <(find "$RES" -type f -print0 | xargs -0 file -N | grep -v ' (for architecture ' |
+         sed -n -e '/: .*Mach-O.*executable/d' -e 's/: Mach-O.*//p')
+[ "$n" -gt 0 ] || { echo "no libraries found to sign" >&2; exit 1; }
 sign "$RES/bin/ffmpeg" "$RES/bin/ffprobe"                         # static: no libraries but macOS's own
 sign --entitlements "$WORK/python.entitlements" "$P/bin/python3.13"
 leftover=$(find "$RES" -type f -perm +111 -print0 | xargs -0 file | grep 'Mach-O.*executable' | cut -d: -f1 |

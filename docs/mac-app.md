@@ -639,8 +639,7 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
 
 | What | How |
 |---|---|
-| The engine and the page | `.venv/bin/pytest` (`LEADERTAPE_REQUIRE_E2E=1` so the browser tests can't be skipped) |
-| The page in Safari's engine | `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (`.venv/bin/playwright install webkit` once). The app's window is WebKit, and the tests grew up in Chromium, so keep this run passing; four at a time, as the recording tests need the cores |
+| The engine and the page | `.venv/bin/pytest` (`LEADERTAPE_REQUIRE_E2E=1` so the browser tests can't be skipped). The browser tests run in Safari's engine (`.venv/bin/playwright install webkit` once), as the app's window is WebKit |
 | The shell's logic | `swift test` in `mac/` (`mac/Tests/LeadertapeTests`: the lines, the ports, the token, the menu bar item, System Settings, where it's running from, updates) |
 | The app itself | `mac/check.sh` |
 | Only the app shows it | in a browser: `leadertape serve --fake-host` ([the pretend app](#the-bridge)), with `--fake-input` for a pretend interface |

@@ -23,8 +23,8 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 - **Python 3.13 by name.** `"$(brew --prefix)/bin/python3.13" -m venv .venv`, then `.venv/bin/pip install -e '.[dev]'`
   (installing builds the page too, with Node.js). Homebrew's plain `python3` may be newer than Leadertape is tested
   on.
-- **The browsers for the tests:** `.venv/bin/playwright install chromium webkit`, once, and again whenever Playwright
-  is updated (every browser test then fails with "Executable doesn't exist").
+- **The browser for the tests:** `.venv/bin/playwright install webkit` (Safari's engine), once, and again whenever
+  Playwright is updated (every browser test then fails with "Executable doesn't exist").
 - **`site/`'s tools** come from `npm ci` in `site/`; its scripts run it if needed.
 - **The Mac app's build cache** is `mac/.cache` (Python, ffmpeg, Sparkle and the build tools, several hundred MB,
   git-ignored). In a new worktree, clone it from the main checkout first, so the first build doesn't start from
@@ -44,25 +44,33 @@ need:
 
 | A change to | Run | Takes about |
 |---|---|---|
-| anything | `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest` (the browser tests can't be skipped) | 4 minutes |
-| the page (`web/`) | `npm run typecheck` in `web/`, and the browser tests in Safari's engine: `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (four at a time: the recording tests need the cores) | 1¼ minutes |
+| anything | `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest` (the browser tests, in Safari's engine, can't be skipped) | 2 minutes; 1¼ with `--ignore=tests/test_release.py`, for what no release is made from |
+| the page (`web/`) | `npm run typecheck` in `web/` | seconds |
 | `server/schemas.py` | `.venv/bin/python -m leadertape.server.openapi`, and commit `web/src/api.gen.ts` | |
 | the Mac app (`mac/`), or what it shows of the engine | `swift test` in `mac/` (run `mac/sparkle.sh` once first), then `mac/check.sh`, which builds the app for checks and runs it on a pretend interface | seconds, then 3 minutes |
 | `site/` | `site/check.sh` (the Worker on this Mac, nothing online) | 10 seconds |
 
 - **Before a pull request merges, `./checks.sh <number>` runs its checks on a Mac** and posts the result on its head
   commit as the "Checks on a Mac" status, which is required to merge. It checks out that commit in a temporary
-  worktree with its own venv, runs what the table above asks for of what the pull request changes (all of it but the
-  waiting tests three times, below), and puts the counts in the status. Run it again after every push: a status
-  belongs to one commit.
-- **On GitHub, every push to `main` runs the checks too** (`.github/workflows/checks.yml`), on a clean machine with
-  the ffmpeg the app ships, side by side on several runners: the engine with the page's types and `swift test`, the
-  browser tests in Chromium and Safari's engine, the release tests and `site/check.sh`. A failed run shows on `main`'s
-  commit. Not on pull requests: a free repo's macOS runners are few, so runs waited half an hour or more, or were
-  cancelled before they started. To try a pull request that isn't to be run on a Mac (one from a fork), push its
-  commits to a branch here and run the workflow by hand on that branch (Actions, Checks, Run workflow). On a runner
-  two tests are skipped: writing AVIF (the app's ffmpeg has no AV1 encoder), and a made file playing on (the note
-  above it says why).
+  worktree with its own venv, runs what the pull request's changes need, side by side, and puts the counts in the
+  status, or first what failed, by name. Run it again after every push: a status belongs to one commit. Run again on
+  the same commit, it repeats only what didn't pass (`--all`: everything).
+- **What it leaves out, for a change that can't matter to it:** the release tests, unless something a release is made
+  from changes; the engine's tests of the audio, when only the page does; the browser tests, when only `mac/`, the
+  engine's tests or the audio's own modules do; and the browser tests marked `looks` (how something looks or moves, or
+  that playback never stands still), unless one of the files they name does, or they do. `./checks.sh --what FILE...`
+  says what a change to those files runs. A change to `.github/`, `checks.sh`, `pyproject.toml` or `tests/conftest.py`
+  runs every part, and so does `main`. A new test of how something looks is marked with the files in `web/src` it's
+  of; a new test file of the audio goes in `checks.sh`'s `AUDIO_TESTS`.
+- **`mac/check.sh` needs the screen unlocked and no Leadertape open.** `checks.sh` asks first, and stops at once if not.
+- **On GitHub, every push to `main` runs the checks too** (`.github/workflows/checks.yml`), on a clean machine with the
+  ffmpeg the app ships, side by side on several runners: the engine with the page's types and `swift test`, the browser
+  tests, the release tests and `site/check.sh`. A failed run shows on `main`'s commit. One whose jobs were only
+  cancelled, "not acquired by Runner", found no Mac free at GitHub: run those jobs again. Not on pull requests: a free
+  repo's macOS runners are few, so runs waited half an hour or more, or were cancelled before they started. To try a
+  pull request that isn't to be run on a Mac (one from a fork), push its commits to a branch here and run the workflow
+  by hand on that branch (Actions, Checks, Run workflow). On a runner two tests are skipped: writing AVIF (the app's
+  ffmpeg has no AV1 encoder), and a made file playing on (the note above it says why).
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
   by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
   pull request says which and why.
