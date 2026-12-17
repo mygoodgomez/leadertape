@@ -643,14 +643,14 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
 
 | What | How |
 |---|---|
-| The engine and the page | `.venv/bin/pytest` (`LEADERTAPE_REQUIRE_E2E=1` so the browser tests can't be skipped) |
-| The page in Safari's engine | `LEADERTAPE_E2E_BROWSER=webkit .venv/bin/pytest -n 4 tests/test_e2e.py` (`.venv/bin/playwright install webkit` once). The app's window is WebKit, and the tests grew up in Chromium, so keep this run passing; four at a time, as the recording tests need the cores |
+| The engine and the page | `.venv/bin/pytest` (`LEADERTAPE_REQUIRE_E2E=1` so the browser tests can't be skipped). The browser tests run in Safari's engine (`.venv/bin/playwright install webkit` once), as the app's window is WebKit |
 | The shell's logic | `swift test` in `mac/` (`mac/Tests/LeadertapeTests`: the lines, the ports, the token, the menu bar item, System Settings, where it's running from, updates) |
 | The app itself | `mac/check.sh` |
 | Only the app shows it | in a browser: `leadertape serve --fake-host` ([the pretend app](#the-bridge)), with `--fake-input` for a pretend interface |
 
 **`mac/check.sh`** builds the app for checks (`--no-build` checks `dist/Leadertape.app` as it is; `--screenshot` takes
-one of the window, which needs Screen Recording for the app the script runs in) and launches it on a pretend interface
+one of the window, which needs Screen Recording for the app the script runs in), first making sure that the screen isn't
+locked and no Leadertape is open (`--can-run` says only that), and launches it on a pretend interface
 (a made-up side, played in real time), with everything Leadertape keeps and its logs in a temporary folder, never the
 person's own. Its header lists everything it sees: the bundle's icon, licences and build number; the launch screen and
 the page's `ready`; recording, stopping and the rip; the Mac kept awake; notifications; the switches; the menu bar

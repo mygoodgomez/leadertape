@@ -3,11 +3,19 @@
 # status, which the ruleset on main requires before a pull request merges.
 #
 #   ./checks.sh [pull request number]      (default: the open pull request of the branch checked out here)
+#   ./checks.sh --all [number]             runs again what passed already on the same commit, too
+#   ./checks.sh --what FILE...             only says what a change to these files runs
 #
-# What runs is what AGENTS.md's "Checking a change" asks for, chosen from what the pull request changes (below): the
-# whole suite with the browser tests required, the page's types and the browser tests in Safari's engine, the Swift
-# tests and mac/check.sh, site/check.sh. Not the waiting tests three times: run those by hand when a test that waits
-# on something changes (AGENTS.md says how).
+# What runs is chosen from what the pull request changes ("What a change runs", below; AGENTS.md's "Checking a change"
+# is the same in words): the suite, with the browser tests in Safari's engine; the page's types; the release tests; the
+# Swift tests and mac/check.sh; site/check.sh. Not the waiting tests three times: run those by hand when a test that
+# waits on something changes (AGENTS.md says how). Everything runs on main (.github/workflows/checks.yml).
+#
+# What doesn't get in another's way runs side by side: all but mac/check.sh, which plays a record in real time in the
+# app's own window, and so runs last, alone, on the app built beside the rest. Before anything, it's asked whether it
+# can run at all: not with the screen locked or a Leadertape open, so then nothing is run, and the status says why.
+#
+# Run again on the same commit, only what didn't pass runs, and the status says which were from before.
 #
 # The commit checked is the pull request's branch as it is on GitHub when the run starts. Just after a push, GitHub
 # takes a few seconds to move the pull request on to it, so the run waits for that (up to two minutes), or it would
@@ -16,13 +24,61 @@
 #
 # That commit is checked out in a temporary worktree with its own venv, so the page is built and the tests run from
 # exactly that commit, whatever is checked out or changed here: the status says that commit passed.
-# The status is pending while it runs, then success or failure with the counts; a run stopped early says so. The log
-# is kept in ~/Library/Logs/leadertape-checks. The tests point Leadertape's folders at temporary ones themselves.
+# The status is pending while it runs, then success or failure with the counts, what failed first, by name; a run
+# stopped early says so. Each run's log is kept in ~/Library/Logs/leadertape-checks. The tests point Leadertape's
+# folders at temporary ones themselves.
 set -euo pipefail
 
 CONTEXT="Checks on a Mac"
+
+# The app is built and checked signed ad hoc, whoever runs this and whatever their shell sets: the maintainer's
+# Developer ID is for what's released or installed (mac/release.sh, mac/install.sh).
+unset LEADERTAPE_SIGN_IDENTITY LEADERTAPE_NOTARY_PROFILE
+
+# ---- What a change runs. In doubt, more: a file this doesn't know runs the engine's tests and the browser tests.
+#
+# The engine's tests of the audio itself, which nothing in web/ can change.
+AUDIO_TESTS="audio clean coreaudio crackle levels limiter live loud make_progress rig"
+# The engine's modules that the page never sees: what they do to the sound, not what's said or shown of it.
+AUDIO_ONLY='src/leadertape/(clean|clicks|coreaudio|crackle|limiter|rig)\.py'
+choose() {   # the files changed, one a line: sets everything, suite, browsers, audio, types, release, app and site
+  local changed=$1
+  touched() { grep -qE "$1" <<<"$changed" && echo true || echo false; }      # any of these
+  other() { grep -qvE "$1" <<<"$changed" && echo true || echo false; }       # anything but these
+  everything=$(touched '^(\.github/|checks\.sh$|pyproject\.toml$|hatch_build\.py$|tests/(conftest|takes)\.py$)')
+  either() { [ "$everything" = true ] && echo true || "$@"; }
+  local docs='docs/|site/|[^/]+\.md$|LICENSE$'
+  suite=$(either other "^($docs)")
+  types=$suite
+  browsers=$(either other "^($docs|mac/|$AUDIO_ONLY|tests/test_[a-z_]+\.py$)")
+  [ "$(touched '^tests/test_e2e\.py$')" = false ] || browsers=true
+  audio=$(either other "^($docs|web/|tests/test_e2e\.py$)")
+  release=$(either touched '^(mac/|CHANGELOG\.md|LICENSE|tests/test_release\.py)')
+  app=$(either touched '^mac/')
+  site=$(either touched '^(site/|web/src/moving-paper\.|web/src/index\.css)')   # the site has the page's moving dots
+}
+what() {     # what `choose` chose, in words
+  local w=""
+  if [ "$suite" = true ]; then
+    w="suite"
+    [ "$browsers" = true ] || w="$w without the browser tests"
+    [ "$audio" = true ] || w="$w without the audio's"
+  fi
+  [ "$types" = false ] || w="$w; types"
+  [ "$release" = false ] || w="$w; release"
+  [ "$app" = false ] || w="$w; app and swift; mac/check.sh"
+  [ "$site" = false ] || w="$w; site"
+  echo "${w:-nothing: docs only}" | sed 's/^; //'
+}
+ALL=
+case ${1:-} in
+  --what) shift; choose "$(printf '%s\n' "$@")"; what; exit ;;
+  --all) ALL=1; shift ;;
+esac
+
 HERE_BRANCH=$(git rev-parse --abbrev-ref HEAD)     # what's checked out where it's run, before going to the main checkout
 HERE_SHA=$(git rev-parse HEAD)
+HERE=$(cd "$(dirname "$0")" && pwd)                # this checks.sh's own checkout, whose mac/check.sh it asks
 if [ $# -gt 0 ]; then
   PR=$1
 else
@@ -60,7 +116,8 @@ git cat-file -e "$SHA^{commit}"
 
 LOGS=~/Library/Logs/leadertape-checks
 mkdir -p "$LOGS"
-LOG="$LOGS/$PR-${SHA:0:12}.log"
+LOG="$LOGS/$PR-${SHA:0:12}-$(date +%Y%m%d-%H%M%S).log"       # one for each run: a pass never writes over a failure
+PASSED="$LOGS/$PR-$SHA.passed"                                # what has passed on this commit, for a run after
 WORK=$(cd "$(mktemp -d -t leadertape-checks)" && pwd -P)   # its real path: npm ci --prefix (mac/build.sh) fails through /var → /private/var
 TREE="$WORK/leadertape"
 
@@ -83,15 +140,20 @@ stop_ibtoold() {
 }
 
 posted=""
+STEPS=()                  # the process groups of the steps running side by side
 finish() {
   local code=$?
   if [ -z "$posted" ]; then
     status error "Stopped before the end (exit $code): see $(basename "$LOG") on the Mac" || true
     echo "checks.sh: stopped before the end; the status says so. Log: $LOG" >&2
   fi
+  local p
+  for p in ${STEPS[@]+"${STEPS[@]}"}; do kill -TERM -- "-$p" 2> /dev/null || true; done     # what still runs beside it
+  for p in ${STEPS[@]+"${STEPS[@]}"}; do wait "$p" 2> /dev/null || true; done
   cd "$MAIN"
   stop_ibtoold
   git worktree remove --force "$TREE" 2> /dev/null || true
+  git worktree remove --force "$WORK/app" 2> /dev/null || true
   rm -rf "$WORK"
 }
 trap finish EXIT
@@ -105,69 +167,128 @@ if [ "$(git merge-base origin/main "$SHA")" != "$(git rev-parse origin/main)" ];
   echo "Note: the branch isn't up to date with main; this checks the branch as it is."
 fi
 
-# What changed, and what that needs. A change to .github/ runs everything, as .github/workflows/checks.yml does on
-# main.
-CHANGED=$(git diff --name-only "$(git merge-base origin/main "$SHA")" "$SHA")
+BASE=$(git merge-base origin/main "$SHA")
+CHANGED=$(git diff --name-only "$BASE" "$SHA")
 echo "Changed:"; sed 's/^/  /' <<<"$CHANGED"
-touched() { grep -qE "$1" <<<"$CHANGED" && echo true || echo false; }      # any of these
-other() { grep -qvE "$1" <<<"$CHANGED" && echo true || echo false; }       # anything but these
-all=$(touched '^\.github/')
-either() { [ "$all" = true ] && echo true || "$@"; }
-engine=$(either other '^(docs/|site/|[^/]+\.md$)')
-browsers=$(either touched '^(src/|web/|tests/|pyproject\.toml)')
-release=$(either touched '^(mac/|pyproject\.toml|CHANGELOG\.md|LICENSE|tests/test_release\.py|tests/conftest\.py)')
-swift=$(either touched '^mac/(Sources|Tests|Package)')
-app=$(either touched '^mac/')
-site=$(either touched '^(site/|web/src/moving-paper\.|web/src/index\.css)')     # the site has the page's moving dots
+choose "$CHANGED"
+echo "To run: $(what)"
+[ "$browsers" = false ] || echo "Of the browser tests marked \`looks\`, only those of what changed (tests/conftest.py)."
+
+# ---- The steps. One that passed on this commit before, with the same command, isn't run again (--all: it is).
+results=() failures=()
+failed=0
+before() {   # name, command...: what it said when it passed before, if it did
+  [ -z "$ALL" ] && [ -f "$PASSED" ] && awk -F'\t' -v n="$1" -v c="$(shift; cksum <<<"$*")" \
+    '$1 == n && $2 == c { said = $3; found = 1 } END { if (found) print said; exit !found }' "$PASSED"
+}
+needed() { ! before "$@" > /dev/null; }
+counts() {   # what pytest said on its last line, such as "747 passed, 2 skipped"; nothing if it isn't pytest's
+  grep -E '^[0-9].* in [0-9.]+s' "$1" | tail -1 | grep -Eo '[0-9]+ (passed|failed|skipped|errors?|xfailed|xpassed)' |
+    paste -sd, - | sed 's/,/, /g' || true
+}
+names() {    # what failed, by name, from a log: pytest's, mac/check.sh's and site/check.sh's ways of saying it
+  sed -nE -e 's/^(FAILED|ERROR) tests\/[^:]*::(test_)?([^ ]*).*/\3/p' -e 's/^(FAILED|FAIL:) +(.*)/\2/p' \
+          -e 's/^✘ Test ([^ ]*) .*failed.*/\1/p' "$1" | awk '!seen[$0]++' | head -5 | paste -sd, - | sed 's/,/, /g' || true
+}
+started_at=$(date +%s)
+took() { local s=$(( $(date +%s) - started_at )); printf '%d:%02d' $(( s / 60 )) $(( s % 60 )); }
+beside() {   # name, command...: started, to run beside the rest; `gather` waits for it
+  local name=$1 n=${#STEPS[@]}
+  NAMES[n]=$name
+  shift
+  COMMANDS[n]="$*"
+  set -m                                  # a process group of its own, so it can be stopped whole, and gets Ctrl-C
+  ( "$@"; code=$?; echo "$code" > "$WORK/step$n.code"; exit $code ) > "$WORK/step$n.log" 2>&1 < /dev/null &
+  STEPS[n]=$!
+  set +m
+  echo "   $(took)  started: $name"
+}
+gather() {   # waits for every step started, and says how each went, in order
+  local n said bad
+  for n in ${STEPS[@]+"${!STEPS[@]}"}; do
+    wait "${STEPS[n]}" 2> /dev/null || true
+    echo; echo "== ${NAMES[n]}"
+    cat "$WORK/step$n.log"
+    said=$(counts "$WORK/step$n.log")
+    if [ "$(cat "$WORK/step$n.code" 2> /dev/null)" = 0 ]; then
+      results+=("${NAMES[n]}: ${said:-ok}")
+      printf '%s\t%s\t%s\n' "${NAMES[n]}" "$(cksum <<<"${COMMANDS[n]}")" "${said:-ok}" >> "$PASSED"
+    else
+      bad=$(names "$WORK/step$n.log")
+      failures+=("${NAMES[n]}: FAILED${said:+ ($said)}${bad:+: $bad}")
+      failed=1
+    fi
+    echo "   $(took)  done: ${NAMES[n]}"
+  done
+  STEPS=()
+}
+NAMES=() COMMANDS=()
+step() {     # name, command...: beside the rest, unless it passed before
+  local said
+  if said=$(before "$@"); then results+=("$1: $said (before)"); echo "   $1 passed on this commit before: $said"
+  else beside "$@"; fi
+}
+
+SUITE=(env LEADERTAPE_REQUIRE_E2E=1 LEADERTAPE_CHANGED_SINCE="$BASE" .venv/bin/pytest -q --ignore=tests/test_release.py)
+[ "$browsers" = true ] || SUITE+=(--ignore=tests/test_e2e.py)
+[ "$audio" = true ] || for t in $AUDIO_TESTS; do SUITE+=("--ignore=tests/test_$t.py"); done
+RELEASE=(.venv/bin/pytest -q -n 2 tests/test_release.py)
+TYPES=(npm --prefix web run typecheck)
+APP=(bash -c 'mac/build.sh --check-hooks && cd mac && swift test')     # one after the other: they share a build folder
+CHECK=(mac/check.sh --no-build)
+SITE=(site/check.sh)
+
+# What can't pass is said now, not after the rest: mac/check.sh, with the screen locked or a Leadertape open.
+[ "$app" = true ] && needed mac/check.sh "${CHECK[@]}" && check_app=true || check_app=false
+if [ "$check_app" = true ] && ! why=$("$HERE/mac/check.sh" --can-run); then
+  echo; echo "== Not run: mac/check.sh can't be, now. $why"
+  status error "Not run: $why"
+  posted=1
+  exit 1
+fi
 
 echo; echo "== Setting up, from ${SHA:0:12}"
 git worktree add -q --detach "$TREE" "$SHA"
 cd "$TREE"
 [ -d "$MAIN/mac/.cache" ] && cp -cR "$MAIN/mac/.cache" mac/.cache      # an APFS clone: instant, no extra space
-"$(brew --prefix)/bin/python3.13" -m venv .venv
-.venv/bin/pip install -q --upgrade pip
-.venv/bin/pip install -q -e '.[dev]'                                     # builds the page too
-test -f src/leadertape/server/static/index.html
+# The app for mac/check.sh is built in a copy of its own, beside the rest: building writes the page that the browser
+# tests are being served. The Swift tests run there after it, so mac/check.sh's own run of them has nothing to build.
+if [ "$check_app" = true ]; then
+  git worktree add -q --detach "$WORK/app" "$SHA"
+  [ -d mac/.cache ] && cp -cR mac/.cache "$WORK/app/mac/.cache"
+  cd "$WORK/app"
+  beside "app and swift" "${APP[@]}"                  # (never "before": the app is made anew for each run)
+  cd "$TREE"
+fi
+# The venv, the page and its tools: for the suite, the types and the release tests, if any of them is to run.
+if { [ "$suite" = true ] && needed suite "${SUITE[@]}"; } || { [ "$types" = true ] && needed types "${TYPES[@]}"; } ||
+   { [ "$release" = true ] && needed release "${RELEASE[@]}"; }; then
+  "$(brew --prefix)/bin/python3.13" -m venv .venv
+  .venv/bin/pip install -q --upgrade pip
+  .venv/bin/pip install -q -e '.[dev]'                                   # builds the page too
+  test -f src/leadertape/server/static/index.html
+  [ "$browsers" = false ] || .venv/bin/playwright install webkit > /dev/null
+fi
+echo "   $(took)  set up"
 
-results=()
-failed=0
-counts() {   # what pytest said at the end of a log, such as "747 passed, 2 skipped"; nothing if it isn't pytest's
-  grep -Eo '[0-9]+ (passed|failed|skipped|errors?|xfailed|xpassed)' "$1" | tail -4 | paste -sd, - | sed 's/,/, /g' || true
-}
-run() {   # name, then the command; adds "name: what pytest said, or ok" to the results
-  local name=$1; shift
-  echo; echo "== $name"
-  local out="$WORK/step.log" said
-  if "$@" 2>&1 | tee "$out"; then
-    said=$(counts "$out")
-    results+=("$name: ${said:-ok}")
-  else
-    said=$(counts "$out")
-    results+=("$name: FAILED${said:+ ($said)}")
-    failed=1
-  fi
-}
-
-if [ "$engine" = true ] || [ "$browsers" = true ] || [ "$release" = true ]; then
-  .venv/bin/playwright install chromium webkit > /dev/null
-  run "suite" env LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q
-fi
-if [ "$engine" = true ]; then
-  run "types" bash -c 'cd web && npm run typecheck'
-fi
-if [ "$browsers" = true ]; then
-  run "webkit" env LEADERTAPE_E2E_BROWSER=webkit LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q -n 4 tests/test_e2e.py
-fi
-if [ "$swift" = true ]; then
-  run "swift" bash -c 'mac/sparkle.sh && cd mac && swift test'
-fi
+[ "$suite" = false ] || step "suite" "${SUITE[@]}"
+[ "$types" = false ] || step "types" "${TYPES[@]}"
+[ "$release" = false ] || step "release" "${RELEASE[@]}"
+[ "$site" = false ] || step "site" "${SITE[@]}"
+gather
+app_made=$(cat "$WORK/step0.code" 2> /dev/null || echo 1)      # the app's was the first step, if there was one
 if [ "$app" = true ]; then
-  stop_ibtoold
-  run "mac/check.sh" mac/check.sh
+  # Last, and alone. (Not if the app or its Swift tests failed: that has been said.)
+  if [ "$check_app" = false ] || [ "$app_made" = 0 ]; then
+    [ "$check_app" = false ] || cd "$WORK/app"
+    step "mac/check.sh" "${CHECK[@]}"
+    gather
+    cd "$TREE"
+  else
+    failures+=("mac/check.sh: not run")
+  fi
 fi
-if [ "$site" = true ]; then
-  run "site" site/check.sh
-fi
+results=(${failures[@]+"${failures[@]}"} ${results[@]+"${results[@]}"})
 [ ${#results[@]} -gt 0 ] || results=("nothing to check: docs only")
 
 summary=$(printf '%s; ' "${results[@]}"); summary=${summary%; }

@@ -4,7 +4,12 @@ Screenshots of each screen, light and dark, at two window sizes, go to $LEADERTA
 What a failed test saw (a screenshot of each page, the console, a trace) goes to $LEADERTAPE_FAILURES if set,
 or to failed/ in $LEADERTAPE_SHOTS.
 
-The browser is Chromium, or $LEADERTAPE_E2E_BROWSER: `webkit`, the engine of Safari and of the Mac app's window.
+The browser is WebKit, the engine of Safari and of the Mac app's window. $LEADERTAPE_E2E_BROWSER names another, by hand
+(`chromium`, once Playwright has installed it): no check runs in one.
+
+A test marked `looks(FILE, …)` checks how something looks or moves, or that playback never stands still, not what
+Leadertape does. They all run on main and in a plain `pytest`; on a pull request, only those whose files (in web/src)
+it changes, or that it changes themselves (conftest.py, LEADERTAPE_CHANGED_SINCE).
 """
 
 import contextlib
@@ -34,7 +39,10 @@ pytestmark = pytest.mark.skipif(bool(page_problem), reason=page_problem or "")
 # How long Record may take to answer, and so to open the rip's page: as long as the app lets the recorder take to
 # start (a process of its own, which on a busy machine can take more than the 5 s an expect waits by default).
 STARTS = READY_S * 1000
-ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "chromium"      # what the tests run in: chromium or webkit
+ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "webkit"        # what the tests run in
+# On one of GitHub's runners (checks.yml), where a test can take five times as long as on a Mac: the few limits on how
+# long something may take that a runner can't keep to are longer there (issue #73). On a Mac they're what they were.
+ON_A_RUNNER = os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1"
 # To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
 TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
 # Nothing the pages play reaches the speakers. Chromium is started muted; WebKit can't be, so in every page the
@@ -757,6 +765,7 @@ def test_review_by_keyboard_in_the_browser(server, page):
     saved = page.get_by_text("Saved · Undo with ⌘Z")
     idle = page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    answered = 20_000 if ON_A_RUNNER else 5_000          # how long a save or an undo may take to be answered
 
     def undo(timeout):
         with page.expect_response(is_edit, timeout=timeout) as answer:
@@ -790,10 +799,10 @@ def test_review_by_keyboard_in_the_browser(server, page):
             return answer;
         };
     }""")
-    with page.expect_response(is_edit, timeout=5_000):
+    with page.expect_response(is_edit, timeout=answered):
         page.keyboard.press("Shift+ArrowLeft")
     assert first()["start_set"]                         # the server has it, and the page doesn't know yet
-    undo(5_000)
+    undo(answered)
     assert len(edits) == 2
     page.evaluate("() => window.unhurried()")
     assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
@@ -805,11 +814,11 @@ def test_review_by_keyboard_in_the_browser(server, page):
     def nudged(key, track, edge):
         page.keyboard.press(key)
         page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
-        expect(saved).to_be_visible(timeout=5_000)
+        expect(saved).to_be_visible(timeout=answered)
         got = tracks()
         assert got[track][f"{edge}_set"], (key, track, edge)
         assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
-        undo(5_000)
+        undo(answered)
         assert not any(t["start_set"] or t["end_set"] for t in tracks())
 
     nudged("k", 0, "end")
@@ -863,6 +872,7 @@ def test_cleanup_in_the_browser(server, page):
     shoot(page, "2c-review-cleanup")
 
 
+@pytest.mark.looks("Cleanup.tsx", "Review.tsx", "Eq.tsx")
 def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     """The Cleanup box is in the inspector, 300 px wide whatever the window: Loudness's fields stay inside it, on
     one line under the choice, and nothing in the inspector is wider than it, at each width. The box keeps its
@@ -1217,6 +1227,7 @@ def cursor(button) -> str:
     return over[0]
 
 
+@pytest.mark.looks("Files.tsx", "Review.tsx")
 def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
     """Over a play or pause button the pointer's a hand, whichever it is now: on Done and in the review. A button
     of another kind keeps the arrow."""
@@ -1295,6 +1306,7 @@ def test_playing_a_made_file_in_the_browser(server, page):
 LEVELS = "[...document.querySelectorAll('[data-meter] [data-level]')].map((b) => +b.dataset.level)"
 
 
+@pytest.mark.looks("Files.tsx", "listening.ts", "player.ts")
 def test_a_playing_file_s_button_is_a_meter_in_the_browser(server, page):
     """Done: while a file plays, its play button shows three bars, low, mid and high, from what's playing; under
     the pointer it shows the pause it is. It's still the same button. No bars while it's paused, when the page is
@@ -1345,6 +1357,7 @@ def test_a_playing_file_s_button_is_a_meter_in_the_browser(server, page):
     assert page.evaluate(f"{AUDIO}.paused")
 
 
+@pytest.mark.looks("RecordingBox.tsx", "listening.ts", "player.ts")
 def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path, page):
     """A rip with no tracklist yet: while its recording plays, the Recording box's play button shows the three bars,
     as a made file's does; under the pointer, the pause it is. No bars with motion reduced, or once it's paused."""
@@ -1408,6 +1421,7 @@ def plays_on(page, where: str) -> None:
     assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
 
 
+@pytest.mark.looks("player.ts", "RecordingBox.tsx", "Review.tsx", "Waveform.tsx")
 def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
     """A click in a waveform plays from there, and it plays on: the playhead doesn't stop a moment after it starts and
     then carry on, in the Recording box nor in the review's zoomed view. (In WebKit, the engine of the Mac app's window,
@@ -1453,10 +1467,11 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
 # every time there (with Apple's virtual sound device as the output, and with BlackHole), never on a Mac, even with
 # every core busy. In Chromium it passed there twice, then failed: the runner was so starved that the page's own
 # 50 ms timer fired every 60–100 ms. Making the page guess the time between reports would hide a real stand-still,
-# which is what this test is for. So it runs on a Mac in both browsers: in the whole suite, and in AGENTS.md's WebKit
-# step. Only .github/workflows/checks.yml sets LEADERTAPE_E2E_ON_A_RUNNER. The test before (the recording, played
-# through Web Audio, not an <audio> element) still runs on the runners.
-@pytest.mark.skipif(os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1",
+# which is what this test is for. So it runs on a Mac. Only .github/workflows/checks.yml sets
+# LEADERTAPE_E2E_ON_A_RUNNER. The test before (the recording, played through Web Audio, not an <audio> element) still
+# runs on the runners.
+@pytest.mark.looks("Files.tsx")
+@pytest.mark.skipif(ON_A_RUNNER,
                     reason="its timing can't be met on GitHub's runners (see the note above it): run it on a Mac")
 def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
     """Done: a file played from its play button plays on: where it's got to doesn't stop a moment after it starts and
@@ -2020,6 +2035,7 @@ def test_help_balloons_in_a_modal_in_the_browser(server, page):
     expect(report).to_be_hidden()
 
 
+@pytest.mark.looks("Record.tsx", "Settings.tsx")
 def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     """What was the browser's tooltip is a help balloon everywhere, not only a label's. A button's comes up later
     than a label's, so moving to a button to press it doesn't bring one up on the way; just after one has gone the
@@ -2035,6 +2051,9 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     # Greyed out by release info that can't be read: its wrapper says why, after a button's wait.
     page.get_by_label("Release info").fill("1. First 1:00")
     expect(record).to_be_disabled()
+    # Once the input's level has been said, a second or two in: it goes over two lines, which moves Record down, out
+    # from under a pointer that's there already, and the balloon (rightly) doesn't come.
+    expect(page.get_by_text("The level's right")).to_be_visible(timeout=15_000)
     page.evaluate(BALLOON_TIMES)
     page.locator("[data-tip]", has=record).hover()
     expect(balloon).to_have_text("The release info can't be read: fix it, or empty the box.")
@@ -2073,6 +2092,7 @@ def tail_at(page) -> float:
     return page.get_by_role("tooltip").locator("svg").bounding_box()["x"]
 
 
+@pytest.mark.looks("Record.tsx")
 def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page):
     """On something wide, a balloon's tail points where the pointer is, not at its start, and a button in a line
     of advice brings up no balloon of the line's: the advice explains itself, the buttons are only buttons."""
@@ -2286,6 +2306,7 @@ WATCH_DECODES = """() => {
 }"""
 
 
+@pytest.mark.looks("RipStages.tsx", "Shell.tsx", "Rips.tsx")
 def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
     """A chip whose words change shows the new ones coming out of braille noise, its width held, the real words in the
     page throughout. Not a chip that's just been put on screen, and not for anyone who'd rather nothing moved."""
@@ -2342,6 +2363,7 @@ def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
     assert still.evaluate("window.decodes") == [] and not still.evaluate("window.brailleInText")
 
 
+@pytest.mark.looks("Ticker.tsx", "Shell.tsx")
 def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     """A recent rip's name too long for the sidebar scrolls, a character a step, while its row is pointed at or has
     the keyboard's focus, and snaps back to its ellipsis after. One that fits never moves. Nothing else in the row
@@ -2693,6 +2715,7 @@ REVEAL_STEPS = """(cover) => { window.revealSteps = []; window.revealWatch?.disc
     window.revealWatch.observe(cover, { attributes: true, attributeFilter: ['data-reveal'] }); }"""
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx")
 def test_a_cover_safari_hasnt_decoded_yet_in_the_browser(server, tmp_path, new_context):
     """Safari can say an image has loaded before its pixels can be read: drawn then, it's black. The cover's dither is
     made from a bitmap of it instead, so here, where every image drawn straight onto a canvas is black, it's still
@@ -2722,6 +2745,7 @@ def test_a_cover_safari_hasnt_decoded_yet_in_the_browser(server, tmp_path, new_c
     assert blue[2] > 150 and blue[0] < 90, small
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx", "Rips.tsx")
 def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     """A cover is shown as a dither of itself in four of its own colours, made at the size it's shown, over the
     image itself, which shows instead when the cover is pointed at or focused with the keyboard. One that was there
@@ -2759,6 +2783,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
 
     # Pointed at: up to the image in steps, each finer or in more colours than the last, then the image itself,
     # all in well under a second (by the page's clock); and back down the same steps when the pointer leaves.
+    at_most = 3000 if ON_A_RUNNER else 1000
     visibility = "(el) => getComputedStyle(el).visibility"
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     cover.hover()
@@ -2768,7 +2793,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     steps = page.evaluate("() => window.revealSteps")
     assert [s["step"] for s in steps] == ["1", "2", "3", "image"], steps
     assert steps[0]["width"] == small["width"] and steps[1]["width"] == steps[2]["width"] == 2 * small["width"], steps
-    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < at_most, steps
     page.evaluate(REVEAL_STEPS, cover.element_handle())
     page.mouse.move(600, 10)
     expect(cover).not_to_have_attribute("data-reveal", re.compile(r".*"))
@@ -2776,7 +2801,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     steps = page.evaluate("() => window.revealSteps")
     assert [s["step"] for s in steps] == ["3", "2", "1", "dither"], steps
     assert [s["width"] for s in steps] == [2 * small["width"], 2 * small["width"], small["width"], small["width"]], steps
-    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < 1000, steps
+    assert 3 * 85 <= steps[-1]["at"] - steps[0]["at"] < at_most, steps
     # With reduced motion, straight to the image and straight back.
     page.emulate_media(reduced_motion="reduce")
     page.evaluate(REVEAL_STEPS, cover.element_handle())
@@ -2817,6 +2842,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     assert "done" in stages and not {"placeholder", "coarse", "finer"} & set(stages), stages
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx", "Rips.tsx")
 @pytest.mark.parametrize("dpr", [1, 2, 1.5])
 def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path, new_context, dpr):
     """Pointed at, a cover's image shows exactly where its dither was, at every size a cover is shown, on a screen of
@@ -2844,6 +2870,7 @@ def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path,
             lined_up(c)
 
 
+@pytest.mark.looks("dither.ts", "ReleaseCover.tsx")
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
 def test_a_cover_develops_when_it_arrives(server, tmp_path, new_context, motion):
     """Art that arrives where there was none develops: the drawn record, a coarse dither, a finer one, the cover's
@@ -3082,6 +3109,7 @@ def test_what_the_browser_kept_under_the_old_name_in_the_browser(server, page):
         "another-app": "vinylrip-theme"}
 
 
+@pytest.mark.looks("Settings.tsx", "Record.tsx")
 def test_settings_recording_grows_with_the_pane_in_the_browser(server, page):
     """Settings › Recording: the interface's fields, its meters and their words are as wide as the pane, up to a
     width that reads well (56 rem for the fields, 100 characters for a hint), not a narrow column with room beside
@@ -3708,6 +3736,7 @@ WHERE = """els => Promise.all(els.map(async (el) => { const [a] = el.getAnimatio
     return [a.playState, a.currentTime, getComputedStyle(el).transform]; }))"""
 
 
+@pytest.mark.looks("ReleaseCover.tsx", "Record.tsx", "Rips.tsx", "Shell.tsx")
 def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar,
     in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
@@ -4745,6 +4774,7 @@ PAPER = """() => {
 }"""
 
 
+@pytest.mark.looks("Paper.tsx", "moving-paper.js", "moving-paper.css")
 def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_browser(server, page):
     """The page's dots move: the CSS's dots at their brightest, under a canvas in the paper's colour, light and dark,
     that covers the window and changes, in place of the CSS's still dots, not over them. While the window isn't the
@@ -4779,6 +4809,7 @@ def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_
 STATIC = "() => [...document.querySelectorAll('.paper-static > span')].filter((s) => !s.hidden).length"
 
 
+@pytest.mark.looks("Paper.tsx", "moving-paper.js")
 def test_the_dots_turn_into_characters_only_on_rips_and_to_review_in_the_browser(server, page):
     """The static (dots that turn into characters for a moment) is on Rips and To review, and not on New rip, where
     the haze alone moves: it's there at once on going to Rips, and gone at once on going back."""
@@ -4807,6 +4838,7 @@ CHECK_CENTRE = """(h) => { const r = h.parentElement.previousElementSibling.getB
     return [r.left + r.width / 2, r.top + r.height / 2]; }"""
 
 
+@pytest.mark.looks("Paper.tsx", "moving-paper.js")
 def test_each_flourish_runs_and_ends_in_the_browser(server, page):
     """Each of the five flourishes runs out across the dots as characters, and ends, leaving the dots as they were
     (New rip has no characters of its own); none throws (a page error fails the test)."""
@@ -4821,6 +4853,7 @@ def test_each_flourish_runs_and_ends_in_the_browser(server, page):
     assert page.evaluate(PAPER)["moving"]
 
 
+@pytest.mark.looks("Paper.tsx", "moving-paper.js", "Files.tsx")
 def test_the_success_screen_runs_a_flourish_from_its_check_in_the_browser(server, new_context):
     """The success screen has a check and "MP3s made" over the files, and a flourish runs out across the dots from
     the check: the one picked when the screen appeared (here fixed, Groove), asked for then, and again five seconds
