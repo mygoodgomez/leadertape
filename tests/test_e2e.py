@@ -3661,14 +3661,14 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     shoot(page, "8c-recording-monitor-on")
     os.kill(recorder.monitor_proc.pid, signal.SIGKILL)
     expect(monitor).to_have_attribute("aria-pressed", "false", timeout=10_000)
-    expect(page.get_by_text("The monitor stopped unexpectedly.")).to_be_visible()
+    expect(page.get_by_text("Monitoring stopped unexpectedly.")).to_be_visible()
     page.mouse.move(*AWAY)
     shoot(page, "8d-recording-monitor-stopped")
     page.get_by_role("button", name="Start again").click()
     expect(page.get_by_text("Waiting for its recording")).to_be_visible()
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     expect(monitor).to_have_attribute("aria-pressed", "true")                      # the next starts with it on
-    expect(page.get_by_text("The monitor stopped unexpectedly.")).to_have_count(0)
+    expect(page.get_by_text("Monitoring stopped unexpectedly.")).to_have_count(0)
     page.mouse.move(*AWAY)
     shoot(page, "9c-rip-record-box-monitor")
     monitor.click()
@@ -3712,13 +3712,13 @@ def test_the_monitor_is_greyed_out_for_the_macs_microphone_in_the_browser(microp
     expect(monitor).to_be_disabled()
     expect(monitor).to_have_attribute("aria-pressed", "false")
     expect(monitor.locator("xpath=..")).to_have_attribute(
-        "aria-description", "Leadertape doesn't play the Mac's own microphone, so it can't howl through the speakers "
-        "or play the room into headphones.")
+        "aria-description", "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
+        "speakers or play the room into headphones.")
     page.mouse.move(*AWAY)
     shoot(page, "7f-record-monitor-microphone")
     token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
     r = page.request.post(server + "api/record/monitor/on", headers={"x-leadertape-token": token})
-    assert r.status == 400 and "doesn't play the Mac's own microphone" in r.json()["detail"]
+    assert r.status == 400 and "doesn't play the computer's own microphone" in r.json()["detail"]
     assert served[server].state.recorder.monitor_proc is None
     page.goto(server + "#/settings/recording")
     expect(monitor).to_be_disabled()

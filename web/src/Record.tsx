@@ -207,11 +207,11 @@ export function Meters({ channels, meters, onResetClips }: { channels: number; m
 
 // --- the monitor -------------------------------------------------------------------------------------
 
-const MONITOR_TIP = "Plays the input through the Mac's output as it comes in, as loud as the Mac's volume. Your "
-  + "interface may already let you hear its inputs with no delay (direct monitoring). Use that if it does: "
-  + "Leadertape's monitor is a little behind.";
-const BUILTIN_TIP = "Leadertape doesn't play the Mac's own microphone, so it can't howl through the speakers or play "
-  + "the room into headphones.";
+const MONITOR_TIP = "Plays the input through the system's output as it comes in. Your interface may already let "
+  + "you hear its inputs with no delay (direct monitoring). Use that if it does: Leadertape's monitor is a little "
+  + "behind.";
+const BUILTIN_TIP = "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
+  + "speakers or play the room into headphones.";
 
 /** Monitor: the input played through the Mac's current output while the page listens or records (see
  * server/recorder.py). One state for every page, kept as it was left; off for this take if it stopped by itself,
@@ -223,7 +223,7 @@ export function MonitorButton({ status, builtin, setStatus }: {
   const on = status.monitor && !builtin;
   const why = builtin ? null : status.monitor_problem ?? error;
   const tip = builtin ? BUILTIN_TIP
-    : on && status.monitor_output ? `Playing to “${status.monitor_output}”, as loud as the Mac's volume. Press to stop.`
+    : on && status.monitor_output ? `Playing to “${status.monitor_output}”. Press to stop monitoring.`
     : MONITOR_TIP;
   const press = () => {
     setError(null);
@@ -237,7 +237,7 @@ export function MonitorButton({ status, builtin, setStatus }: {
         <button type="button" aria-pressed={on} disabled={builtin} onClick={press}
           className={cx("inline-flex h-7 items-center gap-1.5 border px-2 text-xs transition-colors select-none",
             "disabled:cursor-not-allowed disabled:opacity-50",
-            on ? "border-ink bg-ink text-paper enabled:hover:border-accent"
+            on ? "border-ink bg-ink text-paper"
               : "border-ink bg-panel text-ink enabled:hover:bg-ink enabled:hover:text-paper")}>
           <Icon name="headphones" className="size-3.5" /> Monitor
         </button>
