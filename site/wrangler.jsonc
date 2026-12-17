@@ -6,10 +6,11 @@
   "routes": [{ "pattern": "leadertape.app", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
-  // public/ as it is, with the app's moving dots (web/src/moving-paper.js and .css, copied in by the build below).
+  // public/ as it is, with what the build below copies in: the app's moving dots and font, and the README's picture.
   "assets": { "directory": "public" },
-  // Before `wrangler dev` and `wrangler deploy`: the moving dots, from the app's page, as they are.
-  "build": { "command": "cp ../web/src/moving-paper.js ../web/src/moving-paper.css public/" },
+  // Before `wrangler dev` and `wrangler deploy`, each as it is: the app's moving dots (web/src/moving-paper.js and
+  // .css), its font (from web/'s packages, installed if they aren't) and the README's picture of the window.
+  "build": { "command": "{ [ -d ../web/node_modules ] || (cd ../web && npm ci --silent --no-fund --no-audit); } && cp ../web/src/moving-paper.js ../web/src/moving-paper.css ../web/node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2 ../docs/readme-window.png public/" },
   // The feed, as release.sh made and signed it (publish-feed.sh puts it here).
   "kv_namespaces": [{ "binding": "FEED", "id": "12479033e08643faa8bac17abaf864b5" }],
   // The day's checks for each version (schema.sql; users.sh reads them).

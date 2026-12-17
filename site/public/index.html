@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Leadertape</title>
-<meta name="description" content="Leadertape: rip vinyl into tagged tracks, on a Mac.">
+<title>Leadertape: rip vinyl into cleaned, tagged tracks</title>
+<meta name="description" content="Leadertape: rip vinyl into cleaned, tagged tracks.">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://leadertape.app/">
 <meta property="og:title" content="Leadertape">
-<meta property="og:description" content="Rip vinyl into tagged tracks, on a Mac.">
+<meta property="og:description" content="Rip vinyl into cleaned, tagged tracks.">
 <meta property="og:image" content="https://leadertape.app/icon.png">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
@@ -18,47 +18,164 @@
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="/moving-paper.css">
 <style>
-  /* The app's colours (web/src/index.css: site/check.sh holds --paper, --dot and --dot-loud to the same), and its
-     dotted paper, still here and moving under moving-paper.js. On <html>, not <body>, as <body> is a column. */
-  :root { color-scheme: light dark; --ink: #111111; --paper: #f2f2f0; --mute: #6b6b6b;
-          --dot: rgb(0 0 0 / 0.14); --dot-loud: rgb(0 0 0 / 0.2688); }
-  @media (prefers-color-scheme: dark) {
-    :root { --ink: #ececea; --paper: #0b0b0b; --mute: #8e8e8c;
-            --dot: rgb(255 255 255 / 0.09); --dot-loud: rgb(255 255 255 / 0.1728); }
+  /* The app's own face, JetBrains Mono, from web/'s packages: copied in by the build (wrangler.jsonc). */
+  @font-face {
+    font-family: "JetBrains Mono Variable";
+    src: url("/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations");
+    font-weight: 100 800; font-style: normal; font-display: swap;
   }
+  /* The app's colours: site/check.sh holds each of them to web/src/index.css. Light and dark follow the system. */
+  :root {
+    color-scheme: light dark;
+    --paper: #f2f2f0; --panel: #fafaf9; --ink: #111111; --ink-2: #3d3d3d; --mute: #6b6b6b; --faint: #a6a6a6;
+    --line: #d9d9d6; --line-strong: #9e9e9b; --dot: rgb(0 0 0 / 0.14); --dot-loud: rgb(0 0 0 / 0.2688);
+    --accent: #ff4f00; --accent-ink: #d63c00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0b0b0b; --panel: #121212; --ink: #ececea; --ink-2: #c2c2c0; --mute: #8e8e8c; --faint: #5a5a58;
+      --line: #2a2a29; --line-strong: #5b5b59; --dot: rgb(255 255 255 / 0.09); --dot-loud: rgb(255 255 255 / 0.1728);
+      --accent: #ff5a1a; --accent-ink: #ff7b47;
+    }
+  }
+  /* The app's dotted paper, still here, and moving under moving-paper.js. */
   html {
     background-color: var(--paper);
     background-image: radial-gradient(var(--dot) 0.75px, transparent 1px);
     background-size: 16px 16px;
     background-position: 8px 8px;
-    background-attachment: fixed;  /* with the canvas, which is fixed, if the page scrolls */
+    background-attachment: fixed;  /* with the canvas, which is fixed, as the page scrolls */
     color: var(--ink);
+    font: 15px/1.6 "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+    font-variant-ligatures: none;
+    -webkit-font-smoothing: antialiased;
   }
-  body { font: 16px/1.6 ui-monospace, "SF Mono", Menlo, monospace; max-width: 34rem; margin: 18vh auto; padding: 0 1.5rem; }
-  header { display: flex; align-items: center; gap: 1rem; margin: 0 0 1.5rem; }
-  header img { width: 72px; height: 72px; flex: none; }
-  h1 { font-size: 1.6rem; margin: 0; letter-spacing: .02em; }
-  header p { margin: 0; }
-  p { margin: 0 0 1rem; }
+  body { margin: 0; }
+  * { box-sizing: border-box; }
   a { color: var(--ink); text-underline-offset: .2em; }
-  .download { display: inline-block; padding: .5rem 1rem; border: 1px solid var(--ink); text-decoration: none;
-              background: var(--paper); }
-  .download:hover, .download:focus-visible { background: var(--ink); color: var(--paper); }
-  .quiet { color: var(--mute); }
+  ::selection { background: var(--accent); color: #fff; }
+  :focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  img { display: block; max-width: 100%; height: auto; }
+  .wrap { max-width: 72rem; margin: 0 auto; padding: 0 1.5rem; }
+  .sep { color: var(--faint); }
+
+  /* The top bar: the logo, the name, and bracketed links. */
+  .top { display: flex; align-items: center; gap: 1rem; padding: 1.25rem 0; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: .7rem; text-decoration: none; font-weight: 700; letter-spacing: .02em; font-size: 1.05rem; }
+  .brand img { width: 32px; height: 32px; }
+  .top nav { margin-left: auto; display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: .9rem; }
+
+  /* [ Like this ]: the app's bracketed button, orange under the pointer. */
+  .br { color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+  .br::before { content: "[ "; color: var(--faint); }
+  .br::after { content: " ]"; color: var(--faint); }
+  .br:hover, .br:hover::before, .br:hover::after { color: var(--accent-ink); }
+
+  /* The app's main button, filled with ink: orange under the pointer. */
+  .btn { display: inline-flex; align-items: center; gap: .6rem; padding: .7rem 1.2rem; background: var(--ink); color: var(--paper);
+         border: 1px solid var(--ink); text-decoration: none; font-weight: 500; white-space: nowrap; }
+  .btn:hover, .btn:focus-visible { background: var(--accent); border-color: var(--accent); color: #111; }
+
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2rem 3rem; align-items: end; padding: 4.5rem 0 2.5rem; }
+  .hero h1 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.05; letter-spacing: -.02em; margin: 0 0 1.25rem; font-weight: 700; max-width: 16ch; }
+  .hero p { margin: 0; max-width: 38rem; color: var(--ink-2); }
+  .get { display: flex; flex-direction: column; align-items: flex-start; gap: .6rem; }
+  .get small { font-size: .78rem; color: var(--mute); }
+
+  .shot { margin: 0 -1rem; }
+  .shot img { width: 100%; filter: drop-shadow(0 18px 40px rgb(0 0 0 / .14)); }
+  .shot figcaption { font-size: .78rem; color: var(--mute); text-align: center; margin-top: .75rem; }
+
+  /* A window as the app draws one: a hairline box with a title bar. */
+  .how { margin-top: 5rem; border: 1px solid var(--ink); background: var(--panel); }
+  .bar { display: flex; align-items: center; gap: .5rem; height: 2rem; padding: 0 .5rem; border-bottom: 1px solid var(--ink); }
+  .bar .box { width: 12px; height: 12px; border: 1px solid var(--ink); display: grid; place-items: center; flex: none; }
+  .bar .box::after { content: ""; width: 4px; height: 4px; background: var(--ink); }
+  .stripes { flex: 1; min-width: 12px; height: 13px; background-image: repeating-linear-gradient(to bottom, var(--ink) 0 1px, transparent 1px 3px); }
+  .bar h2 { margin: 0; padding: 0 .25rem; font-size: .75rem; font-weight: 500; letter-spacing: .3em; text-transform: uppercase; flex: none; }
+  .bar .aside { font-size: .75rem; color: var(--mute); flex: none; padding-left: .25rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th { text-align: left; font-weight: 500; font-size: .68rem; letter-spacing: .2em; text-transform: uppercase; color: var(--mute);
+       padding: .7rem 1rem; border-bottom: 1px solid var(--ink); }
+  td { padding: 1rem; border-bottom: 1px dashed var(--line-strong); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { width: 3rem; color: var(--mute); font-variant-numeric: tabular-nums; }
+  td.what { width: 12rem; font-weight: 700; white-space: nowrap; }
+  td.fact { width: 14rem; text-align: right; color: var(--mute); font-size: .82rem; }
+
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; margin-top: 3rem; }
+  .facts h3 { margin: 0 0 .4rem; font-size: .95rem; }
+  .facts p { margin: 0; color: var(--ink-2); font-size: .88rem; }
+
+  .foot { border-top: 1px solid var(--line); margin-top: 5rem; padding: 1.5rem 0 3rem; font-size: .8rem; color: var(--mute);
+          display: flex; flex-wrap: wrap; gap: .5rem 2rem; justify-content: space-between; }
+  .foot p { margin: 0; max-width: 46rem; }
+
+  /* On a phone: one column, and each of the table's rows a block. */
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; padding-top: 2.5rem; }
+    thead { display: none; }
+    table, tbody, tr, td { display: block; width: auto !important; }
+    tr { padding: .9rem 1rem; border-bottom: 1px dashed var(--line-strong); }
+    tr:last-child { border-bottom: 0; }
+    td { padding: 0; border: 0; }
+    td.n { float: left; width: 1.8rem !important; }
+    td.what { margin-bottom: .3rem; }
+    td.fact { text-align: left; margin-top: .4rem; padding-left: 1.8rem; }
+    td:not(.n):not(.what):not(.fact) { padding-left: 1.8rem; }
+    .facts { grid-template-columns: 1fr; }
+    .shot { margin: 0; }
+  }
 </style>
 </head>
 <body>
-<header>
-<img src="/logo.svg" width="72" height="72" alt="">
-<div>
-<h1>Leadertape</h1>
-<p>Rip vinyl into tagged tracks, on a Mac.</p>
-</div>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><img src="/logo.svg" width="32" height="32" alt="">Leadertape</a>
+  <nav><a class="br" href="#how">How it works</a><a class="br" href="https://github.com/mygoodgomez/leadertape">GitHub</a><a class="br" href="https://github.com/sponsors/mygoodgomez">Donate</a></nav>
 </header>
-<p>Record a vinyl record you have, and Leadertape finds where each track starts and ends, cleans the crackles &amp; pops, brings it up to volume, and gives you nicely tagged audio files. It's free, and it's all done on your Mac.</p>
-<p><a class="download" href="/download">Download Leadertape</a></p>
-<p class="quiet">For macOS 14 or later, on a Mac with Apple silicon.</p>
-<p><a href="https://github.com/mygoodgomez/leadertape">GitHub</a> · <a href="https://github.com/sponsors/mygoodgomez">Donate</a></p>
+
+<section class="hero">
+  <div>
+    <h1>Rip vinyl into cleaned, tagged tracks.</h1>
+    <p>Record a side of a record you have, and Leadertape finds where each track starts and ends, cleans up the clicks and crackle, brings it up to volume, and makes tagged files with cover art. And it's free!</p>
+  </div>
+  <div class="get">
+    <a class="btn" href="/download">Download Leadertape <span aria-hidden="true">↓</span></a>
+    <small>Free <span class="sep">//</span> macOS 14+ <span class="sep">//</span> Apple silicon</small>
+  </div>
+</section>
+
+<figure class="shot">
+  <img src="/readme-window.png" width="2510" height="1582" alt="Leadertape's window: a rip's review, with the recording's waveform split into its five tracks, the track list below it, and the cleanup, EQ and output settings at the right">
+  <figcaption>A rip that's ready to review: five tracks found, the gap between two of them up close.</figcaption>
+</figure>
+
+<section class="how" id="how">
+  <div class="bar"><span class="box"></span><span class="stripes"></span><h2>How it works</h2><span class="stripes"></span><span class="aside">5 steps</span></div>
+  <table>
+    <thead><tr><th>#</th><th>Step</th><th>What happens</th><th aria-label="In short"></th></tr></thead>
+    <tbody>
+      <tr><td class="n">1</td><td class="what">Record / Import</td><td>Record a side from your audio interface, with a meter and advice while it plays (clipping, hum, a dead channel). Or import a recording you already have.</td><td class="fact">24-bit WAV <span class="sep">//</span> WAV, AIFF, FLAC, MP3</td></tr>
+      <tr><td class="n">2</td><td class="what">Release info</td><td>Paste a Discogs, MusicBrainz or Bandcamp link, a copied Discogs page, or type the tracklist as loosely as you like.</td><td class="fact">Titles, label, year, genre, cover</td></tr>
+      <tr><td class="n">3</td><td class="what">ID tracks</td><td>Leadertape works out which of the release's tracks you recorded, and where each one starts and ends. The lead-in, run-out and needle drops are left out.</td><td class="fact">Measured, not guessed</td></tr>
+      <tr><td class="n">4</td><td class="what">Review</td><td>Listen, move a track's start or end, fix a tag or the cover. For a dirty record, choose how much of the clicks, crackle, hiss and rumble to take out, and preview what will be removed.</td><td class="fact">Clean it up</td></tr>
+      <tr><td class="n">5</td><td class="what">Make files</td><td>Export into the filetype you prefer, and get a short report of how it went. Your original recording is never changed.</td><td class="fact">MP3 320, AIFF, WAV, FLAC, ALAC</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<div class="facts">
+  <div><h3>Nothing to sign in to</h3><p>No account, no subscription. It asks Discogs, MusicBrainz and Bandcamp about releases, and leadertape.app for updates. Nothing about you or your records is sent.</p></div>
+  <div><h3>Free software</h3><p>Under the GPL. The source is on GitHub, and if Leadertape saves you an afternoon, you can chip in.</p></div>
+</div>
+
+<footer class="foot">
+  <p>© 2026 Nikki Gomez. Free software: <a href="https://github.com/mygoodgomez/leadertape/blob/main/LICENSE">GPL-3.0-or-later</a>.<br>
+    Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.</p>
+  <p><a class="br" href="https://github.com/mygoodgomez/leadertape">GitHub</a> <a class="br" href="https://github.com/sponsors/mygoodgomez">Donate</a></p>
+</footer>
+</div>
 <canvas class="paper" aria-hidden="true"></canvas>
 <div class="paper-static" aria-hidden="true"></div>
 <script type="module">
