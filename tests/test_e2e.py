@@ -1026,12 +1026,12 @@ def test_making_the_files_in_the_browser(server, page):
     expect(page.locator("audio[data-mp3]")).to_have_count(0)
     expect(page.get_by_role("button", name="Back to the files")).to_have_count(0)
     shoot(page, "3-review-made")
-    # Make MP3s (never "again") asks before replacing the ones there: Cancel leaves everything as it was.
+    # Make MP3s (never "again") asks before replacing the ones there, the tracks (not the report, which is written
+    # anew with them): Cancel leaves everything as it was.
     page.get_by_role("button", name="Make MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
-    expect(ask).to_contain_text("3 files with these names are already in")
-    expect(ask.get_by_role("listitem")).to_have_count(3)
-    expect(ask.get_by_role("listitem").last).to_have_text("TEST Artist - TEST EP - Leadertape report.md")
+    expect(ask).to_contain_text("2 files with these names are already in")
+    expect(ask.get_by_role("listitem")).to_have_text(["TEST Artist - First.mp3", "TEST Artist - Second (Edit).mp3"])
     shoot(page, "3-replace")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
@@ -1115,7 +1115,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
                                   "TEST Artist - Second.mp3"])
 
     # Asked before replacing them: the folder and each file listed show it in the Finder, and the question stays. One
-    # moved away meanwhile says so, in the dialog.
+    # moved away meanwhile says so, in the dialog. (The report isn't listed: it's written anew without asking.)
     page.get_by_role("button", name="Back to review").click()
     page.get_by_role("button", name="Make MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
@@ -1126,10 +1126,12 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     expect(second).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/TEST Artist - Second\.mp3$"))
     second.click()
     shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"])
+    expect(ask.get_by_role("listitem")).to_have_count(2)
     report = live_jobs(server).plan(page.url.rsplit("/", 1)[1]).report_file
-    report.unlink()
-    ask.get_by_role("button", name=report.name).click()
-    expect(ask.get_by_role("alert")).to_have_text(f"“{report.name}” isn't there any more.")
+    assert report.exists()
+    (report.parent / "TEST Artist - Second.mp3").unlink()
+    second.click()
+    expect(ask.get_by_role("alert")).to_have_text("“TEST Artist - Second.mp3” isn't there any more.")
     shoot(page, "3-replace-shown")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
@@ -1477,10 +1479,14 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
     shoot(page, "3f-failed")
 
-    # A file of the person's where the make hadn't got to: “Try again” asks before replacing it (and not about the
-    # track the make had finished). Cancel leaves it.
-    theirs = jobs.plan(job).report_file
-    theirs.write_text("the person's own")
+    # The track the make had finished, changed since (tagged again, say), is the person's: “Try again” asks before
+    # replacing it (and not about a file at the report's name, whoever wrote it: that's Leadertape's). Cancel
+    # leaves it.
+    jobs.plan(job).report_file.write_text("the person's own")
+    theirs = jobs.would_write(jobs.plan_to_make(job))[0][0][0]           # the first track's MP3
+    with theirs.open("ab") as f:
+        f.write(b"the person's own")
+    kept = theirs.read_bytes()
     page.get_by_role("button", name="Try again").click()
     ask = page.get_by_role("dialog", name="Replace file")
     expect(ask).to_contain_text("1 file with this name is already in")
@@ -1488,7 +1494,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
-    assert theirs.read_text() == "the person's own"
+    assert theirs.read_bytes() == kept
 
     # Made again, this time to the end.
     go_on.set()
