@@ -5032,6 +5032,9 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     ep = page.get_by_role("region", name="Night Shift EP // Halden Ross")
     remixes = page.get_by_role("region", name="Night Shift (Remixes) // Halden Ross")
     expect(remixes).to_be_visible()
+    # An album found as one pressing is one row, with the album's title and artist.
+    expect(remixes.get_by_role("listitem")).to_have_count(1)
+    expect(remixes.get_by_role("button")).to_contain_text(re.compile(r"Night Shift \(Remixes\) // Halden Ross\s*FER007 · Ferric Records"))
     # The same pressing in both catalogs is one row, credited to both, and first (on the same year, before one
     # catalog's alone); vinyl first, so the CD only MusicBrainz has is last.
     rows = ep.get_by_role("listitem")
@@ -5044,6 +5047,9 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     expect(rows.nth(0)).to_contain_text("2 tracks")
     expect(rows.nth(2).get_by_text("FER004CD", exact=True)).to_be_visible()
     expect(rows.nth(2).get_by_role("link", name="Data provided by Discogs.")).to_have_count(0)
+    # A row is picked by a click anywhere on it: the pointing hand says so, over all of it.
+    assert cursor(rows.nth(0).get_by_role("button")) == "pointer"
+    assert cursor(remixes.get_by_role("button")) == "pointer"
     box.evaluate("(el) => el.scrollIntoView()")                 # (for the screenshots)
     shoot(page, "31-search-results")
 
