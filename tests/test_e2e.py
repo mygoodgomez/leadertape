@@ -1573,6 +1573,46 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
 
 
+# The progress bar's box, its row of ticks and the ticks lit, in px, relative to the inside of the box.
+TICKS = """(bar) => {
+  const box = bar.getBoundingClientRect(), row = bar.firstElementChild, lit = row.firstElementChild;
+  const r = row.getBoundingClientRect(), l = lit.getBoundingClientRect();
+  return { inside: box.width - 4, row: r.width, start: r.left - (box.left + 2), lit: l.width, litStart: l.left - r.left,
+           now: Number(bar.getAttribute("aria-valuenow")) };
+}"""
+
+
+def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page):
+    """The striped bar (here a make's, grey, as when it failed) shows each 4 px tick whole or not at all: as many as
+    fit in the box (n take 6n − 2 px), centred; lit, the fraction of them rounded down, but one as soon as it has
+    started and all only once it's done; at whichever width the window is. aria-valuenow is the true percentage."""
+    import math
+    from playwright.sync_api import expect
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    jobs.update(job, status="failed", stage="render", error="the disk filled up")
+    bar = page.get_by_role("progressbar", name="Files made")
+    near = lambda a, b: abs(a - b) < 0.02         # noqa: E731  (layout's own fractions of a pixel)
+    spares = set()
+    page.goto(f"{server}#/rip/{job}")
+    for f in (0, 0.0004, 0.0043, 0.371, 0.5, 0.913, 0.9961, 1):   # (f × n a whole number only at 0.5, exactly)
+        jobs.update(job, overall=f)
+        page.reload()
+        expect(bar).to_have_attribute("aria-valuenow", str(round(f * 100)))
+        for width in (1320, 1100, 1013, 1209):
+            resize(page, width)
+            got = bar.evaluate(TICKS)
+            n = math.floor((got["inside"] + 2) / 6)
+            assert n > 15 and near(got["row"], 6 * n - 2), (f, width, got)
+            spare = got["inside"] - got["row"]
+            spares.add(round(spare))
+            assert near(got["start"], math.floor(spare / 2)), (f, width, got)       # centred, to the pixel
+            lit = 0 if f == 0 else n if f == 1 else max(1, math.floor(f * n))
+            assert lit < n or f == 1, (f, width, got)
+            assert near(got["litStart"], 0) and near(got["lit"], max(0, 6 * lit - 2)), (f, width, lit, got)
+    assert len(spares) > 1, spares          # the row was fitted to the box at more than one width
+
+
 def test_a_make_waiting_its_turn_in_the_browser(server, page):
     """Made again, but waiting its turn (here, as while a record plays): none of its tracks is made yet, whatever
     the last make made; stopped then, none were; and as if Leadertape had been quit then, none were finished."""

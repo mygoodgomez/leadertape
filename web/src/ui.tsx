@@ -416,17 +416,27 @@ export function Chip({ look, children }: { look: "working" | "waiting" | "done" 
   );
 }
 
-/** How far something has got, 0–1: upright stripes filling a hairline box, orange while it goes, grey once it
- * has stopped. */
+/** How far something has got, 0–1: upright ticks filling a hairline box, orange while it goes, grey once it has
+ * stopped. A tick (4 px, then a gap of 2) shows whole or not at all, so the bar steps a tick at a time: as many
+ * whole ticks as fit in the box make a row (n of them take 6n − 2 px), centred, the spare split between the ends
+ * (worked out again as the box changes width, in CSS: nothing's measured). Lit, the fraction of them rounded down,
+ * but one as soon as it has started, and all only at 1, so it never looks done early. The Dock icon's bar steps the
+ * same way (`DockBar` in mac/Sources/Leadertape/Dock.swift). `aria-valuenow` is the true percentage. */
 export function ProgressBar({ fraction, label, stopped = false, className }: {
   fraction: number; label: string; stopped?: boolean; className?: string;
 }) {
-  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  const f = Math.min(1, Math.max(0, fraction));
+  const percent = Math.round(f * 100);
+  // In the row, 100% is 6n − 2 px, so 100% + 2px is 6n, and f of it rounded down to 6 px is 6 × the ticks lit.
+  const lit = f <= 0 ? "0px" : f >= 1 ? "100%" : `clamp(4px, round(down, ${f} * (100% + 2px), 6px) - 2px, 100% - 6px)`;
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
       className={cx("h-4 border border-ink bg-panel p-px", className)}>
-      <div className="h-full transition-[width] duration-500 ease-linear" style={{ width: `${percent}%`,
-        backgroundImage: `repeating-linear-gradient(to right, var(${stopped ? "--mute" : "--accent"}) 0 4px, transparent 4px 6px)` }} />
+      <div className="h-full" style={{ width: "calc(round(down, 100% + 2px, 6px) - 2px)",
+        marginLeft: "round(down, (100% + 2px - round(down, 100% + 2px, 6px)) / 2, 1px)" }}>
+        <div className="h-full" style={{ width: lit,
+          backgroundImage: `repeating-linear-gradient(to right, var(${stopped ? "--mute" : "--accent"}) 0 4px, transparent 4px 6px)` }} />
+      </div>
     </div>
   );
 }
