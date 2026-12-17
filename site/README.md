@@ -6,6 +6,11 @@ The website and the update feed, on Cloudflare: one Worker on the `leadertape.ap
   touch icon and the link preview's picture) are made from the app's icon by `site/icons.py`: run
   `python3 site/icons.py` after changing `mac/icon/Leadertape.icon`, and `site/check.sh` says if `logo.svg` is out of
   date.
+- The home page's background is the app's moving dotted paper: `web/src/moving-paper.js` and `moving-paper.css`,
+  the same files the app's page uses, copied into `public/` as they are (and git-ignored there) by the build in
+  `wrangler.jsonc`, which `wrangler dev` and `wrangler deploy` run first. So a change to the app's moving dots reaches
+  the site at its next deploy. The page sets the paper's colours itself, and `check.sh` holds them to the app's
+  (`web/src/index.css`). Light and dark follow the system; under Reduce motion the dots stay still.
 - `src/index.js`: `/appcast.xml`, the update feed every copy of Leadertape checks once a day. It's served byte for
   byte from the `FEED` store (it's signed: an edit breaks it), and each check from Leadertape is counted by app
   version and day (UTC) in the `COUNTS` database (`schema.sql`). Only the version and the day are kept, read from
@@ -27,6 +32,7 @@ site/publish-feed.sh dist/appcast.xml        # a release's feed, after mac/relea
                                              # until leadertape.app serves both
 site/users.sh [DAYS]                         # the checks counted each day, by version: about how many copies are in use
 npx wrangler deploy                          # (in site/) the Worker and the home page, after a change to either
+                                             # or to the app's moving dots
 ```
 
 They use `wrangler`, pinned in `package.json` (`npm ci` once, or the scripts do it), logged in once with

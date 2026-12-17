@@ -1,5 +1,5 @@
 // The launch screen's moving dots (Screens.swift) pick which dots turn into characters, and which characters, with
-// the same numbers as the page's (web/src/Paper.tsx), so the two look the same: these are the page's, worked out
+// the same numbers as the page's (moving-paper.js), so the two look the same: these are the page's, worked out
 // in a browser.
 
 import Testing

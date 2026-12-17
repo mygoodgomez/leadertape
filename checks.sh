@@ -118,7 +118,7 @@ browsers=$(either touched '^(src/|web/|tests/|pyproject\.toml)')
 release=$(either touched '^(mac/|pyproject\.toml|CHANGELOG\.md|LICENSE|tests/test_release\.py|tests/conftest\.py)')
 swift=$(either touched '^mac/(Sources|Tests|Package)')
 app=$(either touched '^mac/')
-site=$(either touched '^site/')
+site=$(either touched '^(site/|web/src/moving-paper\.|web/src/index\.css)')     # the site has the page's moving dots
 
 echo; echo "== Setting up, from ${SHA:0:12}"
 git worktree add -q --detach "$TREE" "$SHA"
