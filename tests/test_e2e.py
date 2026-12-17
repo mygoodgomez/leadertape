@@ -3555,7 +3555,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     monitor.click()
     expect(monitor).to_have_attribute("aria-pressed", "true")
     recorder = served[record_server].state.recorder
-    until(lambda: page.request.get(record_server + "api/record").json()["monitor_output"] == "Pretend output")
+    until_true(lambda: page.request.get(record_server + "api/record").json()["monitor_output"] == "Pretend output")
     page.mouse.move(*AWAY)
     shoot(page, "7e-record-monitor-on")
     # Settings › Recording: on there too, with no row of its own; turned off there, it's off on New rip.
@@ -3586,7 +3586,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
     expect(monitor).to_have_attribute("aria-pressed", "true")
-    until(lambda: recorder.mode == "record" and recorder.monitor_proc is not None
+    until_true(lambda: recorder.mode == "record" and recorder.monitor_proc is not None
           and page.request.get(record_server + "api/record").json()["monitor_output"])
     page.mouse.move(*AWAY)
     shoot(page, "8c-recording-monitor-on")
@@ -3608,7 +3608,8 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     until_idle(page, record_server, 5)
 
 
-def until(what, timeout: float = 15.0):
+def until_true(what, timeout: float = 15.0):
+    """Until `what()` is true; its value."""
     deadline = time.monotonic() + timeout
     while not (got := what()):
         assert time.monotonic() < deadline, "not in time"
@@ -3699,7 +3700,7 @@ def test_a_check_that_stops_by_itself_starts_again_in_the_browser(fake_input_ser
     asked = checks_started(server)
     page.goto(server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
-    until(lambda: len(asked) >= 2, timeout=30)             # (8 s at twice the speed, then 3 s with nothing)
+    until_true(lambda: len(asked) >= 2, timeout=30)             # (8 s at twice the speed, then 3 s with nothing)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     page.goto(server + "#/rips")
     until_idle(page, server, 5)
@@ -3720,7 +3721,7 @@ def test_a_check_that_cant_listen_says_why_and_tries_again_in_the_browser(fake_i
     page.wait_for_timeout(3000)
     assert len(asked) == 1                                  # not again by itself
     page.evaluate("window.dispatchEvent(new Event('focus'))")
-    until(lambda: len(asked) == 2)
+    until_true(lambda: len(asked) == 2)
     expect(why).to_be_visible(timeout=15_000)
     page.goto(server + "#/rips")
     until_idle(page, server, 5)
@@ -4485,7 +4486,7 @@ def test_recording_where_leadertape_isnt_allowed_in_the_browser(record_server, t
     with refusing(inbox, 0o500):
         page.get_by_role("button", name="Record", exact=True).click()
         expect(page.get_by_text(f"Leadertape isn't allowed to use {shown(inbox)}.", exact=True)).to_be_visible()
-    assert record_phase(page, record_server) == "idle"
+    assert served[record_server].state.recorder.order.get("mode") != "record"       # (the page listens, as ever)
     shoot(page, "b8-record-refused-in-a-browser")
 
 
