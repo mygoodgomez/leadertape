@@ -701,7 +701,7 @@ function Balloon({ anchor, at: pointer, children }: { anchor: HTMLElement; at: P
     if (!el.matches(":popover-open")) el.showPopover();
     const lines = [...anchor.getClientRects()];
     const at = (pointer && lines.find((r) => pointer.y >= r.top - 1 && pointer.y <= r.bottom + 1)) || anchor.getBoundingClientRect();
-    const { width, height } = el.getBoundingClientRect();
+    const box = el.getBoundingClientRect(), width = Math.ceil(box.width), height = box.height;   // whole px: `margin` holds
     const margin = 6, gap = 2, inset = 14;                    // the tail's point is `inset` in from the balloon's left
     const point = pointer && (at.width > 48 || lines.length > 1)
       ? Math.max(at.left + 4, Math.min(pointer.x, at.right - 4)) : at.left + Math.min(at.width / 2, 10);
@@ -720,7 +720,7 @@ function Balloon({ anchor, at: pointer, children }: { anchor: HTMLElement; at: P
         className="relative -mb-px block shrink-0 fill-ink group-data-[side=above]:mt-[-1px] group-data-[side=above]:mb-0 group-data-[side=above]:-scale-y-100">
         <path d="M0 0h1v1h1v1h1v1h1v1h1v1h1v1H4V6H3V4H2V3H1V1H0z" />
       </svg>
-      <div className="w-max max-w-[30ch] border border-ink bg-panel px-2.5 py-2 leading-snug [overflow-wrap:anywhere] shadow-[2px_2px_0_var(--ink)]">{children}</div>
+      <div className="w-max max-w-[46ch] border border-ink bg-panel px-2.5 py-2 leading-snug [overflow-wrap:anywhere] shadow-[2px_2px_0_var(--ink)]">{children}</div>
     </div>
   );
 }
