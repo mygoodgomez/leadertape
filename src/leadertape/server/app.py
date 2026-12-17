@@ -572,8 +572,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
 
     @app.post("/api/jobs/{job_id}/render", responses={409: {"model": schemas.FilesThere}})
     def render(job_id: str, body: schemas.Make | None = None) -> schemas.Job:
-        """Make the files. With files of the same names already there, it's refused (409, with their names)
-        unless `replace`: the page asks first."""
+        """Make the files. With tracks' files of the same names already there, it's refused (409, with their names)
+        unless `replace`: the page asks first. The report is written anew without asking."""
         job_or_404(job_id)
         return make(jobs.render, job_id, body)
 
@@ -845,8 +845,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         if plan is None or (not there and jobs.made_plan(job_id) is None):
             raise HTTPException(404, "Nothing made yet.")
         if there:
-            tracks, report = jobs.would_write(plan)
-            named = {name_in(plan.folder, f): f for f in (*(f for made in tracks for f in made), report)}
+            tracks, _ = jobs.would_write(plan)         # (not the report, which isn't asked about)
+            named = {name_in(plan.folder, f): f for made in tracks for f in made}
         else:
             named = {name: f for name, (_, f) in made_files(plan).items()}
         if body and body.name is not None:

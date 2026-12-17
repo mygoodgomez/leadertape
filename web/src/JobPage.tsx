@@ -635,6 +635,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
   };
   return (
     <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
+      <p className="mr-auto text-xs text-mute">This writes the {files} anew, from the rip's current settings.</p>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       <Button variant="danger" onClick={onReplace}>Replace</Button>
     </>}>
@@ -642,7 +643,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
         {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already
         in {there && <ShownPath path={there.path} onShow={() => show()} className="font-medium">{pathText(there.path)}</ShownPath>}. Replace {n === 1 ? "it" : "them"}?
       </p>
-      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-y border-dashed border-line-strong py-1.5 text-xs text-ink-2">
+      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-t border-dashed border-line-strong py-1.5 text-xs text-ink-2">
         {there?.files.map((f) => (
           <li key={f} className="flex">
             <ShownPath path={`${there.path}/${f}`} onShow={() => show(f)} className="min-w-0 truncate py-0.5">{f}</ShownPath>
@@ -650,7 +651,6 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
         ))}
       </ul>
       {error && <p role="alert" className="mt-3 text-sm text-accent-ink">{error}</p>}
-      <p className="mt-3 text-xs text-mute">Making the {files} writes them anew, from the rip as it is now.</p>
     </Modal>
   );
 }

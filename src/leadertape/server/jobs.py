@@ -258,8 +258,8 @@ class FilesThere(LeadertapeError):
 
     def __init__(self, folder: Path, files: list[Path]):
         self.folder, self.files = folder, files
-        super().__init__(f"{len(files)} file{'s' if len(files) != 1 else ''} with these names "
-                         f"{'are' if len(files) != 1 else 'is'} already in {folder}.")
+        super().__init__(f"{len(files)} files with these names are already in {folder}." if len(files) != 1
+                         else f"1 file with this name is already in {folder}.")
 
 
 class JobManager:
@@ -720,8 +720,9 @@ class JobManager:
             return job
 
     def render(self, job_id: str, replace: bool = False) -> Job:
-        """Make the files. Files of the same names already there (from an earlier make, or anything else) are
-        replaced only with `replace`; without it, `FilesThere` says which they are. Looked at now, on disk."""
+        """Make the files. Tracks' files of the same names already there (from an earlier make, or anything else)
+        are replaced only with `replace`; without it, `FilesThere` says which they are. Looked at now, on disk. The
+        report is written anew either way (see `would_write`)."""
         with self.lock:
             job = self.get(job_id)
             if job.status not in ("review", "done"):
@@ -735,21 +736,22 @@ class JobManager:
             return self.get(job_id)
 
     def _refuse_if_there(self, job_id: str, own: "dict[str, list[int]]") -> None:
-        """`FilesThere` if a make would replace files already there, other than `own` as they were left."""
+        """`FilesThere` if a make would replace tracks' files already there, other than `own` as they were left.
+        Not the report: that's Leadertape's, written anew without asking (see `would_write`)."""
         plan = self.plan_to_make(job_id)
         if plan is None:
             return
-        tracks, report = self.would_write(plan)
-        there = [f for f in (*(f for files in tracks for f in files), report)
-                 if (now := stamp(f)) and now != own.get(str(f))]
+        tracks, _ = self.would_write(plan)
+        there = [f for files in tracks for f in files if (now := stamp(f)) and now != own.get(str(f))]
         if there:
             raise FilesThere(plan.folder, there)
 
     @staticmethod
     def would_write(plan: Plan) -> "tuple[list[list[Path]], Path]":         # (quoted: `list` is a method here)
         """Every file a make of `plan` writes where the files go: each track's, in each format (and its removed
-        noise, when that's kept); and the report. (The cue sheet beside the recording isn't one: it's Leadertape's
-        own, replaced without asking. See archive.py.)"""
+        noise, when that's kept); and the report. Only the tracks' are asked about before they're replaced. Any file
+        at the report's name is Leadertape's, whoever wrote it (nobody else names a file "<release> - Leadertape
+        report.md"), and is written over without asking, as the cue sheet beside the recording is (see archive.py)."""
         tracks = []
         clean, keep = plan.options.clean, plan.options.keep_removed and plan.stages
         for pos, (it, made) in enumerate(zip(plan.items, plan.plan_files()), 1):
