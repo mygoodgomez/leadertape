@@ -255,13 +255,13 @@ function Format({ pressing: p, country = false }: { pressing: Pressing; country?
   );
 }
 
-/** Where a pressing's data comes from, each linked to its page: "Data provided by Discogs." (Discogs's terms ask for
+/** Where a pressing's data comes from, each linked to its page: "Data provided by Discogs" (Discogs's terms ask for
  * it), and "MusicBrainz". */
 export function Credit({ pressing: p, className }: { pressing: Pick<Pressing, "discogs" | "musicbrainz">; className?: string }) {
   const link = "inline-flex items-center gap-1 whitespace-nowrap underline decoration-dotted underline-offset-4 hover:text-ink";
   return (
     <span className={cx("flex shrink-0 gap-3 text-[0.68rem] text-mute", className)}>
-      {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={link}>Data provided by Discogs.<Icon name="external" className="size-3" /></a>}
+      {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={link}>Data provided by Discogs<Icon name="external" className="size-3" /></a>}
       {p.musicbrainz && <a href={p.musicbrainz} target="_blank" rel="noreferrer" className={link}>MusicBrainz<Icon name="external" className="size-3" /></a>}
     </span>
   );

@@ -5041,12 +5041,12 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     expect(rows).to_have_count(3)
     expect(rows.nth(0).get_by_text("FER004", exact=True)).to_be_visible()
     expect(rows.nth(1).get_by_text("FER004TP", exact=True)).to_be_visible()
-    expect(rows.nth(0).get_by_role("link", name="Data provided by Discogs.")).to_have_attribute("href", EP)
+    expect(rows.nth(0).get_by_role("link", name="Data provided by Discogs")).to_have_attribute("href", EP)
     expect(rows.nth(0).get_by_role("link", name="MusicBrainz")).to_have_attribute(
         "href", "https://musicbrainz.org/release/00000000-0000-0000-0000-000000000004")
     expect(rows.nth(0)).to_contain_text("2 tracks")
     expect(rows.nth(2).get_by_text("FER004CD", exact=True)).to_be_visible()
-    expect(rows.nth(2).get_by_role("link", name="Data provided by Discogs.")).to_have_count(0)
+    expect(rows.nth(2).get_by_role("link", name="Data provided by Discogs")).to_have_count(0)
     # A row is picked by a click anywhere on it: the pointing hand says so, over all of it.
     assert cursor(rows.nth(0).get_by_role("button")) == "pointer"
     assert cursor(remixes.get_by_role("button")) == "pointer"
