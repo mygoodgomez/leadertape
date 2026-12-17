@@ -24,10 +24,9 @@ import urllib.request
 from pathlib import Path
 
 from . import LeadertapeError, paths
-from .metadata import Release, Track, best_title_match, norm
+from .metadata import Release, Track, best_title_match, client, norm
 
 API = "https://api.discogs.com"
-USER_AGENT = "Leadertape/0.1"
 
 
 KEY = "DISCOGS_TOKEN"
@@ -107,7 +106,7 @@ def _get(path: str, params: dict | None = None) -> dict:
     url = f"{API}{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
-    headers = {"User-Agent": USER_AGENT,
+    headers = {"User-Agent": client(),
                "Authorization": f"Discogs token={tok}" if tok else f"Discogs key={app[0]}, secret={app[1]}"}
     req = urllib.request.Request(url, headers=headers)
     for attempt in range(4):
@@ -199,11 +198,15 @@ def get_release(release_id: int) -> Release:
     labels = d.get("labels") or []
     label = ", ".join(f"{l['name']} – {l.get('catno', '')}".strip(" –") for l in labels[:2]) or None
     formats = ", ".join(" ".join([f.get("name", "")] + f.get("descriptions", [])) for f in d.get("formats", []))
+    barcodes = [re.sub(r"\D", "", i.get("value") or "") for i in d.get("identifiers") or [] if i.get("type") == "Barcode"]
     return Release(
         artist=main_artist, album=d.get("title", ""), year=str(d.get("year") or ""),
         genre="", total=len(tracks), tracks=tracks, art_url=(primary.get("uri") or None) if primary else None,
         source="discogs", source_url=d.get("uri"), label=label,
         style_hints=list(d.get("styles") or []) + list(d.get("genres") or []), format=formats,
+        barcode=next((b for b in barcodes if len(b) >= 8), ""),
+        catnos=[(clean_artist(l.get("name", "")), l.get("catno", "")) for l in labels
+                if l.get("catno") and l["catno"].strip().lower() != "none"],
     )
 
 

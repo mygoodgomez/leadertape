@@ -24,7 +24,7 @@ function FormatHelp({ label = "How to type it" }: { label?: string }) {
 }
 
 const OPTIONAL_LINES: [string, string][] = [
-  ["Link:", "The release, so its cover, year and previews come with it."],
+  ["Link:", "The release, so its cover, year and lengths come with it."],
   ["Tracks: A1, B2", "Under a link: which of its tracks you recorded."],
   ["Cat:", "The catalogue number."],
   ["Label:", "The label (“Label – CATNO” works too)."],
@@ -42,19 +42,19 @@ function FormatGuide() {
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
       <Part title="A link">
-        <p>To the release on {discogs ? "Bandcamp, Apple Music or Discogs" : "Bandcamp or Apple Music"}. A link is the whole release: Leadertape works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
-        <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)
-https://music.apple.com/…/album/…` + (discogs ? `
-https://www.discogs.com/release/…   (or /master/…)` : "")}</div>
+        <p>To the release on {discogs ? "Bandcamp, Discogs or MusicBrainz" : "Bandcamp or MusicBrainz"}. A link is the whole release: Leadertape works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
+        <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)` + (discogs ? `
+https://www.discogs.com/release/…   (or /master/…)` : "") + `
+https://musicbrainz.org/release/…`}</div>
         <p className="text-mute">{discogs && "A Discogs master is read as its earliest vinyl pressing. "}A link to another shop can't be read: paste its page instead.</p>
       </Part>
 
       <Part title="A copied page">
-        <p>On a Discogs release page, select from the artist and title down to the end of the tracklist (or the whole page) and paste it. The title, label, catalogue number, year, genre and styles are read; credits, buttons and everything from Credits or Notes down are left out. A Bandcamp or Apple Music album page usually works the same way. Like a link, a copied page is the whole release.</p>
+        <p>On a Discogs release page, select from the artist and title down to the end of the tracklist (or the whole page) and paste it. The title, label, catalogue number, year, genre and styles are read; credits, buttons and everything from Credits or Notes down are left out. A Bandcamp album page usually works the same way. Like a link, a copied page is the whole release.</p>
       </Part>
 
       <Part title="A list you type">
-        <p>A typed list is what you recorded, in the order you recorded it. The first line is the artist and the album, then any of the lines below, then one track per line. Positions and lengths are optional, but lengths help when a track has no preview to match against.</p>
+        <p>A typed list is what you recorded, in the order you recorded it. The first line is the artist and the album, then any of the lines below, then one track per line. Positions and lengths are optional, but lengths help place each track.</p>
         <div className={code}>{`DJ Chupacabra – Modem       ← artist – album
 Label: Haws                 ← optional lines
 Cat: HAWS009
@@ -102,7 +102,7 @@ export function sendable(text: string, check: TracklistCheck | null): boolean {
 
 /** The three ways to give it, side by side under the empty box, a link and a typed list each with an example. */
 const hints = (discogs: boolean): [string, string, string?][] => [
-  ["A link", `${discogs ? "Bandcamp, Apple Music or Discogs" : "Bandcamp or Apple Music"}: brings the tracks, lengths, year, label and cover.`,
+  ["A link", `${discogs ? "Bandcamp, Discogs or MusicBrainz" : "Bandcamp or MusicBrainz"}: brings the tracks, lengths, year, label and cover.`,
     "https://octoocta.bandcamp.com/album/resonant-body"],
   ["Copy & pasted page", "On Discogs, copy from the title to the end of the tracklist."],
   ["Typed out", "Artist – Album, then one track a line.",

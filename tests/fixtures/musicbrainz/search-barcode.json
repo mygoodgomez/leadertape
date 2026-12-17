@@ -1,0 +1,51 @@
+{
+ "created": "2026-12-16T00:00:00.000Z",
+ "count": 1,
+ "offset": 0,
+ "releases": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "title": "TEST EP",
+   "status": "Official",
+   "disambiguation": "",
+   "date": "2026-03-01",
+   "country": "GB",
+   "barcode": "1234567890128",
+   "score": 100,
+   "artist-credit": [
+    {
+     "name": "TEST Artist",
+     "joinphrase": "",
+     "artist": {
+      "id": "00000000-0000-4000-8000-0000000000a1",
+      "name": "TEST Artist",
+      "sort-name": "Artist, TEST",
+      "disambiguation": ""
+     }
+    }
+   ],
+   "release-group": {
+    "id": "00000000-0000-4000-8000-0000000000c1",
+    "title": "TEST EP",
+    "primary-type": "EP"
+   },
+   "label-info": [
+    {
+     "catalog-number": "TEST001",
+     "label": {
+      "id": "00000000-0000-4000-8000-0000000000b1",
+      "name": "TEST Label"
+     }
+    }
+   ],
+   "track-count": 3,
+   "media": [
+    {
+     "format": "12\" Vinyl",
+     "disc-count": 0,
+     "track-count": 3
+    }
+   ]
+  }
+ ]
+}

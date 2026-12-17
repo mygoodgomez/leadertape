@@ -3210,7 +3210,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     from leadertape import discogs
     hint = lambda: page.get_by_text(re.compile(r"^Bandcamp.*: brings the tracks"))          # noqa: E731
     page.goto(server)
-    expect(hint()).to_have_text("Bandcamp or Apple Music: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
     expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
     page.goto(server + "#/settings/discogs")
     expect(page.get_by_text("Without it, paste the release's Discogs page instead of its link.")).to_be_visible()
@@ -3219,12 +3219,12 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     page.get_by_role("button", name="Save").click()
     expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Bandcamp, Discogs or MusicBrainz: brings the tracks, lengths, year, label and cover.")
     page.goto(server + "#/settings/discogs")
     page.get_by_role("button", name="Remove").click()
     expect(page.get_by_label("Discogs token")).to_be_visible()
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp or Apple Music: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
     # The app's own key: Discogs is there, and Settings has no Discogs pane, as there's nothing in it to set. Its
     # address opens General.
     (tmp_path / "discogs-app.json").write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
@@ -3236,7 +3236,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     expect(page.get_by_label("Discogs token")).to_have_count(0)
     shoot(page, "83-settings-own-key")
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp, Apple Music or Discogs: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Bandcamp, Discogs or MusicBrainz: brings the tracks, lengths, year, label and cover.")
     # Discogs turns the key away: a token is asked for, and its links aren't suggested.
     monkeypatch.setattr(discogs, "_turned_away", True)
     page.goto(server + "#/settings/general")
@@ -3245,7 +3245,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     expect(page.get_by_label("Discogs token")).to_be_visible()
     shoot(page, "83-settings-discogs-key-turned-away")
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp or Apple Music: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
 
 
 @pytest.fixture

@@ -4,7 +4,7 @@ the catalog that knows their site. No patching of the pipeline: each test hands 
 import pytest
 
 from leadertape import LeadertapeError, discogs, events, genres, metadata, pipeline, services, tracklist
-from leadertape.plan import Item, Report
+from leadertape.plan import Report
 
 from conftest import offline
 
@@ -20,9 +20,9 @@ def release(source, album="TEST EP (source)", titles=TITLES, genre="", styles=()
 
 
 class Catalog:
-    def __init__(self, name, *, has=None, page=None, searchable=True, own_album=False):
-        self.name, self.label, self.searchable, self.own_album = name, f"TEST {name}", searchable, own_album
-        self.has, self.page, self.asked, self.read_urls = has, page, 0, []
+    def __init__(self, name, *, has=None, page=None, searchable=True, pressing=None):
+        self.name, self.label, self.searchable = name, f"TEST {name}", searchable
+        self.has, self.page, self.pressing, self.asked, self.read_urls, self.pressed = has, page, pressing, 0, [], []
 
     def find(self, artist, album, titles, catno):
         self.asked += 1
@@ -31,6 +31,10 @@ class Catalog:
     def read(self, url):
         self.read_urls.append(url)
         return self.page
+
+    def same_pressing(self, rel):
+        self.pressed.append(rel)
+        return self.pressing
 
 
 def groups(text, svc):
@@ -45,10 +49,10 @@ TYPED = "Artist: TEST Artist\nAlbum: TEST EP\nA1 First\nA2 Second"
 
 
 def test_catalogs_are_tried_in_order():
-    first, second = Catalog("apple"), Catalog("discogs", has=release("discogs"))
+    first, second = Catalog("discogs"), Catalog("musicbrainz", has=release("musicbrainz"))
     third = Catalog("later", has=release("later"))
     (g,), _ = groups(TYPED, offline(catalogs=[first, second, third]))
-    assert g.release.source == "discogs" and (first.asked, second.asked, third.asked) == (1, 1, 0)
+    assert g.release.source == "musicbrainz" and (first.asked, second.asked, third.asked) == (1, 1, 0)
     assert g.release.album == "TEST EP (source)" and not g.whole
 
 
@@ -58,24 +62,19 @@ def test_a_pasted_discogs_pages_album_name_wins():
     assert g.release.album == "TEST EP" and g.whole
 
 
-def test_a_catalog_can_keep_its_own_album_name():
-    (g,), _ = groups(TYPED, offline(catalogs=[Catalog("apple", has=release("apple"), own_album=True)]))
-    assert g.release.album == "TEST EP (source)"
-
-
 def test_not_found_is_tagged_from_the_tracklist():
-    (g,), report = groups(TYPED, offline(catalogs=[Catalog("apple")]))
-    assert g.release.source == "tracklist" and "wasn't found on TEST apple" in report.warnings[0]
+    (g,), report = groups(TYPED, offline(catalogs=[Catalog("musicbrainz")]))
+    assert g.release.source == "tracklist" and "wasn't found on TEST musicbrainz" in report.warnings[0]
     # Discogs can't be asked (no key, no token), so its links aren't suggested, and a token is.
-    assert "Add its Bandcamp or Apple Music link" in report.warnings[0]
+    assert "Add its Bandcamp or MusicBrainz link" in report.warnings[0]
     assert any("Discogs token" in n for n in report.notes)
 
 
 def test_a_link_is_read_by_the_catalog_for_its_site():
     bandcamp = Catalog("bandcamp", page=release("bandcamp", titles=["First", "Second", "Third"]), searchable=False)
-    apple = Catalog("apple")
-    (g,), _ = groups("https://TEST.bandcamp.com/album/x", offline(catalogs=[apple, bandcamp]))
-    assert bandcamp.read_urls == ["https://TEST.bandcamp.com/album/x"] and apple.asked == 0
+    mb = Catalog("musicbrainz")
+    (g,), _ = groups("https://TEST.bandcamp.com/album/x", offline(catalogs=[mb, bandcamp]))
+    assert bandcamp.read_urls == ["https://TEST.bandcamp.com/album/x"] and mb.asked == 0
     assert [it.title for it in g.items] == ["First", "Second", "Third"] and g.whole
     assert all(it.track is not None and it.album == "TEST EP (source)" for it in g.items)
 
@@ -105,8 +104,6 @@ def test_whats_typed_beats_the_catalog_and_chooses_the_genre():
     assert g.release.genre == "Techno"
     (g,), _ = groups(TYPED + "\nGenre: Polka", offline(catalogs=[Catalog("discogs", has=release("discogs"))]))
     assert g.release.genre == "Polka"
-    (g,), report = groups(TYPED, offline(catalogs=[Catalog("apple", has=release("apple", genre="Ambient"))]))
-    assert g.release.genre == "Ambient" and any("from Apple Music's “Ambient”" in n for n in report.notes)
 
 
 def test_genres():
@@ -115,18 +112,18 @@ def test_genres():
                                       "Drum n Bass", "Electronic", "Dance", "Trip Hop", "Hip Hop")] == [
         "House", "House", "House", "Techno", "Electro", "Disco", "House", "UK Garage", "House", "Breaks",
         "Drum & Bass", None, None, "Downtempo", "Hip-Hop"]
-    assert genres.choose(["Electro", "Techno", "Dub Techno"]) == ("Techno", "tags")
-    assert genres.choose(["Electro", "Techno"]) == ("Electro", "tags")          # a tie: the first named
-    assert genres.choose(["Electronic"], ["House"]) == ("House", "weak")
-    assert genres.choose([], []) == ("", "")
+    assert genres.choose(["Electro", "Techno", "Dub Techno"]) == "Techno"
+    assert genres.choose(["Electro", "Techno"]) == "Electro"          # a tie: the first named
+    assert genres.choose(["Electronic", "seen live"]) == ""
+    assert genres.choose([]) == ""
 
 
 def test_default_catalogs_and_the_discogs_token(monkeypatch):
     cats = services.catalogs()
-    assert [c.name for c in cats] == ["apple", "discogs", "bandcamp"]
-    assert [c.searchable for c in cats] == [True, False, False]
+    assert [c.name for c in cats] == ["discogs", "musicbrainz", "bandcamp"]
+    assert [c.searchable for c in cats] == [False, True, False]
     monkeypatch.setenv("DISCOGS_TOKEN", "TEST")
-    assert cats[1].searchable
+    assert cats[0].searchable
 
 
 def test_discogs_links_are_read_with_the_apps_key(monkeypatch, discogs_app):
@@ -183,26 +180,11 @@ def test_a_catalog_that_cant_be_reached():
             raise LeadertapeError("Couldn't reach TEST")
 
     later = Catalog("discogs", has=release("discogs"))
-    (g,), _ = groups(TYPED, offline(catalogs=[Down("apple"), later]))
+    (g,), _ = groups(TYPED, offline(catalogs=[Down("discogs"), later]))
     assert g.release.source == "discogs"
-    (g,), report = groups(TYPED, offline(catalogs=[Down("apple")]))
+    (g,), report = groups(TYPED, offline(catalogs=[Down("discogs")]))
     assert g.release.source == "tracklist"
-    assert "wasn't looked up (TEST apple couldn't be reached)" in report.warnings[0]
-
-
-def test_no_preview_is_said_once_for_a_release_with_none():
-    """A release none of whose recorded tracks has a preview gets one line; one where only some lack one
-    gets a line for each of those."""
-    vinyl, apple = release("discogs", album="TEST Vinyl"), release("apple", album="TEST Digital")
-    apple.tracks[0].clip_url = "https://apple.test/clip"
-    items = [Item(title=t.title, artist="TEST Artist", album=rel.album, screen_time=None, release_id=key, track=t)
-             for key, rel in (("v", vinyl), ("a", apple)) for t in rel.tracks]
-    assert pipeline.no_preview_checks(items, {"v": vinyl, "a": apple}) == [
-        ("TEST Vinyl has no preview audio, so its tracks were placed by their lengths and the gaps between them.", None),
-        ("No preview audio for “Second”, so its identity and order aren't checked.", 3),
-    ]
-    # One track on its own is about that track.
-    assert pipeline.no_preview_checks(items[:1], {"v": vinyl})[0][1] == 0
+    assert "wasn't looked up (TEST discogs couldn't be reached)" in report.warnings[0]
 
 
 @pytest.fixture
@@ -246,7 +228,7 @@ def test_without_a_key_or_a_token_discogs_isnt_asked_or_suggested(monkeypatch, t
     with pytest.raises(LeadertapeError, match="Discogs needs a token to read a link"):
         services.Discogs().read("https://www.discogs.com/release/1")
     assert discogs.find_release("TEST Artist", "TEST EP", ["First"]) is None
-    assert links.sources() == "Bandcamp or Apple Music"
+    assert links.sources() == "Bandcamp or MusicBrainz"
     assert "Discogs" not in links.unknown() and "Discogs" not in tracklist.nothing()
     for given in ("token", "key"):
         with monkeypatch.context() as m:
@@ -256,8 +238,8 @@ def test_without_a_key_or_a_token_discogs_isnt_asked_or_suggested(monkeypatch, t
                 (tmp_path / "app.json").write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
                 m.setenv("LEADERTAPE_DISCOGS_APP", str(tmp_path / "app.json"))
             assert discogs.usable() and services.Discogs().searchable, given
-            assert links.sources() == "Bandcamp, Apple Music or Discogs"
-            assert "Discogs releases" in links.unknown() and "Apple Music or Discogs link" in tracklist.nothing()
+            assert links.sources() == "Bandcamp, Discogs or MusicBrainz"
+            assert "Discogs releases" in links.unknown() and "Discogs or MusicBrainz link" in tracklist.nothing()
 
 
 @pytest.mark.parametrize("kept", ["", "{}", '{"key": "TEST-key"}', "not json", '["TEST"]'])
@@ -284,7 +266,7 @@ def test_a_key_discogs_turns_away_asks_for_a_token(monkeypatch, discogs_app):
     with pytest.raises(LeadertapeError, match="turned Leadertape's key away. Make a free one"):
         discogs.get_release(1)
     assert discogs.key_state() == "turned_away" and not discogs.usable() and not services.Discogs().searchable
-    assert links.sources() == "Bandcamp or Apple Music"
+    assert links.sources() == "Bandcamp or MusicBrainz"
     with pytest.raises(LeadertapeError, match="turned Leadertape's key away"):
         discogs.get_release(1)
     assert len(asked) == 1                                    # not asked again with the key
@@ -293,3 +275,76 @@ def test_a_key_discogs_turns_away_asks_for_a_token(monkeypatch, discogs_app):
     with pytest.raises(LeadertapeError, match="rejected the token"):
         discogs.get_release(1)
     assert asked[-1] == "Discogs token=TEST-token"
+
+
+# --- a Discogs release's missing lengths, from the same pressing elsewhere ----------------------------------
+
+def no_lengths(source="discogs", art_url=None):
+    rel = release(source, titles=["First", "Second", "Third"])
+    rel.tracks[1].duration = rel.tracks[2].duration = None
+    rel.art_url = art_url
+    return rel
+
+
+def pressing(art_url="https://covers.test/front"):
+    rel = release("musicbrainz", album="TEST EP (MusicBrainz)", titles=["First", "Second", "Third"], styles=["Techno"])
+    for t, length in zip(rel.tracks, (61.0, 62.0, None)):
+        t.duration, t.artist = length, "TEST Other Artist"
+    rel.art_url, rel.source_url = art_url, "https://musicbrainz.test/r"
+    return rel
+
+
+def logged(text, svc):
+    said = []
+    t = tracklist.parse(text)
+    with events.listening(lambda e: said.append(e.text)):
+        got = [g for b in t.blocks for g in pipeline.groups_of(b, t.source, Report(), svc)]
+    return got, said
+
+
+def test_a_discogs_release_missing_lengths_gets_them_from_the_same_pressing():
+    """Found by a lookup: only the lengths it's missing are taken (the titles, artists, album and genre stay
+    Discogs's), and its cover too when it has none. The log says where they came from."""
+    disc, mb = Catalog("discogs", has=no_lengths()), Catalog("musicbrainz", pressing=pressing())
+    (g,), said = logged(TYPED, offline(catalogs=[disc, mb]))
+    rel = g.release
+    assert [t.duration for t in rel.tracks] == [60.0, 62.0, None]
+    assert [t.artist for t in rel.tracks] == ["TEST Artist"] * 3 and rel.album == "TEST EP (source)"
+    assert rel.source == "discogs" and rel.art_url == "https://covers.test/front" and rel.genre == ""
+    assert mb.pressed == [rel] and mb.asked == 0                    # (Discogs found it: MusicBrainz isn't searched)
+    assert ("  Found on TEST discogs: https://discogs.test/r (the lengths from TEST musicbrainz: "
+            "https://musicbrainz.test/r)") in said
+    # Its own cover is kept.
+    disc.has = no_lengths(art_url="https://discogs.test/cover")
+    (g,), _ = logged(TYPED, offline(catalogs=[disc, mb]))
+    assert g.release.art_url == "https://discogs.test/cover"
+
+
+def test_a_discogs_link_missing_lengths_gets_them_too():
+    disc, mb = Catalog("discogs", page=no_lengths()), Catalog("musicbrainz", pressing=pressing())
+    (g,), said = logged("https://www.discogs.com/release/1", offline(catalogs=[disc, mb]))
+    assert [t.duration for t in g.release.tracks] == [60.0, 62.0, None]
+    assert any(s.startswith("  Found on TEST discogs: https://discogs.test/r (TEST Artist – TEST EP (source), 3 tracks; "
+                            "the lengths from TEST musicbrainz: https://musicbrainz.test/r)") for s in said)
+
+
+def test_lengths_are_only_looked_for_when_some_are_missing():
+    disc, mb = Catalog("discogs", has=release("discogs")), Catalog("musicbrainz", pressing=pressing())
+    (g,), said = logged(TYPED, offline(catalogs=[disc, mb]))
+    assert mb.pressed == [] and not any("the lengths from" in s for s in said)
+
+
+def test_no_pressing_found_leaves_the_release_as_it_is():
+    """No pressing found exactly, one with no lengths to give, or MusicBrainz out of reach: the release is used as
+    Discogs has it."""
+    class Down(Catalog):
+        def same_pressing(self, rel):
+            raise LeadertapeError("Couldn't reach TEST")
+
+    nothing = pressing()
+    for t in nothing.tracks:
+        t.duration = None
+    for mb in (Catalog("musicbrainz"), Catalog("musicbrainz", pressing=nothing), Down("musicbrainz")):
+        (g,), said = logged(TYPED, offline(catalogs=[Catalog("discogs", has=no_lengths()), mb]))
+        assert [t.duration for t in g.release.tracks] == [60.0, None, None] and g.release.art_url is None
+        assert not any("the lengths from" in s for s in said)

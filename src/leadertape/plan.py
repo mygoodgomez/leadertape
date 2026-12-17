@@ -15,19 +15,20 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, events, matching, migrate, output
+from . import LeadertapeError, audio, events, migrate, output
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
-from .matching import Match
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
+# ("preview" is only in rips made before previews were removed: "No preview audio for …".)
 NO_GENRE = "No genre for "      # how the warning that a release has no genre starts, followed by "artist – album"
 FYI = frozenset({"preview", "limit_cap", "loudness"})
-# What setting a track's in or out point settles: where the track sits, so whether it's cut off or is the track
-# its preview wasn't found in. (The track change on that side is settled too: see `Plan.set_trim`.)
+# What setting a track's in or out point settles: where the track sits, so whether it's cut off (or, in a rip made
+# before previews were removed, is the track its preview wasn't found in: "not_found"). (The track change on that
+# side is settled too: see `Plan.set_trim`.)
 PLACED_BY_EDGES = ("cut_off", "not_found")
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
@@ -62,8 +63,6 @@ class Item:
     catno: str = ""                 # catalogue number, if the tracklist gives one
     release_id: str = ""
     track: Track | None = None
-    clip: np.ndarray | None = None
-    match: Match | None = None
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
     files: dict[str, Path] = field(default_factory=dict)    # format → its file, in the order the formats were chosen
@@ -87,13 +86,6 @@ class Item:
     @property
     def reference(self) -> float | None:
         return (self.track.duration if self.track and self.track.duration else None) or self.screen_time
-
-    @property
-    def found_at(self) -> float | None:
-        """Where the preview was found in the analysed audio (s), if it was."""
-        if self.match and self.match.score >= matching.IDENTIFIED:
-            return self.match.time
-        return None
 
     @property
     def out_title(self) -> str:
@@ -490,7 +482,6 @@ class Plan:
         d = _dump(self)
         keys = list(self.releases)
         for it, row in zip(self.items, d["items"]):
-            row.pop("clip", None)
             row["track"] = None
             if it.track is not None:
                 rel = self.releases[it.release_id]

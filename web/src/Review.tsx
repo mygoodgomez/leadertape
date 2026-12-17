@@ -1071,7 +1071,8 @@ function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, 
   );
 }
 
-/** The label's name without the copyright line it can come with (Apple Music gives "℗ 2025 Neptune Discs"). */
+/** The label's name without the copyright line it can come with (an older rip's release from Apple Music has
+ * "℗ 2025 Neptune Discs"). */
 function labelName(label: string | null) {
   const name = label?.replace(/^\s*(?:[℗©]|\([PC]\))\s*(?:\d{4}(?:\s*[-–]\s*\d{4})?\s+)?/i, "").trim();
   return name && !/^\d{4}$/.test(name) ? name : null;   // only a year: nothing to show

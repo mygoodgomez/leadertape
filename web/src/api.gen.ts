@@ -391,8 +391,6 @@ export interface PlanTrack {
   length: number;
   length_text: string;
   vs_release: number | null;
-  found_by_preview: boolean;
-  has_preview: boolean;
   file: string | null;
   format: "mp3" | "aiff" | "wav" | "flac" | "alac" | null;
   size: number;

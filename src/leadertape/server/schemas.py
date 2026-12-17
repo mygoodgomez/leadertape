@@ -612,8 +612,6 @@ class PlanTrack(Out):
     length: float                    # the file's, from starts_at to ends_at
     length_text: str
     vs_release: float | None         # length less the release's
-    found_by_preview: bool
-    has_preview: bool
     file: str | None                 # one of its files, the one a browser is likeliest to play (MP3, FLAC, WAV…)
     format: Format | None            # that file's
     size: int                        # (bytes) its files as made, every format's together: 0 before they are
@@ -635,6 +633,7 @@ class PlanTrack(Out):
     edited: list[str]
 
 
+# "not_found" (No match) and "preview" (No preview) are only in rips made before previews were removed.
 CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels",
                     "preview", "tracklist", "screenshot", "release", "art", "cleanup", "loudness", "limit_cap", "other"]
 

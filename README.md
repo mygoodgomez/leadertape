@@ -4,7 +4,7 @@
 
 ![Leadertape's window: a rip's review, with the recording's waveform split into its five tracks, the track list below it, and the cleanup, EQ and output settings at the right](docs/readme-window.png)
 
-Record a side of a record (or drop a recording you already have), give Leadertape its release (a Bandcamp, Apple Music or Discogs link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
+Record a side of a record (or drop a recording you already have), give Leadertape its release (a Bandcamp, Discogs or MusicBrainz link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
 
 **[Download Leadertape](../../releases/latest)** (the disk image under the latest release), open it, and drag Leadertape into Applications. It needs macOS 14 or later, on a Mac with Apple silicon.
 
@@ -25,7 +25,7 @@ Leadertape is free software, under the GPL (see [Licence and source](#licence-an
 - **A folder macOS guards** (Desktop, Documents, or a disk you plug in), if you choose one for recordings or files, the first time Leadertape records or makes files there. Refused, Settings says so, with where to allow it.
 - **To be moved into Applications**, if it's opened straight from the disk image or from Downloads: from there it can't be updated. **Quit and open Applications** shows you both; **Not now** carries on.
 
-Nothing else. It sends nothing about you or your records anywhere: it only asks Apple Music, Discogs and Bandcamp about releases, and leadertape.app for updates (see [Updates](#updates)).
+Nothing else. It sends nothing about you or your records anywhere: it only asks Discogs, MusicBrainz, the Cover Art Archive and Bandcamp about releases (see [MusicBrainz](#musicbrainz)), and leadertape.app for updates (see [Updates](#updates)).
 
 ## Where it keeps things
 
@@ -34,7 +34,7 @@ Nothing else. It sends nothing about you or your records anywhere: it only asks 
 | **Recordings**: what **Record** records | Music › Leadertape › Raw Recordings | Changed in **Settings › Files & Output** |
 | **Processed rips**: a folder of files for each rip | Music › Leadertape › Processed Rips | Changed in **Settings › Files & Output** |
 | The rips, the settings and a Discogs token | `~/Library/Application Support/Leadertape/` | |
-| What's worked out from each recording, and the previews | `~/Library/Caches/Leadertape/` | macOS may empty it: it's made again when needed |
+| What's worked out from each recording, the stretches you listen to, and MusicBrainz's answers | `~/Library/Caches/Leadertape/` | macOS may empty it: it's made again when needed |
 | What the app did, for a report | `~/Library/Logs/Leadertape/` | `shell.log` and the engine's `engine.log` |
 
 A recording dropped on Leadertape or opened with it is used where it is: nothing is copied. If it's moved or renamed, its rip says so, and **Locate…** finds it again (the file you choose is taken only if it's the same recording). The files made are yours, to rename, re-tag, move or delete: Leadertape doesn't keep track of them. **Delete rip** puts the rip in the Trash, with its recording if Leadertape recorded it; a recording of your own stays where it is.
@@ -63,13 +63,17 @@ Discogs links and lookups work in the app as they are: it carries Leadertape's o
 
 Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by Discogs. “Discogs” is a trademark of Zink Media, LLC.
 
+## MusicBrainz
+
+[MusicBrainz](https://musicbrainz.org) is a free, open music catalog, and needs no key or token. Leadertape reads MusicBrainz release links, looks a release up there when Discogs doesn't have it, and fills in a Discogs release's missing track lengths from the very same pressing on MusicBrainz, found by its barcode, or its label and catalogue number, when exactly one vinyl release with the same tracks has them. Covers for MusicBrainz's releases come from the [Cover Art Archive](https://coverartarchive.org). Leadertape asks MusicBrainz no more than once a second, names itself and its version as it asks (`Leadertape/<version> ( https://leadertape.app )`, and nothing about you), and keeps the answers for a week in its cache, so a rip done again doesn't ask again.
+
 ## The tracklist
 
 Any of these, pasted into a rip's **Release info** box (or, from the command line, saved as a `.txt`):
 
-**A link** to the release: a Bandcamp album, an Apple Music album, or a Discogs release or master page (a master is read as its earliest vinyl pressing). Leadertape reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded. A Bandcamp album gives no previews (its audio isn't downloaded), so its tracks are placed by length alone. A link to another shop can't be read: paste its page instead.
+**A link** to the release: a Bandcamp album, a Discogs release or master page (a master is read as its earliest vinyl pressing), or a MusicBrainz release. Leadertape reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded, by their lengths. A link to another shop (Apple Music, say) can't be read: paste its page instead.
 
-**A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp or Apple Music album page pasted the same way usually works too, and is the whole release as well.
+**A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp album page pasted the same way usually works too, and is the whole release as well.
 
 **Typed by hand**, as loosely as you like:
 
@@ -96,9 +100,9 @@ B1  Another One      4:30
 
 - A typed list is what you recorded, in the order you recorded it.
 - The first line can be `Artist – Album`, with a catalogue number or year in brackets; or use `Artist:` and `Album:` lines. A new `Album:` partway down starts another release.
-- One track per line. The position (`A1`, `B2`, `1.`, `1)`, or `Side A` above numbered tracks) and the length (`5:41`, `(5:41)`, `[5:41]`, `5'41"`, or on its own line below) are optional; lengths help when a track has no preview to match against. A title that only looks like a position, such as *A Love Supreme* or *99 Problems*, is kept whole.
+- One track per line. The position (`A1`, `B2`, `1.`, `1)`, or `Side A` above numbered tracks) and the length (`5:41`, `(5:41)`, `[5:41]`, `5'41"`, or on its own line below) are optional; lengths help place each track. A title that only looks like a position, such as *A Love Supreme* or *99 Problems*, is kept whole.
 - For a compilation, leave out the artist and write each track as `Artist – Title`.
-- More lines, all optional: `Link:` (the release, so its cover, year and previews come with it), `Cat:`, `Year:`, `Label:` (`Label – CATNO` works), `Genre:` (wins over the genre table), `Style:` (fed to the genre table), `Art:` (a link to a cover image, or the whole path of an image on this Mac, such as `~/Pictures/sleeve.jpg`: a JPEG or PNG is tagged as it is, and any other image is made into one, as below), and `Tracks: A1, B2` under a link, to say which of its tracks you recorded.
+- More lines, all optional: `Link:` (the release, so its cover, year and lengths come with it), `Cat:`, `Year:`, `Label:` (`Label – CATNO` works), `Genre:` (wins over the genre table), `Style:` (fed to the genre table), `Art:` (a link to a cover image, or the whole path of an image on this Mac, such as `~/Pictures/sleeve.jpg`: a JPEG or PNG is tagged as it is, and any other image is made into one, as below), and `Tracks: A1, B2` under a link, to say which of its tracks you recorded.
 - Misspelt or reworded header lines (`Artsit:`, `Catalogue number:`, `Released:`) are read, and the page says how. Lines starting with `#` are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, still works.
 
 ## A rip, step by step
@@ -113,7 +117,7 @@ A rip's page has a strip across its top that says how far it's got: **Record** (
 2. **ID tracks** starts by itself when there's release info (at **Stop**, for a recording made here), and shows each step as it happens. You can close the window; the rip carries on, and a notification says when it's ready.
 3. Review what was found, with the whole recording as a waveform:
    - Under the waveform: **Play**, the playhead's time in the recording and in the track playing (from its start, as in its file), what to hear (**Original**, the recording with no cleanup or EQ; **Cleaned**, as the track will sound; **Removed**, what the cleanup takes out), switched at the same spot while it plays, and the zoom.
-   - **Things to check** are only what asks for something: a track change Leadertape is unsure of, a track that may be cut off or isn't where its preview was found, a track it's unsure was recorded, a track that's clipped or drops out (**Show** goes to where it first does), a recording that's too quiet, hum, the wrong speed or a channel fault, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's start or end takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have their number in orange in the track list. What's only worth knowing (no preview to check against, the limiting cap reached, peaks) is under **Notes**.
+   - **Things to check** are only what asks for something: a track change Leadertape is unsure of, a track that may be cut off, a track it's unsure was recorded, a track that's clipped or drops out (**Show** goes to where it first does), a recording that's too quiet, hum, the wrong speed or a channel fault, a tag or cover to put right. They're grouped by kind, each with chips for the tracks it's about and a button that shows the track change or the track's ending on the waveform, or opens the track. Hover over a heading for what it means. Setting a track's start or end takes what's about where that track sits off the list (whether it's cut off or out of place, and the track change on that side); **Dismiss** (**Looks right**, for a track change) takes the whole group off, and it stays off as you edit. Tracks with something to check have their number in orange in the track list. What's only worth knowing (the limiting cap reached, peaks) is under **Notes**.
    - **Track changes**: J and K go to the previous or next start or end, in order (track 1's start, its end, track 2's start…), and select it to nudge; the track changes to check are marked in orange on the overview, and selecting one says why under the waveform.
    - **Tracks**: one line each, with lengths against the release. Click one to correct its title or artist, set its start and end, or hear how it starts and ends. Each release has a heading over its tracks, with its cover, label, catalogue number, year and genre; **Edit release info** there corrects the album, album artist, year and genre, and changes the cover: choose an image, or drop one on the cover. A JPEG or PNG is tagged as it is (not cropped or resized, so a square one is best), up to 20 MB. Any other image (an iPhone's HEIC, WebP, AVIF, GIF, TIFF or BMP, up to 100 MB) is made into one at its own size, as those two are the only covers every format's tags hold and every DJ app reads: a photo (HEIC, AVIF, most WebPs) becomes a high-quality JPEG, and the rest a PNG, keeping any transparency (a JPEG if the PNG would be over 20 MB). A moving GIF or WebP gives its first frame. **Revert**, under a cover you chose, goes back to the one the release came with. Clicking the cover in a release's heading opens it too.
    - **EQ**, in the column at the right, as the cleanup and output are: a low shelf, a bell and a high shelf, drawn over a live spectrum of what's playing, to match a record or cartridge to how the release should sound (too bright, dull, boomy or recessed). Drag a dot sideways for its frequency (low shelf 20–500 Hz, bell 100 Hz–10 kHz, high shelf 1–16 kHz) and up or down to cut (up to 6 dB) or boost (up to 4 dB); scroll over the bell's dot to make it wider or narrower (Q 0.3–4), and double-click a dot to make its band flat. Switched on, it starts as a high shelf cutting 4 dB above 11 kHz. You hear it straight away on **Cleaned** (the page runs the same filters ffmpeg will), and changing it switches to Cleaned; **Original** is the recording without it, to compare. **Reset** puts it back to where it starts. It's applied to every track before the volume, so the loudness target allows for it. It isn't part of the cleanup presets.
@@ -272,15 +276,13 @@ How it works:
 
 1. **Tracklist.** The text is read by Leadertape itself, leniently (see [The tracklist](#the-tracklist)). If it can't be read, it says what's missing (which line has no artist, whether a lone line is the artist or the album) rather than guessing.
 2. **Release.** A link is read directly. Otherwise the artist and album are looked up, first match wins:
-   1. **Apple Music.** The iTunes Search API gives each release's tracklist, numbering, year, genre, 1400×1400 artwork and 30 s previews. It tries several storefronts.
-   2. **Discogs**, for vinyl-only records, with Leadertape's key (the Mac app) or a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
+   1. **Discogs**, with Leadertape's key (the Mac app) or a token (see Setup). It gives tracklists with A1/B2 positions, label and catalogue number, styles and artwork. It picks the vinyl release whose tracklist has every recorded title, and the earliest pressing when there are several.
+   2. **MusicBrainz** (see [MusicBrainz](#musicbrainz)), the same way: the vinyl release whose tracklist has every recorded title, the earliest when there are several, with its positions, lengths, label and catalogue number, tags, and its cover from the Cover Art Archive.
 
-   A release found nowhere is tagged from the tracklist alone, and the report says to paste its link. Anything given in the tracklist (album name, year, label, genre, cover) wins over what the catalog says.
-3. **Which tracks are on the recording.** A link or a pasted Discogs page is the whole release, and a recording often has only some of it. Leadertape works out which tracks were recorded from the audio:
-   - each track's preview, where it has one, is looked for in the recording; one that's found was recorded, at that place, even out of the release's order;
-   - the rest are decided by length: of all the ways to lay the release's tracks end to end over the recording's quiet points, it picks the one whose lengths fit best, so a quiet breakdown inside a track isn't taken for a gap.
+   Many Discogs vinyl releases have no lengths, or only some. Then the same pressing is looked for on MusicBrainz, by the barcode (or, without one, the label and catalogue number together), and only if exactly one vinyl release is found, with as many tracks, at the same positions and with matching titles, are its lengths taken: only the lengths (and its cover, if Discogs has none). The report says where they came from. A release found nowhere is tagged from the tracklist alone, and the report says to paste its link. Anything given in the tracklist (album name, year, label, genre, cover) wins over what the catalog says.
+3. **Which tracks are on the recording.** A link or a pasted Discogs page is the whole release, and a recording often has only some of it. Leadertape works out which tracks were recorded from the audio, by their lengths: of all the ways to lay the release's tracks end to end, in its order, over the recording's quiet points, it picks the one whose lengths fit best, so a quiet breakdown inside a track isn't taken for a gap.
 
-   A track it's unsure about (two tracks of nearly the same length, say) is named in the report and on the review page. A release with nothing to go by (no previews and no lengths) keeps every track, and a note in the report says so. A list you typed is taken as what you recorded: it's only put in the order the previews were found in. `Tracks: A1, B2` under a link says which you recorded, too.
+   A track it's unsure about (two tracks of nearly the same length, say) is named in the report and on the review page. A release with nothing to go by (no lengths) keeps every track, and a note in the report says so. A list you typed is taken as what you recorded, in its order. `Tracks: A1, B2` under a link says which you recorded, too.
 4. **Split points.** For each track, the script looks for the quietest stretch near where its start plus its release length lands. That copes with any gap length, including side changes. If a length is unknown (Discogs often has none for vinyl), it uses the clearest gaps in the whole recording instead. It trims silence at each end and leaves 200 ms, which fades in before the music and out after it, so a track never starts or stops on a jump in the noise. A raw rip's lead-in groove (the hiss between the needle drop and the music) and run-out groove are left out of the first and last tracks, and of the tracks either side of a side change. A side change is told from an ordinary gap by the needle being off the record: part of the gap is at least 25 dB quieter than the groove's noise beside it. There, the run-out groove and the needle lift are left out of the track before, and the needle drop and the lead-in groove out of the track after. So is a sound of up to 4 s that's followed by a second or more of only the groove's noise before the music, such as the low rumble of the arm settling after the needle drop. Music is told from it by staying loud for longer than that. A fade into silence, with no run-out recorded, keeps its tail.
 
    The record's own noises don't count as music, so crackle in a gap or a lead-in isn't taken for the start or end of a track. Where tracks start and end is measured on a level that leaves them out. That's only for finding the split points: the files made aren't changed by it, and it works without cleanup.
@@ -294,7 +296,6 @@ How it works:
    It flags, for you to check:
    - track changes with no real gap, where tracks may run together;
    - track changes with a rival quiet point nearby;
-   - previews found outside their track's segment;
    - tracks whose length is far off the release's.
 5. **Recording level.** The recording is read once more at its own sample rate, on every channel, to check the level it was recorded at (the analysis copy is too smoothed to show it). It flags, for you to check:
    - **each track that's clipped**, with how many times and where it first happens. A converter driven too hard cuts the waveform's peaks flat at its highest value, so samples pile up there; a peak that isn't clipped thins out towards its top instead (there are always more samples just under it than at it). So the recording's highest value counts as a ceiling only when at least as many samples sit at it as in the band 0.01 dB under it. That finds clipping down to 0.01 dB over, at any sample rate and bit depth, and also in a clipped recording turned down afterwards, but not in loud bass that nearly reaches the top, a recording normalised to 0 dBFS, or one loud click. Clipping outside the tracks (a needle drop, say) isn't counted. Clipping can't be undone: listen, and record the side again with the level lower if you hear it;
@@ -309,7 +310,7 @@ How it works:
    - **dropouts**: the music cutting to digital silence on every channel for 1 ms or more. A record's noise never stops, so that's the computer or the audio interface missing audio while recording.
 
    Those thresholds are at the top of `src/leadertape/rig.py`.
-6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/genres.py` that maps a release's Discogs styles and genres (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. Apple's own genre is used only when there's nothing else, and the report says so, because Apple often has a house EP down as "Dance" or "Ambient". A `Genre:` line wins outright. Edit the table to change how styles map.
+6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/genres.py` that maps a release's Discogs styles and genres, MusicBrainz tags or Bandcamp tags (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. A `Genre:` line wins outright. Edit the table to change how styles map.
 7. **Cleanup and volume (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
 8. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS (or none: see [Level](#level)), worked out once, and is encoded to each format asked for with it. (The EQ, the cleanup and a limiter are applied once too, in floating point, and each format is encoded from that.) An MP3 is encoded at 320 kbps (or V0) at the recording's sample rate, or, as an MP3 can't go above 48 kHz, at 44.1 kHz from 88.2 or 176.4 kHz and at 48 kHz from 96 or 192 kHz (and at 44.1 or 48 kHz from a rate under 32 kHz, which an MP3 can only have at up to 160 kbps). The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the MP3 is encoded again quieter if it's at or above −0.1 dBTP; the lossless files are left as rendered, since encoding them makes no new peaks. Tags written, in each format's own kind of tag: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover. A catalog's cover is cropped to its middle square and brought down to 1400×1400 if it's bigger; a smaller one keeps its size, as scaling it up adds bytes to every file and no detail. A cover you choose (see [A rip, step by step](#a-rip-step-by-step)) or name with an `Art:` file is tagged as it is: not cropped, resized or encoded again.
 9. **Report.** It lists:
@@ -326,9 +327,9 @@ How it works:
 ## Limits
 
 - **Tracks that run together:** with known lengths these split well. Without lengths, a silent breakdown inside a track looks just like a gap, so the split is reported as uncertain rather than guessed.
-- **Which tracks were recorded** is only as good as the evidence: previews settle it, and lengths usually do, but two tracks of nearly the same length can't be told apart without a preview. Those are flagged, and a typed list or `Tracks:` line settles it.
+- **Which tracks were recorded** is only as good as the lengths: they usually settle it, but two tracks of nearly the same length can't be told apart. Those are flagged, and a typed list or `Tracks:` line settles it.
+- **A recording made out of the release's order** can't be told from the audio: with a link, the tracks are taken in the release's order. Type the tracklist in the order you recorded it instead (a `Tracks:` line under a link says which you recorded, but keeps the release's order).
 - **Discogs pages change.** The pasted-page reader goes by the page as it is in 2026; if Discogs changes its layout and a paste stops reading, the link always works.
-- **Vinyl-only releases** have no previews, so the script can't confirm by audio that each track is the right song or in the right order. The report says so once for the release (or for each track without one, when only some have a preview).
 - **Recording with loud hum:** when the hum is as loud as the groove's own noise, the recorder can't tell the needle up from the groove, so gaps between tracks read as Needle up. Music, clipping and the rest of the advice are still found, and the hum is said.
 - **Recording advice can't be fixed afterwards yet:** clipping, a dead channel or missed audio mean recording the side again.
 - **Only declick, decrackle and the limiter have been checked by ear so far**, each on one real record. Dehiss and the loudness target are still starting points; see the last point under Cleaning up dirty vinyl.
@@ -375,7 +376,7 @@ To check the setup, run the tests: `.venv/bin/playwright install webkit` once (f
 
 Nothing moves between computers with the repo:
 - your rips and settings (`data/` in the repo, which git ignores);
-- the cache of analyses and previews, and the slices you listen to while reviewing (`data/cache/`);
+- the cache of analyses and MusicBrainz's answers, and the slices you listen to while reviewing (`data/cache/`);
 - the Discogs token (`.env`).
 
 Installed with pip rather than run from a clone, Leadertape keeps those where the app does (see [Where it keeps things](#where-it-keeps-things)). `LEADERTAPE_HOME`, `LEADERTAPE_ENV` and `LEADERTAPE_CACHE` move each of them.
@@ -413,7 +414,7 @@ leadertape [recording.aif] [tracklist.txt | release link] [--tracklist FILE | -]
 - `--out DIR`: where the `Artist - Album` folder (or the one `--folder-name` names) goes, instead of the folder for processed files. See [The two folders](#the-two-folders).
 - `--start 0:09:322`: ignore everything before this point, such as a false start. It accepts `m:ss:mmm` (as Ableton shows it), `m:ss.mmm` or seconds.
 - `--dry-run`: find the tracks and print the plan, including any cleanup chain, without encoding anything.
-- `--refresh`: redo the analysis and download the previews again instead of using the cache. The cache is in `data/cache/` in the repo (`~/Library/Caches/Leadertape/` if installed, or `$LEADERTAPE_CACHE`), keyed by the recording's checksum.
+- `--refresh`: redo the analysis instead of using the cache. The cache is in `data/cache/` in the repo (`~/Library/Caches/Leadertape/` if installed, or `$LEADERTAPE_CACHE`), keyed by the recording's checksum.
 
 Running it again on the same recording overwrites the files it made before, with the same names. Files made before under other names or formats are left as they are.
 
@@ -469,11 +470,12 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
 - `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load; one from a newer version is refused (`migrate.Newer`) and left as it is.
 - `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
-- `services.py`: what the analysis asks the outside world: the catalogs that know releases (Apple Music, then Discogs with Leadertape's key or a token, searched in order; Bandcamp only reads links) and downloads. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
+- `services.py`: what the analysis asks the outside world: the catalogs that know releases (Discogs with Leadertape's key or a token, then MusicBrainz, searched in order; Bandcamp only reads links), and the same pressing in another catalog, for a release missing lengths. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
+- `discogs.py`, `musicbrainz.py`: the two catalogs' APIs. `musicbrainz.py` keeps to MusicBrainz's once a second, and keeps its answers in the cache.
 - `links.py`: which site a release link is for, and what Leadertape says about it.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg). How far a long piece of work has got goes the same way to a caller that follows it: the work says how far it is, 0–1 (ffmpeg's `-progress`, or the chunks of Leadertape's own cleanup steps), and each layer around it says what share of its own work that is (`portion`, `Parts`).
 - `tracklist.py`: reads the tracklist text (Leadertape's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.
-- `recorded.py`: which of a release's tracks are on the recording, from previews and lengths.
+- `recorded.py`: which of a release's tracks are on the recording, from their lengths.
 - `genres.py`: the table of styles to broad genres.
 - `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
 - `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
@@ -529,7 +531,7 @@ To run the tests nearest what you changed:
 | What changed | Tests |
 |---|---|
 | `tracklist.py`, `links.py` | `test_tracklist.py` |
-| `services.py`, `discogs.py`, `genres.py`, `metadata.py`, `matching.py` | `test_services.py`, `test_misc.py` |
+| `services.py`, `discogs.py`, `musicbrainz.py`, `genres.py`, `metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
 | `pipeline.py`, `plan.py`, `preview.py`, `events.py` | `test_plan.py`, `test_make_progress.py` |
 | `output.py`, `tagging.py`, `archive.py` | `test_output.py`, `test_covers.py` |
 | `art.py` | `test_covers.py` |

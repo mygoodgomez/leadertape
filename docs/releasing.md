@@ -323,5 +323,5 @@ The domain is bought with auto-renew on. `.app` addresses are HTTPS only.
 - **Their errors aren't seen.** There's a log (`~/Library/Logs/Leadertape/`), and "Show the log" on a failed start, and
   no crash reporting. People attach the log to an issue in the public repo.
 - **Interfaces vary.** The first people to use it will have audio interfaces and macOS versions nobody here has tried.
-- **The lookups can go away.** Discogs, Apple Music and Bandcamp can change their pages or their terms. The typed
-  tracklist is the way in that can't break: it stays first-class.
+- **The lookups can go away.** Discogs, MusicBrainz, the Cover Art Archive and Bandcamp can change their pages or
+  their terms. The typed tracklist is the way in that can't break: it stays first-class.

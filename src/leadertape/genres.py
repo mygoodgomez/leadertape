@@ -1,6 +1,6 @@
-"""One broad genre per release, from the style tags the catalogs give (Discogs styles, Bandcamp tags, Apple
-Music's genre, a pasted Style: line): House, Techno, Electro, Breaks, UK Garage and so on. Sub-styles fold
-into their broad genre: deep house, tech house and minimal house are House; dub techno is Techno.
+"""One broad genre per release, from the style tags the catalogs give (Discogs styles, MusicBrainz tags, Bandcamp
+tags, a pasted Style: line): House, Techno, Electro, Breaks, UK Garage and so on. Sub-styles fold into their broad
+genre: deep house, tech house and minimal house are House; dub techno is Techno.
 
 Each rule is a pattern and the genre it means. Rules are tried in order, so the more specific come first
 ("Electro House" is House, "Italo House" is House, "Italo-Disco" is Disco). Tags such as "Electronic" or
@@ -44,18 +44,15 @@ def broad(tag: str) -> str | None:
     return None
 
 
-def choose(tags: list[str], weak: list[str] = ()) -> tuple[str, str]:
-    """(genre, where from). `tags` are style tags (Discogs, Bandcamp, pasted); `weak` are less reliable,
-    such as Apple Music's genre, and count only when the tags say nothing. The genre most tags point to
-    wins; a tie goes to the one named first. ("", "") when none says anything."""
-    for source, group in (("tags", tags), ("weak", weak)):
-        votes: dict[str, int] = {}
-        for tag in group:
-            g = broad(tag)
-            if g:
-                votes[g] = votes.get(g, 0) + 1
-        if votes:
-            best = max(votes.values())
-            genre = next(g for g in votes if votes[g] == best)
-            return genre, source
-    return "", ""
+def choose(tags: list[str]) -> str:
+    """The genre `tags` (style tags: Discogs, MusicBrainz, Bandcamp, pasted) point to: the one most of them do,
+    and on a tie the one named first. "" when none says anything."""
+    votes: dict[str, int] = {}
+    for tag in tags:
+        g = broad(tag)
+        if g:
+            votes[g] = votes.get(g, 0) + 1
+    if not votes:
+        return ""
+    best = max(votes.values())
+    return next(g for g in votes if votes[g] == best)

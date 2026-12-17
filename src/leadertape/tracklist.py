@@ -16,7 +16,7 @@ Without `Artist:` (a compilation), each track is written `Artist – Title`. One
 order they were recorded. The vinyl position (A1, B2, 1.) and the length (m:ss) are optional. Lines
 starting with # are ignored. The older form, one `Title | Artist | Album | m:ss` line per track, is read too.
 
-More header lines, all optional: `Cat:` (catalogue number), `Link:` (a Bandcamp, Apple Music or Discogs
+More header lines, all optional: `Cat:` (catalogue number), `Link:` (a Bandcamp, Discogs or MusicBrainz
 page for the release), `Year:`, `Genre:`, `Label:`, `Style:` (style tags, which choose the genre),
 `Art:` (a cover image URL) and `Tracks:` (which of the release's tracks were recorded, by position:
 `Tracks: A1, B2`). Header names may be misspelt a little ("Albm:").
@@ -123,7 +123,7 @@ class Tracklist:
 
 DASHES = "–—−‒‐"
 DASH = re.compile(r"\s+[-–—−‒‐]\s+")            # a dash between words, with spaces round it
-URL = re.compile(r"^<?((?:https?://)?(?:[\w-]+\.)*(?:discogs\.com|apple\.com|bandcamp\.com)/\S*|https?://\S+)>?$", re.I)
+URL = re.compile(r"^<?((?:https?://)?(?:[\w-]+\.)*(?:discogs\.com|musicbrainz\.org|bandcamp\.com)/\S*|https?://\S+)>?$", re.I)
 # A1, B2, A1a, AA1; or a lone side letter (A to H) or number marked off by a dot, a bracket, a dash, a tab or two spaces.
 POSITION = re.compile(
     r"^(?:((?:[A-P]|AA|BB)\d{1,2}[a-z]?|[a-h]\d{1,2})(?=[\s.):–—-])|([A-H]|AA|BB|\d{1,3})(?=[.):]|\s*[–—-]\s|\t|\s\s))"
@@ -151,7 +151,7 @@ HEADER_KEYS = {
     "year": "year", "released": "year", "release date": "year", "date": "year",
     "genre": "genre", "genres": "genre",
     "style": "style", "styles": "style", "tags": "style",
-    "link": "link", "url": "link", "source": "link", "discogs": "link", "bandcamp": "link", "apple music": "link",
+    "link": "link", "url": "link", "source": "link", "discogs": "link", "bandcamp": "link", "musicbrainz": "link",
     "art": "art", "artwork": "art", "cover": "art",
     "tracks": "only", "recorded": "only", "recorded tracks": "only",
     # On Discogs pages, and nothing to Leadertape
@@ -524,9 +524,6 @@ class _Parser:
         for ln in lead:
             if m := re.fullmatch(r"by\s+(.+)", ln.text, re.I):          # Bandcamp: "by Artist"
                 block.artist = block.artist or m.group(1).strip()
-                used.append(ln)
-            elif re.search(r"\s[-–]\s(EP|Single)$", ln.text) and not block.album:    # Apple Music: "Modem - EP"
-                block.album = ln.text
                 used.append(ln)
             elif m := re.fullmatch(r"(?:(.+?)\s*[·•|]\s*)?((?:19|20)\d{2})", ln.text):   # "Electronic · 2019"
                 block.year = block.year or m.group(2)

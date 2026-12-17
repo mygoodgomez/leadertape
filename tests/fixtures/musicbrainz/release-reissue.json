@@ -1,0 +1,148 @@
+{
+ "id": "00000000-0000-4000-8000-000000000003",
+ "title": "TEST EP",
+ "status": "Official",
+ "quality": "normal",
+ "disambiguation": "",
+ "packaging": null,
+ "date": "2027-01-15",
+ "country": "GB",
+ "barcode": "1234567890135",
+ "asin": null,
+ "artist-credit": [
+  {
+   "name": "TEST Artist",
+   "joinphrase": "",
+   "artist": {
+    "id": "00000000-0000-4000-8000-0000000000a1",
+    "name": "TEST Artist",
+    "sort-name": "Artist, TEST",
+    "disambiguation": ""
+   }
+  }
+ ],
+ "label-info": [
+  {
+   "catalog-number": "TEST001R",
+   "label": {
+    "id": "00000000-0000-4000-8000-0000000000b1",
+    "name": "TEST Label",
+    "sort-name": "TEST Label",
+    "disambiguation": "",
+    "label-code": null
+   }
+  }
+ ],
+ "release-group": {
+  "id": "00000000-0000-4000-8000-0000000000c1",
+  "title": "TEST EP",
+  "primary-type": "EP",
+  "secondary-types": [],
+  "first-release-date": "2026-03-01",
+  "disambiguation": "",
+  "tags": [],
+  "genres": []
+ },
+ "tags": [],
+ "genres": [],
+ "cover-art-archive": {
+  "artwork": true,
+  "count": 1,
+  "front": true,
+  "back": false,
+  "darkened": false
+ },
+ "text-representation": {
+  "language": "eng",
+  "script": "Latn"
+ },
+ "media": [
+  {
+   "position": 1,
+   "format": "12\" Vinyl",
+   "title": "",
+   "track-offset": 0,
+   "track-count": 2,
+   "tracks": [
+    {
+     "id": "00000000-0000-4000-9000-000000000001",
+     "number": "A",
+     "position": 1,
+     "title": "First",
+     "length": 35000,
+     "artist-credit": [
+      {
+       "name": "TEST Artist",
+       "joinphrase": "",
+       "artist": {
+        "id": "00000000-0000-4000-8000-0000000000a1",
+        "name": "TEST Artist",
+        "sort-name": "Artist, TEST",
+        "disambiguation": ""
+       }
+      }
+     ],
+     "recording": {
+      "id": "00000000-0000-4000-a000-000000000001",
+      "title": "First",
+      "length": 35000,
+      "video": false,
+      "disambiguation": "",
+      "first-release-date": "2026-03-01",
+      "artist-credit": [
+       {
+        "name": "TEST Artist",
+        "joinphrase": "",
+        "artist": {
+         "id": "00000000-0000-4000-8000-0000000000a1",
+         "name": "TEST Artist",
+         "sort-name": "Artist, TEST",
+         "disambiguation": ""
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "00000000-0000-4000-9000-000000000002",
+     "number": "B",
+     "position": 2,
+     "title": "Second",
+     "length": 20000,
+     "artist-credit": [
+      {
+       "name": "TEST Artist",
+       "joinphrase": "",
+       "artist": {
+        "id": "00000000-0000-4000-8000-0000000000a1",
+        "name": "TEST Artist",
+        "sort-name": "Artist, TEST",
+        "disambiguation": ""
+       }
+      }
+     ],
+     "recording": {
+      "id": "00000000-0000-4000-a000-000000000002",
+      "title": "Second",
+      "length": 20000,
+      "video": false,
+      "disambiguation": "",
+      "first-release-date": "2026-03-01",
+      "artist-credit": [
+       {
+        "name": "TEST Artist",
+        "joinphrase": "",
+        "artist": {
+         "id": "00000000-0000-4000-8000-0000000000a1",
+         "name": "TEST Artist",
+         "sort-name": "Artist, TEST",
+         "disambiguation": ""
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

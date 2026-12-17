@@ -1247,8 +1247,6 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "starts_at_text": format_time(plan.offset + seg.cut_start),
             "length": seg.file_length, "length_text": format_time(seg.file_length)[:-4],
             "vs_release": seg.file_diff if seg.reference else None,
-            "found_by_preview": it.found_at is not None,
-            "has_preview": bool(it.track and it.track.clip_url),
             "file": names[it.files[play]] if play else None, "format": play,
             "size": made_size(it.files[key] for key in there),
             "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
