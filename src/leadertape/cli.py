@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "(pbpaste | leadertape --tracklist -): 'Artist:' and 'Album:' lines and one track per line, a release "
                          "link, or a tracklist copied from a Discogs page (see the README)")
     ap.add_argument("--dry-run", action="store_true", help="find the tracks and print the plan, without encoding")
-    ap.add_argument("--refresh", action="store_true", help="ignore cached results (the analysis and previews)")
+    ap.add_argument("--refresh", action="store_true", help="ignore cached results (the analysis)")
     ap.add_argument("--no-notify", action="store_true", help="no macOS notification when done")
     out = ap.add_argument_group("what's made (320 kbps MP3s at -1 dBFS unless asked for others)")
     out.add_argument("--format", metavar="LIST", default="mp3",

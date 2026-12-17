@@ -26,10 +26,11 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     assert plan.items[0].segment.music_start == pytest.approx(1.0, abs=0.05)
     assert plan.items[1].segment.music_start == pytest.approx(39.0, abs=0.05)
     assert {e.step for e in got if e.kind == "step"} >= {"checksum", "analyse"}
-    # A release with no previews at all is how the tracks were placed, not something to check: a note.
-    assert not [t for t in plan.report.warnings if plan.report.check(t).kind == "preview"]
-    assert "TEST EP has no preview audio, so its tracks were placed by their lengths and the gaps between them." \
-        in plan.report.notes
+    # Placed by their lengths and the gaps between them, as every release is: nothing is said about it, and there's
+    # no step to check the tracks against previews.
+    assert "match" not in {e.step for e in got if e.kind == "step"}
+    assert not [t for t in plan.report.warnings if plan.report.check(t).kind in ("preview", "not_found")]
+    assert not any("preview" in n for n in plan.report.notes)
     peaks = np.load(plan.peaks_file)
     assert peaks.shape == (pytest.approx(6100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
 
@@ -298,10 +299,10 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     assert "tracks" in {e.step for e in got if e.kind == "step"}
 
 
-def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_path):
+def test_a_release_with_no_lengths_has_nothing_to_check(job, tmp_path):
     """A compilation pasted from Discogs with no lengths, as many vinyl-only releases are: the track changes are
-    placed at the clearest gaps, and how that was done (every track kept, no previews) is said in notes, not as
-    things to check. People look at the in and out points anyway."""
+    placed at the clearest gaps, and how that was done (every track kept) is said in a note, not as a thing to
+    check. People look at the in and out points anyway."""
     pasted = tmp_path / "pasted.txt"
     longer(job)                    # without lengths, a track change is looked for 45 s or more into the music
     pasted.write_text("Various – TEST Comp\nLabel:\nTEST Label – TEST002\nStyle:\nHouse\n"
@@ -310,14 +311,13 @@ def test_a_release_with_no_lengths_or_previews_has_nothing_to_check(job, tmp_pat
     plan, _ = quiet(pipeline.analyse, job, offline())
     assert [(it.artist, it.title) for it in plan.items] == [("TEST One", "First"), ("TEST Two", "Second")]
     assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.5)
-    # Nothing about the track changes, the tracklist or previews. (Offline, the release isn't looked up; and these
-    # TEST tones stop dead, so they're checked for being cut off.)
+    # Nothing about the track changes or the tracklist. (Offline, the release isn't looked up; and these TEST tones
+    # stop dead, so they're checked for being cut off.)
     assert {c.kind for _, c in plan.to_check()} <= {"release", "cut_off"}
     assert not plan.report.uncertain
     assert any(n.startswith("All 2 tracks of ") and n.endswith(
         " – TEST Comp were kept. If only some of the tracks were recorded, add a Tracks: line to the release "
         "info (such as Tracks: A1, B2) and rip again.") for n in plan.notes())
-    assert "TEST Comp has no preview audio, so its tracks were placed by the gaps between them." in plan.notes()
 
 
 def test_a_typed_list_is_what_was_recorded(job, tmp_path):
@@ -329,6 +329,37 @@ def test_a_typed_list_is_what_was_recorded(job, tmp_path):
     assert [it.title for it in plan.items] == ["First", "Second"] and plan.items[0].catno == "TEST001"
     assert "tracks" not in {e.step for e in got if e.kind == "step"}
     assert any("No genre for" in w for w in plan.report.warnings)
+    # Typed in another order than the recording's, it's kept in the order typed: nothing reorders it.
+    typed.write_text("TEST Artist - TEST EP\nSecond 0:20\nFirst 0:35\n")
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    assert [it.title for it in plan.items] == ["Second", "First"]
+    assert not any("order" in n for n in plan.notes())
+
+
+def test_a_link_is_narrowed_to_what_was_recorded_by_lengths(job):
+    """A link is the whole release: the tracks recorded, and where, are worked out from the release's lengths alone,
+    in its order. (A MusicBrainz link, read by a catalog standing in for MusicBrainz.)"""
+    from leadertape import metadata
+    tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=p)
+              for i, (p, t, d) in enumerate((("A1", "First", 35.0), ("A2", "Longer One", 160.0), ("B1", "Second", 20.0)))]
+    rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="", total=3, tracks=tracks,
+                           art_url=None, source="musicbrainz", style_hints=["deep house"])
+
+    class MusicBrainz:
+        name, label, searchable = "musicbrainz", "TEST MusicBrainz", True
+        def find(self, artist, album, titles, catno): return None
+        def read(self, url): return rel
+        def same_pressing(self, rel): return None
+
+    url = "https://musicbrainz.org/release/00000000-0000-4000-8000-000000000001"
+    job.tracklist_file, job.tracklist_text = None, url
+    plan, got = quiet(pipeline.analyse, job, offline([MusicBrainz()]))
+    assert [it.title for it in plan.items] == ["First", "Second"]
+    assert plan.items[1].segment.music_start == pytest.approx(39.0, abs=0.05)
+    assert "TEST Artist – TEST EP: 2 of its 3 tracks are on the recording, going by their lengths: A1 First, B1 Second." \
+        in plan.notes()
+    assert f"  Found on TEST MusicBrainz: {url} (TEST Artist – TEST EP, 3 tracks)" in [e.text for e in got]
+    assert plan.releases[plan.items[0].release_id].genre == "House"
 
 
 @pytest.mark.cold_cache
@@ -416,14 +447,16 @@ def test_the_length_note_follows_the_in_and_out_points(job):
 
 
 def test_what_asks_for_nothing_is_a_note(job):
-    """No preview, the limiting cap and peaks are worth knowing but ask for nothing: they're notes."""
+    """The limiting cap and peaks (and, in a rip made before previews were removed, no preview) are worth knowing but
+    ask for nothing: they're notes. (An older rip's "No match" asks for a listen.)"""
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.report.warn("TEST capped", "limit_cap", 0)
     plan.report.warn("TEST not found", "not_found", 1)
+    plan.report.warn("TEST no preview", "preview", 0)
     texts = [t for t, _ in plan.to_check()]
     assert "TEST not found" in texts and "TEST capped" not in texts
     assert not any(c.kind == "preview" for _, c in plan.to_check())
-    assert "TEST capped" in plan.notes() and any("has no preview audio" in n for n in plan.notes())
+    assert "TEST capped" in plan.notes() and "TEST no preview" in plan.notes()
     report = pipeline.render_report(plan, dry_run=True)
     check_these = report.split("## Check these")[1].split("## ")[0]
     assert "TEST not found" in check_these and "TEST capped" not in check_these
@@ -465,36 +498,3 @@ def test_a_dismissed_warning_stays_dismissed_after_edits(job):
     again = Plan.load(plan.cache / "TEST plan.json")
     again.resegment()
     assert 0 not in again.report.cut_off
-
-
-def test_a_preview_is_its_own_tracks_whatever_was_ripped_before(offline_rip, tmp_path):
-    """Previews are kept with the recording's cache. Ripped again with another tracklist, a track gets its
-    own preview, not the one at its place in the earlier list."""
-    import subprocess
-    from leadertape import metadata
-    from leadertape.services import Services
-    rec, _ = offline_rip
-
-    def excerpt(start):        # 10 s of the recording, as a preview would be of the track there
-        return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", "10", "-i", str(rec),
-                               "-f", "wav", "pipe:1"], capture_output=True, check=True).stdout
-    clips = {"https://apple.test/first.wav": excerpt(10), "https://apple.test/second.wav": excerpt(45)}
-    tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=f"A{i + 1}",
-                             clip_url=f"https://apple.test/{t.lower()}.wav")
-              for i, (t, d) in enumerate((("First", 35.0), ("Second", 20.0)))]
-    rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="House", total=2, tracks=tracks,
-                           art_url=None, source="apple", source_url="https://apple.test/r")
-
-    class Apple:
-        name, label, searchable, own_album = "apple", "TEST Apple", True, False
-        def find(self, artist, album, titles, catno): return rel
-        def read(self, url): return None
-
-    svc = Services(catalogs=[Apple()], fetch=lambda url: clips[url])
-    head = "Artist: TEST Artist\nAlbum: TEST EP\n"
-    for typed in ("A1 First\nA2 Second", "A2 Second"):          # the second rip has Second where First was
-        opts = pipeline.Options(audio=rec, tracklist_text=head + typed, notify=False, out_root=tmp_path / "out")
-        plan, _ = quiet(pipeline.analyse, opts, svc)
-        where = {it.title: it.match.time for it in plan.items}
-        assert where.get("Second") == pytest.approx(45.0, abs=0.2)
-    assert where == {"Second": pytest.approx(45.0, abs=0.2)}

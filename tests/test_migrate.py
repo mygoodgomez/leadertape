@@ -194,6 +194,33 @@ def test_every_saved_plan_loads_and_is_saved_as_this_version(name):
     assert saved["version"] == migrate.PLAN_VERSION and Plan.from_dict(saved).to_dict() == saved
 
 
+def test_a_plan_that_matched_previews_still_opens(tmp_path):
+    """Before previews were removed, a plan kept where each track's preview was found (`match`), its preview's link
+    (`clip_url`) and a release from Apple Music, with checks about them: "No match" (not_found) and "No preview"
+    (preview). It opens as it was: what it kept about previews is let go, and its checks read as they did."""
+    d = fixture("plan-v3.json")
+    d["items"][0]["match"] = {"time": 1.2, "score": 0.83, "runner_up": 0.21}
+    d["items"][1]["match"] = {"time": 52.0, "score": 0.31, "runner_up": 0.29}
+    for t in next(iter(d["releases"].values()))["tracks"]:
+        t["clip_url"] = "https://TEST.test/preview.m4a"
+    next(iter(d["releases"].values()))["source"] = "apple"
+    no_match = "“Second”'s preview wasn't found in the recording (score 0.31): check it's the right track."
+    d["report"]["warnings"] = [no_match, "No preview audio for “First”, so its identity and order aren't checked."]
+    d["report"]["checks"] = {no_match: {"kind": "not_found", "track": 1, "made": False, "at": None},
+                             d["report"]["warnings"][1]: {"kind": "preview", "track": 0, "made": False, "at": None}}
+    plan = Plan.from_dict(d)
+    saved = plan.to_dict()
+    assert "match" not in saved["items"][0] and "clip_url" not in next(iter(saved["releases"].values()))["tracks"][0]
+    assert next(iter(plan.releases.values())).source == "apple"
+    assert [(t, c.kind, c.track) for t, c in plan.to_check()] == [(no_match, "not_found", 1)]
+    assert d["report"]["warnings"][1] in plan.notes()
+    # The page gets them as they were, for "No match" and "No preview".
+    from leadertape.server.app import summarise
+    page = summarise(plan, "OLD", tmp_path)
+    assert [(c["text"], c["kind"]) for c in page["checks"]] == [(no_match, "not_found")]
+    assert d["report"]["warnings"][1] in page["notes"]
+
+
 # A rip's folder of each version, as that version left it: its job.json, and its plan once its tracks were ID'd
 # (with the plan its files were made from, once they were).
 OLD_RIPS = {"OLD-1": ("job-v1.json", "plan-v1.json"), "OLD-2": ("job-v2.json", "plan-v2.json"),

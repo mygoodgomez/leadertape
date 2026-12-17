@@ -21,7 +21,6 @@ const STEP_LABELS: Record<string, string> = {
   tracklist: "Reading the release info",
   release: "Finding the release",
   analyse: "Analysing the audio",
-  match: "Checking tracks against previews",
   level: "Checking the recording",
   tracks: "Working out which tracks were recorded",
   clean: "Cleaning",
@@ -388,7 +387,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
   const run = lastStage >= 0 ? events.slice(lastStage + 1) : events;
   const expected = job.stage === "render"
     ? [...(job.settings.clean !== "none" ? ["clean"] : []), "encode"]
-    : ["tracklist", "release", "checksum", "analyse", "match", "level"];
+    : ["tracklist", "release", "checksum", "analyse", "level"];
   const seen: string[] = [];
   const detail: Record<string, string> = {};
   const urls: Record<string, string | undefined> = {};
@@ -401,7 +400,7 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
     } else if (current && (e.kind === "log" || e.kind === "warning") && e.text.trim()) {
       lines[current] = (lines[current] ?? 0) + 1;
       if (current === "tracklist" && lines[current] > 1) continue;      // the first release's line stands for them
-      detail[current] = plainDetail(current, e.text.trim(), lines[current]);
+      detail[current] = plainDetail(e.text.trim());
       urls[current] = /^Found\b/i.test(e.text.trim()) ? e.text.match(URL_RE)?.[0] : undefined;
     }
   }
@@ -421,12 +420,13 @@ function steps(job: Job, events: ProgressEvent[]): StepState[] {
 }
 
 /** A step's latest log line, said simply. */
-function plainDetail(step: string, text: string, count: number): string {
-  if (step === "match") return `${count} checked against ${count === 1 ? "its preview" : "their previews"}`;
-  const found = text.match(/^Found(?: on| \()(\w+)\)?:/i);
+function plainDetail(text: string): string {
+  const found = text.match(/^Found (?:on |\()(\w+)\)?:/i);
   if (found) {
-    const where = { apple: "Apple Music", discogs: "Discogs", bandcamp: "Bandcamp", web: "the web" }[found[1].toLowerCase()] ?? found[1];
-    return `Found on ${where}`;
+    // (Apple Music: kept for older rips)
+    const where = { apple: "Apple Music", discogs: "Discogs", musicbrainz: "MusicBrainz", bandcamp: "Bandcamp", web: "the web" }[found[1].toLowerCase()] ?? found[1];
+    const lengths = text.match(/the lengths from (\w+):/);
+    return `Found on ${where}` + (lengths ? `, lengths from ${lengths[1]}` : "");
   }
   return text.replace(/^! /, "");
 }

@@ -1,4 +1,4 @@
-"""Which of a release's tracks are on a recording, from previews and track lengths (synthetic levels)."""
+"""Which of a release's tracks are on a recording, from their lengths (synthetic levels)."""
 
 import numpy as np
 
@@ -43,14 +43,6 @@ def test_a_breakdown_isnt_a_gap():
     db = level([(2, "gap"), (150, 220), (8, "dip"), (142, 220), (3, "gap"), (241, 330), (2, "gap")])
     lengths = [150, 142, 300, 240]
     assert recorded.choose([Candidate(n) for n in lengths], db).keep == [2, 3]
-
-
-def test_previews_decide_and_reorder():
-    """A track found by its preview is on the recording, where it was found, even out of the release's order."""
-    db = level([(2, "gap"), (361, 220), (3, "gap"), (301, 330), (2, "gap")])
-    cands = [Candidate(300, found_at=330, has_clip=True), Candidate(240, has_clip=True),
-             Candidate(360, found_at=30, has_clip=True), Candidate(200, has_clip=True)]
-    assert recorded.choose(cands, db).keep == [2, 0]
 
 
 def test_close_calls_are_unsure():

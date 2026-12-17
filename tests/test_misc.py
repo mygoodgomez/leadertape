@@ -1,7 +1,6 @@
-import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, discogs, inputs, matching, metadata, tagging
+from leadertape import LeadertapeError, discogs, inputs, metadata, tagging
 
 
 @pytest.mark.parametrize("text,seconds", [
@@ -42,19 +41,6 @@ def test_title_matching():
     assert metadata.best_title_match("Something Else", tracks) is None
     assert metadata.album_base("Yard Club - EP") == "Yard Club"
     assert metadata.album_base("Coin-Op - Single") == "Coin-Op"
-
-
-def test_locate_finds_a_clip():
-    rng = np.random.default_rng(1)
-    sr = 8000
-    # 'music': noise whose spectrum changes every 0.25 s
-    blocks = [rng.normal(0, 1, sr // 4) * rng.uniform(0.1, 1) for _ in range(4 * 120)]
-    filt = [np.convolve(b, np.ones(rng.integers(1, 12)) / 6, mode="same") for b in blocks]
-    rec = np.concatenate(filt).astype(np.float32)
-    clip = rec[50 * sr:80 * sr] * 0.3          # quieter copy: gain shouldn't matter
-    m = matching.locate(matching.features(rec), clip)
-    assert m.score > 0.9
-    assert m.time == pytest.approx(50, abs=0.1)
 
 
 @pytest.mark.parametrize("raw,artist,expect", [

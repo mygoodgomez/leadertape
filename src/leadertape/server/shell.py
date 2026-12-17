@@ -127,7 +127,7 @@ def activity_now(take: str | None, stage: str | None, progress: float | None = N
 
 
 # The steps of ID'ing tracks, in the order they come (pipeline.analyse): how far an ID has got goes by them.
-ANALYSE_STEPS = ("tracklist", "release", "checksum", "analyse", "match", "tracks", "level")
+ANALYSE_STEPS = ("tracklist", "release", "checksum", "analyse", "tracks", "level")
 
 
 def progress(stage: str | None, step: str | None, fraction: float | None, overall: float | None) -> float | None:

@@ -1,21 +1,34 @@
-"""Release metadata from the iTunes Search API and Bandcamp pages."""
+"""What a release is (`Release`, `Track`), downloads, matching titles, and reading Bandcamp pages."""
 
 import difflib
+import functools
 import html
+import importlib.metadata
 import json
 import re
 import time
 import unicodedata
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import LeadertapeError
 
+# Bandcamp's pages and the covers are downloaded as a browser asks for them (`fetch`). The catalogs' APIs are asked
+# as Leadertape, by name (`client`).
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-STOREFRONTS = ["us", "gb", "de", "nl", "fr", "ca", "au", "jp"]
-ART_SIZE = 1400          # the largest cover asked of a catalog (and the largest a catalog's is made: see art.py)
+ART_SIZE = 1400          # the largest a catalog's cover is made (see art.py)
+
+
+@functools.cache
+def client() -> str:
+    """The User-Agent Leadertape asks the catalogs' APIs with: its name, its version and where to find it, as
+    MusicBrainz asks of every client ("Leadertape/1.0.1 ( https://leadertape.app )"). Nothing about the person."""
+    try:
+        version = importlib.metadata.version("leadertape")
+    except importlib.metadata.PackageNotFoundError:      # run from a checkout that isn't installed
+        version = "0"
+    return f"Leadertape/{version} ( https://leadertape.app )"
 
 
 @dataclass
@@ -24,8 +37,7 @@ class Track:
     title: str
     artist: str
     duration: float | None          # seconds
-    clip_url: str | None = None      # Apple's 30 s preview
-    position: str = ""               # vinyl side and track, e.g. "A1" (Discogs)
+    position: str = ""               # vinyl side and track, e.g. "A1" (Discogs, MusicBrainz)
 
 
 @dataclass
@@ -37,18 +49,20 @@ class Release:
     total: int
     tracks: list[Track]
     art_url: str | None              # the catalog's cover, or an Art: line's: a link, or a file's path
-    source: str                      # "apple", "bandcamp" or "web"
+    source: str                      # "discogs", "musicbrainz", "bandcamp" or "tracklist" ("apple" in older rips)
     source_url: str | None = None
     label: str | None = None
     style_hints: list[str] = field(default_factory=list)
     format: str = ""                 # e.g. 'Vinyl 12" 33 ⅓ RPM EP' (Discogs)
     art_file: Path | None = None     # a cover chosen in the page (kept in the rip's folder): beats `art_url`
+    barcode: str = ""                # its barcode, digits only, if the catalog gives one (Discogs)
+    catnos: list[tuple[str, str]] = field(default_factory=list)    # (label, catalogue number) pairs (Discogs)
 
     def track(self, title: str) -> Track | None:
         return best_title_match(title, self.tracks)
 
 
-MAX_DOWNLOAD = 50 * 1024 * 1024     # bytes: far more than a page, a cover or a preview clip
+MAX_DOWNLOAD = 50 * 1024 * 1024     # bytes: far more than a page or a cover
 
 
 class TooBig(LeadertapeError):
@@ -56,8 +70,8 @@ class TooBig(LeadertapeError):
 
 
 def too_big(url: str) -> TooBig:
-    return TooBig(f"Didn't download {url}: it's more than {MAX_DOWNLOAD // (1024 * 1024)} MB, far more than a page, "
-                  "a cover or a preview clip should be.")
+    return TooBig(f"Didn't download {url}: it's more than {MAX_DOWNLOAD // (1024 * 1024)} MB, far more than a page "
+                  "or a cover should be.")
 
 
 def fetch(url: str, *, attempts: int = 3) -> bytes:
@@ -76,7 +90,7 @@ def fetch(url: str, *, attempts: int = 3) -> bytes:
                 return body
         except TooBig:
             raise
-        except Exception as e:  # network hiccups and 403/429 from the iTunes API
+        except Exception as e:  # network hiccups, and a server too busy to answer
             if i == attempts - 1:
                 raise LeadertapeError(f"Couldn't download {url}: {e}") from e
             time.sleep(2 * (i + 1))
@@ -110,48 +124,6 @@ def best_title_match(title: str, tracks: list[Track], cutoff: float = 0.8) -> Tr
     if scored and scored[0][0] >= cutoff:
         return scored[0][1]
     return None
-
-
-def itunes_release(artist: str, album: str, titles: list[str]) -> Release | None:
-    """Find the release on Apple Music, trying several storefronts."""
-    want_artist, want_album = norm(artist), norm(album_base(album))
-    for country in STOREFRONTS:
-        ids: list[int] = []
-        terms = [f"{artist} {album_base(album)}"] + [f"{artist} {t}" for t in titles[:2]]
-        for term, entity in zip(terms, ["album", "song", "song"]):
-            q = urllib.parse.urlencode({"term": term, "entity": entity, "limit": 25, "country": country})
-            for r in fetch_json(f"https://itunes.apple.com/search?{q}").get("results", []):
-                if (norm(album_base(r.get("collectionName", ""))) == want_album
-                        and (norm(r.get("artistName", "")) == want_artist or want_artist in norm(r.get("artistName", "")))
-                        and r["collectionId"] not in ids):
-                    ids.append(r["collectionId"])
-            if ids:
-                break
-        for cid in ids:
-            rel = itunes_lookup(cid, country)
-            if rel and all(rel.track(t) for t in titles):
-                return rel
-    return None
-
-
-def itunes_lookup(collection_id: int, country: str) -> Release | None:
-    q = urllib.parse.urlencode({"id": collection_id, "entity": "song", "country": country, "limit": 200})
-    results = fetch_json(f"https://itunes.apple.com/lookup?{q}").get("results", [])
-    if not results:
-        return None
-    album = results[0]
-    songs = sorted((r for r in results[1:] if r.get("wrapperType") == "track"),
-                   key=lambda r: (r.get("discNumber", 1), r.get("trackNumber", 0)))
-    tracks = [Track(number=r["trackNumber"], title=r["trackName"], artist=r["artistName"],
-                    duration=r.get("trackTimeMillis", 0) / 1000 or None, clip_url=r.get("previewUrl"))
-              for r in songs]
-    art = album.get("artworkUrl100")
-    return Release(
-        artist=album["artistName"], album=album["collectionName"], year=album.get("releaseDate", "")[:4],
-        genre=album.get("primaryGenreName", ""), total=album.get("trackCount", len(tracks)), tracks=tracks,
-        art_url=art.replace("100x100bb", f"{ART_SIZE}x{ART_SIZE}bb") if art else None, source="apple",
-        source_url=album.get("collectionViewUrl"), label=album.get("copyright"),
-    )
 
 
 def bandcamp_release(url: str) -> Release:

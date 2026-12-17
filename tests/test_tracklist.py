@@ -72,7 +72,8 @@ def test_more_header_lines_and_misspelt_ones():
     "https://www.discogs.com/release/123-DJ-X-Y",
     "https://www.discogs.com/de/DJ-X-Y/release/123",
     "www.discogs.com/master/45-DJ-X-Y",
-    "https://music.apple.com/gb/album/y-ep/1440000000?i=1",
+    "https://musicbrainz.org/release/00000000-0000-4000-8000-000000000001",
+    "musicbrainz.org/release/00000000-0000-4000-8000-000000000001",
     "https://label.bandcamp.com/album/y",
 ])
 def test_a_link_is_the_whole_release(url):
@@ -205,12 +206,10 @@ def test_typed_without_positions_or_lengths():
     assert (b.artist, b.album, b.year, [r.title for r in b.rows]) == ("X", "Y", "2003", ["First", "Second"])
 
 
-def test_bandcamp_and_apple_title_lines():
+def test_bandcamp_title_lines():
     b = tracklist.parse("Modem\nby DJ Chupacabra\n1.\nModem\n05:41\nbuy track\n2.\nSecond\n06:02").blocks[0]
     assert (b.artist, b.album) == ("DJ Chupacabra", "Modem")
     assert [(r.position, r.title, r.time) for r in b.rows] == [("1", "Modem", "5:41"), ("2", "Second", "6:02")]
-    b = tracklist.parse("Modem - EP\nDJ Chupacabra\nElectronic · 2019\n1\nModem\n5:41").blocks[0]
-    assert (b.artist, b.album, b.year, b.styles) == ("DJ Chupacabra", "Modem - EP", "2019", ["Electronic"])
 
 
 @pytest.mark.parametrize("text, problem", [

@@ -560,7 +560,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
     ? "Your own token, used instead of Leadertape's key. It isn't needed: you can remove it."
     : s.discogs_key === "turned_away"
       ? "Discogs has stopped accepting Leadertape's own key, so Discogs links can't be read and Discogs isn't searched until an update brings a new one. A free token of your own, from discogs.com/settings/developers, works meanwhile."
-      : "Lets Leadertape read Discogs links and search Discogs for vinyl-only releases that aren't on Apple Music, with their covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
+      : "Lets Leadertape read Discogs links and search Discogs for vinyl releases, with their covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
   return (
     <Section title="Discogs">
       <Row label="Token" hint={hint}>

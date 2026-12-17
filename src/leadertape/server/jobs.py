@@ -59,7 +59,6 @@ STEPS = {   # what each pipeline step is called on the page
     "tracklist": "Reading the tracklist",
     "release": "Finding the release",
     "analyse": "Analysing the audio",
-    "match": "Matching previews",
     "level": "Checking the recording",
     "tracks": "Working out which tracks were recorded",
     "encode": "Making the files",

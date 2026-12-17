@@ -125,13 +125,9 @@ def pytest_runtest_makereport(item, call):
     return report
 
 
-def refuse_fetch(url: str) -> bytes:
-    pytest.fail(f"a test tried to download {url}")
-
-
 def offline(catalogs=()) -> Services:
-    """Services for a test: only the catalogs given, no downloads."""
-    return Services(catalogs=list(catalogs), fetch=refuse_fetch)
+    """Services for a test: only the catalogs given."""
+    return Services(catalogs=list(catalogs))
 
 
 @pytest.fixture(scope="session")

@@ -1,7 +1,7 @@
 [project]
 name = "leadertape"
 version = "1.0.1"
-description = "Rip vinyl into tagged tracks: split a recording into MP3, AIFF, WAV, FLAC or ALAC files, using its tracklist: a Discogs, Apple Music or Bandcamp link, a pasted Discogs page, or a list typed by hand."
+description = "Rip vinyl into tagged tracks: split a recording into MP3, AIFF, WAV, FLAC or ALAC files, using its tracklist: a Discogs, MusicBrainz or Bandcamp link, a pasted Discogs page, or a list typed by hand."
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]

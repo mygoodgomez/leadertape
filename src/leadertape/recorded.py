@@ -1,16 +1,13 @@
-"""Which of a release's tracks are on the recording, and in what order, when the tracklist is the whole
-release (a link, or a page's tracklist pasted) rather than the tracks that were recorded.
+"""Which of a release's tracks are on the recording, when the tracklist is the whole release (a link, or a
+page's tracklist pasted) rather than the tracks that were recorded.
 
-Two kinds of evidence:
-- Previews (Apple Music, Bandcamp): a track whose preview is found in the recording is on it, there.
-- Lengths: the recording is cut at its quiet points into stretches, one per track, and the tracks whose
-  release lengths fit the stretches best are the ones recorded. A quiet stretch near the surface noise
-  is likely a gap between tracks; one left inside a track counts against that choice.
+By their lengths: the recording is cut at its quiet points into stretches, one per track, and the tracks whose
+release lengths fit the stretches best are the ones recorded. A quiet stretch near the surface noise is likely a
+gap between tracks; one left inside a track counts against that choice.
 
-Every choice of tracks (in the release's order, apart from tracks found by preview, which go where they
-were found) is scored by how well it fits, and the best is found by dynamic programming over the quiet
-points. Then each track's opposite choice (left out if kept, kept if left out) is tried: if one fits
-nearly as well, the answer for that track is reported as unsure.
+Every choice of tracks, in the release's order, is scored by how well it fits, and the best is found by dynamic
+programming over the quiet points. Then each track's opposite choice (left out if kept, kept if left out) is
+tried: if one fits nearly as well, the answer for that track is reported as unsure.
 """
 
 from dataclasses import dataclass
@@ -22,24 +19,20 @@ from . import LeadertapeError, audio
 FPS = audio.FPS
 NEVER = 1e6                 # a cost no choice can afford
 INNER_GAP = 4.0             # a clear gap left inside a track
-FOUND_SKIP = 40.0           # leaving out a track whose preview was found
 UNSURE_MARGIN = 3.0         # an opposite choice this close to the best: unsure
 
 
 @dataclass
 class Candidate:
     length: float | None        # the release's length for it (s), if known
-    found_at: float | None = None   # where its preview was found (s, analysed audio), if it was
-    clip_len: float = 30.0      # how long that preview is (s)
-    has_clip: bool = False      # it had a preview to look for
     skip_cost: float = 0.5      # what leaving it out costs: low for a whole release, high for a list typed out
 
 
 @dataclass
 class Choice:
-    keep: list[int]             # the candidates on the recording, in the order they were recorded
+    keep: list[int]             # the candidates on the recording, in their order
     unsure: list[int]           # those (kept or not) whose choice was close
-    evidence: bool              # whether lengths or previews could say anything
+    evidence: bool              # whether the lengths could say anything
 
 
 @dataclass
@@ -53,25 +46,20 @@ class _Nodes:
 def choose(cands: list[Candidate], db: np.ndarray) -> Choice:
     """The candidates on the recording whose level is `db` (frames at audio.FPS)."""
     m = len(cands)
-    seq = list(range(m))
-    found = [i for i in seq if cands[i].found_at is not None]
-    for slot, i in zip(found, sorted(found, key=lambda i: cands[i].found_at)):
-        seq[slot] = i                          # tracks found by preview go in the order they were found
-    if m < 2 or not (found or any(c.length for c in cands)):
-        return Choice(keep=seq, unsure=[], evidence=False)
+    every = list(range(m))
+    if m < 2 or not any(c.length for c in cands):
+        return Choice(keep=every, unsure=[], evidence=False)
     nodes = quiet_points(db, m)
-    ordered = [cands[i] for i in seq]
-    skips = np.array([FOUND_SKIP if c.found_at is not None else c.skip_cost for c in ordered])
-    best, kept = _best(ordered, nodes, skips, {})
+    skips = np.array([c.skip_cost for c in cands])
+    best, kept = _best(cands, nodes, skips, {})
     if best >= NEVER:
-        return Choice(keep=seq, unsure=[], evidence=False)
+        return Choice(keep=every, unsure=[], evidence=False)
     unsure = []
-    if len(found) < m:
-        for k in range(m):
-            alt, _ = _best(ordered, nodes, skips, {k: k not in kept})
-            if alt - best < UNSURE_MARGIN:
-                unsure.append(seq[k])
-    return Choice(keep=[seq[k] for k in sorted(kept)], unsure=unsure, evidence=True)
+    for k in range(m):
+        alt, _ = _best(cands, nodes, skips, {k: k not in kept})
+        if alt - best < UNSURE_MARGIN:
+            unsure.append(k)
+    return Choice(keep=sorted(kept), unsure=unsure, evidence=True)
 
 
 def quiet_points(db: np.ndarray, m: int) -> _Nodes:
@@ -105,19 +93,14 @@ def quiet_points(db: np.ndarray, m: int) -> _Nodes:
     return _Nodes(np.array(starts), np.array(stops), np.array(costs), np.cumsum(clear))
 
 
-def _segment_cost(c: Candidate, length: np.ndarray, start: np.ndarray, stop: float) -> np.ndarray:
-    """How well each stretch (music from `start` to `stop`) fits the candidate."""
+def _segment_cost(c: Candidate, length: np.ndarray) -> np.ndarray:
+    """How well each stretch of music, `length` long, fits the candidate."""
     if c.length:
         sigma = max(4.0, 0.025 * c.length)
         z = np.abs(length - c.length) / sigma
         cost = np.where(z <= 3, z * z, 9 + 6 * (z - 3))
     else:
         cost = np.where((length >= 60) & (length <= 900), 2.0, 8.0)
-    if c.found_at is not None:
-        inside = (c.found_at >= start - 3) & (c.found_at + c.clip_len <= stop + 3)
-        cost = cost + np.where(inside, 0.0, 25.0)
-    elif c.has_clip:
-        cost = cost + 2.0            # it had a preview, which wasn't found
     return np.where(length < 15, NEVER, cost)
 
 
@@ -146,7 +129,7 @@ def _best(cands: list[Candidate], nodes: _Nodes, skips: np.ndarray, forced: dict
             for b in range(1, n):
                 length = nodes.stop[b] - nodes.start[:b]
                 inner = INNER_GAP * (nodes.clear_cum[b - 1] - nodes.clear_cum[:b])
-                total = base[:b] + _segment_cost(cands[k], length, nodes.start[:b], nodes.stop[b]) + inner
+                total = base[:b] + _segment_cost(cands[k], length) + inner
                 a = int(np.argmin(total))
                 cost[b, k] = total[a] + (nodes.cost[b] if b < n - 1 else 0.0)
                 back_node[b, k], back_cand[b, k] = a, base_from[a]
