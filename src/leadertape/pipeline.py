@@ -747,7 +747,9 @@ def match_row(r: tracklist.Row, rel: metadata.Release) -> metadata.Track | None:
     return t
 
 
-def read_link(url: str, services: Services) -> metadata.Release:
+def read_link(url: str, services: Services, unreached: list[str] | None = None) -> metadata.Release:
+    """The release at `url`, its missing lengths filled in where they can be (fill_lengths: a catalog asked for them
+    that couldn't be reached goes in `unreached`)."""
     kind = links.kind(url)
     cat = next((c for c in services.catalogs if c.name == kind), None)
     if cat is None:
@@ -757,18 +759,18 @@ def read_link(url: str, services: Services) -> metadata.Release:
     if rel is None or not rel.tracks:
         raise LeadertapeError(f"{url} has no tracklist Leadertape can read. Paste the tracklist instead.")
     rel.source_url = rel.source_url or url
-    lengths = fill_lengths(rel, services)
+    lengths = fill_lengths(rel, services, unreached)
     log(f"  Found on {cat.label}: {rel.source_url} ({rel.artist} – {rel.album}, {len(rel.tracks)} tracks"
         + (f"; the lengths from {lengths}" if lengths else "") + ")")
     return rel
 
 
-def fill_lengths(rel: metadata.Release, services: Services) -> str | None:
+def fill_lengths(rel: metadata.Release, services: Services, unreached: list[str] | None = None) -> str | None:
     """A release missing track lengths (as many Discogs vinyl releases are) gets them from the very same pressing in
     another catalog, when one can find it exactly (`Catalog.same_pressing`: MusicBrainz), and its cover if it has
     none. Only the lengths it's missing: its titles, artists, year, label and genre stay its own. Says where they're
     from ("MusicBrainz: <its link>"), or None when nothing was filled in. A catalog that can't be reached is let go:
-    the release is used as it is."""
+    the release is used as it is (and its name goes in `unreached`)."""
     if not rel.tracks or all(t.duration for t in rel.tracks):
         return None
     for cat in services.catalogs:
@@ -778,6 +780,8 @@ def fill_lengths(rel: metadata.Release, services: Services) -> str | None:
             same = cat.same_pressing(rel)
         except LeadertapeError as e:
             log(f"  Couldn't ask {cat.label} for the lengths: {e}")
+            if unreached is not None:
+                unreached.append(cat.label)
             continue
         if same is None or not any(not t.duration and o.duration for t, o in zip(rel.tracks, same.tracks)):
             continue

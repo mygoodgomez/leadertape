@@ -198,6 +198,7 @@ class Ferric:
     def __init__(self):
         self.found = 0
         self.read_links = []
+        self.others = []        # other catalogs the rips are given, after it
         self.lengths = {EP: [35, 20], TEST_PRESSING: [55.5], REMIXES: [20, 35]}
         self.catnos = {EP: "FER004", TEST_PRESSING: "FER004TP", REMIXES: "FER007"}
 
@@ -249,7 +250,7 @@ def client(offline_rip, tmp_path, ferric, monkeypatch):
     inbox.mkdir()
     shutil.copy(rec, inbox / rec.name)
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
-                     services=lambda opts: offline(catalogs=[ferric]))
+                     services=lambda opts: offline(catalogs=[ferric, *ferric.others]))
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
         yield c
     stop_jobs(app.state.jobs)
@@ -364,6 +365,28 @@ def test_a_release_with_no_lengths_isnt_held(client, ferric):
                                             "tracklist_text": TEST_PRESSING}).json()["id"]
     job = wait(client, job_id, checked)
     assert job["fit"]["state"] == "unknown" and "no track lengths" in job["fit"]["says"]
+    assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
+
+
+class Busy:
+    """A TEST MusicBrainz that can't be reached, asked for the lengths a Discogs release is missing."""
+    name, label, searchable = "musicbrainz", "MusicBrainz", False
+
+    def same_pressing(self, rel):
+        raise LeadertapeError("MusicBrainz answered 503 for /release/")
+
+
+def test_a_release_whose_lengths_couldnt_be_had_says_so_and_isnt_held(client, ferric):
+    """Its lengths missing because the catalog they'd come from didn't answer: that's what it says, not that the
+    release has none."""
+    ferric.lengths[TEST_PRESSING] = [None]
+    ferric.others.append(Busy())
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif",
+                                            "tracklist_text": TEST_PRESSING}).json()["id"]
+    job = wait(client, job_id, checked)
+    assert job["fit"]["state"] == "unknown" and not job["fit"]["hold"]
+    assert job["fit"]["says"] == ("Its lengths come from MusicBrainz, which couldn't be reached just now, so it can't "
+                                  "be checked against the recording.")
     assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
 
 

@@ -27,10 +27,16 @@ class Checked:
 def check(recording: Path, start: float, link: str, services: Services) -> Checked:
     """Whether the release at `link` fits the recording (read from `start`, in seconds)."""
     try:
-        rel = pipeline.read_link(link, services)
+        unreached: list[str] = []
+        rel = pipeline.read_link(link, services, unreached)
     except LeadertapeError as e:
         return Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
     lengths = [t.duration for t in rel.tracks]
+    if not any(lengths) and unreached:
+        # (Its lengths would have come from another catalog, which didn't answer: not the release's doing. ID tracks
+        # reads it again, and asks again.)
+        return Checked(fits=None, says=f"Its lengths come from {' or '.join(unreached)}, which couldn't be reached "
+                                       "just now, so it can't be checked against the recording.")
     if not any(lengths):
         return Checked(fits=None, says="It has no track lengths, so it can't be checked against the recording.")
     db = sound(recording, start)
