@@ -9,7 +9,7 @@ import { host, useHostEvent, type AppSwitch, type NotificationsAllowed } from ".
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
-import { CheckLine, InputPicker, Meters, useInputs, useTake } from "./Record";
+import { CheckLine, InputPicker, Meters, MonitorButton, useInputs, useTake } from "./Record";
 import { useSystemSettings } from "./systemSettings";
 import { discogsUsable } from "./discogs";
 import { setTheme, useTheme } from "./theme";
@@ -157,7 +157,8 @@ const STOP_AFTER = [
 ];
 
 /** What "Record" records from (as New rip picks it: the interface kept here if it's plugged in, else the Mac's
- * default), with its live meter while this pane is open (see listening.ts), and auto-stop. */
+ * default), with its live meter and Monitor while this pane is open (see listening.ts), and auto-stop. (The Monitor
+ * button is its only control: there's no row for it here.) */
 function Recording({ s, save }: { s: AppSettings; save: Save }) {
   const { devices, why, reload } = useInputs();
   const { status, meters, setStatus, resetClips } = useTake();
@@ -166,14 +167,10 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
   const choice = will?.choice ?? null;
   const dev = will?.dev;
   const recordPressed = useRef(false);                 // (Settings has no Record)
-  const live = useLiveCheck({ status, setStatus, devices, kept, choice, dev, recordPressed });
+  const live = useLiveCheck({ status, setStatus, devices, choice, dev, recordPressed });
   const choose = (c: InputChoice) => {
     save({ record_device: c.device, record_hostapi: c.hostapi, record_first: c.first })
       .then(choiceKept);                               // (the sidebar's foot shows it)
-  };
-  const reloadAll = () => {
-    reload();
-    if (live.listen) live.start();
   };
   const stopAfter = STOP_AFTER.some((o) => o.value === s.record_stop_after_s) ? STOP_AFTER
     : [...STOP_AFTER, { value: s.record_stop_after_s, label: `${s.record_stop_after_s} seconds` }]
@@ -182,14 +179,13 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
   return (
     <>
       <Section title="Recording">
-        {live.error && <div className="mb-5"><Callout tone="red" title={live.error} onDismiss={live.dismiss} /></div>}
         {devices === null || !status ? <LoadingInterfaces className="h-8" />
           : devices.length === 0 || !choice ? (
             <Callout title="No audio interface found">
               {why && <p className="mb-2 text-mute">{why}</p>}
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
-                <Button variant="ghost" className="h-6" onClick={reloadAll} aria-label="Refresh the list"
+                <Button variant="ghost" className="h-6" onClick={reload} aria-label="Refresh the list"
                   {...help("List the interfaces again")}>
                   <Icon name="reset" className="size-3.5" />
                 </Button>
@@ -201,7 +197,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                 <div className={cx("flex items-start gap-2", WIDE)}>
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
-                  <button type="button" onClick={reloadAll} aria-label="Refresh the list"
+                  <button type="button" onClick={reload} aria-label="Refresh the list"
                     {...help("List the interfaces again (one just plugged in)")}
                     className="grid size-8 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
                     <Icon name="reset" className="size-3.5" />
@@ -217,11 +213,15 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                 <div className={WIDE}>
                   <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)}
                     meters={live.ours ? meters : []} onResetClips={resetClips} />
-                  <div className="mt-3">
-                    <CheckLine status={status} live={live} kept={null} onMeasureAgain={() => {
-                      resetClips();
-                      api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                    }} />
+                  <div className="mt-3 flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <CheckLine status={status} live={live} onMeasureAgain={() => {
+                        resetClips();
+                        api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                      }} />
+                    </div>
+                    <MonitorButton status={status} setStatus={setStatus}
+                      builtin={!!dev?.builtin || (live.ours && status.builtin)} />
                   </div>
                 </div>
               </Row>

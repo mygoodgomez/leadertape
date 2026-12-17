@@ -31,8 +31,8 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, links, macos, metadata, migrate, output,
-                paths, pipeline, reporting, settings, tracklist)
+from .. import (LeadertapeError, art, audio, clean, coreaudio, discogs, folders, inputs, links, macos, metadata, migrate,
+                output, paths, pipeline, reporting, settings, tracklist)
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
@@ -213,7 +213,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
                         loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
 
-    recorder = Recorder(recordings_folder, jobs, rip_settings, fake=fake_input)     # (settles a take left over, first)
+    def builtin(name: str) -> bool:
+        """Whether the input of that name is the Mac's own microphone (a pretend input says if it's to be)."""
+        if fake_input is not None:
+            return bool(fake_input.get("builtin"))
+        device = coreaudio.find(name)
+        return device is not None and coreaudio.builtin(device)
+
+    recorder = Recorder(recordings_folder, jobs, rip_settings, fake=fake_input,      # (settles a take left over, first)
+                        monitor=defaults().monitor, builtin=builtin)
     uploaded: set[Path] = set()      # the files saved by `upload`, whose rips are then told Leadertape wrote them
     app = FastAPI(title="Leadertape", docs_url=None, redoc_url=None, openapi_url=None,
                   on_shutdown=[recorder.close])
@@ -1000,7 +1008,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             info = audio.probe(Path(fake_input["file"]))
             return {"devices": [{"name": fake_input.get("name", FAKE_NAME), "hostapi": "Test",
                                  "channels": info["channels"], "default_rate": info["sample_rate"],
-                                 "default": True}],
+                                 "default": True, "builtin": bool(fake_input.get("builtin"))}],
                     "problem": None}
         if listed and recorder.busy and recorder.mode == "record":
             return listed[-1]
@@ -1014,7 +1022,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             return {"devices": [], "problem": r.stderr.strip()[-400:] or "The audio interfaces couldn't be listed."}
         if isinstance(found, dict):            # {"error": ...}: sounddevice missing, say
             return {"devices": [], "problem": found["error"]}
-        listed[:] = [{"devices": found, "problem": None}]
+        listed[:] = [{"devices": [{**d, "builtin": builtin(d["name"])} for d in found], "problem": None}]
         return listed[-1]
 
     @app.get("/api/record")
@@ -1071,6 +1079,25 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         """Check level: let go of the peak held, to measure afresh."""
         recorder.reset_hold()
         return recorder.status()
+
+    def monitor(on: bool) -> schemas.RecordStatus:
+        """The Monitor button: kept in the settings (not shown among them), for every page, the next take and the
+        next launch; and the monitor started or stopped with it, now, if something's listening."""
+        status = recorder.set_monitor(on)          # (refused on the Mac's own microphone, before it's kept)
+        with settings_lock:
+            kept, left = saved()
+            if not left and kept.monitor != on:   # (left alone, it holds for as long as Leadertape runs)
+                settings.write(defaults_file, schemas.Defaults(**{**kept.model_dump(), "monitor": on}).model_dump())
+        return status
+
+    @app.post("/api/record/monitor/on")
+    def record_monitor_on() -> schemas.RecordStatus:
+        """Monitor on: the input plays through the Mac's output while a check or a take listens."""
+        return monitor(True)
+
+    @app.post("/api/record/monitor/off")
+    def record_monitor_off() -> schemas.RecordStatus:
+        return monitor(False)
 
     @app.get("/api/record/events")
     async def record_events(request: Request):

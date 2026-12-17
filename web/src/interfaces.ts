@@ -64,9 +64,8 @@ export function savedChoice(s: AppSettings): InputChoice {
   return { device: s.record_device, hostapi: s.record_hostapi, first: s.record_first };
 }
 
-/** Whether the interface Settings keeps (`kept`) is plugged in now: only then may a page listen to it without being
- * asked (New rip's meter; see listening.ts). Not when none was ever chosen, nor the Mac's default chosen for want
- * of it. */
+/** Whether the interface Settings keeps (`kept`) is plugged in now: otherwise the one shown is only the one "Record"
+ * falls back on. Not when none was ever chosen, nor the Mac's default chosen for want of it. */
 export function keptIsHere(devices: InputDevice[], kept: InputChoice): boolean {
   return kept.device !== null && devices.some((d) => d.name === kept.device && (!kept.hostapi || d.hostapi === kept.hostapi));
 }

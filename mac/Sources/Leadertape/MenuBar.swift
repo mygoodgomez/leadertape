@@ -125,7 +125,7 @@ final class LevelsView: NSView {
     var bars: [Double] = [] { didSet { if bars != oldValue { needsDisplay = true } } }
 
     private static let row: CGFloat = 9, gap: CGFloat = 5, inset: CGFloat = 6
-    private static let target = (-12.0, -6.0)            // where the loudest parts should peak, as on the page
+    private static let target = (-16.0, -6.0)            // where the loudest parts should peak, as on the page
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 220, height: 0))

@@ -120,7 +120,7 @@ def test_a_fake_input_is_a_pretend_interface_that_records_its_file_in_real_time(
     with serving(tmp_path, "--fake-input", str(take)) as call:
         status, inputs = call("GET", "/api/record/inputs")
         assert inputs == {"devices": [{"name": "Pretend interface (TEST take.wav)", "hostapi": "Test", "channels": 2,
-                                       "default_rate": 48000, "default": True}], "problem": None}
+                                       "default_rate": 48000, "default": True, "builtin": False}], "problem": None}
         status, started = call("POST", "/api/record", {"device": "Pretend interface (TEST take.wav)",
                                                         "hostapi": "Test"})
         assert status == 200 and started["device"] == "Pretend interface (TEST take.wav)", started

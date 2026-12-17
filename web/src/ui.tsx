@@ -87,6 +87,7 @@ const paths = {
   sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
   plus: "M8 3v10M3 8h10",
   chevron: "M4 6.5l4 4 4-4",
+  headphones: "M2.5 10.5V8a5.5 5.5 0 0 1 11 0v2.5M2.5 9.5h2.5v4h-2.5zM11 9.5h2.5v4H11z",
 } as const;
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
