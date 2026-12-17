@@ -6,6 +6,10 @@ would go on recording the room through the Mac's microphone. So the recorder fin
 PortAudio names it) and keeps asking whether it's still there, and at what sample rate: a device has one at a time,
 shared by every app using it, and one of them (a DAW) can change it under the take.
 
+The monitor (`monitor_worker`) asks here too: whether an input is the Mac's own microphone (`builtin`), which it
+never plays, and which output the Mac plays to now (`default_output`, as Control Centre's Sound menu has it), so it
+moves with it.
+
 Elsewhere than macOS, or if Core Audio can't be reached, devices can't be found (`find` gives None), and the
 recorder goes by whether audio keeps coming.
 """
@@ -101,3 +105,36 @@ def rate(device: int) -> int | None:
     if ca.AudioObjectGetPropertyData(device, byref(_address("nsrt")), 0, None, byref(size), byref(value)):
         return None
     return round(value.value) or None
+
+
+def _code_of(value: int) -> str:
+    return value.to_bytes(4, "big").decode("latin-1")
+
+
+def transport(device: int) -> str | None:
+    """How the device is connected, as Core Audio's four letters: "bltn" (the Mac's own), "usb ", "thun"
+    (Thunderbolt), "blue" (Bluetooth), "virt" (virtual) and so on. None if it can't be asked."""
+    if not _LIBS:
+        return None
+    ca, _ = _LIBS
+    value, size = c_uint32(), c_uint32(4)
+    if ca.AudioObjectGetPropertyData(device, byref(_address("tran")), 0, None, byref(size), byref(value)):
+        return None
+    return _code_of(value.value)
+
+
+def builtin(device: int) -> bool:
+    """Whether the device is the Mac's own (kAudioDeviceTransportTypeBuiltIn): for an input, its microphone."""
+    return transport(device) == "bltn"
+
+
+def default_output() -> int | None:
+    """The id of the output the Mac plays to now (kAudioHardwarePropertyDefaultOutputDevice), or None: none, or
+    Core Audio can't be asked."""
+    if not _LIBS:
+        return None
+    ca, _ = _LIBS
+    value, size = c_uint32(), c_uint32(4)
+    if ca.AudioObjectGetPropertyData(SYSTEM, byref(_address("dOut")), 0, None, byref(size), byref(value)):
+        return None
+    return value.value or None

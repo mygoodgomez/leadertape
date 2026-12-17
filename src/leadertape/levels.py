@@ -46,7 +46,7 @@ MUSIC_PCT = 99.5            # ...and is this percentile of those
 # file's (around −96 dBFS) comes within about 10 dB of a record's surface noise, some 65 dB under its peaks.
 QUIET_DB = {16: -18.0, 24: -30.0}
 VERY_QUIET_DB = -40.0       # this quiet, it's likely a turntable without a phono preamp
-TARGET = "between −12 and −6 dBFS"   # where the loudest parts should peak, said in the advice
+TARGET = "between −16 and −6 dBFS"   # where the loudest parts should peak, said in the advice
 SCAN_VERSION = 2            # what a saved scan holds; an older one is read again
 BASS_HZ = (40.0, 200.0)     # the band the channels' bass is compared in (above vertical rumble, below the mix's width)
 BASS_RATE = 4000            # bass is compared at about this rate: the recording averaged over whole blocks, then filtered

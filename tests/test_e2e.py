@@ -1856,12 +1856,11 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
     of advice brings up no balloon of the line's: the advice explains itself, the buttons are only buttons."""
     from playwright.sync_api import expect
     resize(page, 1320, 840)
-    page.goto(record_server)
+    page.goto(record_server)                                   # (it listens by itself)
     balloon = page.get_by_role("tooltip")
-    page.get_by_role("button", name="Listen", exact=True).click()
-    advice = page.get_by_text("It clipped: turn the input gain down by about 9 dB")
+    advice = page.get_by_text("It clipped: turn the input gain down by about 11 dB")
     expect(advice).to_be_visible(timeout=15_000)
-    for name in ("Measure again", "Stop listening"):
+    for name in ("Measure again",):
         page.mouse.move(*AWAY)
         page.get_by_role("button", name=name).hover()
         page.wait_for_timeout(1200)
@@ -1882,7 +1881,6 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
     advice.focus()
     expect(balloon).to_have_count(1)
     assert box["x"] <= tail_at(page) <= box["x"] + 12
-    page.get_by_role("button", name="Stop listening").click()
 
 
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
@@ -2898,7 +2896,7 @@ def test_settings_panes_in_the_browser(server, page):
     expect(tabs.get_by_role("link", name="Recording")).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("heading", name="The end of the record")).to_be_visible()
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
-    expect(page.get_by_text("Not listening.")).to_be_visible()             # none kept yet: only when asked
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # it listens, kept or not
     page.goto(server + "#/settings/nothing-here")
     expect(tabs.get_by_role("link", name="General")).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("radiogroup", name="Theme")).to_be_visible()
@@ -3291,8 +3289,8 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
 
 
 def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, page):
-    """The Recording pane's meter is New rip's: with the interface Settings keeps plugged in, it listens without
-    being asked while the pane is open, and stops when another pane is chosen."""
+    """The Recording pane's meter is New rip's: it listens without being asked while the pane is open, and stops
+    when another pane is chosen."""
     from playwright.sync_api import expect
     token = page.request.get(record_server).text()
     token = re.search(r'name="leadertape-token" content="([^"]+)"', token)[1]
@@ -3300,25 +3298,24 @@ def test_settings_listens_to_the_kept_interface_in_the_browser(record_server, pa
                          data={"record_device": "Test input", "record_hostapi": "Test"})
     assert r.ok, r.text()
     page.goto(record_server + "#/settings/recording")
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     assert record_phase(page, record_server) == "checking"
     shoot(page, "5-settings-recording-listening")
-    # Another pane: it stops. Back: it listens again, until "Stop listening".
+    # Another pane: it stops. Back: it listens again, until another pane is chosen again.
     tabs = page.get_by_role("navigation", name="Settings")
     tabs.get_by_role("link", name="Cleanup").click()
     expect(page.get_by_role("radiogroup", name="Default cleanup")).to_be_visible()
     until_idle(page, record_server, 4)
     tabs.get_by_role("link", name="Recording").click()
-    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
-    page.get_by_role("button", name="Stop listening").click()
-    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    tabs.get_by_role("link", name="Cleanup").click()
     until_idle(page, record_server, 4)
 
 
 def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
-    """With no interface kept, Settings and New rip show the Mac's default, and listen only when asked; choosing
-    that one, though it's already shown, keeps it, and from then on they listen by themselves."""
+    """With no interface kept, Settings and New rip show the Mac's default, and listen to it; choosing that one,
+    though it's already shown, keeps it."""
     from playwright.sync_api import expect
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(record_server).text())[1]
     kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
@@ -3328,14 +3325,13 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
         assert r.ok, r.text()
         page.goto(record_server + where)
         expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
-        expect(page.get_by_text("Not listening.")).to_be_visible()
-        assert record_phase(page, record_server) == "idle"
+        expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
+        assert kept() is None
         page.get_by_role("combobox", name="Interface").click()
         page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
-        expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+        expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
         assert kept() == "Test input"
-        page.get_by_role("button", name="Stop listening").click()
-        expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
+        page.goto(record_server + "#/rips")                       # left: it stops
         until_idle(page, record_server, 4)
 
 
@@ -3353,7 +3349,7 @@ def until_idle(page, url, timeout: float) -> None:
 
 def test_record_in_the_browser(record_server, page):
     """New rip's meter, record (on the rip's own page at once), see the meters, what's happening and the advice,
-    stop: the rip asks what it was. Start again keeps the rip, waiting for another take, and its Check level."""
+    stop: the rip asks what it was. Start again keeps the rip, waiting for another take, its meter listening."""
     from playwright.sync_api import expect
     page.goto(record_server)                                          # New rip: recording starts here
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
@@ -3361,11 +3357,8 @@ def test_record_in_the_browser(record_server, page):
     # The rate the interface is set to, to read, not to choose: Leadertape doesn't set it.
     expect(page.get_by_label("Sample rate")).to_have_text("48 kHz")
     expect(page.get_by_role("combobox", name="Sample rate")).to_have_count(0)
-    # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens when asked.
-    expect(page.get_by_text("Not listening.")).to_be_visible()
-    assert record_phase(page, record_server) == "idle"
-    page.get_by_role("button", name="Listen", exact=True).click()
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    # No interface has been chosen yet, so New rip has fallen back to the Mac's default: it listens to that.
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_label("L clip light: clipped")).to_be_visible()
     shoot(page, "7b-record-check")
     # Its list of interfaces: the one chosen ticked, the Mac's default input said so.
@@ -3375,11 +3368,7 @@ def test_record_in_the_browser(record_server, page):
     page.keyboard.press("Escape")
     expect(page.get_by_role("listbox", name="Interface")).to_be_hidden()
     expect(page.get_by_role("combobox", name="Interface")).to_be_focused()
-    page.get_by_role("button", name="Stop listening").click()
-    expect(page.get_by_role("button", name="Listen", exact=True)).to_be_visible()
-    until_idle(page, record_server, 5)
-    page.get_by_role("button", name="Listen", exact=True).click()
-    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Stop listening")).to_have_count(0)    # it listens all the time
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)   # the rip exists from Record
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
@@ -3413,12 +3402,14 @@ def test_record_in_the_browser(record_server, page):
     expect(page.get_by_text("Waiting for its recording")).to_be_visible()
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     expect(stages.locator("[aria-current=step]")).to_have_text("Record")
-    # Waiting for its take, the rip has its own Check level, which listens until it's stopped.
-    page.get_by_role("button", name="Check level").click()
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
-    page.get_by_role("button", name="Stop checking").click()
-    expect(page.get_by_role("button", name="Check level")).to_be_visible()
-    until_idle(page, record_server, 5)
+    # Waiting for its take, the rip's own Record box listens, as New rip does, with the same line under its meter.
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible()
+    expect(page.get_by_role("button", name="Check level")).to_have_count(0)
+    expect(page.get_by_role("button", name="Stop checking")).to_have_count(0)
+    shoot(page, "9b-rip-record-box-listening")
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    until_idle(page, record_server, 5)                         # left: it stops
 
 
 # What the waveform's canvas shows, in its own pixels: the Now line (the column in light mode's accent, near the top),
@@ -3522,17 +3513,16 @@ def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
 
 
 def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_server, page):
-    """With the interface Settings keeps plugged in, New rip listens without being asked, and stops when it's
-    left."""
+    """With the interface Settings keeps plugged in (or not: see test_keeping_the_macs_default_interface), New rip
+    listens without being asked, and stops when it's left."""
     from playwright.sync_api import expect
     page.goto(record_server)
-    expect(page.get_by_text("Not listening.")).to_be_visible()
     token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
     r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                          data={"record_device": "Test input", "record_hostapi": "Test"})
     assert r.ok, r.text()
     page.reload()
-    expect(page.get_by_text("It clipped: turn the input gain down by about 9 dB")).to_be_visible(timeout=15_000)
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     assert record_phase(page, record_server) == "checking"
     # Left, it stops listening.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
@@ -3540,13 +3530,200 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     until_idle(page, record_server, 4)
     # Back, it listens again; a second window on New rip shares the check, and neither says anything's wrong.
     page.go_back()
-    expect(page.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     other = page.context.new_page()
     other.goto(record_server)
-    expect(other.get_by_role("button", name="Stop listening")).to_be_visible(timeout=15_000)
+    expect(other.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     for p in (page, other):
         expect(p.get_by_text("Leadertape is already checking the level")).to_have_count(0)
     other.close()
+
+
+def test_the_monitor_button_in_the_browser(record_server, page):
+    """Monitor, beside the meters on New rip, Settings › Recording, a rip's own Record box and while it records: off
+    until first turned on, then as it was left, the same on every page (and no row for it among the settings).
+    Killed partway through a take, it turns off for that take, saying why; the next starts with it on. (The pretend
+    interface's monitor plays to a null output.)"""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    monitor = page.get_by_role("button", name="Monitor", exact=True)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    expect(monitor.locator("xpath=..")).to_have_attribute("aria-description", re.compile(r"direct monitoring"))
+    page.mouse.move(*AWAY)
+    shoot(page, "7d-record-monitor-off")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    recorder = served[record_server].state.recorder
+    until(lambda: page.request.get(record_server + "api/record").json()["monitor_output"] == "Pretend output")
+    page.mouse.move(*AWAY)
+    shoot(page, "7e-record-monitor-on")
+    # Settings › Recording: on there too, with no row of its own; turned off there, it's off on New rip.
+    page.goto(record_server + "#/settings/recording")
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("Monitor", exact=True)).to_have_count(1)                # only the button
+    expect(page.get_by_role("switch", name=re.compile("Monitor"))).to_have_count(0)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    page.mouse.move(*AWAY)
+    shoot(page, "5b-settings-recording-monitor")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    page.goto(record_server)
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    # Another window shows it as it is, and pressed there, it's off here too.
+    other = page.context.new_page()
+    other.goto(record_server + "#/settings/recording")
+    there = other.get_by_role("button", name="Monitor", exact=True)
+    expect(there).to_have_attribute("aria-pressed", "true")
+    there.click()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    other.close()
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    # Recording: on, as it was left; killed, it turns off for the take and says why; on again for the next.
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    expect(monitor).to_have_attribute("aria-pressed", "true")
+    until(lambda: recorder.mode == "record" and recorder.monitor_proc is not None
+          and page.request.get(record_server + "api/record").json()["monitor_output"])
+    page.mouse.move(*AWAY)
+    shoot(page, "8c-recording-monitor-on")
+    os.kill(recorder.monitor_proc.pid, signal.SIGKILL)
+    expect(monitor).to_have_attribute("aria-pressed", "false", timeout=10_000)
+    expect(page.get_by_text("The monitor stopped unexpectedly.")).to_be_visible()
+    page.mouse.move(*AWAY)
+    shoot(page, "8d-recording-monitor-stopped")
+    page.get_by_role("button", name="Start again").click()
+    expect(page.get_by_text("Waiting for its recording")).to_be_visible()
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    expect(monitor).to_have_attribute("aria-pressed", "true")                      # the next starts with it on
+    expect(page.get_by_text("The monitor stopped unexpectedly.")).to_have_count(0)
+    page.mouse.move(*AWAY)
+    shoot(page, "9c-rip-record-box-monitor")
+    monitor.click()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
+    until_idle(page, record_server, 5)
+
+
+def until(what, timeout: float = 15.0):
+    deadline = time.monotonic() + timeout
+    while not (got := what()):
+        assert time.monotonic() < deadline, "not in time"
+        time.sleep(0.1)
+    return got
+
+
+@pytest.fixture
+def microphone_server(tmp_path):
+    """A server whose pretend interface is the Mac's own microphone."""
+    import subprocess
+    import takes as T
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), T.music(60, peak=0.3)).astype("float32").tobytes(),
+                   check=True)
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(),
+                     fake_input={"file": str(take), "speed": 1, "name": "MacBook Pro Microphone", "builtin": True})
+    yield from serve(app)
+
+
+def test_the_monitor_is_greyed_out_for_the_macs_microphone_in_the_browser(microphone_server, page):
+    """It listens to the Mac's own microphone, as to anything selected, but never plays it: the button is greyed out,
+    saying why, and the server refuses to start the monitor."""
+    from playwright.sync_api import expect
+    server = microphone_server
+    page.goto(server)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    monitor = page.get_by_role("button", name="Monitor", exact=True)
+    expect(monitor).to_be_disabled()
+    expect(monitor).to_have_attribute("aria-pressed", "false")
+    expect(monitor.locator("xpath=..")).to_have_attribute(
+        "aria-description", "Leadertape doesn't play the Mac's own microphone, so it can't howl through the speakers "
+        "or play the room into headphones.")
+    page.mouse.move(*AWAY)
+    shoot(page, "7f-record-monitor-microphone")
+    token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
+    r = page.request.post(server + "api/record/monitor/on", headers={"x-leadertape-token": token})
+    assert r.status == 400 and "doesn't play the Mac's own microphone" in r.json()["detail"]
+    assert served[server].state.recorder.monitor_proc is None
+    page.goto(server + "#/settings/recording")
+    expect(monitor).to_be_disabled()
+    page.goto(server + "#/rips")
+    until_idle(page, server, 5)
+
+
+@pytest.fixture
+def fake_input_server(tmp_path):
+    """make(**fake): a server whose pretend interface is `fake` (record_worker.FakeInput), playing a quiet side."""
+    import subprocess
+    import takes as T
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=T.take(T.up(3), T.music(60, peak=0.3)).astype("float32").tobytes(),
+                   check=True)
+    running = []
+
+    def make(**fake):
+        here = tmp_path / f"server-{len(running)}"
+        app = create_app(here / "inbox", here / "out", home=here / "home", notify=False,
+                         services=lambda opts: offline(), fake_input={"file": str(take), **fake})
+        running.append(serve(app))
+        return next(running[-1])
+    yield make
+    for server in running:
+        next(server, None)
+
+
+def checks_started(url) -> list:
+    """Each check the server at `url` is asked to start, from now on."""
+    recorder = served[url].state.recorder
+    asked, start = [], recorder.start
+
+    def counted(mode, **kw):
+        if mode == "check":
+            asked.append(time.monotonic())
+        return start(mode, **kw)
+    recorder.start = counted
+    return asked
+
+
+def test_a_check_that_stops_by_itself_starts_again_in_the_browser(fake_input_server, page):
+    """With no button to start it, a check that stops by itself (the interface unplugged, here a pretend one that
+    stops sending anything) starts again by itself."""
+    from playwright.sync_api import expect
+    server = fake_input_server(speed=2, stall_at=8.0)
+    asked = checks_started(server)
+    page.goto(server)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    until(lambda: len(asked) >= 2, timeout=30)             # (8 s at twice the speed, then 3 s with nothing)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+    page.goto(server + "#/rips")
+    until_idle(page, server, 5)
+
+
+def test_a_check_that_cant_listen_says_why_and_tries_again_in_the_browser(fake_input_server, page):
+    """One that stops by itself straight away (here the pretend interface is gone from the start) isn't started
+    again in a loop: the line under the meter says why, and it's tried again when the window comes back to the
+    front."""
+    from playwright.sync_api import expect
+    server = fake_input_server(speed=1, gone_at=0.0)
+    asked = checks_started(server)
+    page.goto(server)
+    why = page.get_by_text(re.compile(r"^The interface, “Test input”, stopped at 0:0\d: was it unplugged"))
+    expect(why).to_be_visible(timeout=15_000)
+    page.mouse.move(*AWAY)
+    shoot(page, "7g-record-cant-listen")
+    page.wait_for_timeout(3000)
+    assert len(asked) == 1                                  # not again by itself
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    until(lambda: len(asked) == 2)
+    expect(why).to_be_visible(timeout=15_000)
+    page.goto(server + "#/rips")
+    until_idle(page, server, 5)
 
 
 def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server, page):

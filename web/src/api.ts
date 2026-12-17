@@ -214,6 +214,7 @@ export const api = {
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
+  monitor: (on: boolean) => call<RecordStatus>("POST", `/api/record/monitor/${on ? "on" : "off"}`),
   clearRecordResult: () => call<RecordStatus>("POST", "/api/record/clear"),
 
   /** Copy recordings into the Recordings folder, reporting progress (0–1). */

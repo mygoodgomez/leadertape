@@ -363,7 +363,7 @@ macOS.
 
 `MenuBar.swift`. While a record is being recorded, and its switch is on: a dot in the page's orange and the time,
 `● 07:42` (`1:02:03` past an hour), in the menu bar's own font with fixed-width digits. Clicking it opens a menu: the
-status line (greyed), the levels as two bars (L and R, M for one channel; −60 to 0 dBFS, the target −12 to −6 shaded
+status line (greyed), the levels as two bars (L and R, M for one channel; −60 to 0 dBFS, the target −16 to −6 shaded
 in the page's orange; redrawn ten times a second as the meters come, even with the menu open), “Stop Recording” and
 “Open Leadertape” (the window, at the rip being recorded).
 
@@ -437,8 +437,10 @@ Processed Rips (`folders.py`). The environment variables still move everything, 
 
 **The microphone.** macOS counts recording from an audio interface as using the microphone, and asks in Leadertape's
 name (`NSMicrophoneUsageDescription`: "Leadertape records from your audio interface."). Only the app has the
-audio-input entitlement; the record worker, two processes down, gets the audio all the same. With the entitlement on
-`python3` alone, the recording is silent (−180 dBFS) and nothing says why.
+audio-input entitlement; the record worker, two processes down, gets the audio all the same, as does the monitor
+(`monitor_worker`, beside it: playing to the Mac's output needs nothing more). With the entitlement on `python3` alone,
+the recording is silent (−180 dBFS) and nothing says why. The page listens all the time New rip, Settings › Recording
+or a rip waiting for its recording is open, so macOS shows its orange microphone dot then. Decision: that's accepted.
 - **Refused:** New rip says "Leadertape isn't allowed to record from your interface." where Record is, with “Ask for
   permission again” (`MicrophoneRefused` in `Record.tsx`). The shell only says what macOS allows: in
   `window.leadertapeHost.microphone`, in answer to `microphone`, and as the `microphone` event whenever it changes
