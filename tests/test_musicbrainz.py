@@ -2,6 +2,7 @@
 releases in the shape MusicBrainz's web service gives them. Nothing goes online: each test answers the requests
 itself, and the spacing between them is kept by a pretend clock."""
 
+import dataclasses
 import importlib.metadata
 import json
 import time
@@ -233,6 +234,38 @@ def test_no_pressing_when_two_releases_match(mb):
 def test_no_pressing_when_the_tracklists_differ(mb, differs):
     mb.searches = {"barcode:1234567890128": "search-barcode.json"}
     assert musicbrainz.same_pressing(discogs_release(**differs)) is None
+
+
+def numbered(monkeypatch, positions, order=(0, 1, 2)):
+    """The EP as MusicBrainz would have it with these positions, its tracks in this order."""
+    rel = musicbrainz.get_release(EP)
+    tracks = [dataclasses.replace(rel.tracks[i], position=p) for i, p in zip(order, positions)]
+    monkeypatch.setattr(musicbrainz, "get_release", lambda release_id: dataclasses.replace(rel, tracks=tracks))
+
+
+@pytest.mark.parametrize("positions", [
+    ("1", "2", "3"),                    # one record: A1, A2, B1
+    ("1-1", "1-2", "2-1"),              # two, the second numbered from 1 again
+    ("1-1", "1-2", "2-3"),              # or going on from the first
+])
+def test_the_same_pressing_numbered_with_no_sides(mb, monkeypatch, positions):
+    """Many vinyl releases on MusicBrainz are numbered 1, 2, 3…, where Discogs has A1, A2, B1: the same, in order."""
+    mb.searches = {"barcode:1234567890128": "search-barcode.json"}
+    numbered(monkeypatch, positions)
+    same = musicbrainz.same_pressing(discogs_release())
+    assert same and [t.duration for t in same.tracks] == [35, 160, 20]
+
+
+@pytest.mark.parametrize("positions, order, titles", [
+    (("1", "2", "3"), (1, 0, 2), ("First", "Longer One", "Second")),          # the same tracks in another order
+    (("1", "2", "3"), (0, 1, 2), ("First", "Something Else", "Second")),      # a title
+    (("1", "3", "2"), (0, 1, 2), ("First", "Longer One", "Second")),          # not numbered in order
+    (("1", "2", "B1"), (0, 1, 2), ("First", "Longer One", "Second")),         # numbers and sides together
+])
+def test_numbers_alone_dont_make_it_the_same_pressing(mb, monkeypatch, positions, order, titles):
+    mb.searches = {"barcode:1234567890128": "search-barcode.json"}
+    numbered(monkeypatch, positions, order)
+    assert musicbrainz.same_pressing(discogs_release(titles=titles)) is None
 
 
 def test_a_found_pressing_only_counts_on_vinyl(mb):
