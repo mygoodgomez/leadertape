@@ -327,7 +327,8 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
       <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-ink/[0.05]"
         {...help("The interface “Record” records from: change it on New rip or in Settings", true)}>
         <Label className="mb-1.5">Interface</Label>
-        {iface === null ? <LoadingInterfaces /> : iface.name === null ? (
+        {/* (Two lines, as an interface's name and detail are, so the rips above don't move as it's found.) */}
+        {iface === null ? <><LoadingInterfaces /><span aria-hidden className="block text-xs">&nbsp;</span></> : iface.name === null ? (
           <span className="text-sm text-accent-ink">None found</span>
         ) : (
           <>

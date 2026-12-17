@@ -21,7 +21,7 @@ extension AppDelegate: WKScriptMessageHandler {
         switch name {
         case "ready":
             note("the page is ready")
-            show(nil)
+            uncover()
             screen = "page"
             if fullScreen { send("window", ["fullscreen": true]) }
             notices.pageReady()
