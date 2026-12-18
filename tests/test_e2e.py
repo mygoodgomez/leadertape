@@ -1229,8 +1229,8 @@ def cursor(button) -> str:
 
 @pytest.mark.looks("Files.tsx", "Review.tsx")
 def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
-    """Over a play or pause button the pointer's a hand, whichever it is now: on Done and in the review. A button
-    of another kind keeps the arrow."""
+    """Over a play or pause button the pointer's a hand, whichever it is now: on Done and in the review; as over any
+    other button."""
     from playwright.sync_api import expect
     made(page, server)
     files = files_box(page)
@@ -1245,7 +1245,37 @@ def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
     assert cursor(play) == "pointer"
     play.click()
     assert cursor(page.get_by_role("button", name="Pause", exact=True)) == "pointer"
-    assert cursor(page.get_by_role("button", name="Make MP3s")) == "default"
+    assert cursor(page.get_by_role("button", name="Make MP3s")) == "pointer"
+
+
+@pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "Record.tsx", "Shell.tsx")
+def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
+    """The pointing hand over whatever a click acts on, whatever kind it is; "not allowed" over a disabled button. And
+    only what's drawn answers a click: a bracketed button, [ like this ], on its brackets and what's between them, not
+    on the room around them."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(server)
+    record = page.get_by_role("button", name="Record", exact=True)
+    expect(record).to_be_enabled()
+    for clickable in (record, page.get_by_role("button", name="Choose a file"), page.get_by_role("link", name="Rips"),
+                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="How to type it")):
+        assert cursor(clickable) == "pointer", clickable
+    page.get_by_label("Release info").fill("1. First 1:00\n")                   # a list that can't be read
+    expect(record).to_be_disabled()
+    assert cursor(record) == "not-allowed"
+    analysed(page, server)
+    edit = page.locator("#release-0").get_by_role("button", name="Edit release info")
+    for clickable in (edit, page.get_by_role("button", name="Make MP3s"), page.get_by_role("switch").first,
+                      page.get_by_role("button", name=re.compile(r"^Track 1: ")), page.locator("summary")):
+        assert cursor(clickable) == "pointer", clickable
+    # Just outside the brackets, still inside the button's own box: nothing.
+    drawn, room = edit.locator("[data-brackets]").bounding_box(), edit.bounding_box()
+    assert room["x"] < drawn["x"] - 3
+    page.mouse.click(drawn["x"] - 3, drawn["y"] + drawn["height"] / 2)
+    expect(edit).to_have_attribute("aria-expanded", "false")
+    page.mouse.click(drawn["x"] + drawn["width"] / 2, drawn["y"] + drawn["height"] / 2)
+    expect(page.get_by_role("button", name="Done", exact=True)).to_have_attribute("aria-expanded", "true")
 
 
 def test_playing_a_made_file_in_the_browser(server, page):

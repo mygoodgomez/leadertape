@@ -620,7 +620,7 @@ function ShownPath({ path, onShow, className, children }: {
 }) {
   return (
     <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
-      className={cx("cursor-pointer text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
+      className={cx("text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
       {children}
     </button>
   );

@@ -192,7 +192,7 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
         {rows.map((p) => <PressingRow key={p.link} pressing={p} onPick={() => onPick(p)} />)}
       </ul>
       {!open && more > 0 && (
-        <button type="button" onClick={openAll} className="mt-1 ml-6 flex cursor-pointer items-center gap-3 py-1.5 text-sm hover:text-accent-ink">
+        <button type="button" onClick={openAll} className="mt-1 ml-6 flex items-center gap-3 py-1.5 text-sm hover:text-accent-ink">
           <span aria-hidden className="text-mute">+</span>{count(more, "more pressing")}
         </button>
       )}
@@ -218,7 +218,7 @@ function PressingRow({ pressing: p, album, onPick }: { pressing: Pressing; album
     <li className={cx("@container border-b border-dashed border-line-strong py-1.5", !album && "pl-6")}>
       <div className="flex flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-4">
         <button type="button" onClick={onPick}
-          className={cx("group grid min-w-0 flex-1 cursor-pointer grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 py-0.5 text-left focus-visible:outline-accent",
+          className={cx("group grid min-w-0 flex-1 grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 py-0.5 text-left focus-visible:outline-accent",
             // (The album's title and artist take more room than a catalogue number does.)
             album ? "@2xl:grid-cols-[2.25rem_minmax(0,2.4fr)_minmax(0,0.6fr)_minmax(0,1.6fr)]" : "@2xl:grid-cols-[2.25rem_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,2fr)]")}>
           <Cover url={p.cover} className="row-span-3 size-9 @2xl:row-span-1" />
@@ -298,7 +298,7 @@ export function PickedCard({ pressing: p, onBack, children }: { pressing: Pressi
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-baseline gap-4">
           <p className="min-w-0 flex-1 truncate text-sm font-bold">{p.title}</p>
-          {onBack && <button type="button" onClick={onBack} className="shrink-0 cursor-pointer text-ink-2 hover:text-accent-ink"><Brackets> Back to the results </Brackets></button>}
+          {onBack && <button type="button" onClick={onBack} className="shrink-0 text-ink-2 hover:text-accent-ink"><Brackets> Back to the results </Brackets></button>}
         </div>
         <p className="truncate text-sm">{p.artist}</p>
         <p className="truncate text-mute">{[p.label, p.catno, p.year].filter(Boolean).join(" // ")}</p>
@@ -390,7 +390,7 @@ export function LookupCard({ found, line, onLink }: { found: Pressing; line: str
         </div>
       </div>
       {!others ? (
-        <button type="button" onClick={() => setOthers(true)} className="cursor-pointer text-ink-2 hover:text-accent-ink">
+        <button type="button" onClick={() => setOthers(true)} className="text-ink-2 hover:text-accent-ink">
           <Brackets> Not this one?{more ? ` ${more} more` : ""} </Brackets>
         </button>
       ) : searching && (

@@ -830,7 +830,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
                 {...help(t.checks.length ? t.checks.join("\n") : undefined)}
                 {...grid}
-                className={cx(grid.className, "cursor-pointer py-2 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent",
+                className={cx(grid.className, "py-2 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent",
                   inverted ? "bg-ink text-paper" : "hover:bg-ink/[0.04]")}>
                 <span className={cx("tabular", t.checks.length ? cx("font-medium", inverted ? "text-accent-on-ink" : "text-accent-ink")
                   : inverted ? undefined : "text-mute")} aria-label={t.checks.length ? `${trackNumber(t)}, something to check` : undefined}>
@@ -1021,7 +1021,7 @@ function EditCover({ label, onClick, className, children }: {
 }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} {...help(label)}
-      className={cx("group relative block shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent", className)}>
+      className={cx("group relative block shrink-0 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent", className)}>
       {children}
       <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-ink/80 text-center text-[0.5rem] tracking-[0.12em] text-paper uppercase opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
         Edit
@@ -1103,7 +1103,8 @@ export function Notes({ plan, className }: { plan: Plan; className?: string }) {
   if (!plan.notes.length) return null;
   return (
     <details className={cx("group border border-dashed border-line-strong bg-panel", className)}>
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs tracking-[0.2em] text-mute uppercase hover:text-ink">
+      {/* (The whole bar opens it: it's tinted under the pointer, so it looks it.) */}
+      <summary className="flex list-none items-center gap-2 px-3 py-2 text-xs tracking-[0.2em] text-mute uppercase transition-colors hover:bg-ink/[0.04] hover:text-ink">
         <span aria-hidden className="inline-block w-2 tracking-normal">
           <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span>
         </span>
