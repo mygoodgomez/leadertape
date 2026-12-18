@@ -5,6 +5,34 @@ into the update feed. An entry is a `## <version>` heading, then a few plain lin
 under `### New` (what they can do now), `### Improved` (what works better) and `### Fixed` (what went wrong and
 doesn't now), leaving out a group with nothing in it. No dates or commit names: the feed has the date.
 
+## 1.1.0
+
+Search for your record, and MusicBrainz.
+
+### New
+
+- Search for the release in the release info box: type the artist and album, or the catalogue number on the spine, and pick your pressing from what Discogs and MusicBrainz find, vinyl first.
+- The pressing you pick is checked against the recording. If its tracks don't line up with the gaps, or a side looks to have been recorded at the wrong speed, Leadertape says so before it IDs the tracks.
+- MusicBrainz release links work as Discogs links do, and a Discogs release without track lengths gets them from MusicBrainz when it can.
+- Monitor plays the interface's input through the Mac's speakers or headphones, on New rip and while recording. It can be turned on and off without stopping the recording.
+- When files are made, a check and "MP3s made" say so, with a small flourish now and then.
+
+### Improved
+
+- The meters listen as soon as New rip opens, with no button to press.
+- Progress bars fill a block at a time, on the page and on the Dock icon.
+- A rip held up while a record is being recorded says so, in a warning.
+- "Replace files" lists only the tracks.
+- At launch, Leadertape's name and version show, then move up into the title bar.
+- The pointer shows what a click does.
+- Apple Music links are no longer read: links to Bandcamp, Discogs and MusicBrainz are.
+
+### Fixed
+
+- Monitor never plays a microphone, the Mac's, a display's, an iPhone's or Bluetooth headphones', so it can't feed back.
+- A pressing picked no longer makes the release info box grow by a line.
+- The dots behind the page no longer flash brighter while the window is resized.
+
 ## 1.0.1
 
 Small improvements after 1.0.
