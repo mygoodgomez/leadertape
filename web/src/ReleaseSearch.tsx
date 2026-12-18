@@ -152,9 +152,10 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
   const [all, setAll] = useState<AlbumFound | null>(null);
   const [asking, setAsking] = useState(false);
   const found = all ? joinedAlbum(album, all) : album;
-  const rows = open ? found.pressings : found.pressings.slice(0, SHOWN);
-  const first = found.pressings[0];
-  const more = album.pressings.length - SHOWN;
+  const { rows: pressings, shared } = rowsOf(found.pressings);
+  const rows = open ? pressings : pressings.slice(0, SHOWN);
+  const first = pressings[0];
+  const more = rowsOf(album.pressings).rows.length - SHOWN;
 
   async function openAll() {
     setOpen(true);
@@ -170,7 +171,7 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
   }
 
   // An album found as one pressing is one row: the album's title and artist, with the pressing's details beside them.
-  if (found.pressings.length === 1) {
+  if (pressings.length === 1) {
     return (
       <section aria-label={`${album.title} // ${album.artist}`}>
         <ul>
@@ -185,11 +186,11 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
         <Cover url={first.cover} className="size-9" />
         <div className="min-w-0">
           <p className="truncate text-sm"><span className="font-bold">{album.title}</span> // {album.artist}</p>
-          <Label className="truncate">{[first.label, first.year].filter(Boolean).join(", ")} // {count(found.pressings.length, "pressing")}</Label>
+          <Label className="truncate">{[first.label, first.year].filter(Boolean).join(", ")} // {count(pressings.length, "pressing")}</Label>
         </div>
       </div>
       <ul className="mt-2 border-t border-dashed border-line-strong">
-        {rows.map((p) => <PressingRow key={p.link} pressing={p} onPick={() => onPick(p)} />)}
+        {rows.map((p) => <PressingRow key={p.link} pressing={p} shared={shared(p)} onPick={() => onPick(p)} />)}
       </ul>
       {!open && more > 0 && (
         <button type="button" onClick={openAll} className="mt-1 ml-6 flex items-center gap-3 py-1.5 text-sm hover:text-accent-ink">
@@ -199,6 +200,37 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
       {asking && <p className="mt-1 ml-6 flex items-center gap-2 text-mute"><Spinner /> Its other pressings</p>}
     </section>
   );
+}
+
+/** Format words said of nearly every LP, which tell no pressing from another. */
+const QUIET = /^(vinyl|33 ⅓ rpm|stereo)$/i;
+
+/** The format words a row shows: the catalog's, but those said of nearly every LP, and those every other pressing
+ * like it (vinyl, or not) shares too. */
+function formatWords(p: Pressing, shared: Set<string>) {
+  return p.formats.filter((f) => !QUIET.test(f) && !shared.has(f));
+}
+
+/** An album's pressings as rows. What tells them apart comes first: the format words that every pressing of its kind
+ * (vinyl, or not) shares aren't shown (`shared`), and pressings a row would show just the same (a catalog lists one
+ * pressing several times, told apart only by what's etched in the run-out) are one row: the first, which most
+ * people have (the engine's order). */
+function rowsOf(pressings: Pressing[]): { rows: Pressing[]; shared: (p: Pressing) => Set<string> } {
+  const sharedBy = (vinyl: boolean) => {
+    const kind = pressings.filter((p) => p.vinyl === vinyl);
+    return new Set(kind.length > 1 ? kind[0].formats.filter((f) => kind.every((p) => p.formats.includes(f))) : []);
+  };
+  const by = { vinyl: sharedBy(true), other: sharedBy(false) };
+  const shared = (p: Pressing) => (p.vinyl ? by.vinyl : by.other);
+  const seen = new Set<string>();
+  const rows = pressings.filter((p) => {
+    const looks = JSON.stringify([p.catno, p.label, p.year, p.country, p.vinyl, formatWords(p, shared(p)), p.tracks,
+      !!p.discogs, !!p.musicbrainz]);
+    if (seen.has(looks)) return false;
+    seen.add(looks);
+    return true;
+  });
+  return { rows, shared };
 }
 
 function joinedAlbum(found: AlbumFound, all: AlbumFound): AlbumFound {
@@ -213,7 +245,9 @@ function joinedAlbum(found: AlbumFound, all: AlbumFound): AlbumFound {
 /** One pressing: a button that picks it (its cover, catalogue number and label, year and country, format and tracks),
  * and, beside it, where its data comes from, linked to its page there. In a narrow column, the parts fold. With
  * `album`, the album's only pressing: its title // artist first, then the catalogue number and label, not indented. */
-function PressingRow({ pressing: p, album, onPick }: { pressing: Pressing; album?: AlbumFound; onPick: () => void }) {
+function PressingRow({ pressing: p, album, shared, onPick }: {
+  pressing: Pressing; album?: AlbumFound; shared?: Set<string>; onPick: () => void;
+}) {
   return (
     <li className={cx("@container border-b border-dashed border-line-strong py-1.5", !album && "pl-6")}>
       <div className="flex flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-4">
@@ -234,7 +268,7 @@ function PressingRow({ pressing: p, album, onPick }: { pressing: Pressing; album
             </span>
           )}
           <span className="truncate text-ink-2">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
-          <Format pressing={p} />
+          <Format pressing={p} shared={shared ?? new Set()} />
         </button>
         {/* (A column as wide as both credits, so the rows' columns line up; in a narrow column, under the rest.) */}
         <Credit pressing={p} className="pl-12 @2xl:w-[19rem] @2xl:justify-end @2xl:pl-0" />
@@ -243,9 +277,10 @@ function PressingRow({ pressing: p, album, onPick }: { pressing: Pressing; album
   );
 }
 
-/** VINYL (boxed), then the formats and how many tracks. */
-function Format({ pressing: p, country = false }: { pressing: Pressing; country?: boolean }) {
-  const formats = p.formats.filter((f) => !/^vinyl$/i.test(f)).join(", ");
+/** VINYL (boxed), then the formats and how many tracks. In a row, `shared`: the format words not shown there
+ * (`rowsOf`); the pressing picked shows them all. */
+function Format({ pressing: p, country = false, shared }: { pressing: Pressing; country?: boolean; shared?: Set<string> }) {
+  const formats = (shared ? formatWords(p, shared) : p.formats.filter((f) => !/^vinyl$/i.test(f))).join(", ");
   const rest = [formats, country && p.country, p.tracks !== null && count(p.tracks, "track")].filter(Boolean).join(" · ");
   return (
     <span className="flex min-w-0 items-center gap-2">

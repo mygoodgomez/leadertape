@@ -301,14 +301,18 @@ def pressings(master_id: int, artist: str) -> list[search_.Hit]:
     return [_hit({**v, "title": f"{artist} - {v.get('title', '')}", "master_id": master_id,
                   "format": [f.strip() for f in re.split(r",\s*", v.get("format") or "") if f.strip()]
                             + list(v.get("major_formats") or []),
-                  "label": [v["label"]] if v.get("label") else [], "year": (v.get("released") or "")[:4]})
+                  "label": [v["label"]] if v.get("label") else [], "year": (v.get("released") or "")[:4],
+                  "community": {"have": ((v.get("stats") or {}).get("community") or {}).get("in_collection")}})
             for v in got.get("versions", []) if v.get("id")]
 
 
 def _hit(r: dict) -> search_.Hit:
-    """A search's result (or a master's version) as a hit."""
+    """A search's result (or a master's version) as a hit. Its formats are what's written beside Discogs's words for it
+    ("Clear", "180 gr", which a search's result has and a version doesn't), first, as what most often tells a pressing
+    from the others, then those words."""
     artist, _, title = (r.get("title") or "").partition(" - ")
-    formats = list(dict.fromkeys(f for f in r.get("format") or [] if f))
+    written = [t.strip() for f in r.get("formats") or [] if isinstance(f, dict) for t in (f.get("text") or "").split(",")]
+    formats = list(dict.fromkeys(f for f in [*written, *(r.get("format") or [])] if f))
     barcode = next((d for b in r.get("barcode") or [] if len(d := re.sub(r"\D", "", b)) >= 8), "")
     catno = (r.get("catno") or "").strip()
     uri = r.get("uri") or f"/release/{r['id']}"
@@ -318,5 +322,5 @@ def _hit(r: dict) -> search_.Hit:
         source="discogs", id=str(r["id"]), link=uri if uri.startswith("http") else SITE + uri,
         artist=clean_artist(artist), title=title or artist, year=year, date=year, country=r.get("country") or "", label=clean_artist((r.get("label") or [""])[0]),
         catno="" if catno.lower() == "none" else catno, barcode=barcode, formats=formats,
-        vinyl="Vinyl" in formats, cover=search_.cover_path(thumb) if thumb and "spacer.gif" not in thumb else None,
+        vinyl="Vinyl" in formats, have=int((r.get("community") or {}).get("have") or 0), cover=search_.cover_path(thumb) if thumb and "spacer.gif" not in thumb else None,
         album=f"discogs:master:{r['master_id']}" if r.get("master_id") else "")

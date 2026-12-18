@@ -5043,6 +5043,40 @@ def search_server(offline_rip, tmp_path):
         yield url, ferric, brainz
 
 
+def test_pressings_that_look_alike_are_told_apart_or_are_one_row_in_the_browser(server, page):
+    """A catalog can list an album's pressings with the same label, catalogue number, year and country: each row
+    leaves out the format words every pressing of the album shares (12", Album) and those of nearly every LP (33 ⅓
+    RPM, Stereo), and puts first what's written beside them (Clear), so what tells them apart shows. Pressings that
+    would still look the same (told apart only by their run-outs) are one row: the first, the one most people have."""
+    import json
+    from playwright.sync_api import expect
+
+    def pressing(n, year, formats):
+        return {"link": f"https://www.discogs.com/release/{n}-Halden-Ross-Night-Shift", "discogs": f"https://www.discogs.com/release/{n}",
+                "musicbrainz": "", "artist": "Halden Ross", "title": "Night Shift", "year": year, "country": "UK",
+                "label": "Ferric", "catno": "FER001", "formats": ["Vinyl", '12"', "33 ⅓ RPM", "Album", *formats],
+                "vinyl": True, "tracks": None, "cover": None}
+    pressings = [pressing(1, "2007", ["Test Pressing"]), pressing(2, "2007", ["Misprint", "Repress", "Stereo"]),
+                 pressing(3, "2007", ["Misprint", "Repress"]), pressing(4, "2007", ["Misprint", "Repress"]),
+                 pressing(5, "2020", ["Clear", "Limited Edition", "Numbered", "Reissue", "Repress"])]
+    answer = {"line": "halden ross night shift", "waiting": [], "failed": [], "asked": ["Discogs"],
+              "albums": [{"artist": "Halden Ross", "title": "Night Shift", "pressings": pressings, "albums": []}]}
+    page.route("**/api/search", lambda route: route.fulfill(status=200, content_type="application/json",
+                                                             body=json.dumps(answer)))
+    resize(page, 1320, 840)
+    page.goto(server)
+    page.get_by_label("Release info").fill("halden ross night shift")
+    album = page.get_by_role("region", name="Night Shift // Halden Ross")
+    rows = album.get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    expect(album.get_by_text("Ferric, 2007 // 3 pressings")).to_be_visible()
+    assert [r.get_by_role("button").inner_text().split("\n")[-1] for r in rows.all()] == [
+        "Test Pressing", "Misprint, Repress", "Clear, Limited Edition, Numbered, Reissue, Repress"]
+    for words in ('12"', "Album", "33 ⅓ RPM", "Stereo"):
+        expect(album.get_by_text(words, exact=False)).to_have_count(0)
+    shoot(page, "31-pressings-alike")
+
+
 def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page):
     """One line that isn't a link is a search, asked a second after typing stops: the pressings found, by album, both
     catalogs' in one list; a pick puts its link in the box, and "Back to the results" brings them back, asking nothing.
