@@ -13,7 +13,7 @@ Leadertape is free software, under the GPL (see [Licence and source](#licence-an
 ## Ripping a record
 
 1. **New rip.** Press **Record** to record from your audio interface (see [Recording from the audio interface](#recording-from-the-audio-interface)), or drop a recording you already have (WAV, AIFF, FLAC or MP3) on the window, on Leadertape's Dock icon, or choose it with **File › Open Recording…**. Either way it's a rip at once, with a page of its own.
-2. **Release info.** Paste a link to the release, or its tracklist (see [The tracklist](#the-tracklist)), before, while or after it records.
+2. **Release info.** Search for the release, or paste its link, or type its tracks (see [The tracklist](#the-tracklist)), before, while or after it records.
 3. **ID tracks** starts by itself: Leadertape finds which of the release's tracks you recorded and where each one starts and ends (see [How it works](#how-it-works)). A notification says when it's ready.
 4. **Review.** Listen, move a track's start or end if it's not right, correct a tag or the cover, and choose any cleanup for a dirty record (see [A rip, step by step](#a-rip-step-by-step)).
 5. **Make MP3s** (or AIFFs, or whatever you chose: see [What's made](#whats-made)). The files go in Music › Leadertape › Processed Rips, with a report of anything worth checking.

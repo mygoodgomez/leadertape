@@ -109,7 +109,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
   const stopped = STOPPED.includes(job.status);
   const ready = tracklist.loaded && tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
   const misfit = job.fit?.state === "misfit" && job.fit.link === tracklist.text.trim();
-  const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Paste a link to the release, or its tracklist, first."
+  const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Search for the release first, or paste its link, or type its tracks."
     : isSearch(tracklist.text) ? "Pick the release from the results, or type its tracks."
     : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly."
     : misfit && job.fit?.speed ? "Part of the recording may be at the wrong speed: record it again, or keep it."

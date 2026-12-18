@@ -590,7 +590,7 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     recording.get_by_role("button", name="Pause").click()
     find = page.get_by_role("button", name="ID tracks", exact=True)
     expect(find).to_be_disabled()
-    expect(page.get_by_text("Paste a link to the release, or its tracklist, first.")).to_be_visible()
+    expect(page.get_by_text("Search for the release first, or paste its link, or type its tracks.")).to_be_visible()
     expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
     shoot(page, "1c-needs-release-info")
