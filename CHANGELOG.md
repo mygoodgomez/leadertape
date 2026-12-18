@@ -7,7 +7,8 @@ doesn't now), leaving out a group with nothing in it. No dates or commit names: 
 
 ## 1.1.0
 
-Search for your record, and MusicBrainz.
+Search for your record. 
+MusicBrainz added as a data provider.
 
 ### New
 
