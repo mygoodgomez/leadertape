@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
-import { Group, Select, Switch, Tip } from "./ui";
+import { Group, Select, Switch, Tip, help } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
@@ -14,7 +14,17 @@ const LEVELS: { value: Level; label: string }[] = [
 const HISS = ["off", "4", "6", "8", "10"] as const;
 
 export function cleanupKey(plan: Plan) {
-  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level]);
+  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level, plan.settings.wow.on]);
+}
+
+/** What Correct off-centre wow says it does: on which sides, or why it can't be turned on. */
+export function wowTip(plan: Plan) {
+  const { sides, why } = plan.settings.wow;
+  if (!sides.length) return why ?? "No side of this recording wobbles enough to need it";
+  const where = sides[0] ? `side${sides.length > 1 ? "s" : ""} ${sides.join(" and ")}` : "the record";
+  return `Undoes the slow wobble in pitch, once a turn, of an off-centre record on ${where}, as each file is made. `
+    + "Listen with Cleaned to a held note near the end of the side. Re-centring the record and recording the side "
+    + "again is better, when you can.";
 }
 
 /** The cleanup as an edit would send it, with every step spelled out. */
@@ -84,6 +94,13 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           <Tip tip={"Makes the bass below 100 Hz mono. A warped record moves the stylus up and down, which comes out as "
             + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass below 100 Hz</Tip>
           <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
+        </label>
+        <label className="flex min-h-7 items-center justify-between gap-3">
+          <Tip tip={wowTip(plan)}>Correct off-centre wow</Tip>
+          <span {...help(plan.settings.wow.sides.length ? null : wowTip(plan))}>
+            <Switch label="Correct off-centre wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
+              onChange={(v) => onEdit({ wow: v })} />
+          </span>
         </label>
         <div className={row}>
           <Tip tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>Volume</Tip>

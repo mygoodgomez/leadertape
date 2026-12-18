@@ -119,6 +119,7 @@ class PlanEdit(BaseModel):
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
     eq: EqEdit | None = None                    # given (even as null): the new EQ
+    wow: bool | None = None                     # given: correct the off-centre wow (refused when no side needs it)
     output: OutputEdit | None = None            # given: the new formats, level and names
     covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
 
@@ -698,7 +699,7 @@ class PlanTrack(Out):
 
 
 # "not_found" (No match) and "preview" (No preview) are only in rips made before previews were removed.
-CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels",
+CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels", "wow",
                     "preview", "tracklist", "screenshot", "release", "art", "cleanup", "loudness", "limit_cap", "other"]
 
 
@@ -760,11 +761,21 @@ class EqSettings(Out):
     high_shelf_db: float
 
 
+class WowSettings(Out):
+    """Correcting the off-centre wow (wow.py): whether it's on, and the sides it corrects: those whose wow was
+    measured, trusted and deep enough to hear ("" for a recording of one side). With none, it can't be turned on,
+    and `why` says so."""
+    on: bool
+    sides: list[str]
+    why: str | None
+
+
 class PlanSettings(Out):
     clean: CleanSettings | None
     loud: LoudSettings | None
     eq: EqSettings | None
     output: OutputSettings
+    wow: WowSettings
 
 
 class PlanFolder(Out):
