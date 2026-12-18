@@ -663,9 +663,11 @@ class JobManager:
                 if not job.fit or job.fit["link"] != link or job.fit["state"] != "checking":
                     return                                     # another picked, or ID tracks started, meanwhile
                 state = {True: "fits", False: "misfit", None: "unknown"}[got.fits]
+                go_on = job.fit["hold"] and state != "misfit"
+                # (In one write with what was found, so it's never seen holding ID tracks for a release that fits.)
                 self.update(job_id, fit={**job.fit, "state": state, "says": got.says, "other": got.other,
-                                                   "speed": got.speed})
-                if job.fit["hold"] and state != "misfit":
+                                         "speed": got.speed, "hold": job.fit["hold"] and not go_on})
+                if go_on:
                     self._go_on(job_id)
         threading.Thread(target=run, name=f"fit-{job_id}", daemon=True).start()
 
