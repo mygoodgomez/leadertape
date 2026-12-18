@@ -88,22 +88,38 @@ def fit(lengths: list[float | None], db: np.ndarray, sides: list[str] | None = N
     listed as one, a remix in place of the original) leaves a stretch no track's length fits, or a gap inside one.
     Tracks with no length can't say. Tracks that run into each other (a side with no gaps, or few) have nothing to
     be told apart by: a release whose lengths add up to the music between the clear gaps that there are can't be
-    told (`adds_up`), rather than not fitting. With each track's side (`sides`: "A", "B", or "" for none), a release
-    that doesn't fit is tried with sides at the wrong speed (`wrong_speed`)."""
+    told (`adds_up`), rather than not fitting.
+
+    With each track's side (`sides`: "A", "B", or "" for none), a release whose tracks have sides fits, or adds up,
+    only by each side it goes by whole, every track of it (`whole_sides`): a side recorded is all of it, and leaving
+    tracks out of one, almost any release of many tracks would line up with the recording somewhere, by chance, where
+    it's simply another record. Only then is a release that doesn't fit tried with sides at the wrong speed
+    (`wrong_speed`): a release with no sides (a CD, or a download numbered 1, 2…) isn't known to be a record, and may
+    well have tracks the record hasn't, so it's taken as before."""
     if not any(lengths):
         return Fit(fits=None, kept=[], worst=0.0)
+    sides = sides if sides and any(sides) else None
     cands = [Candidate(length=length) for length in lengths]
     nodes = quiet_points(db, len(cands))
     clear = np.diff(nodes.clear_cum, prepend=0).astype(bool)       # each quiet point: a clear gap?
     told = _fitted(cands, nodes, clear)
+    if told.fits and sides and not whole_sides(told.kept, lengths, sides):
+        told.fits = False
     if told.fits is not False or not all(lengths):
         return told
     music = blocks(nodes, clear)
-    if adds_up([x for x in lengths if x], music):
+    if adds_up([x for x in lengths if x], music, sides):
         return Fit(fits=None, kept=told.kept, worst=told.worst, adds_up=True)
     if sides and (slow := wrong_speed([x for x in lengths if x], sides, music)):
         told.speeds, told.runs, told.music = slow[0], slow[1], music
     return told
+
+
+def whole_sides(kept: list[int], lengths: list[float | None], sides: list[str]) -> bool:
+    """Whether the tracks `kept` are every track of each side they're on. (A track under 15 s, which no stretch of
+    music can be, or one with no length, which can't say, may be left out.)"""
+    on = {sides[k] for k in kept}
+    return all(i in kept or sides[i] not in on or not x or x < 15 for i, x in enumerate(lengths))
 
 
 def _fitted(cands: list[Candidate], nodes: "_Nodes", clear: np.ndarray) -> Fit:
@@ -136,11 +152,18 @@ def blocks(nodes: "_Nodes", clear: np.ndarray) -> list[float]:
     return out
 
 
-def adds_up(lengths: list[float], music: list[float]) -> bool:
+def adds_up(lengths: list[float], music: list[float], sides: list[str] | None = None) -> bool:
     """Whether each stretch of music, in order, is as long as some run of the tracks in a row (each within 3 sigmas of
     the run's length), the runs in the release's order: tracks left out between runs, or before or after them, are
-    tracks not recorded."""
-    return runs(lengths, music) is not None
+    tracks not recorded. With each track's side (`sides`), only whole sides are left out: each side it goes by is
+    every track of it, in turn. Otherwise almost any release of many tracks would add up, leaving most of them out,
+    by chance, where it's simply another record."""
+    return runs(lengths, music, side_bounds(sides) if sides else None) is not None
+
+
+def side_bounds(sides: list[str]) -> set[int]:
+    """Where each side's tracks start, and where the last ends: the only places `runs` may leave tracks out from."""
+    return {0, len(sides)} | {i for i in range(1, len(sides)) if sides[i] != sides[i - 1]}
 
 
 def runs(lengths: list[float], music: list[float], bounds: set[int] | None = None) -> list[tuple[int, int]] | None:
@@ -183,11 +206,10 @@ def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
     """Whether the music adds up to the tracks (`adds_up`) once some sides are taken as played at the wrong speed, each
     side at one speed (a 45 played at 33⅓ runs 1.35 times as long; a 33⅓ at 45, 0.74 times): the fewest such sides,
     with how much longer each runs, and the runs of tracks. None if no speeds make it add up, or every side has to be
-    taken as it is (or there are more than 6 sides, too many to try). Each side recorded is taken whole, every track
-    of it in turn: with tracks left out of a side, almost any release of many tracks would add up at some speed, by
-    chance, where it's simply another record; only a side not recorded at all is left out."""
+    taken as it is (or there are more than 6 sides, too many to try). Each side recorded is taken whole, as `adds_up`
+    takes it with sides: only a side not recorded at all is left out."""
     names = list(dict.fromkeys(sides))
-    bounds = {0, len(sides)} | {i for i in range(1, len(sides)) if sides[i] != sides[i - 1]}
+    bounds = side_bounds(sides)
     if len(names) > 6:
         return None
     best: tuple[int, dict[str, float], list[tuple[int, int]]] | None = None

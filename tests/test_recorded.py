@@ -138,3 +138,40 @@ def test_another_record_with_more_tracks_isnt_taken_for_the_wrong_speed():
     # Side B whole, at 33⅓, with sides A and C not recorded: that's still the wrong speed.
     assert recorded.wrong_speed([200, 210, 400 / slow, 330 / slow, 100, 90], ["A", "A", "B", "B", "C", "C"],
                                 music) == ({"B": slow}, [(2, 3), (3, 4)])
+
+
+def test_another_record_with_more_tracks_doesnt_add_up():
+    """Its lengths add up to the music (so it can't be told, rather than not fitting) only with each side it goes by
+    whole: two of a side's many tracks as long as the recording's two stretches of music, the rest left out, is
+    another record. Without sides, as before; a side not recorded at all may still be left out."""
+    music = [400.0, 330.0]
+    many = [200, 400, 150, 330, 100, 90]
+    assert recorded.adds_up(many, music)
+    assert not recorded.adds_up(many, music, ["A"] * 6)
+    assert not recorded.adds_up(many, music, ["A", "A", "B", "B", "C", "C"])
+    assert recorded.adds_up([200, 210, 250, 150, 330, 100, 90], music, ["A", "A", "B", "B", "B", "C", "C"])
+    # Through fit: a side with no gaps (music as steady as a tone), 1183 s long. Four tracks that add up to it can't
+    # be told; six whose middle four add up to it, the first and last left out, are another record.
+    rng = np.random.default_rng(0)
+    db = np.concatenate([-75 + rng.normal(0, 1, 2 * recorded.FPS), np.full(1183 * recorded.FPS, -12.0),
+                         -75 + rng.normal(0, 1, 2 * recorded.FPS)])
+    assert recorded.fit([300, 240, 362, 281], db, ["A"] * 4).adds_up
+    assert recorded.fit([200, 300, 240, 362, 281, 90], db).adds_up                 # (without sides, as before)
+    got = recorded.fit([200, 300, 240, 362, 281, 90], db, ["A"] * 6)
+    assert (got.fits, got.adds_up) == (False, False)
+
+
+def test_a_release_with_sides_fits_only_by_whole_sides():
+    """Track by track, a release whose tracks have sides fits only with every track of each side it goes by: two of
+    a side's four tracks as long as the recording's two is another record. A release with no sides (a download
+    numbered 1, 2…) may still leave tracks out, as one with a bonus track does; a track under 15 s may be left out of
+    a side. With no sides, no other speed is tried: it isn't known to be a record."""
+    db = level([(2, "gap"), (300, 220), (3, "gap"), (240, 330), (2, "gap")])
+    assert recorded.fit([300, 240], db, ["A", "A"]).fits is True
+    assert recorded.fit([300, 240, 200, 150], db, ["A", "A", "A", "A"]).fits is False
+    assert recorded.fit([300, 240, 200, 150], db, ["A", "A", "B", "B"]).fits is True      # side B not recorded
+    assert recorded.fit([300, 240, 200, 150], db, ["", "", "", ""]).fits is True          # bonus tracks
+    assert recorded.fit([300, 240, 8], db, ["A", "A", "A"]).fits is True                  # a locked groove's few s
+    slow = 45 / (100 / 3)
+    assert recorded.fit([300 / slow, 240 / slow], db, ["A", "A"]).speeds == {"A": slow}
+    assert recorded.fit([300 / slow, 240 / slow], db, ["", ""]).speeds == {}
