@@ -2050,8 +2050,9 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     record = page.get_by_role("button", name="Record", exact=True)
     expect(record).to_be_enabled()
     expect(page.locator("[title]")).to_have_count(0)
-    # Greyed out by release info that can't be read: its wrapper says why, after a button's wait.
-    page.get_by_label("Release info").fill("1. First 1:00")
+    # Greyed out by release info that can't be read: its wrapper says why, after a button's wait. (A typed list: one
+    # line alone would be a search.)
+    page.get_by_label("Release info").fill("1. First 1:00\n")
     expect(record).to_be_disabled()
     # Once the input's level has been said, a second or two in: it goes over two lines, which moves Record down, out
     # from under a pointer that's there already, and the balloon (rightly) doesn't come.
@@ -5022,6 +5023,17 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     page.goto(server)
     box = page.get_by_label("Release info")
     expect(page.get_by_text("Search for the release, or paste its link, or type its tracks")).to_be_visible()
+    # A search box: one line at first, growing with what's typed to 6 lines at most, then scrolling.
+    one = box.bounding_box()["height"]
+    line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
+    lines = lambda: (box.bounding_box()["height"] - one) / line + 1           # noqa: E731  (how many lines it shows)
+    assert one < 2 * line
+    box.fill("\n".join(f"line {i}" for i in range(3)))
+    assert round(lines(), 1) == 3
+    box.fill("\n".join(f"line {i}" for i in range(10)))
+    assert round(lines(), 1) == 6 and box.evaluate("b => b.scrollHeight > b.clientHeight")
+    box.fill("")
+    page.wait_for_function("([b, one]) => Math.abs(b.getBoundingClientRect().height - one) < 1", arg=[box.element_handle(), one])
     box.fill("hal")
     expect(page.get_by_text("Keep typing to search: 4 characters or more.")).to_be_visible()
     box.fill("halden ross night shift")

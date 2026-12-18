@@ -1,7 +1,7 @@
 // The release info (a release link, or the tracklist): the box it's typed or pasted into, what Leadertape makes of it
 // as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type FitCheck, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { everyWhileShown } from "./activity";
 import { useDiscogs } from "./discogs";
@@ -130,14 +130,46 @@ type SearchProps = { memo?: string; fit?: FitCheck | null; onKeep?: () => Promis
  * artist or the album?): the question at the left, with a button for each answer, and the tracks as read so far
  * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
  * at the right (with no tracks listed, as for a link on its own, the releases across the whole width), then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
+const BOX_LINES = 6;      // the release info box grows to this many lines, at most, then scrolls
+
+/** The release info box as tall as its text, from one line to `BOX_LINES`; a height it was dragged to stays the least
+ * (it's told by not being the height last set here). */
+function fitBox(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  const css = getComputedStyle(el);
+  const px = (v: string) => parseFloat(v) || 0;
+  const borders = px(css.borderTopWidth) + px(css.borderBottomWidth);
+  const most = px(css.lineHeight) * BOX_LINES + px(css.paddingTop) + px(css.paddingBottom) + borders;
+  const dragged = el.style.height && el.style.height !== el.dataset.fitted ? px(el.style.height) : 0;
+  el.style.height = "auto";                       // (so it can shrink: scrollHeight is at least its height)
+  const wants = el.scrollHeight + borders;
+  const height = Math.max(Math.min(wants, most), dragged);
+  el.style.height = el.dataset.fitted = `${height}px`;
+  el.style.overflowY = wants > height + 1 ? "auto" : "hidden";
+}
+
 export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false, memo = "new", fit = null, onKeep }: {
   text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
   cover?: string | null; disabled?: boolean;
 } & SearchProps) {
   const discogs = useDiscogs();
   const box = useRef<HTMLTextAreaElement>(null);
-  const link = /^\s*\S+:\/\/\S+\s*$/.test(text);
-  const rows = link ? 1 : Math.min(Math.max(text.split("\n").length + 1, 3), 14);
+  // A search box at first: one line, growing with what's in it (lines that wrap too), up to 6, then scrolling; or
+  // dragged taller.
+  useLayoutEffect(() => fitBox(box.current), [text]);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const seen = new ResizeObserver(() => {
+      if (el.clientWidth !== width) {            // (narrower or wider: its lines wrap differently)
+        width = el.clientWidth;
+        fitBox(el);
+      }
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
   const searching = useSearch(text);
   const now = text.trim() && !searching ? check : null;
   const read = now?.readable ? now : null;
@@ -169,10 +201,13 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
         <Label>Search for the release, or paste its link, or type its tracks</Label>
         <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
       </div>
-      <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={rows} spellCheck={false} disabled={disabled}
-        aria-label="Release info" placeholder="Artist and album, or the catalogue number"
-        className={cx("block w-full resize-y border border-ink bg-panel px-3 py-2 font-mono text-[13px] leading-relaxed",
-          "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
+      <div className="relative">
+        <Icon name="search" className="pointer-events-none absolute top-[0.7rem] left-3 size-3.5 text-mute" />
+        <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
+          aria-label="Release info" placeholder="Artist and album, or the catalogue number"
+          className={cx("block w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",
+            "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
+      </div>
       <div className="mt-4 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
           <div className="grid gap-4 @xl:grid-cols-3 @xl:gap-6">
