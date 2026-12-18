@@ -256,6 +256,7 @@ leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 | `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
 | `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
 | `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
+| `--fix wow` | corrects the once-a-turn wow of an off-centre record, on the sides where it's deep enough to hear (±0.2% or more) and Leadertape is sure of it. In a rip's review, **Correct off-centre wow** in Cleanup, which can only be turned on for such a side | Leadertape's own measurement and resampler (below) |
 
 How it works:
 
@@ -274,6 +275,7 @@ How it works:
   ffmpeg's `adeclick` isn't used. On a techno record, at every setting that removed anything, nearly all of what it removed was kick and hat transients. Music that has very short ticks in it can still trigger the detector, so listen to the removed files. If they're on the beat, use a gentler level.
 - **Decrackle only touches crackle.** Crackle is too quiet for declick's test: a tick is often below the music's level, and only stands out because the music can't explain it. So each 20 ms of music is modelled as an autoregressive process (each sample predicted from the 32 before it), and a sample counts as crackle when its prediction error stands far above the error's level just before and just after it: 7x at gentle, 5.5x at normal, 4.5x at strong. A hat raises that level for its whole length, so a hat isn't crackle, and the first few milliseconds of any new sound are left alone, as declick leaves them. Only the flagged samples, at most 1 ms at a time, are rebuilt, with the same interpolation as declick, and every other sample is left exactly as it was. It doesn't dull the highs, and takes about 2 s per minute of audio.
 - **The rumble filter doesn't shift the bass in time.** An ordinary steep high-pass (such as ffmpeg's `asubcut`) delays the bass more the lower it goes (about 6 ms at 60 Hz, 28 ms at 30 Hz), which reshapes the kick and lifts peaks a mastering limiter had flattened: by 1–3 dB on the records tried. Leadertape's is zero-phase instead: a symmetric filter a second long, −3 dB at 20 Hz and 48 dB/octave below, which leaves 25 Hz and up as it was and raised those peaks by 0.2 dB at most. Its one cost is a little ringing before a sudden sound, only at the frequencies it removes.
+- **Off-centre wow is measured from the music and undone by resampling.** A record whose hole isn't at the centre of its grooves speeds up for half of each turn and slows down for the other, so held notes rise and fall in pitch once a turn (0.56 times a second at 33⅓, 0.75 at 45), more towards the label. Each side's wow is measured from the pitch drift of the music's partials: each held partial is followed for a quarter of a second, a turn-locked curve (once and twice a turn, its depth and phase allowed to change slowly along the side) is fitted to that drift by least squares, and the lap rate is the one near 33⅓ or 45 that the drift fits best, which also tells which speed the side was played at. It's then measured again on the side as corrected, and what's left is added. It's trusted only when the fit at the lap rate stands well above the rates around it, each track on the side agrees with the side's curve (music can't line up across a track change; a record does), and the depth doesn't fall towards the label or leap. A side with one track whose beats repeat once a turn (a bar of 4/4 at 133⅓ BPM is one turn at 33⅓) can't be told from wow, and isn't trusted. Drums alone give no reading. Corrected, each track of the side is resampled through the curve (a 64-tap windowed sinc, each sample's place worked out from the curve), after the cleanup and before the EQ, so the cleanup and the split points stay in the recording's time. Each track still starts where it was split. The report says how much wow was left, measured again on the tracks as made. Measuring takes about 0.2 s a minute of the recording, and correcting about 1 s a minute of 48 kHz stereo.
 - **The settings are starting points**, from documentation, synthetic tests and one clean record, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/leadertape/clean.py`.
 
 ## How it works
@@ -311,7 +313,8 @@ How it works:
    - **mains hum**, most often a turntable's ground wire left unconnected: a 50 or 60 Hz tone and its harmonics between the tracks. It's found as narrow peaks at least 10 dB above the groove's noise either side of them, at two or more of the harmonics, and only said when it's at least a quarter of what's heard in the gaps and within 75 dB of the music's peaks. The cleanup doesn't take hum out;
    - **the wrong speed**: the music 35% longer than the release says (a 45 played at 33⅓) or 26% shorter (the other way round), within 5%. The track changes are found from the release's lengths, so they can't be trusted then. It goes by the tracks found on the recording, so for a whole release, where the recording decides which tracks are on it, it can miss it;
    - **channel faults**: a channel 20 dB or more quieter than the other (not connected), one 1.5 dB or more quieter on every track (two input gains set differently, or the cartridge), and one wired the wrong way round, told from the bass between 40 and 200 Hz, which a record has in the middle: the two channels' bass correlating at −0.5 or less;
-   - **dropouts**: the music cutting to digital silence on every channel for 1 ms or more. A record's noise never stops, so that's the computer or the audio interface missing audio while recording.
+   - **dropouts**: the music cutting to digital silence on every channel for 1 ms or more. A record's noise never stops, so that's the computer or the audio interface missing audio while recording;
+   - **an off-centre record**: each side's once-a-turn wow (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)), in the notes whenever it's measured, and to check when it's ±0.2% (about ±3.5 cents) or deeper. A side is the tracks with the same letter (A1, A2), or, without positions, the tracks between gaps of 8 s or more.
 
    Those thresholds are at the top of `src/leadertape/rig.py`.
 6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/genres.py` that maps a release's Discogs styles and genres, MusicBrainz tags or Bandcamp tags (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. A `Genre:` line wins outright. Edit the table to change how styles map.
@@ -321,7 +324,7 @@ How it works:
    - track changes it's unsure of, and tracks it's unsure were recorded;
    - tracks that look cut off (much shorter than the release and stopping abruptly);
    - tracks that are clipped or drop out, and a recording that's too quiet;
-   - hum, the wrong speed, and faults in the channels;
+   - hum, the wrong speed, faults in the channels, and an off-centre record;
    - tracks on each release that weren't recorded;
    - anything it read loosely, such as a misspelt `Albm:` line;
    - when cleanup or loudness ran, what each step did to each track.
@@ -495,6 +498,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `art.py`: covers: which image a release is tagged with, a catalog's made square, and any other image made into a JPEG or PNG.
 - `reporting.py`: the report, gathered once as data (`gather`) and written out as Markdown (`render_report`) for the file and the CLI, or sent as it is to the page, so the two can't say different things.
 - `limiter.py`: the true-peak limiter `--loud` uses.
+- `wow.py`: off-centre wow: each side's measured from the music, the time map it's corrected through, and Leadertape's resampler.
 - `crackle.py`: decrackle's targeted crackle repair.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.

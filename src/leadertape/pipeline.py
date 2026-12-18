@@ -8,6 +8,7 @@ the web app shows the plan for review in between.
 import contextlib
 import copy
 import json
+import re
 import subprocess
 import tempfile
 import threading
@@ -20,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, metadata,
-               output, paths, recorded, rig, tagging, tracklist)
+               output, paths, recorded, rig, tagging, tracklist, wow)
 from .inputs import format_length, format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
 from .reporting import render_report
@@ -125,6 +126,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             report.cut_off[i] = report.warnings[-1]
     log("Checking the recording…", step="level")
     recording_checks(scanning.result(), info, env_path, items, opts, report)
+    readings = wow_checks(env_path, items, releases, opts, report)
 
     # 5. Unrecorded tracks
     unrecorded = []
@@ -139,7 +141,10 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
                 releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
-                cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={})
+                cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={}, wow=readings)
+    if opts.fix_wow and not plan.wow_sides():
+        log(f"  {NO_WOW_TO_FIX}")
+        report.notes.append(NO_WOW_TO_FIX)
     return plan
 
 
@@ -191,6 +196,71 @@ def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[
     if loudest is not None:
         log(f"  The loudest track peaks at about {loudest:.0f} dBFS; "
             + (f"{clipped} clipped." if clipped else "none is clipped."))
+
+
+SIDE_GAP = 8.0       # (s) with no sides given, a gap this long between tracks' music is the record turned over
+NO_WOW_TO_FIX = ("No side wobbles enough to need correcting, so the files are made as recorded, without the "
+                 "off-centre wow correction.")
+
+
+def sides(items: list[Item], offset: float) -> list[tuple[wow.Side, list[Item]]]:
+    """The recording's sides, as the wow is measured, with their tracks: by the tracks' positions (A1, A2 | B1)
+    where every track has one, else split where the music stops for SIDE_GAP or more. Each side has its stretch and
+    its tracks' music (s, recording)."""
+    names = [position_side(it.track.position if it.track else "") for it in items]
+    groups: list[tuple[str, list[Item]]] = []
+    if items and all(names):
+        for name, it in zip(names, items):
+            if groups and groups[-1][0] == name and groups[-1][1][-1].release_id == it.release_id:
+                groups[-1][1].append(it)
+            else:
+                groups.append((name, [it]))
+    else:
+        for it in items:
+            if groups and it.segment.music_start - groups[-1][1][-1].segment.music_end < SIDE_GAP:
+                groups[-1][1].append(it)
+            else:
+                groups.append(("", [it]))
+        if len(groups) > 1:
+            groups = [(str(n), g) for n, (_, g) in enumerate(groups, 1)]
+    return [(wow.Side(name, (offset + g[0].segment.cut_start, offset + g[-1].segment.cut_end),
+                      [(offset + it.segment.music_start, offset + it.segment.music_end) for it in g]), g)
+            for name, g in groups]
+
+
+def position_side(position: str) -> str:
+    """A track's side, from its position ("B" for B2), or "" for none."""
+    m = re.match(r"\s*([A-Za-z]+)\d*\s*$", position or "")
+    return m.group(1).upper() if m else ""
+
+
+def release_rpm(rel: metadata.Release | None) -> str | None:
+    """The speed a release's format says ('Vinyl 12" 45 RPM'), if it says one."""
+    said = (rel.format if rel else "") or ""
+    speeds = {name for name, word in (("33⅓", "33"), ("45", "45")) if word in said}
+    return speeds.pop() if len(speeds) == 1 else None
+
+
+def wow_checks(analysis: Path, items: list[Item], releases: dict[str, metadata.Release], opts: Options,
+               report: Report) -> list[wow.WowReading]:
+    """Each side's once-a-turn wow (wow.py), measured on the analysis copy: in Notes whenever there's a reading, and
+    in Things to check when it's deep enough to hear."""
+    if not items:
+        return []
+    x = np.load(analysis)
+    readings = []
+    for side, tracks in sides(items, opts.start):
+        events.checkpoint()
+        r = wow.measure(x, audio.ANALYSIS_SR, side, opts.start, release_rpm(releases.get(tracks[0].release_id)))
+        if r is None:
+            continue
+        readings.append(r)
+        log(f"  {wow.describe(r)}")
+        if text := wow.note(r):
+            report.notes.append(text)
+        if text := wow.warning(r):
+            report.warn(text, "wow")
+    return readings
 
 
 def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, report: Report) -> list[Item]:
@@ -428,6 +498,9 @@ def render(plan: Plan) -> Path:
         cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
     progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
+    corrected: dict[int, tuple[wow.WowReading, list[tuple[float, np.ndarray]]]] = {}   # side → its tracks as made
+    if opts.fix_wow and not plan.wow_sides():
+        log(NO_WOW_TO_FIX)
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
         events.checkpoint()
         rel = releases[it.release_id]
@@ -457,9 +530,12 @@ def render(plan: Plan) -> Path:
                             number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
                             genre=rel.genre, art=art_files[it.release_id])
         log(f"Making “{title}”…", step="encode", track=pos)
+        warp = plan.time_map(pos - 1)
         with progress.part("encode", pos, cleaned=it.cleaned):
-            encode_track(it, source, start - offset, end - offset, info, opts, cache / f"render-{pos:02d}.wav",
-                         report, pos - 1, tags)
+            heard = encode_track(it, source, start - offset, end - offset, info, opts, cache / f"render-{pos:02d}.wav",
+                                 report, pos - 1, tags, warp=warp, source_at=offset)
+        if heard is not None:
+            corrected.setdefault(id(warp.wow), (warp.wow, []))[1].append((start, heard))
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
         # The page shows each track as made, with its loudness and (with click or crackle repair) the clicks.
@@ -471,6 +547,8 @@ def render(plan: Plan) -> Path:
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()
+    for reading, made in corrected.values():
+        wow_corrected(reading, made, report)
     if spec.archive:
         log("Writing the cue sheet beside the recording…")
         archive.write(plan, report)
@@ -491,6 +569,24 @@ def render(plan: Plan) -> Path:
                    + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
 
+
+
+def wow_corrected(reading: wow.WowReading, made: list[tuple[float, np.ndarray]], report: Report) -> None:
+    """Say what the correction did to a side's wow, measured again on its tracks as made (`made`: where each
+    starts, s, recording; and its audio as the analysis copy has it); and when it didn't help, that it didn't."""
+    after = wow.remeasure(made, audio.ANALYSIS_SR, reading)
+    side = reading.name.lower() if reading.side else "the record"
+    before = round(reading.peak_cents)
+    if after is None:
+        report.chain.append(f"Off-centre wow corrected on {side} (±{before} cents before; too little held music to "
+                            "measure it after)")
+        return
+    left = f"±{round(after)} cents" if after >= wow.STEADY else "under ±1 cent"
+    report.chain.append(f"Off-centre wow corrected on {side} (±{before} cents → {left}, measured)")
+    log(f"  Off-centre wow on {side}: ±{reading.peak_cents:.1f} → ±{after:.1f} cents")
+    if after > wow.HELPED * reading.peak_cents:
+        report.warn(f"The off-centre wow correction didn't help {side} (±{before} → ±{round(after)} cents, measured): "
+                    "turn off Correct off-centre wow in Cleanup and make the files again.", "wow")
 
 
 class MakeProgress:
@@ -537,16 +633,28 @@ class MakeProgress:
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
-                 report: Report, index: int | None, tags: tagging.Tags) -> None:
-    """Make one track's files (`it.files`, a path per format), tagged. Its gain is worked out once, after the
-    EQ (if set), to the level asked for: a peak at −1 dBFS; as recorded; or towards a loudness target, through
-    a limiter if needed, which renders the limited track to `scratch`. Each format is encoded from the track,
-    or that render, with the gain and the fades. An MP3's true peak is checked, as encoding it makes new
-    peaks, and it's encoded again quieter if needed: a lossless file's peaks are what was rendered. Says how
-    far it's got (events.progress), counting the EQ, measuring, limiting and each format as a part."""
+                 report: Report, index: int | None, tags: tagging.Tags, warp: wow.TimeMap | None = None,
+                 source_at: float = 0.0) -> np.ndarray | None:
+    """Make one track's files (`it.files`, a path per format), tagged. With a time map (`warp`: its side's wow
+    being corrected), the track is first resampled through it, `source` starting `source_at` s into the recording.
+    Its gain is worked out once, after the EQ (if set), to the level asked for: a peak at −1 dBFS; as recorded; or
+    towards a loudness target, through a limiter if needed, which renders the limited track to `scratch`. Each
+    format is encoded from the track, or that render, with the gain and the fades. An MP3's true peak is checked,
+    as encoding it makes new peaks, and it's encoded again quieter if needed: a lossless file's peaks are what was
+    rendered. Says how far it's got (events.progress), counting the correction, the EQ, measuring, limiting and
+    each format as a part. Returns the corrected track as the analysis copy has it (mono, ANALYSIS_SR), to measure
+    what's left of the wow, when it was corrected."""
     spec = opts.output
-    parts = events.Parts(bool(opts.eq) + 1 + bool(opts.loud) + len(spec.formats))
-    eq_file = None
+    parts = events.Parts(bool(warp) + bool(opts.eq) + 1 + bool(opts.loud) + len(spec.formats))
+    eq_file = warped = heard = None
+    if warp:
+        # Before the EQ, so everything after sees the track as it's made, once. The cleanup was done in the
+        # recording's time, as the split points are.
+        warped = scratch.with_name(f"{scratch.stem}-wow.wav")
+        with parts.next():
+            length = wow.render(source, source_at, source_at + start, source_at + end, warp, warped, info)
+        source, start, end = warped, 0.0, length
+        heard = audio.decode_mono(warped)
     if opts.eq:
         # The EQ comes first, so the loudness and the limiter see the track as it will sound.
         eq_file = scratch.with_name(f"{scratch.stem}-eq.wav")
@@ -645,13 +753,15 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             it.out_lufs, it.out_peak = audio.loudness(it.files[lossless[0]])
     finally:
         scratch.unlink(missing_ok=True)
-        if eq_file:
-            eq_file.unlink(missing_ok=True)
+        for f in (eq_file, warped):
+            if f:
+                f.unlink(missing_ok=True)
     for path in it.files.values():
         tagging.write(path, tags)
     if it.cap_hit:
         report.warn(f"“{it.title}” reached the {opts.loud.max_gr_db:g} dB limiting cap, so it's quieter than the target "
                     f"({it.out_lufs:.1f} LUFS).", "limit_cap", index)
+    return heard
 
 
 # --- the tracklist's releases --------------------------------------------------------------------
