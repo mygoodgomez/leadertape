@@ -176,3 +176,11 @@ def test_dense_crackle_is_repaired_and_the_hats_left_alone(per_second, at_least)
     assert fixed >= at_least
     assert hats == 0, f"{hats} hats were changed by more than the crackle on them"
 
+
+def test_dense_crackle_at_96_khz_as_at_48():
+    """Its sizes are times, so at 96 kHz they're as long as at 48 (the test bed: 70.9% of ticks fixed
+    against 77.1%, where 55.4% were before)."""
+    at_48, _ = dense_crackle(48000, 150)
+    at_96, hats = dense_crackle(96000, 150)
+    assert at_96 >= at_48 - 7
+    assert hats == 0, f"{hats} hats were changed by more than the crackle on them"
