@@ -38,7 +38,7 @@ unset LEADERTAPE_SIGN_IDENTITY LEADERTAPE_NOTARY_PROFILE
 # ---- What a change runs. In doubt, more: a file this doesn't know runs the engine's tests and the browser tests.
 #
 # The engine's tests of the audio itself, which nothing in web/ can change.
-AUDIO_TESTS="audio clean coreaudio crackle levels limiter live loud make_progress rig"
+AUDIO_TESTS="audio clean coreaudio crackle levels limiter listen live loud make_progress rig"
 # The engine's modules that the page never sees: what they do to the sound, not what's said or shown of it.
 AUDIO_ONLY='src/leadertape/(clean|clicks|coreaudio|crackle|limiter|rig)\.py'
 choose() {   # the files changed, one a line: sets everything, suite, browsers, audio, types, release, app and site
@@ -50,7 +50,7 @@ choose() {   # the files changed, one a line: sets everything, suite, browsers, 
   local docs='docs/|site/|[^/]+\.md$|LICENSE$'
   suite=$(either other "^($docs)")
   types=$suite
-  browsers=$(either other "^($docs|mac/|$AUDIO_ONLY|tests/test_[a-z_]+\.py$)")
+  browsers=$(either other "^($docs|mac/|tools/|$AUDIO_ONLY|tests/test_[a-z_]+\.py$)")
   [ "$(touched '^tests/test_e2e\.py$')" = false ] || browsers=true
   audio=$(either other "^($docs|web/|tests/test_e2e\.py$)")
   release=$(either touched '^(mac/|CHANGELOG\.md|LICENSE|tests/test_release\.py)')

@@ -23,6 +23,7 @@ def what(*files: str) -> str:
     (["src/leadertape/clean.py", "tests/test_clean.py"], "suite without the browser tests; types"),
     (["src/leadertape/clean.py", "web/src/Eq.tsx"], "suite; types"),
     (["src/leadertape/something_new.py"], "suite; types"),
+    (["tools/listen/serve.py", "tests/test_listen.py"], "suite without the browser tests; types"),
     (["mac/build.sh"], "suite without the browser tests; types; release; app and swift; mac/check.sh"),
     (["mac/build.sh", "web/src/ui.tsx"], "suite; types; release; app and swift; mac/check.sh"),
     (["CHANGELOG.md"], "release"),

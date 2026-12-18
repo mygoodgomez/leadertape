@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Listening</title>
+<style>
+  :root { --bg: #fafafa; --fg: #161616; --muted: #666; --line: #ccc; --panel: #fff; --accent: #0a5cc2; --on: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141414; --fg: #e8e8e8; --muted: #999; --line: #3a3a3a; --panel: #1d1d1d; --accent: #6aa6ff; --on: #000; }
+  }
+  * { box-sizing: border-box; border-radius: 0; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  header, main { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+  header { padding-top: 14px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .muted { color: var(--muted); }
+  button { appearance: none; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+           padding: 3px 9px; margin: 0 4px 4px 0; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--accent); color: var(--on); border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); width: 100%;
+             min-height: 2.2em; padding: 4px 6px; resize: vertical; }
+  #player { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line);
+            padding: 10px 16px; max-width: 980px; margin: 8px auto 0; }
+  #bar { position: relative; height: 22px; border: 1px solid var(--line); background: var(--panel); cursor: pointer;
+         margin: 6px 0; }
+  #fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); opacity: .25; width: 0; }
+  #head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); left: 0; }
+  .row { border: 1px solid var(--line); background: var(--panel); padding: 8px 10px; margin: 8px 0; }
+  .row.current { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .row .top { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+  .row .num { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .row .label { font-weight: 600; }
+  .row .verdict { margin-top: 6px; }
+  .saved { color: var(--muted); margin-left: 6px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+  th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 4px 8px 4px 0; vertical-align: top; }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); padding: 0 4px; }
+  #slots button { min-width: 6em; text-align: left; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Listening</h1>
+  <div class="muted" id="sub"></div>
+  <div style="margin-top: 8px">
+    <button id="show-clips" aria-pressed="true">Clips</button>
+    <button id="show-results" aria-pressed="false">Results</button>
+  </div>
+</header>
+
+<div id="player">
+  <div><span id="now" class="label"></span> <span id="now-note" class="muted"></span></div>
+  <div id="slots" style="margin-top: 6px"></div>
+  <div id="bar" title="Click to go there"><div id="fill"></div><div id="head"></div></div>
+  <div>
+    <button id="play">Play</button>
+    <button id="loop" aria-pressed="false">Loop</button>
+    <span id="time" class="muted"></span>
+    <span class="muted" style="float: right">
+      <kbd>1</kbd>–<kbd>9</kbd> switch · <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> 2 s ·
+      <kbd>L</kbd> loop · <kbd>↑</kbd>/<kbd>↓</kbd> clip
+    </span>
+  </div>
+</div>
+
+<main>
+  <div id="clips"></div>
+  <div id="results" class="hidden"></div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (v !== undefined) e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k);
+  return e;
+};
+const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+
+let session = null;
+const st = {
+  idx: 0, active: 0, playing: false, loop: false, pos: 0, token: 0,
+  ctx: null, bus: null, sources: [], gains: [], startedAt: 0, startOffset: 0,
+  cache: new Map(),          // window id -> Promise<AudioBuffer[]>
+  pending: {},               // window id -> a ranking being clicked in (3 or more compared)
+};
+
+function ctx() {
+  if (!st.ctx) {
+    const rate = session.windows[0] && session.windows[0].sample_rate;
+    try { st.ctx = new AudioContext(rate ? { sampleRate: rate } : {}); } catch (e) { st.ctx = new AudioContext(); }
+  }
+  return st.ctx;
+}
+
+const win = () => session.windows[st.idx];
+
+function load(i) {
+  const w = session.windows[i];
+  if (!w) return null;
+  if (!st.cache.has(w.id)) {
+    st.cache.set(w.id, Promise.all(w.slots.map((s, k) =>
+      fetch(`/api/clip/${w.id}/${k}`).then((r) => r.arrayBuffer()).then((b) => ctx().decodeAudioData(b)))));
+  }
+  const keep = new Set([i - 1, i, i + 1].map((j) => session.windows[j] && session.windows[j].id));
+  for (const id of st.cache.keys()) if (!keep.has(id)) st.cache.delete(id);
+  return st.cache.get(w.id);
+}
+
+function duration() {
+  const w = win();
+  return w ? w.end - w.start : 0;
+}
+
+function position() {
+  if (!st.playing) return st.pos;
+  const d = duration();
+  let p = st.startOffset + Math.max(0, st.ctx.currentTime - st.startedAt);
+  if (st.loop) p = p % d;
+  return Math.min(p, d);
+}
+
+function stopSources() {
+  if (!st.bus) return;
+  const c = st.ctx, t = c.currentTime, bus = st.bus, sources = st.sources;
+  bus.gain.cancelScheduledValues(t);
+  bus.gain.setValueAtTime(bus.gain.value, t);
+  bus.gain.linearRampToValueAtTime(0, t + 0.01);
+  for (const s of sources) { s.onended = null; s.stop(t + 0.015); }
+  setTimeout(() => bus.disconnect(), 100);
+  st.bus = null; st.sources = []; st.gains = [];
+}
+
+async function start(offset) {
+  const token = ++st.token;
+  const buffers = await load(st.idx);
+  if (token !== st.token) return;
+  const c = ctx();
+  await c.resume();
+  if (token !== st.token) return;
+  stopSources();
+  const when = c.currentTime + 0.03;
+  const bus = c.createGain();
+  bus.gain.setValueAtTime(0, when);
+  bus.gain.linearRampToValueAtTime(1, when + 0.01);
+  bus.connect(c.destination);
+  st.gains = buffers.map((b, k) => {
+    const g = c.createGain();
+    g.gain.value = k === st.active ? 1 : 0;
+    g.connect(bus);
+    return g;
+  });
+  st.sources = buffers.map((b, k) => {
+    const s = c.createBufferSource();
+    s.buffer = b;
+    s.loop = st.loop;
+    s.connect(st.gains[k]);
+    s.start(when, Math.min(offset, b.duration - 0.001));
+    return s;
+  });
+  st.sources[0].onended = () => {
+    if (token !== st.token) return;
+    st.playing = false; st.pos = 0; st.bus = null; st.sources = []; st.gains = [];
+    showPlay();
+  };
+  st.bus = bus; st.startedAt = when; st.startOffset = offset; st.playing = true;
+  showPlay();
+}
+
+function play() { start(st.pos >= duration() - 0.01 ? 0 : st.pos); }
+
+function pause() {
+  st.pos = position();
+  st.token++;
+  stopSources();
+  st.playing = false;
+  showPlay();
+}
+
+function seek(t) {
+  t = Math.max(0, Math.min(duration() - 0.01, t));
+  if (st.playing) start(t); else st.pos = t;
+}
+
+function switchTo(k) {
+  const w = win();
+  if (!w || k >= w.slots.length) return;
+  st.active = k;
+  if (st.gains.length) {
+    const t = st.ctx.currentTime;
+    st.gains.forEach((g, j) => {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.linearRampToValueAtTime(j === k ? 1 : 0, t + 0.006);
+    });
+  }
+  showSlots();
+}
+
+function toggleLoop() {
+  if (st.playing) { st.startOffset = position(); st.startedAt = st.ctx.currentTime; }
+  st.loop = !st.loop;
+  for (const s of st.sources) s.loop = st.loop;
+  $("loop").setAttribute("aria-pressed", String(st.loop));
+}
+
+function select(i, { scroll = true } = {}) {
+  if (i < 0 || i >= session.windows.length) return;
+  const was = st.playing;
+  if (st.playing) pause();
+  st.idx = i; st.pos = 0;
+  st.active = Math.min(st.active, win().slots.length - 1);
+  document.querySelectorAll(".row").forEach((r, j) => r.classList.toggle("current", j === i));
+  const w = win();
+  $("now").textContent = `${w.id} ${w.label || ""}`;
+  $("now-note").textContent = `${w.recording} ${fmt(w.start)}–${fmt(w.end)}`;
+  showSlots();
+  if (scroll) document.querySelectorAll(".row")[i].scrollIntoView({ block: "nearest" });
+  load(i); load(i + 1);
+  if (was) start(0);
+}
+
+function showSlots() {
+  const w = win();
+  $("slots").replaceChildren(...w.slots.map((s, k) =>
+    el("button", { "aria-pressed": String(k === st.active), onclick: () => switchTo(k) }, `${k + 1}  ${s.label}`)));
+}
+
+function showPlay() { $("play").textContent = st.playing ? "Pause" : "Play"; }
+
+function tick() {
+  const d = duration(), p = position();
+  if (d) {
+    $("fill").style.width = `${(100 * p) / d}%`;
+    $("head").style.left = `${(100 * p) / d}%`;
+    $("time").textContent = `${fmt(p)} / ${fmt(d)}`;
+  }
+  requestAnimationFrame(tick);
+}
+
+// --- verdicts --------------------------------------------------------------------------------------------
+
+async function save(w, body, status) {
+  status.textContent = "saving…";
+  const r = await fetch("/api/verdict", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ window: w.id, note: w.noteText || "", ...body }) });
+  const data = await r.json();
+  if (!r.ok) { status.textContent = `not saved: ${data.error}`; return; }
+  w.verdict = { choice: data.choice, ranking: data.ranking, note: w.noteText || "" };
+  status.textContent = "saved";
+  drawVerdict(w);
+}
+
+function verdictBox(w) {
+  const box = el("div", { class: "verdict" });
+  w.box = box;
+  w.noteText = (w.verdict && w.verdict.note) || "";
+  drawVerdict(w);
+  return box;
+}
+
+function drawVerdict(w) {
+  const compared = w.slots.filter((s) => s.compared).map((s) => s.label);
+  const v = w.verdict || {};
+  const status = el("span", { class: "saved" });
+  const kids = [];
+  if (compared.length <= 2) {
+    for (const c of compared) {
+      kids.push(el("button", { "aria-pressed": String(v.choice === c), onclick: () => save(w, { choice: c }, status) },
+                   `${c} better`));
+    }
+  } else {
+    const pending = st.pending[w.id] || [];
+    const shown = pending.length ? pending : (v.ranking || []);
+    kids.push(el("span", { class: "muted" }, "Rank, best first: "));
+    for (const c of compared) {
+      kids.push(el("button", {
+        "aria-pressed": String(shown.includes(c)),
+        onclick: () => {
+          const p = (st.pending[w.id] || []).filter((x) => x !== c).concat([c]);
+          if (p.length >= compared.length - 1) {
+            const ranking = p.concat(compared.filter((x) => !p.includes(x)));
+            delete st.pending[w.id];
+            save(w, { ranking }, status);
+          } else { st.pending[w.id] = p; drawVerdict(w); }
+        },
+      }, c));
+    }
+    if (shown.length) kids.push(el("span", {}, ` ${shown.join(" > ")} `));
+    if (pending.length) kids.push(el("button", { onclick: () => { delete st.pending[w.id]; drawVerdict(w); } }, "Start again"));
+  }
+  kids.push(el("button", { "aria-pressed": String(v.choice === "same"), onclick: () => save(w, { choice: "same" }, status) },
+               "Can't tell"));
+  kids.push(status);
+  const note = el("textarea", { placeholder: "Note (optional): saved when you leave the box", rows: "1" });
+  note.value = w.noteText;
+  note.addEventListener("change", () => {
+    w.noteText = note.value;
+    const body = v.ranking && compared.length > 2 ? { ranking: v.ranking } : { choice: v.choice ?? null };
+    save(w, body, status);
+  });
+  w.box.replaceChildren(el("div", {}, ...kids), note);
+}
+
+function drawClips() {
+  $("clips").replaceChildren(...session.windows.map((w, i) =>
+    el("div", { class: "row" },
+      el("div", { class: "top", onclick: () => select(i, { scroll: false }) },
+        el("span", { class: "num" }, w.id),
+        el("span", { class: "label" }, w.label || "(no label)"),
+        el("span", { class: "muted" }, `${w.recording} ${fmt(w.start)}–${fmt(w.end)}`)),
+      w.note ? el("div", { class: "muted" }, w.note) : null,
+      verdictBox(w))));
+}
+
+async function drawResults() {
+  const r = await (await fetch("/api/results")).json();
+  const head = (...cells) => el("tr", {}, ...cells.map((c) => el("th", {}, c)));
+  const row = (...cells) => el("tr", {}, ...cells.map((c) => el("td", {}, c ?? "")));
+  $("results").replaceChildren(
+    el("p", {}, `${r.answered} of ${r.of} clips answered. What each letter was is shown for those only.`),
+    el("table", {}, head("Variant", "Better in", "Can't tell in", "Mean rank"),
+      ...r.variants.map((s) => row(s.variant, String(s.first), String(s.same), s.mean_rank === null ? "" : String(s.mean_rank)))),
+    el("table", {}, head("Clip", "Verdict", "Which was which", "Note"),
+      ...r.windows.map((w) => row(`${w.id} ${w.label}`,
+        w.choice === "same" ? "can't tell" : (w.ranking || []).join(" > "),
+        Object.entries(w.mapping).filter(([k, v]) => k !== v).map(([k, v]) => `${k} = ${v}`).join(", "),
+        w.note))));
+}
+
+function show(results) {
+  $("clips").classList.toggle("hidden", results);
+  $("results").classList.toggle("hidden", !results);
+  $("show-clips").setAttribute("aria-pressed", String(!results));
+  $("show-results").setAttribute("aria-pressed", String(results));
+  if (results) drawResults();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("textarea, input")) { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || !session) return;
+  if (/^[1-9]$/.test(e.key)) switchTo(Number(e.key) - 1);
+  else if (e.key === " ") st.playing ? pause() : play();
+  else if (e.key === "ArrowLeft") seek(position() - 2);
+  else if (e.key === "ArrowRight") seek(position() + 2);
+  else if (e.key === "l" || e.key === "L") toggleLoop();
+  else if (e.key === "ArrowDown") select(st.idx + 1);
+  else if (e.key === "ArrowUp") select(st.idx - 1);
+  else return;
+  e.preventDefault();
+  if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur();
+});
+
+$("bar").addEventListener("click", (e) => {
+  const r = $("bar").getBoundingClientRect();
+  seek(((e.clientX - r.left) / r.width) * duration());
+});
+$("play").addEventListener("click", () => (st.playing ? pause() : play()));
+$("loop").addEventListener("click", toggleLoop);
+$("show-clips").addEventListener("click", () => show(false));
+$("show-results").addEventListener("click", () => show(true));
+
+(async () => {
+  session = await (await fetch("/api/session")).json();
+  document.title = session.title || "Listening";
+  $("title").textContent = session.title || "Listening";
+  $("sub").textContent = `${session.windows.length} clips` + (session.blind
+    ? " · blind: the variants are shuffled for each clip, and shown as letters until answered" : "");
+  drawClips();
+  if (session.windows.length) select(0, { scroll: false });
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
