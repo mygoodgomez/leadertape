@@ -575,7 +575,7 @@ def wow_corrected(reading: wow.WowReading, made: list[tuple[float, np.ndarray]],
     """Say what the correction did to a side's wow, measured again on its tracks as made (`made`: where each
     starts, s, recording; and its audio as the analysis copy has it); and when it didn't help, that it didn't."""
     after = wow.remeasure(made, audio.ANALYSIS_SR, reading)
-    side = reading.name.lower() if reading.side else "the record"
+    side = f"side {reading.side}" if reading.side else "the record"
     before = round(reading.peak_cents)
     if after is None:
         report.chain.append(f"Off-centre wow corrected on {side} (±{before} cents before; too little held music to "
