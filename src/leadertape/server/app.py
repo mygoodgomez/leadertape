@@ -32,7 +32,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 
 from .. import (LeadertapeError, art, audio, clean, coreaudio, discogs, folders, inputs, links, macos, metadata, migrate,
-                output, paths, pipeline, reporting, settings, tracklist)
+                musicbrainz, output, paths, pipeline, reporting, search, settings, tracklist)
 from ..inputs import format_time
 from ..plan import Plan, relative
 from ..record_worker import FAKE_NAME
@@ -205,7 +205,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     files_folder = folders.files(files, lambda: defaults().files_folder, app=native)
     with contextlib.suppress(LeadertapeError):      # there to be found; if it can't be, Record and the upload say why
         recordings_folder.ready()
-    jobs = JobManager(home / "jobs", files_folder, notify=notifier, services=services)
+    lookups: dict = {}          # ID tracks' lookups, kept a while (pipeline.looked_up): the page's is the one used
+    given_services = services or Services.default
+
+    def rip_services(opts) -> Services:
+        return dataclasses.replace(given_services(opts), lookups=lookups)
+
+    jobs = JobManager(home / "jobs", files_folder, notify=notifier, services=rip_services)
+    searches = search.Searches(lambda: rip_services(None).catalogs)
+    search_covers = search.Covers()
     previews = PreviewCache()
     token = token or secrets.token_urlsafe(24)
 
@@ -542,6 +550,76 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "read": read,
                 "notes": t.notes, "problem": "", "question": None, "listed": tracks_listed(t)}
 
+    # --- searching the catalogs from the release info box (search.py) -----------------------------
+
+    def pressing(row: search.Row) -> dict:
+        h = row.shown
+        return {"link": h.link, "discogs": row.discogs.link if row.discogs else "",
+                "musicbrainz": row.musicbrainz.link if row.musicbrainz else "", "artist": h.artist, "title": h.title,
+                "year": h.year or (row.musicbrainz.year if row.musicbrainz else ""), "country": h.country,
+                "label": h.label, "catno": h.catno, "formats": h.formats, "vinyl": row.vinyl, "tracks": row.tracks,
+                "cover": h.cover or (row.musicbrainz.cover if row.musicbrainz else None)}
+
+    def album_found(a: search.Album) -> dict:
+        return {"artist": a.artist, "title": a.title, "pressings": [pressing(r) for r in a.rows], "albums": a.albums}
+
+    @app.post("/api/search")
+    def search_catalogs(body: schemas.SearchLine) -> schemas.SearchAnswer:
+        """The pressings a line typed in the release info box finds, grouped by album: once every catalog has
+        answered, or 1.5 s after the line was first asked for. `again`: what the catalogs still to answer then add
+        (waited for, 10 s at most). The same line asked again within half an hour isn't asked of the catalogs again."""
+        got = searches.ask(body.line, again=body.again)
+        return {"line": got.line, "albums": [album_found(a) for a in got.albums], "waiting": got.waiting,
+                "failed": got.failed, "asked": got.asked}
+
+    @app.post("/api/search/pressings")
+    def album_pressings(body: schemas.AlbumAsked) -> schemas.AlbumFound:
+        """Every pressing of an album found (its `albums` at the catalogs): for "N more pressings"."""
+        found = searches.pressings(body.albums, body.artist, body.title)
+        if not found:
+            raise LeadertapeError("Its other pressings couldn't be had just now.")
+        return album_found(found[0])
+
+    @app.get("/api/search/cover")
+    def search_cover(of: str):
+        """A pressing's small picture (search.cover_path): a Discogs picture, or the Cover Art Archive's for a
+        MusicBrainz release ("mb:<release>:<release group>", the release group's when the release has none). Fetched
+        by the engine, so the page loads nothing from other sites, and kept a while (Discogs's: 6 hours at most)."""
+        path = search_covers.get(of)
+        if path is None:
+            raise HTTPException(404, "No picture.")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+    @app.post("/api/tracklist/lookup")
+    def lookup_release(body: schemas.TracklistText) -> schemas.Lookup:
+        """For a typed list, the release ID tracks will look up, as it will find it (and then use, without asking
+        again: `lookups`), and what to search for the others."""
+        try:
+            rel, line = pipeline.lookup(body.text, rip_services(None))
+        except LeadertapeError as e:
+            return {"found": None, "line": "", "problem": str(e)}
+        if rel is None:
+            return {"found": None, "line": line, "problem": ""}
+        return {"found": release_found(rel), "line": line, "problem": ""}
+
+    def release_found(rel) -> dict:
+        """A release read, as a pressing found."""
+        link = rel.source_url or ""
+        kind = links.kind(link)
+        catno = next((c for _, c in rel.catnos if c), "")
+        label = next((name for name, _ in rel.catnos if name), "") or (rel.label or "").partition(" – ")[0]
+        cover = None
+        if kind == "musicbrainz" and (rid := musicbrainz.release_id_from_url(link)):
+            cover = search.cover_path(f"mb:{rid}:")
+        elif rel.art_url and search.Covers.discogs(rel.art_url):
+            cover = search.cover_path(rel.art_url)
+        formats = [f for f in rel.format.split(", ")] if rel.format else []
+        return {"link": link, "discogs": link if kind == "discogs" else "",
+                "musicbrainz": link if kind == "musicbrainz" else "", "artist": rel.artist, "title": rel.album,
+                "year": rel.year or "", "country": "", "label": label, "catno": catno, "formats": formats,
+                "vinyl": "vinyl" in rel.format.lower() or "\"" in rel.format, "tracks": len(rel.tracks) or None,
+                "cover": cover}
+
     # --- jobs -------------------------------------------------------------------------------------
 
     @app.get("/api/jobs")
@@ -634,6 +712,13 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
         job_or_404(job_id)
         return out(jobs.find(job_id))
 
+    @app.post("/api/jobs/{job_id}/fit/keep")
+    def keep_fit(job_id: str) -> schemas.Job:
+        """"Keep it": the release picked stays, though it may not fit the recording; ID tracks goes on if it was
+        waiting for it."""
+        job_or_404(job_id)
+        return out(jobs.keep_fit(job_id))
+
     @app.post("/api/jobs/{job_id}/again")
     def start_again(job_id: str) -> schemas.Job:
         """The take goes to the Trash; the rip (its tracklist, its settings) waits for another."""
@@ -704,7 +789,7 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     async def stream_events(job_id: str, request: Request):
         """Server-sent events: every progress event so far, then new ones as they happen, plus the job
         whenever its status changes. The stream ends once the job stops running (or recording: Find tracks may
-        start by itself at Stop)."""
+        start by itself at Stop; or the release picked being checked against the recording, which may start it)."""
         job_or_404(job_id)
         path = jobs.events_file(job_id)
 
@@ -729,7 +814,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 if snapshot != last:
                     last = snapshot
                     yield f"event: job\ndata: {snapshot}\n\n"
-                if job.status not in (*ACTIVE, "recording"):
+                checking = job.fit is not None and job.fit["state"] == "checking"     # (it may start ID tracks)
+                if job.status not in (*ACTIVE, "recording") and not checking:
                     yield "event: end\ndata: {}\n\n"
                     return
                 await asyncio.sleep(0.3)

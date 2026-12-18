@@ -63,3 +63,62 @@ def test_a_typed_list_isnt_narrowed():
     db = level([(2, "gap"), (301, 220), (3, "gap"), (358, 330), (2, "gap")])
     got = recorded.choose([Candidate(300, skip_cost=1e3), Candidate(420, skip_cost=1e3)], db)
     assert got.keep == [0, 1]
+
+
+# --- whether a release picked fits the recording (fit) ---------------------------------------------------------------
+
+SIDE = [(2, "gap"), (300, 220), (3, "gap"), (240, 330), (3, "gap"), (362, 260), (3, "gap"), (281, 400), (2, "gap")]
+
+
+def test_a_release_fits_when_each_track_fits_its_music():
+    db = level(SIDE)
+    assert recorded.fit([300, 240, 362, 281], db).fits is True
+    assert recorded.fit([305, 235, 360, 285], db).fits is True                    # lengths rounded
+    assert recorded.fit([300, 240, 362, 281, 410, 300, 330], db).fits is True     # the whole LP: side A recorded
+
+
+def test_another_pressings_tracklist_doesnt_fit():
+    db = level(SIDE)
+    assert recorded.fit([300, 240, 643], db).fits is False              # a test pressing: two tracks listed as one
+    assert recorded.fit([300, 240, 362], db).fits is False              # a track fewer
+    assert recorded.fit([300, 270, 362, 281], db).fits is False         # a track 30 s longer
+    assert recorded.fit([410, 300, 330, 290], db).fits is False         # the other side
+    assert recorded.fit([None, None], db).fits is None                  # no lengths: nothing to tell by
+
+
+def test_tracks_that_run_into_each_other_cant_be_told_apart():
+    """A side with no gaps: a release whose lengths add up to its music can't be told, rather than not fitting; one
+    whose lengths can't add up to it still doesn't fit."""
+    # (Music as steady as a tone, with the gap's noise before and after: no quiet point to tell its tracks apart by.)
+    rng = np.random.default_rng(0)
+    db = np.concatenate([-75 + rng.normal(0, 1, 2 * recorded.FPS), np.full(1183 * recorded.FPS, -12.0),
+                         -75 + rng.normal(0, 1, 2 * recorded.FPS)])
+    got = recorded.fit([300, 240, 362, 281], db)
+    assert (got.fits, got.adds_up) == (None, True)
+    assert recorded.fit([300, 240, 362], db).fits is False
+    # Where the music does change between them, they're told apart, and it fits.
+    db = level([(2, "gap"), (300, 220), (240, 330), (362, 260), (281, 400), (2, "gap")])
+    assert recorded.fit([300, 240, 362, 281], db).fits is True
+    assert recorded.adds_up([300, 240, 362, 281], [540, 643]) and not recorded.adds_up([300, 240, 362, 281], [540, 560])
+
+
+def test_a_side_recorded_at_the_wrong_speed_is_spotted():
+    """A side that fits only at another speed (a 45 played at 33⅓ runs 1.35 times as long, a 33⅓ at 45, 0.74 times):
+    which side, at what speed. Only with the tracks' sides, and only the sides it takes."""
+    slow = 45 / (100 / 3)
+    db = level([(2, "gap"), (300, 220), (3, "gap"), (240, 330), (20, "gap"),
+                (362 * slow, 260), (3, "gap"), (281 * slow, 400), (2, "gap")])
+    got = recorded.fit([300, 240, 362, 281], db, ["A", "A", "B", "B"])
+    assert got.fits is False and got.speeds == {"B": slow}
+    assert got.runs == [(0, 1), (1, 2), (2, 3), (3, 4)] and len(got.music) == 4
+    assert recorded.fit([300, 240, 362, 281], db).speeds == {}                     # no sides: not tried
+    db = level([(2, "gap"), (300 / slow, 220), (3, "gap"), (240 / slow, 330), (2, "gap")])
+    assert recorded.fit([300, 240, 362, 281], db, ["A", "A", "B", "B"]).speeds == {"A": 1 / slow}
+
+
+def test_another_pressing_isnt_taken_for_the_wrong_speed():
+    db = level(SIDE)
+    for lengths in ([300, 240, 643], [300, 240, 362], [300, 270, 362, 281], [410, 300, 330, 290]):
+        got = recorded.fit(lengths, db, ["A"] * len(lengths))
+        assert got.fits is False and got.speeds == {}, lengths
+    assert recorded.wrong_speed([300, 240], ["A", "A"], [300, 240]) is None       # it fits as it is

@@ -16,7 +16,7 @@ import {
 import { useTheme } from "./theme";
 import { useSystemSettings } from "./systemSettings";
 import { hatch, setup, useWidth } from "./Waveform";
-import { ReleaseInfoField, sendable, type useRipTracklist } from "./Tracklist";
+import { ReleaseInfoField, isSearch, sendable, type useRipTracklist } from "./Tracklist";
 import {
   BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
   colours, cx, duration, num, size, when, help, Tip,
@@ -860,7 +860,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
   const recording = phase === "recording";
   const saving = phase === "stopping" || phase === "saving";
   const given = tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
-  const unreadable = tracklist.text.trim() !== "" && tracklist.check !== null && !tracklist.check.readable;
+  const unreadable = tracklist.text.trim() !== "" && !isSearch(tracklist.text) && tracklist.check !== null && !tracklist.check.readable;
   const seconds = activity?.take?.job === rip.id && told !== null ? told : status.seconds;   // as the title bar says
   const channels = status.channels ?? 2;
   const bytes = status.seconds * (status.rate ?? 0) * Math.min(2, channels) * BYTES_PER_SAMPLE;
@@ -893,7 +893,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
 
       <div className="mt-6 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
-          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded}
+          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id}
             note={saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."} />
           {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}

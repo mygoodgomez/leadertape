@@ -7,7 +7,7 @@ import { api, problem, type AppSettings } from "./api";
 import { host } from "./host";
 import { go } from "./nav";
 import { RecordItNow } from "./Record";
-import { ReleaseInfoField, useCheck } from "./Tracklist";
+import { ReleaseInfoField, isSearch, useCheck } from "./Tracklist";
 import { Button, Callout, Icon, Section, Spinner, Step, fileName, help, num, pathText } from "./ui";
 
 const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
@@ -34,7 +34,8 @@ export function NewRipPage() {
     api.settings().then(setSettings).catch(() => {});
   }, []);
 
-  const tracklistProblem = text.trim() && check && !check.readable ? check.problem : null;
+  const search = isSearch(text);                // words to find the release by: not release info to send
+  const tracklistProblem = text.trim() && !search && check && !check.readable ? check.problem : null;
 
   /** A rip of a recording in the Recordings folder, with the release info in the box (if any); then on to it. */
   const ripOf = (name: string) => startRip((info) => api.start({ recording: name, ...info }));
@@ -46,7 +47,7 @@ export function NewRipPage() {
       return;
     }
     try {
-      const job = await make(text.trim() ? { tracklist_text: text } : {});
+      const job = await make(text.trim() && !search ? { tracklist_text: text } : {});
       go(`/rip/${job.id}`);
     } catch (e) {
       setError(problem(e));
@@ -126,7 +127,7 @@ export function NewRipPage() {
     };
   }, []);
 
-  const given = text.trim() !== "" && !tracklistProblem;
+  const given = text.trim() !== "" && !search && !tracklistProblem;
   return (
     <>
       {dragging && (

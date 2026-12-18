@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 
 from . import LeadertapeError, paths
+from . import search as search_
 from .metadata import Release, Track, best_title_match, client, norm
 
 API = "https://musicbrainz.org/ws/2"
@@ -56,15 +57,30 @@ def _cached(url: str):
     return path, None
 
 
-def _get(path: str, params: dict) -> dict:
-    """MusicBrainz's answer, as JSON: from the cache, or asked, a second after the last request at least. It
-    answers 503 when it's busy (or asked too often): asked again a little later, three times."""
+QUICK_TURN = 1.5            # (s) how long a search from the release info box waits for its turn, at most
+QUICK_TIMEOUT = 8.0         # (s) and for the answer: MusicBrainz's searches took 0.8 to 5.9 s, 2.4 s typically
+_newest = 0                 # the newest quick search: one still waiting for its turn when a newer comes gives way
+
+
+class GaveWay(LeadertapeError):
+    """A quick search that didn't get its turn in time, or that a newer one replaced."""
+
+
+def _get(path: str, params: dict, *, quick: int = 0) -> dict:
+    """MusicBrainz's answer, as JSON: from the cache, or asked, a second after the last request at least (the turn
+    is shared with ID tracks on other rips). It answers 503 when it's busy (or asked too often): asked again a little
+    later, three times. A search from the release info box (`quick`: its number, from `turn`) waits 1.5 s for its turn
+    at most, and gives way to a newer one; it's asked once, for 8 s at most."""
     global _last
     url = f"{API}{path}?" + urllib.parse.urlencode({**params, "fmt": "json"})
     kept, answer = _cached(url)
     if answer is not None:
         return answer
     req = urllib.request.Request(url, headers={"User-Agent": client(), "Accept": "application/json"})
+    if quick:
+        answer = _quick(req, path, quick)
+        _keep(kept, answer)
+        return answer
     wait = 0.0
     for attempt in range(4):
         with _lock:
@@ -86,12 +102,45 @@ def _get(path: str, params: dict) -> dict:
                 if attempt == 3:
                     raise LeadertapeError(f"Couldn't reach MusicBrainz: {e}") from e
                 wait = 2.0
+    _keep(kept, answer)
+    return answer
+
+
+def _keep(kept, answer: dict) -> None:
     try:
         kept.parent.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(answer))
     except OSError:
         pass                # not kept: asked again next time
-    return answer
+
+
+def turn() -> int:
+    """A number for a new quick search: one still waiting for its turn with an older number gives way."""
+    global _newest
+    _newest += 1
+    return _newest
+
+
+def _quick(req: urllib.request.Request, path: str, mine: int) -> dict:
+    global _last
+    waited = time.monotonic()
+    if not _lock.acquire(timeout=QUICK_TURN):
+        raise GaveWay("MusicBrainz was busy with another request.")
+    try:
+        pause = _last + SPACING - time.monotonic()
+        if mine != _newest or time.monotonic() - waited + max(pause, 0) > QUICK_TURN:
+            raise GaveWay("A newer search, or MusicBrainz's turn didn't come in time.")
+        time.sleep(max(pause, 0.0))
+        _last = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=QUICK_TIMEOUT) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise LeadertapeError(f"MusicBrainz answered {e.code} for {path}") from e
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise LeadertapeError(f"Couldn't reach MusicBrainz: {e}") from e
+    finally:
+        _lock.release()
 
 
 def search(query: str, limit: int = 25) -> list[dict]:
@@ -114,6 +163,11 @@ def is_vinyl(release: dict) -> bool:
     """Whether a release (a search's or a lookup's) is on vinyl: every medium of it that says its format."""
     formats = [m.get("format") for m in release.get("media") or [] if m.get("format")]
     return bool(formats) and all("Vinyl" in f for f in formats)
+
+
+def group_of(release_id: str) -> str | None:
+    """The release group of a release `get_release` read (its answer is kept: no request)."""
+    return (_get(f"/release/{release_id}", {"inc": INCLUDES}).get("release-group") or {}).get("id")
 
 
 def get_release(release_id: str) -> Release:
@@ -221,3 +275,52 @@ def _catno(text: str) -> str:
 
 def _position(text: str) -> str:
     return re.sub(r"[\s.]", "", text or "").upper()
+
+
+# --- the search from the release info box (see search.py) ---------------------------------------------------------
+
+def query(line: str) -> str:
+    """The one MusicBrainz search for a line typed in the release info box. Its search looks only at the title when no
+    field is named, so every word goes in a field: each word is in the release's title, artist, label or catalogue
+    number. A short line is a catalogue number too, as written and without spaces or dashes ("KDJ 19" is written
+    "KDJ19" in some), and a run of 11 digits a barcode."""
+    want = search_.wanted(line)
+    words = [w for w in want["words"].split() if re.search(r"\w", w)]
+    ors = []
+    if words:
+        ors.append("(" + " AND ".join("(" + " OR ".join(f"{f}:{quoted(w)}" for f in ("release", "artist", "label", "catno"))
+                                      + ")" for w in words) + ")")
+    if "catno" in want:
+        ors += list(dict.fromkeys(f"catno:{quoted(c)}" for c in (want["catno"], search_.catno_key(want["catno"])) if c))
+    if "barcode" in want:
+        ors.append(f"barcode:{want['barcode']}")
+    return " OR ".join(ors)
+
+
+def search_line(line: str, mine: int) -> list[search_.Hit]:
+    """The pressings a line typed in the release info box finds (`query`): one request, a quick one (`_get`)."""
+    return [_hit(r) for r in _get("/release/", {"query": query(line), "limit": 50}, quick=mine).get("releases") or []]
+
+
+def pressings(group_id: str, mine: int) -> list[search_.Hit]:
+    """Every release of a release group: one request, a quick one."""
+    got = _get("/release", {"release-group": group_id, "inc": "labels+media+artist-credits", "limit": 100}, quick=mine)
+    return [_hit({**r, "release-group": {"id": group_id}}) for r in got.get("releases") or []]
+
+
+def _hit(r: dict) -> search_.Hit:
+    """A search's (or a release group's) release as a hit. Its picture is the Cover Art Archive's small front, the
+    release group's when the release has none (see search.cover_path)."""
+    info = next((i for i in r.get("label-info") or [] if i.get("catalog-number")), (r.get("label-info") or [{}])[0])
+    media = r.get("media") or []
+    formats = [m.get("format") for m in media if m.get("format")]
+    group = (r.get("release-group") or {}).get("id") or ""
+    tracks = r.get("track-count") or sum(m.get("track-count") or 0 for m in media) or None
+    return search_.Hit(
+        source="musicbrainz", id=r["id"], link=f"{SITE}/release/{r['id']}", artist=credited(r.get("artist-credit")),
+        title=r.get("title") or "", year=(r.get("date") or "")[:4], date=r.get("date") or "", country=r.get("country") or "",
+        label=((info.get("label") or {}).get("name") or ""), catno=info.get("catalog-number") or "",
+        barcode=re.sub(r"\D", "", r.get("barcode") or ""),
+        formats=[f"{formats.count(f)}×{f}" if formats.count(f) > 1 else f for f in dict.fromkeys(formats)],
+        vinyl=is_vinyl(r), tracks=tracks, cover=search_.cover_path(f"mb:{r['id']}:{group}"),
+        album=f"musicbrainz:release-group:{group}" if group else "")

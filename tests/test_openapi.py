@@ -15,7 +15,7 @@ def test_every_json_route_has_a_response_schema():
     from pathlib import Path
     binary = {"/api/jobs/{job_id}/art/{n}", "/api/jobs/{job_id}/events", "/api/record/events",
               "/api/jobs/{job_id}/files/{name}/peaks", "/api/jobs/{job_id}/files/{name}/levels",
-              "/api/jobs/{job_id}/made/{index}/levels",
+              "/api/jobs/{job_id}/made/{index}/levels", "/api/search/cover",
               "/api/jobs/{job_id}/files/{name}", "/api/jobs/{job_id}/made/{index}", "/api/jobs/{job_id}/report", "/api/jobs/{job_id}/peaks", "/api/jobs/{job_id}/audio", "/"}
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(Path(tmp) / "i", Path(tmp) / "o", home=Path(tmp) / "h", notify=False, token="-")

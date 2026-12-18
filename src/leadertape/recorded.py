@@ -10,7 +10,8 @@ programming over the quiet points. Then each track's opposite choice (left out i
 tried: if one fits nearly as well, the answer for that track is reported as unsure.
 """
 
-from dataclasses import dataclass
+import itertools
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -18,8 +19,11 @@ from . import LeadertapeError, audio
 
 FPS = audio.FPS
 NEVER = 1e6                 # a cost no choice can afford
+SPEEDS = (45 / (100 / 3), (100 / 3) / 45)   # a 45 played at 33⅓ runs 1.35 times as long; a 33⅓ played at 45, 0.74
 INNER_GAP = 4.0             # a clear gap left inside a track
 UNSURE_MARGIN = 3.0         # an opposite choice this close to the best: unsure
+INSIDE = 10.0               # (s) a clear gap this far inside a track's music is one inside it
+FITS = 3.0                  # (sigmas) a release fits when each of its tracks is this close to its music's length
 
 
 @dataclass
@@ -60,6 +64,134 @@ def choose(cands: list[Candidate], db: np.ndarray) -> Choice:
         if alt - best < UNSURE_MARGIN:
             unsure.append(k)
     return Choice(keep=sorted(kept), unsure=unsure, evidence=True)
+
+
+@dataclass
+class Fit:
+    fits: bool | None           # None: it can't be told (see `adds_up`), or there are no lengths to tell by
+    kept: list[int]             # the tracks it would say are on the recording
+    worst: float                # how far its worst track's length is from the music it's given (z: sigmas off)
+    adds_up: bool = False       # not fitted track by track, but its lengths add up to the music between the
+                                # recording's clear gaps: some of its tracks run into each other, with no gap to tell by
+    # Not fitting as it is, but fitting with some sides played at the wrong speed (`wrong_speed`): those sides, each
+    # with how much longer its music runs (1.35: a 45 played at 33⅓); the music between the clear gaps, and the tracks
+    # each stretch of it is (a run of them, [k, j)).
+    speeds: dict[str, float] = field(default_factory=dict)
+    music: list[float] = field(default_factory=list)
+    runs: list[tuple[int, int]] = field(default_factory=list)
+
+
+def fit(lengths: list[float | None], db: np.ndarray, sides: list[str] | None = None) -> Fit:
+    """Whether a release whose tracks are `lengths` long is the one on the recording whose level is `db`, before ID
+    tracks: as `choose` would choose its tracks, does each one it keeps fit the music it's given, within 3 sigmas of
+    its length, with no clear gap inside it? A pressing with another tracklist (a track more, or fewer, two tracks
+    listed as one, a remix in place of the original) leaves a stretch no track's length fits, or a gap inside one.
+    Tracks with no length can't say. Tracks that run into each other (a side with no gaps, or few) have nothing to
+    be told apart by: a release whose lengths add up to the music between the clear gaps that there are can't be
+    told (`adds_up`), rather than not fitting. With each track's side (`sides`: "A", "B", or "" for none), a release
+    that doesn't fit is tried with sides at the wrong speed (`wrong_speed`)."""
+    if not any(lengths):
+        return Fit(fits=None, kept=[], worst=0.0)
+    cands = [Candidate(length=length) for length in lengths]
+    nodes = quiet_points(db, len(cands))
+    clear = np.diff(nodes.clear_cum, prepend=0).astype(bool)       # each quiet point: a clear gap?
+    told = _fitted(cands, nodes, clear)
+    if told.fits is not False or not all(lengths):
+        return told
+    music = blocks(nodes, clear)
+    if adds_up([x for x in lengths if x], music):
+        return Fit(fits=None, kept=told.kept, worst=told.worst, adds_up=True)
+    if sides and (slow := wrong_speed([x for x in lengths if x], sides, music)):
+        told.speeds, told.runs, told.music = slow[0], slow[1], music
+    return told
+
+
+def _fitted(cands: list[Candidate], nodes: "_Nodes", clear: np.ndarray) -> Fit:
+    """`fit`, track by track: as `choose` would choose them, each kept within 3 sigmas, no clear gap inside one."""
+    spans: dict[int, tuple[int, int]] = {}
+    best, kept = _best(cands, nodes, np.array([c.skip_cost for c in cands]), {}, spans)
+    if best >= NEVER or not kept:
+        return Fit(fits=False, kept=[], worst=float("inf"))
+    worst, gap_inside = 0.0, False
+    for k, (a, b) in spans.items():
+        start, stop = nodes.start[a], nodes.stop[b]
+        if length := cands[k].length:
+            worst = max(worst, abs(stop - start - length) / max(4.0, 0.025 * length))
+        # (A gap's quiet points come in a cluster at its edges: only one well inside the music counts.)
+        inside = clear[a + 1:b] & (nodes.stop[a + 1:b] > start + INSIDE) & (nodes.start[a + 1:b] < stop - INSIDE)
+        gap_inside |= bool(inside.any())
+    return Fit(fits=bool(worst <= FITS and not gap_inside), kept=sorted(int(k) for k in kept), worst=float(worst))
+
+
+def blocks(nodes: "_Nodes", clear: np.ndarray) -> list[float]:
+    """How long each stretch of music between the recording's clear gaps is (s). A gap's clear quiet points come in a
+    cluster at its edges: the few seconds between them aren't music."""
+    out, start = [], nodes.start[0]
+    for i in np.flatnonzero(clear):
+        if nodes.stop[i] - start >= 15:
+            out.append(float(nodes.stop[i] - start))
+        start = max(start, nodes.start[i])
+    if nodes.stop[-1] - start >= 15:
+        out.append(float(nodes.stop[-1] - start))
+    return out
+
+
+def adds_up(lengths: list[float], music: list[float]) -> bool:
+    """Whether each stretch of music, in order, is as long as some run of the tracks in a row (each within 3 sigmas of
+    the run's length), the runs in the release's order: tracks left out between runs, or before or after them, are
+    tracks not recorded."""
+    return runs(lengths, music) is not None
+
+
+def runs(lengths: list[float], music: list[float]) -> list[tuple[int, int]] | None:
+    """`adds_up`'s runs of tracks, one for each stretch of music ([k, j): tracks k to j - 1), or None."""
+    n = len(lengths)
+    sums = np.concatenate([[0.0], np.cumsum(lengths)])
+    ends = {0}                                        # where the stretches so far can end: after track j - 1
+    chosen: list[dict[int, tuple[int, int]]] = []     # for each stretch, each end it can have: its run's first track,
+                                                      # and where the stretches before it end
+    for stretch in music:
+        before, last = [], None                       # before[k]: an end at or before track k
+        for k in range(n + 1):
+            last = k if k in ends else last
+            before.append(last)
+        now: dict[int, tuple[int, int]] = {}
+        for j in range(1, n + 1):
+            for k in range(j):
+                run = sums[j] - sums[k]
+                if before[k] is not None and abs(stretch - run) / max(4.0, 0.025 * run) <= FITS:
+                    now[j] = (k, before[k])
+                    break
+        if not now:
+            return None
+        chosen.append(now)
+        ends = set(now)
+    out, j = [], max(ends)
+    for now in reversed(chosen):
+        k, j_before = now[j]
+        out.append((k, j))
+        j = j_before
+    return out[::-1]
+
+
+def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
+                ) -> tuple[dict[str, float], list[tuple[int, int]]] | None:
+    """Whether the music adds up to the tracks (`adds_up`) once some sides are taken as played at the wrong speed, each
+    side at one speed (a 45 played at 33⅓ runs 1.35 times as long; a 33⅓ at 45, 0.74 times): the fewest such sides,
+    with how much longer each runs, and the runs of tracks. None if no speeds make it add up, or every side has to be
+    taken as it is (or there are more than 6 sides, too many to try)."""
+    names = list(dict.fromkeys(sides))
+    if len(names) > 6:
+        return None
+    best: tuple[int, dict[str, float], list[tuple[int, int]]] | None = None
+    for speeds in itertools.product((1.0, *SPEEDS), repeat=len(names)):
+        wrong = sum(s != 1.0 for s in speeds)
+        if not wrong or (best and wrong >= best[0]):
+            continue
+        at = dict(zip(names, speeds))
+        if (got := runs([x * at[s] for x, s in zip(lengths, sides)], music)) is not None:
+            best = (wrong, {s: r for s, r in at.items() if r != 1.0}, got)
+    return (best[1], best[2]) if best else None
 
 
 def quiet_points(db: np.ndarray, m: int) -> _Nodes:
@@ -104,10 +236,11 @@ def _segment_cost(c: Candidate, length: np.ndarray) -> np.ndarray:
     return np.where(length < 15, NEVER, cost)
 
 
-def _best(cands: list[Candidate], nodes: _Nodes, skips: np.ndarray, forced: dict[int, bool]
-          ) -> tuple[float, set[int]]:
+def _best(cands: list[Candidate], nodes: _Nodes, skips: np.ndarray, forced: dict[int, bool],
+          spans: dict[int, tuple[int, int]] | None = None) -> tuple[float, set[int]]:
     """The lowest cost of tiling the music with some of `cands` in order, and which are kept.
-    `forced` maps a candidate to whether it must be kept (True) or left out (False)."""
+    `forced` maps a candidate to whether it must be kept (True) or left out (False). `spans`, if given, gets each kept
+    candidate's music: the quiet points (as indexes into `nodes`) it starts after and ends at."""
     m, n = len(cands), len(nodes.start)
     skips = skips.copy()
     for k, keep in forced.items():
@@ -143,6 +276,8 @@ def _best(cands: list[Candidate], nodes: _Nodes, skips: np.ndarray, forced: dict
         return NEVER, set()
     kept, b = set(), n - 1
     while k >= 0:
-        kept.add(k)
+        kept.add(int(k))
+        if spans is not None:
+            spans[int(k)] = (int(back_node[b, k]), int(b))
         b, k = back_node[b, k], back_cand[b, k]
     return min(best, NEVER), kept

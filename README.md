@@ -4,7 +4,7 @@
 
 ![Leadertape's window: a rip's review, with the recording's waveform split into its five tracks, the track list below it, and the cleanup, EQ and output settings at the right](docs/readme-window.png)
 
-Record a side of a record (or drop a recording you already have), give Leadertape its release (a Bandcamp, Discogs or MusicBrainz link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
+Record a side of a record (or drop a recording you already have), give Leadertape its release (search for it, or give a Bandcamp, Discogs or MusicBrainz link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
 
 **[Download Leadertape](../../releases/latest)** (the disk image under the latest release), open it, and drag Leadertape into Applications. It needs macOS 14 or later, on a Mac with Apple silicon.
 
@@ -13,7 +13,7 @@ Leadertape is free software, under the GPL (see [Licence and source](#licence-an
 ## Ripping a record
 
 1. **New rip.** Press **Record** to record from your audio interface (see [Recording from the audio interface](#recording-from-the-audio-interface)), or drop a recording you already have (WAV, AIFF, FLAC or MP3) on the window, on Leadertape's Dock icon, or choose it with **File › Open Recording…**. Either way it's a rip at once, with a page of its own.
-2. **Release info.** Paste a link to the release, or its tracklist (see [The tracklist](#the-tracklist)), before, while or after it records.
+2. **Release info.** Search for the release, or paste its link, or type its tracks (see [The tracklist](#the-tracklist)), before, while or after it records.
 3. **ID tracks** starts by itself: Leadertape finds which of the release's tracks you recorded and where each one starts and ends (see [How it works](#how-it-works)). A notification says when it's ready.
 4. **Review.** Listen, move a track's start or end if it's not right, correct a tag or the cover, and choose any cleanup for a dirty record (see [A rip, step by step](#a-rip-step-by-step)).
 5. **Make MP3s** (or AIFFs, or whatever you chose: see [What's made](#whats-made)). The files go in Music › Leadertape › Processed Rips, with a report of anything worth checking.
@@ -34,7 +34,7 @@ Nothing else. It sends nothing about you or your records anywhere: it only asks 
 | **Recordings**: what **Record** records | Music › Leadertape › Raw Recordings | Changed in **Settings › Files & Output** |
 | **Processed rips**: a folder of files for each rip | Music › Leadertape › Processed Rips | Changed in **Settings › Files & Output** |
 | The rips, the settings and a Discogs token | `~/Library/Application Support/Leadertape/` | |
-| What's worked out from each recording, the stretches you listen to, and MusicBrainz's answers | `~/Library/Caches/Leadertape/` | macOS may empty it: it's made again when needed |
+| What's worked out from each recording, the stretches you listen to, MusicBrainz's answers (searches too, and so the words searched for, for a week), and the small pictures of the pressings found | `~/Library/Caches/Leadertape/` | macOS may empty it: it's made again when needed |
 | What the app did, for a report | `~/Library/Logs/Leadertape/` | `shell.log` and the engine's `engine.log` |
 
 A recording dropped on Leadertape or opened with it is used where it is: nothing is copied. If it's moved or renamed, its rip says so, and **Locate…** finds it again (the file you choose is taken only if it's the same recording). The files made are yours, to rename, re-tag, move or delete: Leadertape doesn't keep track of them. **Delete rip** puts the rip in the Trash, with its recording if Leadertape recorded it; a recording of your own stays where it is.
@@ -65,17 +65,21 @@ Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by
 
 ## MusicBrainz
 
-[MusicBrainz](https://musicbrainz.org) is a free, open music catalog, and needs no key or token. Leadertape reads MusicBrainz release links, looks a release up there when Discogs doesn't have it, and fills in a Discogs release's missing track lengths from the very same pressing on MusicBrainz, found by its barcode, or its label and catalogue number, when exactly one vinyl release with the same tracks has them. Covers for MusicBrainz's releases come from the [Cover Art Archive](https://coverartarchive.org). Leadertape asks MusicBrainz no more than once a second, names itself and its version as it asks (`Leadertape/<version> ( https://leadertape.app )`, and nothing about you), and keeps the answers for a week in its cache, so a rip done again doesn't ask again.
+[MusicBrainz](https://musicbrainz.org) is a free, open music catalog, and needs no key or token. Leadertape reads MusicBrainz release links, searches it alongside Discogs from the release info box, looks a release up there when Discogs doesn't have it, and fills in a Discogs release's missing track lengths from the very same pressing on MusicBrainz, found by its barcode, or its label and catalogue number, when exactly one vinyl release with the same tracks has them. Covers for MusicBrainz's releases come from the [Cover Art Archive](https://coverartarchive.org). Leadertape asks MusicBrainz no more than once a second, names itself and its version as it asks (`Leadertape/<version> ( https://leadertape.app )`, and nothing about you), and keeps the answers for a week in its cache, so a rip done again doesn't ask again.
 
 ## The tracklist
 
-Any of these, pasted into a rip's **Release info** box (or, from the command line, saved as a `.txt`):
+Any of these, typed or pasted into a rip's **Release info** box (or, from the command line, saved as a `.txt`):
+
+**A search**, to find the link. One line that isn't a link (the artist and album, say, or the catalogue number on the spine, or the barcode) is searched for on Discogs and MusicBrainz a second after you stop typing, once it's 4 characters or more. A short line (16 characters or fewer) is searched as a catalogue number too, with or without its spaces, and a run of 11 digits or more as a barcode. What's found shows under the box, grouped by album: each album's pressings vinyl first, then the earliest, the first five and then the rest on request. The same pressing in both catalogs (the same barcode, or else the same label and catalogue number) is one row, whose link is Discogs's. Picking a pressing puts its link in the box, as if it had been pasted; **Back to the results** brings them back, without searching again. A search is never the release info itself: until a pressing is picked, the rip has none. Press Return after the first line, and it's a typed list instead.
+
+**Checking the pick against the recording.** Once the recording is in (on a rip waiting for **ID tracks**, as soon as it's picked; while recording, when you stop), the release picked is checked against it: whether its track lengths line up with the gaps in the recording. One that doesn't (a test pressing with two tracks listed as one, a CD with a bonus track, the other side) says so, and names a pressing of the same album that does fit if it finds one, reading up to two others. **ID tracks** waits until you pick another or keep it (**Keep it**). Tracks that run into each other with no gap can't be told apart: then the check says so, and doesn't hold anything up.
 
 **A link** to the release: a Bandcamp album, a Discogs release or master page (a master is read as its earliest vinyl pressing), or a MusicBrainz release. Leadertape reads the tracklist, lengths, year, label, styles and cover from it, and works out from the recording which tracks you recorded, by their lengths. A link to another shop (Apple Music, say) can't be read: paste its page instead.
 
 **A Discogs page, copied.** Select from the artist and title down to the end of the tracklist (or the whole page) and paste. The title line, label and catalogue number, year, genre and styles are read; credits (`Written-By – …`), headings, buttons and everything from **Credits** or **Notes** down are left out. Like a link, it's the whole release. A Bandcamp album page pasted the same way usually works too, and is the whole release as well.
 
-**Typed by hand**, as loosely as you like:
+**Typed by hand**, as loosely as you like. Once it reads, the box shows the release **ID tracks** will look up for it (found by the same lookup, which ID tracks then uses rather than asking again), and **Not this one?** opens the others found for its artist and album: picking one adds its `Link:` under the first line, with the tracks as typed.
 
 ```
 DJ Chupacabra – Modem (HAWS009)
@@ -109,7 +113,7 @@ B1  Another One      4:30
 
 A rip's page has a strip across its top that says how far it's got: **Record** (for a recording made in Leadertape), **Release info** (while it waits for it), **ID tracks**, **Review**, **Make MP3s**.
 
-1. Paste a release link or the tracklist into the **Release info** box, on New rip or on the rip's page, before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On New rip, the box shows the three ways to give it while it's empty, and once it reads, what it read beside the tracks it lists; **How to type it**, by its label, explains the forms release info can take. On the rip's page it's kept as you type. Dropping or choosing a `.txt` file puts it in the box. When a rip starts, its release info moves into the rip's own folder. The cleanup, volume and output start as set in **Settings** (New rip says which); you change them while reviewing.
+1. Search for the release in the **Release info** box, or paste its link or its tracklist there, on New rip or on the rip's page, before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On New rip, the box shows the three ways to give it while it's empty (a search, a link, a typed list), and once it reads, what it read beside the tracks it lists; **How to type it**, by its label, explains the forms release info can take. On the rip's page it's kept as you type. Dropping or choosing a `.txt` file puts it in the box. When a rip starts, its release info moves into the rip's own folder. The cleanup, volume and output start as set in **Settings** (New rip says which); you change them while reviewing.
 
    Every recording is a rip, from the moment **Record** is pressed or a file is dropped. **Delete rip** puts the rip in the Trash, and its recording with it if Leadertape wrote it: one recorded in Leadertape, or, in a browser, the copy of a file dropped on the page (the cue sheet beside it goes too). A recording of your own, used where it was, stays where it is, and so do any files made.
 
@@ -471,7 +475,8 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load; one from a newer version is refused (`migrate.Newer`) and left as it is.
 - `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
 - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Discogs with Leadertape's key or a token, then MusicBrainz, searched in order; Bandcamp only reads links), and the same pressing in another catalog, for a release missing lengths. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
-- `discogs.py`, `musicbrainz.py`: the two catalogs' APIs. `musicbrainz.py` keeps to MusicBrainz's once a second, and keeps its answers in the cache.
+- `discogs.py`, `musicbrainz.py`: the two catalogs' APIs. `musicbrainz.py` keeps to MusicBrainz's once a second, and keeps its answers in the cache. A search from the release info box asks each once, for 5 or 8 s at most, and doesn't wait for a limit: Discogs at its limit is let be for a minute, and a MusicBrainz search that can't have its turn within 1.5 s (ID tracks on another rip shares it) goes without.
+- `search.py`: the search from the release info box: both catalogs asked at once, their pressings merged into albums and rows, and the small pictures of the pressings fetched for the page. `fitting.py`: the release picked, checked against the recording (`recorded.fit`) before ID tracks.
 - `links.py`: which site a release link is for, and what Leadertape says about it.
 - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg). How far a long piece of work has got goes the same way to a caller that follows it: the work says how far it is, 0–1 (ffmpeg's `-progress`, or the chunks of Leadertape's own cleanup steps), and each layer around it says what share of its own work that is (`portion`, `Parts`).
 - `tracklist.py`: reads the tracklist text (Leadertape's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.

@@ -30,6 +30,20 @@ export interface Activity {
   left_alone: string[];
 }
 
+export interface AlbumAsked {
+  artist: string;
+  title: string;
+  albums: string[];
+}
+
+/** One album's pressings found, vinyl first, then the earliest. */
+export interface AlbumFound {
+  artist: string;
+  title: string;
+  pressings: Pressing[];
+  albums: string[];
+}
+
 export interface Answer {
   label: string;
   text: string;
@@ -127,6 +141,16 @@ export interface FilesThere {
   files: string[];
 }
 
+/** The release picked (a link on its own), checked against the recording. */
+export interface FitCheck {
+  link: string;
+  state: "checking" | "fits" | "misfit" | "unknown" | "kept";
+  says: string;
+  other: string;
+  hold: boolean;
+  speed?: boolean;
+}
+
 export interface FolderNow {
   problem: string | null;
   refused: boolean;
@@ -184,6 +208,7 @@ export interface Job {
   checksum: string | null;
   missing: boolean;
   not_allowed: string | null;
+  fit: FitCheck | null;
   version: number;
 }
 
@@ -212,6 +237,13 @@ export interface LocalRecording {
   path: string;
   tracklist_text?: string | null;
   open_its_rip?: boolean;
+}
+
+/** The release ID tracks will look up for a typed list, as it will find it. */
+export interface Lookup {
+  found: Pressing | null;
+  line: string;
+  problem: string;
 }
 
 export interface LoudEdit {
@@ -410,6 +442,23 @@ export interface PlanTrack {
   max_end: number;
   checks: string[];
   edited: string[];
+}
+
+/** One pressing found: Discogs's, MusicBrainz's, or both when they're the same pressing (then Discogs's data). */
+export interface Pressing {
+  link: string;
+  discogs: string;
+  musicbrainz: string;
+  artist: string;
+  title: string;
+  year: string;
+  country: string;
+  label: string;
+  catno: string;
+  formats: string[];
+  vinyl: boolean;
+  tracks: number | null;
+  cover: string | null;
 }
 
 /** One line of the progress stream (/api/jobs/{id}/events, as `progress` events). */
@@ -640,6 +689,19 @@ export interface RipTracklist {
 export interface Saved {
   saved: string[];
   already?: string[];
+}
+
+export interface SearchAnswer {
+  line: string;
+  albums: AlbumFound[];
+  waiting: string[];
+  failed: string[];
+  asked: string[];
+}
+
+export interface SearchLine {
+  line: string;
+  again?: boolean;
 }
 
 export interface SettingsEdit {

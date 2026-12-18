@@ -26,6 +26,10 @@ class Catalog(Protocol):
     def find(self, artist: str, album: str, titles: list[str], catno: str) -> Release | None: ...
     def read(self, url: str) -> Release | None: ...
     def same_pressing(self, rel: Release) -> Release | None: ...    # another catalog's release, as this one has it
+    # A catalog that can be searched from the release info box (search.py) has these too:
+    # search(line, turn) -> list[search.Hit]: the pressings a line finds (`turn`: musicbrainz.turn's number)
+    # pressings(album_id, artist, turn) -> list[search.Hit]: every pressing of one of its albums
+    # album(rel) -> str: the id of the album of a release it read, for its other pressings ("" if none)
 
 
 class Discogs:
@@ -49,6 +53,16 @@ class Discogs:
     def same_pressing(self, rel):
         return None
 
+    def search(self, line, turn):
+        return discogs.search(line)
+
+    def pressings(self, master_id, artist, turn):
+        return discogs.pressings(int(master_id), artist)
+
+    def album(self, rel):
+        rid = discogs.release_id_from_url(rel.source_url or "")
+        return str(rid and discogs.master_of(rid) or "")
+
 
 class MusicBrainz:
     """Needs no key or token: searched after Discogs, and always."""
@@ -63,6 +77,16 @@ class MusicBrainz:
 
     def same_pressing(self, rel):
         return musicbrainz.same_pressing(rel)
+
+    def search(self, line, turn):
+        return musicbrainz.search_line(line, turn)
+
+    def pressings(self, group_id, artist, turn):
+        return musicbrainz.pressings(group_id, turn)
+
+    def album(self, rel):
+        rid = musicbrainz.release_id_from_url(rel.source_url or "")
+        return (rid and musicbrainz.group_of(rid)) or ""
 
 
 class Bandcamp:
@@ -86,6 +110,9 @@ def catalogs() -> list[Catalog]:
 @dataclass
 class Services:
     catalogs: list[Catalog] = field(default_factory=list)
+    # The releases ID tracks' lookups found (pipeline.looked_up), kept a while, shared by every rip a server runs:
+    # the release the page says ID tracks will use is the one it uses, without asking again. None: not kept.
+    lookups: dict | None = None
 
     @classmethod
     def default(cls, opts=None) -> "Services":

@@ -34,7 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import LeadertapeError, archive, art, audio, clean, events, folders, inputs, metadata, migrate, paths, pipeline
+from .. import (LeadertapeError, archive, art, audio, clean, events, fitting, folders, inputs, links, metadata, migrate,
+               paths, pipeline)
 from .. import tracklist as leadertape_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
@@ -135,6 +136,9 @@ class Job:
     checksum: str | None = None      # the recording's sha256, once read (worked out in the background as it comes
                                      # in): how "Locate…" knows a moved recording. None: not read yet, or a rip
                                      # from before it was kept (the plan's, once the tracks are ID'd)
+    fit: dict | None = None          # the release picked, checked against the recording (see JobManager.check_fit):
+                                     # {"link", "state": checking | fits | misfit | unknown | kept, "says", "other",
+                                     # "hold": ID tracks waits for it, and starts once it fits or is kept}
 
     version: int = migrate.JOB_VERSION
 
@@ -230,6 +234,15 @@ class Scan(NamedTuple):
 def given_text(text: str | None) -> str | None:
     """A tracklist typed or pasted, or None if there's nothing in it."""
     return text if text and text.strip() else None
+
+
+def picked_link(text: str | None) -> str | None:
+    """The release info's link, when it's a Discogs or MusicBrainz link and nothing else (as a pick from the search
+    puts in the box): the release that's checked against the recording (see JobManager.check_fit)."""
+    lines = (text or "").strip().splitlines()
+    if len(lines) == 1 and links.kind(lines[0].strip()) in ("discogs", "musicbrainz"):
+        return lines[0].strip()
+    return None
 
 
 def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False, made: bool = False) -> str | None:
@@ -497,8 +510,16 @@ class JobManager:
         self.save(job)
         self._read_checksum(job.id, recording)
         if job.tracklist and not problem:
-            self._queue(job.id, "analyse")
+            self._start(job.id, text)
         return self.get(job.id)
+
+    def _start(self, job_id: str, text: str | None) -> None:
+        """Start ID tracks on a rip whose recording is in, now, or once the release picked is checked against it
+        and fits (see check_fit)."""
+        if link := picked_link(text):
+            self.check_fit(job_id, link, hold=True)
+        else:
+            self._queue(job_id, "analyse")
 
     def _read_checksum(self, job_id: str, recording: Path) -> None:
         """Read the recording's checksum, in a thread of its own (a recording can be gigabytes), and keep it on the
@@ -575,13 +596,13 @@ class JobManager:
                               take_problem=problem, checksum=None)
             self._read_checksum(job_id, take)
             if job.tracklist and not problem:
-                self._queue(job_id, "analyse")
+                self._start(job_id, self.text(job))
             return self.get(job_id)
 
     def take_gone(self, job_id: str, problem: str | None = None) -> Job:
         """The take was thrown away (or lost): the rip waits for another."""
         return self.update(job_id, status="new", recording=None, length=None, take_problem=problem, step=None,
-                           error=None, stage="analyse", checksum=None)
+                           error=None, stage="analyse", checksum=None, fit=None)
 
     def start_again(self, job_id: str) -> Job:
         """Put the take in the Trash (Finder's Put Back brings it back), keeping the rip, to record it again."""
@@ -608,7 +629,64 @@ class JobManager:
                                     "Wait for ID'ing tracks to finish, or stop it, before changing the release info.")
             self._keep_text(job, text)
             self.save(job)
-            return job
+            fit = job.fit or {}
+            link = picked_link(text)
+            if link and job.status == "recorded" and job.recording:
+                if fit.get("link") != link:      # a new pick: checked, and still held if the last one was
+                    self.check_fit(job_id, link, hold=bool(fit.get("hold")) and fit.get("state") in ("checking", "misfit"))
+            elif fit:
+                self.update(job_id, fit=None)
+            return self.get(job_id)
+
+    # --- the release picked, checked against the recording (fitting.py) -----------------------------
+
+    def check_fit(self, job_id: str, link: str, *, hold: bool) -> None:
+        """Check the release at `link` against the rip's recording, in a thread of its own (it reads the release, and
+        the recording's analysis copy, which ID tracks keeps). `hold`: ID tracks waits for it, and starts once it fits,
+        or can't be told; a release that doesn't fit holds it until it's kept ("Keep it"), or another is picked."""
+        with self.lock:
+            self.update(job_id, fit={"link": link, "state": "checking", "says": "", "other": "", "hold": hold,
+                                         "speed": False})
+
+        def run() -> None:
+            try:
+                job = self.get(job_id)
+                opts = self.options(job)
+                got = fitting.check(Path(job.recording), opts.start, link, self.services(opts))
+            except Exception as e:  # noqa: BLE001  (not checked: ID tracks goes on as it would have)
+                got = fitting.Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
+            with self.lock:
+                try:
+                    job = self.get(job_id)
+                except (KeyError, Unreadable, migrate.Newer):     # deleted meanwhile
+                    return
+                if not job.fit or job.fit["link"] != link or job.fit["state"] != "checking":
+                    return                                     # another picked, or ID tracks started, meanwhile
+                state = {True: "fits", False: "misfit", None: "unknown"}[got.fits]
+                self.update(job_id, fit={**job.fit, "state": state, "says": got.says, "other": got.other,
+                                                   "speed": got.speed})
+                if job.fit["hold"] and state != "misfit":
+                    self._go_on(job_id)
+        threading.Thread(target=run, name=f"fit-{job_id}", daemon=True).start()
+
+    def keep_fit(self, job_id: str) -> Job:
+        """"Keep it": the release picked is kept though it may not fit the recording; ID tracks goes on, if it was
+        waiting for it."""
+        with self.lock:
+            job = self.get(job_id)
+            if not job.fit or job.fit["state"] != "misfit":
+                return job
+            self.update(job_id, fit={**job.fit, "state": "kept"})
+            if job.fit["hold"]:
+                self._go_on(job_id)
+            return self.get(job_id)
+
+    def _go_on(self, job_id: str) -> None:
+        """Start ID tracks held for the check, if the rip is still waiting for it."""
+        job = self.get(job_id)
+        self.update(job_id, fit={**job.fit, "hold": False})
+        if job.status == "recorded" and job.stage == "analyse" and job.tracklist and not job.take_problem:
+            self._queue(job_id, "analyse")
 
     def find(self, job_id: str) -> Job:
         """Start Find tracks on a rip whose take is in: after it waited for a tracklist, or failed."""
@@ -621,7 +699,11 @@ class JobManager:
                                     else "The tracks have been ID'd.")
             if not job.tracklist:
                 raise LeadertapeError("Add the release info: a link to the release, or its tracklist.")
+            if job.fit and job.fit["state"] == "misfit":
+                raise LeadertapeError("The release picked may not be the one recorded: pick another, or keep it.")
             self.recording_there(job)
+            if job.fit:
+                self.update(job_id, fit={**job.fit, "hold": False})
             self._queue(job_id, "analyse")
             return self.get(job_id)
 
@@ -643,6 +725,13 @@ class JobManager:
         """Whether the job keeps this file of its tracklist in its own folder (rips from before it did
         read it from the to-process folder)."""
         return bool(name) and (self.folder(job.id) / TRACKLIST / name).is_file()
+
+    def text(self, job: Job) -> str | None:
+        """The rip's release info, as typed or pasted (None: none, or a file from before)."""
+        try:
+            return self.source(job, job.tracklist).read_text() if job.tracklist == PASTED else None
+        except OSError:
+            return None
 
     def source(self, job: Job, name: str) -> Path:
         return (self.folder(job.id) / TRACKLIST / name if self.kept(job, name) else paths.to_process() / name).resolve()
