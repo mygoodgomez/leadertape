@@ -6,8 +6,8 @@ would go on recording the room through the Mac's microphone. So the recorder fin
 PortAudio names it) and keeps asking whether it's still there, and at what sample rate: a device has one at a time,
 shared by every app using it, and one of them (a DAW) can change it under the take.
 
-The monitor (`monitor_worker`) asks here too: whether an input is the Mac's own microphone (`builtin`), which it
-never plays, and which output the Mac plays to now (`default_output`, as Control Centre's Sound menu has it), so it
+The monitor (`monitor_worker`) asks here too: whether an input is a microphone (`microphone`), which it never
+plays, and which output the Mac plays to now (`default_output`, as Control Centre's Sound menu has it), so it
 moves with it.
 
 Elsewhere than macOS, or if Core Audio can't be reached, devices can't be found (`find` gives None), and the
@@ -70,9 +70,18 @@ def devices() -> list[int]:
 
 
 def name(device: int) -> str | None:
+    return _string(device, "lnam")
+
+
+def maker(device: int) -> str | None:
+    """Who made the device, as Core Audio has it ("Apple Inc.", "Universal Audio, Inc."), or None."""
+    return _string(device, "lmak") if _LIBS else None
+
+
+def _string(device: int, selector: str) -> str | None:
     ca, cf = _LIBS
     ref, size = c_void_p(), c_uint32(sizeof(c_void_p))
-    if ca.AudioObjectGetPropertyData(device, byref(_address("lnam")), 0, None, byref(size), byref(ref)) or not ref:
+    if ca.AudioObjectGetPropertyData(device, byref(_address(selector)), 0, None, byref(size), byref(ref)) or not ref:
         return None
     buf = ctypes.create_string_buffer(1024)
     ok = cf.CFStringGetCString(ref, buf, len(buf), UTF8)
@@ -123,9 +132,19 @@ def transport(device: int) -> str | None:
     return _code_of(value.value)
 
 
-def builtin(device: int) -> bool:
-    """Whether the device is the Mac's own (kAudioDeviceTransportTypeBuiltIn): for an input, its microphone."""
-    return transport(device) == "bltn"
+# Connected so that an input is a microphone: the Mac's own, an iPhone's (Continuity, wired or not), Bluetooth.
+MICROPHONE_TRANSPORTS = {"bltn", "ccwd", "ccwl", "blue", "blea"}
+
+
+def microphone(device: int) -> bool:
+    """Whether an input is a microphone, which the monitor never plays: the Mac's own, an iPhone's, Bluetooth
+    headphones', or any other of Apple's (a Studio Display's, over USB): Apple makes no audio interface or turntable,
+    so an input of its making is a microphone. An aggregate or virtual device (Audio MIDI Setup's own say they're
+    Apple's) isn't. A USB webcam's microphone isn't told apart: a USB turntable's input can say it's a microphone too."""
+    kind = transport(device)
+    if kind in MICROPHONE_TRANSPORTS:
+        return True
+    return kind not in (None, "grup", "virt") and maker(device) == "Apple Inc."
 
 
 def default_output() -> int | None:

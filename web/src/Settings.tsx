@@ -221,7 +221,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                       }} />
                     </div>
                     <MonitorButton status={status} setStatus={setStatus}
-                      builtin={!!dev?.builtin || (live.ours && status.builtin)} />
+                      microphone={!!dev?.microphone || (live.ours && status.microphone)} />
                   </div>
                 </div>
               </Row>

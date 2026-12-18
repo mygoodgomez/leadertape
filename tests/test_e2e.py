@@ -3948,7 +3948,7 @@ def microphone_server(tmp_path):
                    check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
                      services=lambda opts: offline(),
-                     fake_input={"file": str(take), "speed": 1, "name": "MacBook Pro Microphone", "builtin": True})
+                     fake_input={"file": str(take), "speed": 1, "name": "MacBook Pro Microphone", "microphone": True})
     yield from serve(app)
 
 
@@ -3963,13 +3963,13 @@ def test_the_monitor_is_greyed_out_for_the_macs_microphone_in_the_browser(microp
     expect(monitor).to_be_disabled()
     expect(monitor).to_have_attribute("aria-pressed", "false")
     expect(monitor.locator("xpath=..")).to_have_attribute(
-        "aria-description", "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
-        "speakers or play the room into headphones.")
+        "aria-description", "Leadertape doesn't play a microphone (the Mac's, a display's, a phone's or headphones'), so "
+        "it can't feed back through the speakers or play the room into headphones.")
     page.mouse.move(*AWAY)
     shoot(page, "7f-record-monitor-microphone")
     token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
     r = page.request.post(server + "api/record/monitor/on", headers={"x-leadertape-token": token})
-    assert r.status == 400 and "doesn't play the computer's own microphone" in r.json()["detail"]
+    assert r.status == 400 and "doesn't play a microphone" in r.json()["detail"]
     assert served[server].state.recorder.monitor_proc is None
     page.goto(server + "#/settings/recording")
     expect(monitor).to_be_disabled()
