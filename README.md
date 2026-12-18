@@ -4,7 +4,7 @@
 
 ![Leadertape's window: a rip's review, with the recording's waveform split into its five tracks, the track list below it, and the cleanup, EQ and output settings at the right](docs/readme-window.png)
 
-Record a side of a record (or drop a recording you already have), give Leadertape its release (a Bandcamp, Discogs or MusicBrainz link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
+Record a side of a record (or drop a recording you already have), give Leadertape its release (search for it, or give a Bandcamp, Discogs or MusicBrainz link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
 
 **[Download Leadertape](../../releases/latest)** (the disk image under the latest release), open it, and drag Leadertape into Applications. It needs macOS 14 or later, on a Mac with Apple silicon.
 
@@ -69,7 +69,7 @@ Leadertape uses Discogs' API but isn't affiliated with, sponsored or endorsed by
 
 ## The tracklist
 
-Any of these, pasted into a rip's **Release info** box (or, from the command line, saved as a `.txt`):
+Any of these, typed or pasted into a rip's **Release info** box (or, from the command line, saved as a `.txt`):
 
 **A search**, to find the link. One line that isn't a link (the artist and album, say, or the catalogue number on the spine, or the barcode) is searched for on Discogs and MusicBrainz a second after you stop typing, once it's 4 characters or more. A short line (16 characters or fewer) is searched as a catalogue number too, with or without its spaces, and a run of 11 digits or more as a barcode. What's found shows under the box, grouped by album: each album's pressings vinyl first, then the earliest, the first five and then the rest on request. The same pressing in both catalogs (the same barcode, or else the same label and catalogue number) is one row, whose link is Discogs's. Picking a pressing puts its link in the box, as if it had been pasted; **Back to the results** brings them back, without searching again. A search is never the release info itself: until a pressing is picked, the rip has none. Press Return after the first line, and it's a typed list instead.
 
@@ -113,7 +113,7 @@ B1  Another One      4:30
 
 A rip's page has a strip across its top that says how far it's got: **Record** (for a recording made in Leadertape), **Release info** (while it waits for it), **ID tracks**, **Review**, **Make MP3s**.
 
-1. Paste a release link or the tracklist into the **Release info** box, on New rip or on the rip's page, before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On New rip, the box shows the three ways to give it while it's empty, and once it reads, what it read beside the tracks it lists; **How to type it**, by its label, explains the forms release info can take. On the rip's page it's kept as you type. Dropping or choosing a `.txt` file puts it in the box. When a rip starts, its release info moves into the rip's own folder. The cleanup, volume and output start as set in **Settings** (New rip says which); you change them while reviewing.
+1. Search for the release in the **Release info** box, or paste its link or its tracklist there, on New rip or on the rip's page, before, while or after it records. As you type, the page says what it read (the release, how many tracks, whether the recording decides which are on it, anything it read loosely) or what it needs from you. On New rip, the box shows the three ways to give it while it's empty (a search, a link, a typed list), and once it reads, what it read beside the tracks it lists; **How to type it**, by its label, explains the forms release info can take. On the rip's page it's kept as you type. Dropping or choosing a `.txt` file puts it in the box. When a rip starts, its release info moves into the rip's own folder. The cleanup, volume and output start as set in **Settings** (New rip says which); you change them while reviewing.
 
    Every recording is a rip, from the moment **Record** is pressed or a file is dropped. **Delete rip** puts the rip in the Trash, and its recording with it if Leadertape wrote it: one recorded in Leadertape, or, in a browser, the copy of a file dropped on the page (the cue sheet beside it goes too). A recording of your own, used where it was, stays where it is, and so do any files made.
 

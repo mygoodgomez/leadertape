@@ -515,7 +515,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
     expect(page.get_by_text("WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.")).to_be_visible()
     expect(page.get_by_role("heading", name="Release info // Tell us what's in your recording")).to_be_visible()
-    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
+    expect(page.get_by_text("A search", exact=True)).to_be_visible()
     expect(page.get_by_text("e.g. https://octoocta.bandcamp.com/album/resonant-body", exact=True)).to_be_visible()
     expect(page.get_by_text(re.compile(r"^e\.g\.\s+DJ Koze – Pick Up\s+A\s+Pick Up \(12\" Extended Disco Version\)\s+10:01"))).to_be_visible()
     expect(page.get_by_text(re.compile(
@@ -533,7 +533,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text(whole)).to_be_visible()
     expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
         [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
-    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_hidden()
+    expect(page.get_by_text("A search", exact=True)).to_be_hidden()
     expect(page.get_by_text("When recording stops, the app will ID the tracks.")).to_be_visible()
     shoot(page, "1-home")
     # What it can't read, it says what to add.
@@ -3212,7 +3212,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     hint = lambda: page.get_by_text(re.compile(r"^Bandcamp.*: brings the tracks"))          # noqa: E731
     page.goto(server)
     expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
-    expect(page.get_by_text("Copy & pasted page", exact=True)).to_be_visible()
+    expect(page.get_by_text("A search", exact=True)).to_be_visible()
     page.goto(server + "#/settings/discogs")
     expect(page.get_by_text("Without it, paste the release's Discogs page instead of its link.")).to_be_visible()
     expect(page.get_by_text("isn't affiliated with, sponsored or endorsed by Discogs", exact=False)).to_be_visible()

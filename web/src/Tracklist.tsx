@@ -42,18 +42,18 @@ function FormatGuide() {
   const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed whitespace-pre";
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
+      <Part title="A search">
+        <p>One line that isn't a link (the artist and album, the catalogue number on the spine, or the barcode) is searched for on {discogs ? "Discogs and MusicBrainz" : "MusicBrainz"} when you stop typing. Pick the pressing you have from what's found, and its link goes in the box. Press Return after the first line to type the tracks instead.</p>
+        <div className={code}>{`burial untrue
+HDBLP002`}</div>
+      </Part>
+
       <Part title="A link">
         <p>To the release on {discogs ? "Bandcamp, Discogs or MusicBrainz" : "Bandcamp or MusicBrainz"}. A link is the whole release: Leadertape works out from the recording which of its tracks you recorded. For several releases, put each link on a line of its own.</p>
         <div className={code}>{`https://….bandcamp.com/album/…      (or /track/…)` + (discogs ? `
 https://www.discogs.com/release/…   (or /master/…)` : "") + `
 https://musicbrainz.org/release/…`}</div>
         <p className="text-mute">{discogs && "A Discogs master is read as its earliest vinyl pressing. "}A link to another shop can't be read: paste its page instead.</p>
-      </Part>
-
-      <Part title="A search">
-        <p>One line that isn't a link (the artist and album, the catalogue number on the spine, or the barcode) is searched for on {discogs ? "Discogs and MusicBrainz" : "MusicBrainz"} when you stop typing. Pick the pressing you have from what's found, and its link goes in the box. Press Return after the first line to type the tracks instead.</p>
-        <div className={code}>{`burial untrue
-HDBLP002`}</div>
       </Part>
 
       <Part title="A copied page">
@@ -110,11 +110,13 @@ export function sendable(text: string, check: TracklistCheck | null): boolean {
 
 export { isSearch };
 
-/** The three ways to give it, side by side under the empty box, a link and a typed list each with an example. */
+/** The three ways to give it, side by side under the empty box, searching first, each with an example. (A copied page
+ * is in "How to type it".) */
 const hints = (discogs: boolean): [string, string, string?][] => [
+  ["A search", "The artist and album, or the catalogue number on the spine: pick your pressing from what's found.",
+    "burial untrue"],
   ["A link", `${discogs ? "Bandcamp, Discogs or MusicBrainz" : "Bandcamp or MusicBrainz"}: brings the tracks, lengths, year, label and cover.`,
     "https://octoocta.bandcamp.com/album/resonant-body"],
-  ["Copy & pasted page", "On Discogs, copy from the title to the end of the tracklist."],
   ["Typed out", "Artist – Album, then one track a line.",
     "DJ Koze – Pick Up\nA  Pick Up (12\" Extended Disco Version)  10:01\nB  The Love Truck  9:50"],
 ];
