@@ -314,6 +314,9 @@ function Tracks({ check }: { check: TracklistCheck }) {
   );
 }
 
+/** Whether two versions of the release info are the same, but for blank space after it. */
+const same = (a: string, b: string | null) => b !== null && a.trimEnd() === b.trimEnd();
+
 /** A rip's tracklist, as typed here, kept on the rip a moment after typing stops (once it reads, or is emptied).
  * `flush` sends what's waiting at once (before Stop or ID tracks); `onSaved` gets the rip as it is then. Another
  * page's change (a phone at the turntable) shows here, unless something's being typed. */
@@ -328,7 +331,10 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
     const load = () => api.tracklist(id).then((t) => {
       if (!live) return;
       const server = t.text ?? "";
-      setText((now) => (now === null || now === saved.current ? server : now));
+      // The server keeps it as a file, ending in a newline: what's shown stays as it is when that's all that differs,
+      // or the box would grow a line by itself a moment after a pick.
+      setText((now) => (now === null ? server
+        : same(now, saved.current) && !same(now, server) ? server : now));
       saved.current = server;
     }).catch(() => {});
     load();

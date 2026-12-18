@@ -5137,6 +5137,35 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     assert ferric.found == 1
 
 
+def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server, page):
+    """The rip's release info is asked for again every 5 s (another window's change shows), and the server keeps it as
+    a file, ending in a newline: a pick stays one line in the box, not two a moment later, and a change from elsewhere
+    still shows."""
+    from playwright.sync_api import expect
+    server, ferric, brainz = search_server
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    page.goto(f"{server}#/rip/{job}")
+    box = page.get_by_label("Release info")
+    box.fill("FER004")
+    rows = page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    rows.nth(0).get_by_role("button").click()
+    link = "https://www.discogs.com/release/1-Halden-Ross-Night-Shift-EP"
+    expect(box).to_have_value(link)
+    height = box.bounding_box()["height"]
+    page.wait_for_timeout(7_000)                                  # past the next time it's asked for
+    expect(box).to_have_value(link)
+    assert box.bounding_box()["height"] == height
+    # Changed elsewhere (another window): it shows here.
+    r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers={"x-leadertape-token": token},
+                         data={"text": "Halden Ross – Night Shift EP\nA1. First 1:00\nA2. Second 1:00"})
+    assert r.ok, r.text()
+    expect(box).to_have_value(re.compile(r"^Halden Ross – Night Shift EP\nA1\. First 1:00\nA2\. Second 1:00\n?$"), timeout=10_000)
+
+
 def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, page):
     """On a rip whose recording is in, the release picked is checked against it: one that doesn't fit says so, names a
     pressing that does, and holds "ID tracks" until another is picked or it's kept."""
