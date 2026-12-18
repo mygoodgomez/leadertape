@@ -5077,6 +5077,35 @@ def test_pressings_that_look_alike_are_told_apart_or_are_one_row_in_the_browser(
     shoot(page, "31-pressings-alike")
 
 
+def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(search_server, page):
+    """A pick's card shows at once; what was made of the search's words ("No tracks or release link found") isn't
+    said meanwhile, while its link is read."""
+    import time
+    from playwright.sync_api import expect
+    server, ferric, brainz = search_server
+
+    def slowly(route):
+        if b"discogs.com" in (route.request.post_data_buffer or b""):
+            time.sleep(1.5)                          # its link read slowly: what's shown meanwhile can be seen
+        route.continue_()
+    page.route("**/api/tracklist/check", slowly)
+    page.goto(server)
+    box = page.get_by_label("Release info")
+    box.fill("halden ross night shift")
+    rows = page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    expect(page.get_by_text("No tracks or release link found", exact=False)).to_have_count(0)
+    page.evaluate("""() => { window.said = false;
+      new MutationObserver(() => { if (document.body.innerText.includes("No tracks or release link found")) window.said = true; })
+        .observe(document.body, {subtree: true, childList: true, characterData: true}); }""")
+    rows.nth(0).get_by_role("button").click()
+    expect(page.get_by_role("button", name="Back to the results")).to_be_visible(timeout=1000)
+    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible(timeout=1000)   # (no cover)
+    page.wait_for_timeout(2500)                  # (its link read meanwhile)
+    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible()
+    assert page.evaluate("window.said") is False
+
+
 def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page):
     """One line that isn't a link is a search, asked a second after typing stops: the pressings found, by album, both
     catalogs' in one list; a pick puts its link in the box, and "Back to the results" brings them back, asking nothing.
