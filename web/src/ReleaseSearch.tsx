@@ -423,7 +423,7 @@ export function LookupCard({ found, line, onLink }: { found: Pressing; line: str
   useEffect(() => { void api.search(line).then((a) => answers.set(a.line, a)).catch(() => {}); }, [line]);
   return (
     <div className="space-y-3">
-      <Label className="flex flex-wrap gap-x-2"><span className="font-bold text-ink">ID tracks will use</span><span>// the release its lookup finds</span></Label>
+      <Label><span className="font-bold text-ink">ID tracks will use</span></Label>
       <div className="flex min-w-0 gap-3">
         <Cover url={found.cover} className="size-16" />
         <div className="min-w-0 space-y-1">
