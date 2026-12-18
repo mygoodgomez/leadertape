@@ -1796,7 +1796,7 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
         assert not page.evaluate("window.sawMade")
         expect(making.get_by_role("button", name=re.compile("^Play"))).to_have_count(0)
         expect(page.get_by_text("Recording waits while the files are made.")).to_be_hidden()
-        expect(page.get_by_text("You can close this page; it keeps going")).to_be_visible()
+        expect(page.get_by_text("You can close this page. It keeps going")).to_be_visible()
         shoot(page, "3w-waiting")
         page.get_by_role("button", name="Stop", exact=True).click()
         expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
