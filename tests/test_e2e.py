@@ -4909,6 +4909,23 @@ def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_
     page.emulate_media(reduced_motion="no-preference")
     page.wait_for_function(f"() => {{ const p = ({PAPER})(); return p.moving && !p.still; }}")
 
+    # The window resized (its edge dragged): the canvas is sized and drawn again at once, so no dot is left at its
+    # brightest, undimmed (a pixel with no alpha), until the next frame; and the same grid isn't drawn again.
+    undimmed = page.evaluate("""() => {
+        const c = document.querySelector('canvas.paper'), width = c.width;
+        const own = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+        Object.defineProperty(window, 'innerWidth', { value: innerWidth + 64, configurable: true });
+        window.dispatchEvent(new Event('resize'));
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let none = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i] === 0) none++;
+        const wider = c.width - width;
+        Object.defineProperty(window, 'innerWidth', own);
+        window.dispatchEvent(new Event('resize'));
+        return { wider, none };
+    }""")
+    assert undimmed == {"wider": 4, "none": 0}, undimmed
+
 
 STATIC = "() => [...document.querySelectorAll('.paper-static > span')].filter((s) => !s.hidden).length"
 

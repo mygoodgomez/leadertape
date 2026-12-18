@@ -189,9 +189,13 @@ export function movingPaper(canvas, noise, characters) {
     lastSlot = -1;                                        // the characters again, in the new colour
   };
 
+  // Sizing a canvas empties it, which leaves every dot at its brightest until it's drawn again: so only when the
+  // window's grid changes, and drawn again at once (a resize sends many events while the window's edge is dragged).
   const size = () => {
-    nx = Math.floor(window.innerWidth / STEP) + 2;
-    ny = Math.floor(window.innerHeight / STEP) + 2;
+    const across = Math.floor(window.innerWidth / STEP) + 2, down = Math.floor(window.innerHeight / STEP) + 2;
+    if (across === nx && down === ny) return;
+    nx = across;
+    ny = down;
     canvas.width = nx;
     canvas.height = ny;
     canvas.style.width = `${nx * STEP}px`;
@@ -293,9 +297,17 @@ export function movingPaper(canvas, noise, characters) {
     root.classList.add("paper-moving");                  // once drawn: the CSS's dots are the loud ones
   };
 
+  const resized = () => {
+    const was = [nx, ny];
+    size();
+    if (nx === was[0] && ny === was[1]) return;
+    clearTimeout(timer);
+    draw();                                               // now, not at the next frame: not a moment undimmed
+  };
+
   colours();
   size();
-  window.addEventListener("resize", size);
+  window.addEventListener("resize", resized);
   draw();
 
   return {
@@ -308,7 +320,7 @@ export function movingPaper(canvas, noise, characters) {
     },
     stop() {
       clearTimeout(timer);
-      window.removeEventListener("resize", size);
+      window.removeEventListener("resize", resized);
       root.classList.remove("paper-moving");
       noise.replaceChildren();
     },
