@@ -18,10 +18,15 @@ type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger";
 const BRACKET_SHAPE = "group/b inline-flex items-center gap-2 whitespace-nowrap transition-colors hover:text-accent-ink";
 export const BRACKETED = cx(BRACKET_SHAPE, "text-ink-2");
 
-/** The brackets around a bracketed button's text, faint until the pointer is over it. */
+/** The brackets around a bracketed button's text, faint until the pointer is over it. They and what's between them
+ * are what answers a click, not the button's room around them (index.css, `[data-brackets]`). */
 export function Brackets({ children }: { children: ReactNode }) {
   const bracket = "text-faint transition-colors group-hover/b:text-accent-ink";
-  return <><span aria-hidden className={bracket}>[</span>{children}<span aria-hidden className={bracket}>]</span></>;
+  return (
+    <span data-brackets className="inline-flex items-center gap-2">
+      <span aria-hidden className={bracket}>[</span>{children}<span aria-hidden className={bracket}>]</span>
+    </span>
+  );
 }
 
 /** Primary: ink, orange under the pointer. Accent: orange, ink under the pointer, for the one button that starts
@@ -1029,7 +1034,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
           {options.map((o, i) => (
             <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
               onPointerEnter={() => setAt(i)} onClick={() => pick(i)}
-              className={cx("flex cursor-default items-start gap-1.5 py-1.5 pr-3 pl-2 text-sm", i === at && "bg-ink/[0.07]")}>
+              className={cx("flex items-start gap-1.5 py-1.5 pr-3 pl-2 text-sm", i === at && "bg-ink/[0.07]")}>
               <span className="w-4 shrink-0">{i === chosen && <Icon name="check" className="size-3.5 translate-y-0.5" />}</span>
               <span className={cx("min-w-0", i === chosen && "font-bold")}>
                 {o.label}{o.note && <span className="font-normal text-mute"> <span className="text-faint">//</span> {o.note}</span>}
@@ -1256,7 +1261,7 @@ export function PathButton({ path, onShow, className }: {
   </>;
   return (
     <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
-      className={cx("flex min-w-0 cursor-pointer items-center gap-2 text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
+      className={cx("flex min-w-0 items-center gap-2 text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
       {inner}
     </button>
   );

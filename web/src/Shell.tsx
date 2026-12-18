@@ -162,7 +162,7 @@ function TitleBar({ sidebar }: { sidebar: boolean }) {
           <Mark className="size-[16px]" /> Leadertape
         </span>
       ) : (
-        <a href="#/" className="flex items-center gap-2 text-sm font-bold tracking-tight">
+        <a href="#/" className="flex items-center gap-2 self-center text-sm font-bold tracking-tight">
           <Mark className="size-[16px]" /> Leadertape
         </a>
       )}

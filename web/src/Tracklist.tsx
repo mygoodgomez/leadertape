@@ -14,7 +14,7 @@ function FormatHelp({ label = "How to type it" }: { label?: string }) {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-        className="cursor-pointer underline decoration-line-strong decoration-dotted underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
+        className="underline decoration-line-strong decoration-dotted underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
         {label}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="Release Info input" width="medium" footer={<Button onClick={() => setOpen(false)}>Close</Button>}>

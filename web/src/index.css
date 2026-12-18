@@ -91,8 +91,16 @@
      the wrapper, whose balloon says why it's disabled: not every browser lets a disabled control be pointed at. */
   [data-tip] > :disabled { pointer-events: none; }
   [data-tip]:has(> :disabled) { cursor: not-allowed; }
-  /* Whatever plays or pauses, wherever it is: the pointing hand. (A meter's button has its pause in it too.) */
-  button:enabled:has([data-icon="play"], [data-icon="pause"]) { cursor: pointer; }
+  /* The pointer says what a click does: the pointing hand over anything a click acts on (buttons, links, rows that
+     pick or open something, the options of a list), "not allowed" over a disabled control, the arrow elsewhere. Set
+     here, once, not by each part. (A drag on the waveform or the EQ has its own: grab, crosshair, ew-resize.) */
+  button:enabled, a[href], summary, [role="button"]:not([aria-disabled="true"]),
+  [role="option"]:not([aria-disabled="true"]) { cursor: pointer; }
+  button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
+  /* A bracketed button, [ like this ], is clicked on its brackets and what's between them, not on the room around
+     them (its padding, or the height of the row it sits in): only what's drawn answers a click. (`Brackets`.) */
+  :is(button, a):has(> [data-brackets]) { pointer-events: none; }
+  [data-brackets] { pointer-events: auto; }
   html {
     @apply bg-paper text-ink antialiased;
     font-size: 15px;

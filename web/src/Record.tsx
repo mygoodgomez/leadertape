@@ -711,7 +711,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
                 {listed && (
                   <button type="button" onClick={reload} aria-label="Refresh the list"
                     {...help("List the interfaces again (one just plugged in)")}
-                    className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:text-accent-ink">
+                    className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:bg-ink/[0.06] hover:text-accent-ink">
                     <Icon name="reset" className="size-3.5" />
                   </button>
                 )}
