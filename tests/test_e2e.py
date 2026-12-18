@@ -3680,6 +3680,20 @@ def test_record_in_the_browser(record_server, page):
     shoot(page, "8-recording")
     page.get_by_role("button", name="Dismiss").first.click()
     expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
+    # Release info takes three quarters of the width, Notes a quarter; what happens next is said in the bar at the
+    # bottom (when the rip was started is in the title bar and the sidebar), once there's release info to go on.
+    section = lambda name: page.get_by_role("heading", name=name, exact=True).locator("xpath=ancestor::section[1]")  # noqa: E731
+    info, notes = section("Release info").bounding_box(), section("Notes").bounding_box()
+    assert 0.2 < notes["width"] / (info["width"] + notes["width"]) < 0.3
+    next_step = page.get_by_text("When recording stops, the app will ID the tracks.")
+    expect(next_step).to_have_count(0)
+    expect(page.get_by_text(re.compile(r"^Recording // ", re.I))).to_have_count(0)
+    page.get_by_label("Release info").fill(PAGE)
+    expect(next_step).to_be_visible()
+    expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
+    expect(next_step.locator("xpath=..").get_by_role("button", name="Stop", exact=True)).to_be_visible()   # in the bar
+    page.get_by_label("Release info").fill("")
+    page.wait_for_timeout(1500)                       # (emptied on the rip too, so Stop asks for it as before)
 
     # One take at a time: New rip waits for it.
     sidebar.get_by_role("link", name="New rip").click()
@@ -5148,12 +5162,14 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     expect(rows).to_have_count(3)
     expect(rows.nth(0).get_by_text("FER004", exact=True)).to_be_visible()
     expect(rows.nth(1).get_by_text("FER004TP", exact=True)).to_be_visible()
-    expect(rows.nth(0).get_by_role("link", name="Data provided by Discogs")).to_have_attribute("href", EP)
+    expect(rows.nth(0).get_by_role("link", name="Discogs", exact=True)).to_have_attribute("href", EP)
     expect(rows.nth(0).get_by_role("link", name="MusicBrainz")).to_have_attribute(
         "href", "https://musicbrainz.org/release/00000000-0000-0000-0000-000000000004")
     expect(rows.nth(0)).to_contain_text("2 tracks")
     expect(rows.nth(2).get_by_text("FER004CD", exact=True)).to_be_visible()
-    expect(rows.nth(2).get_by_role("link", name="Data provided by Discogs")).to_have_count(0)
+    expect(rows.nth(2).get_by_role("link", name="Discogs", exact=True)).to_have_count(0)
+    # Discogs's credit, "Data provided by Discogs", said once under what's found, not on each row.
+    expect(page.get_by_role("link", name="Data provided by Discogs")).to_have_count(1)
     # A row is picked by a click anywhere on it: the pointing hand says so, over all of it.
     assert cursor(rows.nth(0).get_by_role("button")) == "pointer"
     assert cursor(remixes.get_by_role("button")) == "pointer"

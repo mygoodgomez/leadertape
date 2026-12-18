@@ -19,7 +19,7 @@ import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, isSearch, sendable, type useRipTracklist } from "./Tracklist";
 import {
   BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
-  colours, cx, duration, num, size, when, help, Tip,
+  colours, cx, duration, num, size, help, Tip,
 } from "./ui";
 
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
@@ -891,10 +891,9 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
       </Section>
 
-      <div className="mt-6 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
+      <div className="mt-6 grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
-          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id}
-            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."} />
+          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id} />
           {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
           {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
@@ -906,8 +905,10 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
       </div>
 
       <ActionBar>
-        <p className="mr-auto min-w-0 truncate text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          Recording <span className="text-faint">//</span> {when(rip.created, true)}
+        {/* What happens next, with the release info given (without it, the box says). When the rip was started is
+            in the title bar and the sidebar already. */}
+        <p className="mr-auto min-w-0 truncate text-sm text-mute">
+          {given && (saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks.")}
         </p>
         <Button variant="danger" disabled={!recording} busy={busy === "discard"}
           {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}

@@ -141,6 +141,12 @@ function Found({ answer, late, onPick }: { answer: SearchAnswer; late: boolean; 
       <div className="space-y-5">
         {answer.albums.map((a) => <AlbumRows key={`${a.artist}\n${a.title}`} album={a} onPick={onPick} />)}
       </div>
+      {answer.albums.some((a) => a.pressings.some((p) => p.discogs)) && (
+        <p className="mt-3 text-right text-[0.68rem] text-mute">
+          <a href="https://www.discogs.com" target="_blank" rel="noreferrer"
+            className="underline decoration-dotted underline-offset-4 hover:text-ink">Data provided by Discogs</a>
+        </p>
+      )}
     </div>
   );
 }
@@ -271,7 +277,7 @@ function PressingRow({ pressing: p, album, shared, onPick }: {
           <Format pressing={p} shared={shared ?? new Set()} />
         </button>
         {/* (A column as wide as both credits, so the rows' columns line up; in a narrow column, under the rest.) */}
-        <Credit pressing={p} className="pl-12 @2xl:w-[19rem] @2xl:justify-end @2xl:pl-0" />
+        <Credit pressing={p} className="pl-12 @2xl:w-[11rem] @2xl:justify-end @2xl:pl-0" />
       </div>
     </li>
   );
@@ -290,13 +296,16 @@ function Format({ pressing: p, country = false, shared }: { pressing: Pressing; 
   );
 }
 
-/** Where a pressing's data comes from, each linked to its page: "Data provided by Discogs" (Discogs's terms ask for
- * it), and "MusicBrainz". */
-export function Credit({ pressing: p, className }: { pressing: Pick<Pressing, "discogs" | "musicbrainz">; className?: string }) {
+/** Where a pressing's data comes from, each linked to its page: "Discogs" and "MusicBrainz". Discogs's terms ask
+ * for "Data provided by Discogs": said once under the rows found (`Found`), and in full (`full`) where one
+ * pressing is shown on its own. */
+export function Credit({ pressing: p, className, full = false }: {
+  pressing: Pick<Pressing, "discogs" | "musicbrainz">; className?: string; full?: boolean;
+}) {
   const link = "inline-flex items-center gap-1 whitespace-nowrap underline decoration-dotted underline-offset-4 hover:text-ink";
   return (
     <span className={cx("flex shrink-0 gap-3 text-[0.68rem] text-mute", className)}>
-      {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={link}>Data provided by Discogs<Icon name="external" className="size-3" /></a>}
+      {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={link}>{full ? "Data provided by Discogs" : "Discogs"}<Icon name="external" className="size-3" /></a>}
       {p.musicbrainz && <a href={p.musicbrainz} target="_blank" rel="noreferrer" className={link}>MusicBrainz<Icon name="external" className="size-3" /></a>}
     </span>
   );
@@ -342,7 +351,7 @@ export function PickedCard({ pressing: p, onBack, children }: { pressing: Pressi
         {/* (Not "their lengths": whether it has them isn't known until it's read, which the check against the
             recording does, and says so when it hasn't.) */}
         {children}
-        <Credit pressing={p} className="pt-1" />
+        <Credit pressing={p} className="pt-1" full />
       </div>
     </div>
   );
@@ -421,7 +430,7 @@ export function LookupCard({ found, line, onLink }: { found: Pressing; line: str
           <p className="truncate text-sm font-bold">{found.title}</p>
           <p className="truncate text-mute">{[found.label, found.catno, found.year].filter(Boolean).join(" // ")}</p>
           <Format pressing={found} />
-          <Credit pressing={found} />
+          <Credit pressing={found} full />
         </div>
       </div>
       {!others ? (
