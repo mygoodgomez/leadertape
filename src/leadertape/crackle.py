@@ -3,8 +3,8 @@ samples.
 
 Declick (clicks.py) looks for spikes in the level above 2 kHz. Crackle is too small for that: a crackle
 impulse is often below the music's level, and only stands out because the music can't explain it. So
-this works on how predictable each sample is (Vaseghi & Rayner 1990; Godsill & Rayner, "Digital Audio
-Restoration", 1998, ch. 5):
+this works on how predictable each sample is ("Detection and suppression of impulsive noise in speech
+communication systems", 1990; "Digital Audio Restoration", 1998, ch. 5):
 
 1. Each block of about 20 ms is modelled as an autoregressive (AR) process: each sample predicted from
    the 32 before it. Music, even dense music, is mostly predictable at that scale; an impulse isn't.
@@ -12,8 +12,8 @@ Restoration", 1998, ch. 5):
    predict, with crackle on top as isolated spikes. A sample is crackle when its residual stands
    `k` times above the residual's typical level, measured both 0.5–3 ms before it and 0.5–3 ms after,
    so the scale follows the music (a hat raises it for its whole length, so a hat isn't crackle).
-3. Anything where a band's level jumps and stays up (the start of a kick, snare or other sound) is left
-   alone, as declick does.
+3. Where a band's level jumps and stays up (the start of a kick, snare or other sound), about 5 ms
+   either side of the start is left alone, as declick does.
 4. Each impulse is rebuilt from the samples either side with the block's AR model (least-squares
    AR interpolation, as in clicks.py, but solved as a small Toeplitz system, which is fast enough for
    tens of thousands of repairs a minute).
@@ -29,10 +29,10 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.linalg import solve_toeplitz
-from scipy.ndimage import maximum_filter1d, median_filter
+from scipy.ndimage import median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
-VERSION = 1             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
+VERSION = 2             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
 ORDER = 32              # AR model order
 BLOCK = 0.02            # s per AR model
 NEAR = (0.5e-3, 3e-3)   # the residual's level is measured this far before and after each sample (s)
@@ -41,6 +41,7 @@ MAX_LEN = 1e-3          # longest impulse repaired (s); anything longer is a cli
 PASSES = 2
 LEVELS = {"gentle": 7.0, "normal": 5.5, "strong": 4.5}   # how many times the residual's level (k)
 ONSET_DB = 10.0         # a band rising this much and staying up starts a sound: left alone
+ONSET_KEEP = 10e-3      # how much of that rise is left alone: about 5 ms either side of the start
 
 
 @dataclass
@@ -71,14 +72,24 @@ def _ar(seg: np.ndarray, order: int) -> np.ndarray | None:
 
 
 def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
-    """Per sample: whether it's within 3 ms of the start of a sound: a band's level, in 1 ms frames, jumps
-    ONSET_DB or more from the 20 ms before to the 10 ms after, and stays up. Medians, not means, so that
-    an impulse (crackle itself) can't look like a sound starting: it lifts one frame, not half of them."""
+    """Per sample: whether it's at the start of a sound, where a band's level, in 1 ms frames, jumps ONSET_DB
+    or more from the 20 ms before to the 10 ms after, and stays up.
+
+    Medians, not means, so that crackle itself can't look like a sound starting. Each frame's level is the
+    median of its samples' sizes, so a tick that fills less than half a frame doesn't move it (a frame's mean
+    power would take the whole tick, and in a quiet band two ticks close together could lift half the frames
+    after them). And the rise is the median of the frames after less the median of the frames before, so a
+    tick lifts one frame of ten, not half of them.
+
+    When a sound starts, that rise isn't a peak: it's at its full height from about 5 ms before the sound to
+    about 10 ms after it, and which frame is highest is chance. So the first ONSET_KEEP of each run of frames
+    where it's up is left alone: about 5 ms either side of where the sound starts."""
     hop = max(1, int(0.001 * sr))
     frames = len(x) // hop
     near = np.zeros(len(x), bool)
     if frames < 64:
         return near
+    keep = max(1, round(ONSET_KEEP / 0.001))
     hit = np.zeros(frames, bool)
     for lo, hi in ((None, 150), (150, 1000), (1000, 5000), (5000, None)):
         if lo and hi:
@@ -87,14 +98,16 @@ def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
             sos = butter(4, hi, "lowpass", fs=sr, output="sos")
         else:
             sos = butter(4, lo, "highpass", fs=sr, output="sos")
-        lv = 10 * np.log10((sosfiltfilt(sos, x) ** 2)[: frames * hop].reshape(frames, hop).mean(axis=1) + 1e-20)
+        band = np.abs(sosfiltfilt(sos, x)[: frames * hop].reshape(frames, hop))
+        lv = 20 * np.log10(np.median(band, axis=1) + 1e-10)
         before = median_filter(lv, size=20, origin=9, mode="nearest")     # frames i-20 .. i-1
         before = np.concatenate([[before[0]], before[:-1]])
         after = median_filter(lv, size=10, origin=-5, mode="nearest")     # frames i .. i+9
-        rise = after - before
-        peak = (rise >= ONSET_DB) & (rise >= maximum_filter1d(rise, 21))  # the steepest point of the rise
-        hit |= peak
-    hit = maximum_filter1d(hit.astype(np.uint8), 7).astype(bool)           # ±3 ms
+        up = after - before >= ONSET_DB
+        # Each frame's place in its run of frames that are up: the run's first frame is 0.
+        i = np.arange(frames)
+        first = np.maximum.accumulate(np.where(up & ~np.r_[False, up[:-1]], i, 0))
+        hit |= up & (i - first < keep)
     near[: frames * hop] = np.repeat(hit, hop)
     return near
 
@@ -156,7 +169,11 @@ def _repair_channel(y: np.ndarray, sr: int, k: float, protect: np.ndarray, chang
     starts, ends = idx[np.r_[0, breaks + 1]], idx[np.r_[breaks, len(idx) - 1]] + 1
     count = 0
     for a, b in zip(starts, ends):
-        a, b = max(p, a - 1), min(n - p, b + 2)             # the impulse itself, plus its edges
+        a, b = max(p, a - 1), min(n - p, b + 2)             # the impulse itself, plus its edges...
+        while a < b and protect[a]:                         # ...that aren't at the start of a sound
+            a += 1
+        while b > a and protect[b - 1]:
+            b -= 1
         if b - a > max_len or b <= a:
             continue
         coef = coefs[a // block]
