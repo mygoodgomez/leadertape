@@ -13,15 +13,20 @@ export function ticksLit(fraction: number, fit: number): number {
 
 /** (ms) The shortest and longest time between two ticks while the bar catches up. The shortest is more than a
  * frame, so no two ticks are ever drawn at once. */
-export const FASTEST = 30, SLOWEST = 1000;
+export const FASTEST = 30, SLOWEST = 250;
+
+/** The part of the wait for the next report a jump is stepped in over: the bar catches up early and waits there,
+ * close to how far it has really got, rather than a whole report behind. */
+export const SPREAD = 1 / 3;
 
 /** The ticks a bar shows (`lit`), catching up a whole tick at a time on how far it has got, never more than one at
  * once. The engine reports in jumps (a track made, a step done), so when the ticks a report lights are several more
- * than are shown, they're stepped in evenly over the wait for the next report, judged from how far apart the
- * reports have come (each new gap averaged with the wait judged before), at least `FASTEST` and at most `SLOWEST`
- * apart. A report that comes before the bar has caught up sets a new target, and the stepping goes on from the tick
- * it's at. Done (1), with no next report to wait for, steps the rest in at `FASTEST`. Fewer ticks than are shown (a
- * new run) are shown at once, as is the first report: a bar that comes shows how far it has got.
+ * than are shown, they're stepped in evenly over the first `SPREAD` of the wait for the next report, judged from how
+ * far apart the reports have come (mostly the latest gap: three parts to the wait judged before's one, so a long
+ * first step soon stops slowing the rest), at least `FASTEST` and at most `SLOWEST` apart. A report that comes
+ * before the bar has caught up sets a new target, and the stepping goes on from the tick it's at. Done (1), with
+ * no next report to wait for, steps the rest in at `FASTEST`. Fewer ticks than are shown (a new run) are shown at
+ * once, as is the first report: a bar that comes shows how far it has got.
  *
  * Times (`now`) are in ms, from any steady clock. The bar's owner calls `fit` as the count of ticks that fit
  * changes, `report` as the fraction changes, and `step` at `due`. */
@@ -51,10 +56,10 @@ export class TickPacer {
       this.lit = this.target;
       return;
     }
-    const wait = this.wait = this.wait === null ? gap : (this.wait + gap) / 2;
+    const wait = this.wait = this.wait === null ? gap : (this.wait + 3 * gap) / 4;
     const behind = this.target - this.lit;
     if (behind < 0) this.lit = this.target;
-    else if (behind > 0) this.every = f >= 1 ? FASTEST : Math.min(SLOWEST, Math.max(FASTEST, wait / behind));
+    else if (behind > 0) this.every = f >= 1 ? FASTEST : Math.min(SLOWEST, Math.max(FASTEST, wait * SPREAD / behind));
   }
 
   /** `n` ticks fit the bar now. Caught up, it's caught up at the new count; otherwise what's shown is scaled to it

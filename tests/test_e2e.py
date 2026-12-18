@@ -1691,10 +1691,10 @@ WATCH_TICKS = """(bar) => {
 @pytest.mark.looks("ticks.ts")
 def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page):
     """How far a make has got comes in jumps, but the bar never lights more than one tick at once: it catches up a
-    tick at a time, spread over the wait for the next report (judged from how far apart they've come); a report that
-    comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the rest in
-    quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage at once,
-    whatever the bar shows."""
+    tick at a time, spread over a third of the wait for the next report (judged from how far apart they've come); a
+    report that comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the
+    rest in quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage
+    at once, whatever the bar shows."""
     jobs = live_jobs(server)
     job, _ = found(page, server)
     jobs.update(job, status="rendering", stage="render", overall=0.1)
@@ -1723,7 +1723,8 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
 
     shows(0.1)                                      # a bar that comes shows how far it has got
     bar.evaluate(WATCH_TICKS)
-    # Reports about a second apart, a tick or less each; then a jump of 4 ticks: spread over the wait, not at once.
+    # Reports about a second apart, a tick or less each; then a jump of 4 ticks: spread over a third of the wait, not at
+    # once.
     for f in (0.105, 0.11):
         page.wait_for_timeout(1000)
         report(f)
@@ -1734,7 +1735,7 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
     shows(small)
     changes = page.evaluate("window.ticksSeen.changes")
     steps = [t for (k, t), (j, _) in zip(changes[1:], changes) if k == j + 1][-4:]
-    assert steps[-1] - steps[0] > 300, steps        # 4 ticks over the wait (3 × 30 ms, had they raced)
+    assert steps[-1] - steps[0] > 200, steps        # 4 ticks over a third of the wait (3 × 30 ms, had they raced)
     # A jump of many: caught up a tick at a time, nowhere near there as the page has it.
     k = ticks_lit(small, n)
     assert ticks_lit(0.6, n) - k > 50
