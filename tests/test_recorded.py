@@ -122,3 +122,19 @@ def test_another_pressing_isnt_taken_for_the_wrong_speed():
         got = recorded.fit(lengths, db, ["A"] * len(lengths))
         assert got.fits is False and got.speeds == {}, lengths
     assert recorded.wrong_speed([300, 240], ["A", "A"], [300, 240]) is None       # it fits as it is
+
+
+def test_another_record_with_more_tracks_isnt_taken_for_the_wrong_speed():
+    """A side is taken at the wrong speed only whole, every track of it in turn. A release of many tracks has two that,
+    played at 33⅓, would each be as long as one of the two on the recording: only by chance, leaving the rest of the
+    side out, so it's another record, not this one at the wrong speed. A side not recorded at all may still be left
+    out."""
+    slow = 45 / (100 / 3)
+    music = [400.0, 330.0]
+    many = [200, 400 / slow, 150, 330 / slow, 100, 90]
+    assert recorded.runs([x * slow for x in many], music) is not None              # it adds up, leaving tracks out
+    assert recorded.wrong_speed(many, ["A"] * 6, music) is None
+    assert recorded.wrong_speed(many, ["A", "A", "B", "B", "C", "C"], music) is None
+    # Side B whole, at 33⅓, with sides A and C not recorded: that's still the wrong speed.
+    assert recorded.wrong_speed([200, 210, 400 / slow, 330 / slow, 100, 90], ["A", "A", "B", "B", "C", "C"],
+                                music) == ({"B": slow}, [(2, 3), (3, 4)])

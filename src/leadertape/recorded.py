@@ -143,18 +143,20 @@ def adds_up(lengths: list[float], music: list[float]) -> bool:
     return runs(lengths, music) is not None
 
 
-def runs(lengths: list[float], music: list[float]) -> list[tuple[int, int]] | None:
-    """`adds_up`'s runs of tracks, one for each stretch of music ([k, j): tracks k to j - 1), or None."""
+def runs(lengths: list[float], music: list[float], bounds: set[int] | None = None) -> list[tuple[int, int]] | None:
+    """`adds_up`'s runs of tracks, one for each stretch of music ([k, j): tracks k to j - 1), or None. With `bounds`
+    (where each side starts, and the end), tracks are left out only as whole sides: the runs cover each side they
+    touch, every track of it, and nothing is skipped inside one."""
     n = len(lengths)
     sums = np.concatenate([[0.0], np.cumsum(lengths)])
     ends = {0}                                        # where the stretches so far can end: after track j - 1
     chosen: list[dict[int, tuple[int, int]]] = []     # for each stretch, each end it can have: its run's first track,
                                                       # and where the stretches before it end
     for stretch in music:
-        before, last = [], None                       # before[k]: an end at or before track k
-        for k in range(n + 1):
-            last = k if k in ends else last
-            before.append(last)
+        before, last = [], None                       # before[k]: an end at or before track k, that a run from k
+        for k in range(n + 1):                        # can follow (with `bounds`: k itself, or both at a side's edge)
+            last = k if k in ends and (bounds is None or k in bounds) else last
+            before.append(k if k in ends else last if bounds is None or k in bounds else None)
         now: dict[int, tuple[int, int]] = {}
         for j in range(1, n + 1):
             for k in range(j):
@@ -166,6 +168,8 @@ def runs(lengths: list[float], music: list[float]) -> list[tuple[int, int]] | No
             return None
         chosen.append(now)
         ends = set(now)
+    if bounds is not None and not (ends := ends & bounds):
+        return None                                   # (the last run would stop partway through a side)
     out, j = [], max(ends)
     for now in reversed(chosen):
         k, j_before = now[j]
@@ -179,8 +183,11 @@ def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
     """Whether the music adds up to the tracks (`adds_up`) once some sides are taken as played at the wrong speed, each
     side at one speed (a 45 played at 33⅓ runs 1.35 times as long; a 33⅓ at 45, 0.74 times): the fewest such sides,
     with how much longer each runs, and the runs of tracks. None if no speeds make it add up, or every side has to be
-    taken as it is (or there are more than 6 sides, too many to try)."""
+    taken as it is (or there are more than 6 sides, too many to try). Each side recorded is taken whole, every track
+    of it in turn: with tracks left out of a side, almost any release of many tracks would add up at some speed, by
+    chance, where it's simply another record; only a side not recorded at all is left out."""
     names = list(dict.fromkeys(sides))
+    bounds = {0, len(sides)} | {i for i in range(1, len(sides)) if sides[i] != sides[i - 1]}
     if len(names) > 6:
         return None
     best: tuple[int, dict[str, float], list[tuple[int, int]]] | None = None
@@ -189,7 +196,7 @@ def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
         if not wrong or (best and wrong >= best[0]):
             continue
         at = dict(zip(names, speeds))
-        if (got := runs([x * at[s] for x, s in zip(lengths, sides)], music)) is not None:
+        if (got := runs([x * at[s] for x, s in zip(lengths, sides)], music, bounds)) is not None:
             best = (wrong, {s: r for s, r in at.items() if r != 1.0}, got)
     return (best[1], best[2]) if best else None
 
