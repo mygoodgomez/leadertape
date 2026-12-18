@@ -202,7 +202,10 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
         <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
       </div>
       <div className="relative">
-        <Icon name="search" className="pointer-events-none absolute top-[0.7rem] left-3 size-3.5 text-mute" />
+        {/* (Centred on the first line: below the box's border and padding, as tall as a line of its text.) */}
+        <span className="pointer-events-none absolute top-[calc(1px+0.5rem)] left-3 flex h-[calc(13px*1.625)] items-center text-mute">
+          <Icon name="search" className="size-3.5" />
+        </span>
         <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
           aria-label="Release info" placeholder="Artist and album, or the catalogue number"
           className={cx("block w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",

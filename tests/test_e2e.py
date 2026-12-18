@@ -5028,6 +5028,8 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
     lines = lambda: (box.bounding_box()["height"] - one) / line + 1           # noqa: E731  (how many lines it shows)
     assert one < 2 * line
+    glass, at = page.locator('[data-icon="search"]').bounding_box(), box.bounding_box()
+    assert abs(glass["y"] + glass["height"] / 2 - (at["y"] + at["height"] / 2)) < 1      # the magnifier, centred on it
     box.fill("\n".join(f"line {i}" for i in range(3)))
     assert round(lines(), 1) == 3
     box.fill("\n".join(f"line {i}" for i in range(10)))
