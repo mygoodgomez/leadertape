@@ -1691,10 +1691,10 @@ WATCH_TICKS = """(bar) => {
 @pytest.mark.looks("ticks.ts")
 def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page):
     """How far a make has got comes in jumps, but the bar never lights more than one tick at once: it catches up a
-    tick at a time, spread over the wait for the next report (judged from how far apart they've come); a report that
-    comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the rest in
-    quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage at once,
-    whatever the bar shows."""
+    tick at a time, spread over a third of the wait for the next report (judged from how far apart they've come); a
+    report that comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the
+    rest in quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage
+    at once, whatever the bar shows."""
     jobs = live_jobs(server)
     job, _ = found(page, server)
     jobs.update(job, status="rendering", stage="render", overall=0.1)
@@ -1723,7 +1723,8 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
 
     shows(0.1)                                      # a bar that comes shows how far it has got
     bar.evaluate(WATCH_TICKS)
-    # Reports about a second apart, a tick or less each; then a jump of 4 ticks: spread over the wait, not at once.
+    # Reports about a second apart, a tick or less each; then a jump of 4 ticks: spread over a third of the wait, not at
+    # once.
     for f in (0.105, 0.11):
         page.wait_for_timeout(1000)
         report(f)
@@ -1734,7 +1735,7 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
     shows(small)
     changes = page.evaluate("window.ticksSeen.changes")
     steps = [t for (k, t), (j, _) in zip(changes[1:], changes) if k == j + 1][-4:]
-    assert steps[-1] - steps[0] > 300, steps        # 4 ticks over the wait (3 × 30 ms, had they raced)
+    assert steps[-1] - steps[0] > 200, steps        # 4 ticks over a third of the wait (3 × 30 ms, had they raced)
     # A jump of many: caught up a tick at a time, nowhere near there as the page has it.
     k = ticks_lit(small, n)
     assert ticks_lit(0.6, n) - k > 50
@@ -1795,7 +1796,7 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
         assert not page.evaluate("window.sawMade")
         expect(making.get_by_role("button", name=re.compile("^Play"))).to_have_count(0)
         expect(page.get_by_text("Recording waits while the files are made.")).to_be_hidden()
-        expect(page.get_by_text("You can close this page; it keeps going")).to_be_visible()
+        expect(page.get_by_text("You can close this page. It keeps going")).to_be_visible()
         shoot(page, "3w-waiting")
         page.get_by_role("button", name="Stop", exact=True).click()
         expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
@@ -3680,6 +3681,20 @@ def test_record_in_the_browser(record_server, page):
     shoot(page, "8-recording")
     page.get_by_role("button", name="Dismiss").first.click()
     expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
+    # Release info takes three quarters of the width, Notes a quarter; what happens next is said in the bar at the
+    # bottom (when the rip was started is in the title bar and the sidebar), once there's release info to go on.
+    section = lambda name: page.get_by_role("heading", name=name, exact=True).locator("xpath=ancestor::section[1]")  # noqa: E731
+    info, notes = section("Release info").bounding_box(), section("Notes").bounding_box()
+    assert 0.2 < notes["width"] / (info["width"] + notes["width"]) < 0.3
+    next_step = page.get_by_text("When recording stops, the app will ID the tracks.")
+    expect(next_step).to_have_count(0)
+    expect(page.get_by_text(re.compile(r"^Recording // ", re.I))).to_have_count(0)
+    page.get_by_label("Release info").fill(PAGE)
+    expect(next_step).to_be_visible()
+    expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
+    expect(next_step.locator("xpath=..").get_by_role("button", name="Stop", exact=True)).to_be_visible()   # in the bar
+    page.get_by_label("Release info").fill("")
+    page.wait_for_timeout(1500)                       # (emptied on the rip too, so Stop asks for it as before)
 
     # One take at a time: New rip waits for it.
     sidebar.get_by_role("link", name="New rip").click()
@@ -3857,6 +3872,8 @@ def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     expect(foot).to_contain_text("Test input")
     assert places() == pytest.approx(waiting, abs=0.5)
+    expect(foot).to_have_attribute("aria-description",
+                                   "The interface used to record from. Change it in Settings or on a “New rip”.")
 
 
 def test_the_monitor_button_in_the_browser(record_server, page):
@@ -3948,7 +3965,7 @@ def microphone_server(tmp_path):
                    check=True)
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
                      services=lambda opts: offline(),
-                     fake_input={"file": str(take), "speed": 1, "name": "MacBook Pro Microphone", "builtin": True})
+                     fake_input={"file": str(take), "speed": 1, "name": "MacBook Pro Microphone", "microphone": True})
     yield from serve(app)
 
 
@@ -3963,13 +3980,13 @@ def test_the_monitor_is_greyed_out_for_the_macs_microphone_in_the_browser(microp
     expect(monitor).to_be_disabled()
     expect(monitor).to_have_attribute("aria-pressed", "false")
     expect(monitor.locator("xpath=..")).to_have_attribute(
-        "aria-description", "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
-        "speakers or play the room into headphones.")
+        "aria-description", "Leadertape doesn't play a microphone (the Mac's, a display's, a phone's or headphones'), so "
+        "it can't feed back through the speakers or play the room into headphones.")
     page.mouse.move(*AWAY)
     shoot(page, "7f-record-monitor-microphone")
     token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
     r = page.request.post(server + "api/record/monitor/on", headers={"x-leadertape-token": token})
-    assert r.status == 400 and "doesn't play the computer's own microphone" in r.json()["detail"]
+    assert r.status == 400 and "doesn't play a microphone" in r.json()["detail"]
     assert served[server].state.recorder.monitor_proc is None
     page.goto(server + "#/settings/recording")
     expect(monitor).to_be_disabled()
@@ -4893,6 +4910,23 @@ def test_the_dots_behind_the_page_move_and_are_still_under_reduce_motion_in_the_
     page.emulate_media(reduced_motion="no-preference")
     page.wait_for_function(f"() => {{ const p = ({PAPER})(); return p.moving && !p.still; }}")
 
+    # The window resized (its edge dragged): the canvas is sized and drawn again at once, so no dot is left at its
+    # brightest, undimmed (a pixel with no alpha), until the next frame; and the same grid isn't drawn again.
+    undimmed = page.evaluate("""() => {
+        const c = document.querySelector('canvas.paper'), width = c.width;
+        const own = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+        Object.defineProperty(window, 'innerWidth', { value: innerWidth + 64, configurable: true });
+        window.dispatchEvent(new Event('resize'));
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let none = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i] === 0) none++;
+        const wider = c.width - width;
+        Object.defineProperty(window, 'innerWidth', own);
+        window.dispatchEvent(new Event('resize'));
+        return { wider, none };
+    }""")
+    assert undimmed == {"wider": 4, "none": 0}, undimmed
+
 
 STATIC = "() => [...document.querySelectorAll('.paper-static > span')].filter((s) => !s.hidden).length"
 
@@ -5043,6 +5077,69 @@ def search_server(offline_rip, tmp_path):
         yield url, ferric, brainz
 
 
+def test_pressings_that_look_alike_are_told_apart_or_are_one_row_in_the_browser(server, page):
+    """A catalog can list an album's pressings with the same label, catalogue number, year and country: each row
+    leaves out the format words every pressing of the album shares (12", Album) and those of nearly every LP (33 ⅓
+    RPM, Stereo), and puts first what's written beside them (Clear), so what tells them apart shows. Pressings that
+    would still look the same (told apart only by their run-outs) are one row: the first, the one most people have."""
+    import json
+    from playwright.sync_api import expect
+
+    def pressing(n, year, formats):
+        return {"link": f"https://www.discogs.com/release/{n}-Halden-Ross-Night-Shift", "discogs": f"https://www.discogs.com/release/{n}",
+                "musicbrainz": "", "artist": "Halden Ross", "title": "Night Shift", "year": year, "country": "UK",
+                "label": "Ferric", "catno": "FER001", "formats": ["Vinyl", '12"', "33 ⅓ RPM", "Album", *formats],
+                "vinyl": True, "tracks": None, "cover": None}
+    pressings = [pressing(1, "2007", ["Test Pressing"]), pressing(2, "2007", ["Misprint", "Repress", "Stereo"]),
+                 pressing(3, "2007", ["Misprint", "Repress"]), pressing(4, "2007", ["Misprint", "Repress"]),
+                 pressing(5, "2020", ["Clear", "Limited Edition", "Numbered", "Reissue", "Repress"])]
+    answer = {"line": "halden ross night shift", "waiting": [], "failed": [], "asked": ["Discogs"],
+              "albums": [{"artist": "Halden Ross", "title": "Night Shift", "pressings": pressings, "albums": []}]}
+    page.route("**/api/search", lambda route: route.fulfill(status=200, content_type="application/json",
+                                                             body=json.dumps(answer)))
+    resize(page, 1320, 840)
+    page.goto(server)
+    page.get_by_label("Release info").fill("halden ross night shift")
+    album = page.get_by_role("region", name="Night Shift // Halden Ross")
+    rows = album.get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    expect(album.get_by_text("Ferric, 2007 // 3 pressings")).to_be_visible()
+    assert [r.get_by_role("button").inner_text().split("\n")[-1] for r in rows.all()] == [
+        "Test Pressing", "Misprint, Repress", "Clear, Limited Edition, Numbered, Reissue, Repress"]
+    for words in ('12"', "Album", "33 ⅓ RPM", "Stereo"):
+        expect(album.get_by_text(words, exact=False)).to_have_count(0)
+    shoot(page, "31-pressings-alike")
+
+
+def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(search_server, page):
+    """A pick's card shows at once; what was made of the search's words ("No tracks or release link found") isn't
+    said meanwhile, while its link is read."""
+    import time
+    from playwright.sync_api import expect
+    server, ferric, brainz = search_server
+
+    def slowly(route):
+        if b"discogs.com" in (route.request.post_data_buffer or b""):
+            time.sleep(1.5)                          # its link read slowly: what's shown meanwhile can be seen
+        route.continue_()
+    page.route("**/api/tracklist/check", slowly)
+    page.goto(server)
+    box = page.get_by_label("Release info")
+    box.fill("halden ross night shift")
+    rows = page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    expect(page.get_by_text("No tracks or release link found", exact=False)).to_have_count(0)
+    page.evaluate("""() => { window.said = false;
+      new MutationObserver(() => { if (document.body.innerText.includes("No tracks or release link found")) window.said = true; })
+        .observe(document.body, {subtree: true, childList: true, characterData: true}); }""")
+    rows.nth(0).get_by_role("button").click()
+    expect(page.get_by_role("button", name="Back to the results")).to_be_visible(timeout=1000)
+    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible(timeout=1000)   # (no cover)
+    page.wait_for_timeout(2500)                  # (its link read meanwhile)
+    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible()
+    assert page.evaluate("window.said") is False
+
+
 def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page):
     """One line that isn't a link is a search, asked a second after typing stops: the pressings found, by album, both
     catalogs' in one list; a pick puts its link in the box, and "Back to the results" brings them back, asking nothing.
@@ -5085,12 +5182,14 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     expect(rows).to_have_count(3)
     expect(rows.nth(0).get_by_text("FER004", exact=True)).to_be_visible()
     expect(rows.nth(1).get_by_text("FER004TP", exact=True)).to_be_visible()
-    expect(rows.nth(0).get_by_role("link", name="Data provided by Discogs")).to_have_attribute("href", EP)
+    expect(rows.nth(0).get_by_role("link", name="Discogs", exact=True)).to_have_attribute("href", EP)
     expect(rows.nth(0).get_by_role("link", name="MusicBrainz")).to_have_attribute(
         "href", "https://musicbrainz.org/release/00000000-0000-0000-0000-000000000004")
     expect(rows.nth(0)).to_contain_text("2 tracks")
     expect(rows.nth(2).get_by_text("FER004CD", exact=True)).to_be_visible()
-    expect(rows.nth(2).get_by_role("link", name="Data provided by Discogs")).to_have_count(0)
+    expect(rows.nth(2).get_by_role("link", name="Discogs", exact=True)).to_have_count(0)
+    # Discogs's credit, "Data provided by Discogs", said once under what's found, not on each row.
+    expect(page.get_by_role("link", name="Data provided by Discogs")).to_have_count(1)
     # A row is picked by a click anywhere on it: the pointing hand says so, over all of it.
     assert cursor(rows.nth(0).get_by_role("button")) == "pointer"
     assert cursor(remixes.get_by_role("button")) == "pointer"
@@ -5135,6 +5234,35 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     others.get_by_role("listitem").nth(1).get_by_role("button").click()
     expect(box).to_have_value(f"Halden Ross – Night Shift EP\nLink: {TEST_PRESSING}\nA1  Track 1\nA2  Track 2")
     assert ferric.found == 1
+
+
+def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server, page):
+    """The rip's release info is asked for again every 5 s (another window's change shows), and the server keeps it as
+    a file, ending in a newline: a pick stays one line in the box, not two a moment later, and a change from elsewhere
+    still shows."""
+    from playwright.sync_api import expect
+    server, ferric, brainz = search_server
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    page.goto(f"{server}#/rip/{job}")
+    box = page.get_by_label("Release info")
+    box.fill("FER004")
+    rows = page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    rows.nth(0).get_by_role("button").click()
+    link = "https://www.discogs.com/release/1-Halden-Ross-Night-Shift-EP"
+    expect(box).to_have_value(link)
+    height = box.bounding_box()["height"]
+    page.wait_for_timeout(7_000)                                  # past the next time it's asked for
+    expect(box).to_have_value(link)
+    assert box.bounding_box()["height"] == height
+    # Changed elsewhere (another window): it shows here.
+    r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers={"x-leadertape-token": token},
+                         data={"text": "Halden Ross – Night Shift EP\nA1. First 1:00\nA2. Second 1:00"})
+    assert r.ok, r.text()
+    expect(box).to_have_value(re.compile(r"^Halden Ross – Night Shift EP\nA1\. First 1:00\nA2\. Second 1:00\n?$"), timeout=10_000)
 
 
 def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, page):

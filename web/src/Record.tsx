@@ -19,7 +19,7 @@ import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, isSearch, sendable, type useRipTracklist } from "./Tracklist";
 import {
   BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
-  colours, cx, duration, num, size, when, help, Tip,
+  colours, cx, duration, num, size, help, Tip,
 } from "./ui";
 
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
@@ -210,19 +210,19 @@ export function Meters({ channels, meters, onResetClips }: { channels: number; m
 const MONITOR_TIP = "Plays the input through the system's output as it comes in. Your interface may already let "
   + "you hear its inputs with no delay (direct monitoring). Use that if it does: Leadertape's monitor is a little "
   + "behind.";
-const BUILTIN_TIP = "Leadertape doesn't play the computer's own microphone, so it can't feed back through the "
-  + "speakers or play the room into headphones.";
+const MICROPHONE_TIP = "Leadertape doesn't play a microphone (the Mac's, a display's, a phone's or headphones'), so it can't "
+  + "feed back through the speakers or play the room into headphones.";
 
 /** Monitor: the input played through the Mac's current output while the page listens or records (see
  * server/recorder.py). One state for every page, kept as it was left; off for this take if it stopped by itself,
- * saying why. Greyed out for the Mac's own microphone (`builtin`). */
-export function MonitorButton({ status, builtin, setStatus }: {
-  status: RecordStatus; builtin: boolean; setStatus: (s: RecordStatus) => void;
+ * saying why. Greyed out for a microphone (`microphone`: the Mac's, a display's, a phone's or headphones'). */
+export function MonitorButton({ status, microphone, setStatus }: {
+  status: RecordStatus; microphone: boolean; setStatus: (s: RecordStatus) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const on = status.monitor && !builtin;
-  const why = builtin ? null : status.monitor_problem ?? error;
-  const tip = builtin ? BUILTIN_TIP
+  const on = status.monitor && !microphone;
+  const why = microphone ? null : status.monitor_problem ?? error;
+  const tip = microphone ? MICROPHONE_TIP
     : on && status.monitor_output ? `Playing to “${status.monitor_output}”. Press to stop monitoring.`
     : MONITOR_TIP;
   const press = () => {
@@ -234,7 +234,7 @@ export function MonitorButton({ status, builtin, setStatus }: {
       {why && <p className="max-w-64 text-right text-xs text-accent-ink" aria-live="polite">{why}</p>}
       {/* (A disabled button can't give its reason itself in every browser: the wrapper does.) */}
       <span {...help(tip)}>
-        <button type="button" aria-pressed={on} disabled={builtin} onClick={press}
+        <button type="button" aria-pressed={on} disabled={microphone} onClick={press}
           className={cx("inline-flex h-7 items-center gap-1.5 border px-2 text-xs transition-colors select-none",
             "disabled:cursor-not-allowed disabled:opacity-50",
             on ? "border-ink bg-ink text-paper"
@@ -570,7 +570,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
                     api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
                   }} />
                 </div>
-                <MonitorButton status={status} setStatus={setStatus} builtin={dev.builtin || (live.ours && status.builtin)} />
+                <MonitorButton status={status} setStatus={setStatus} microphone={dev.microphone || (live.ours && status.microphone)} />
               </div>
             </>
           )}
@@ -731,7 +731,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
                         api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
                       }} />
                     </div>
-                    <MonitorButton status={status} setStatus={setStatus} builtin={!!dev?.builtin || (live.ours && status.builtin)} />
+                    <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
                   </>
                 )}
               </div>
@@ -884,17 +884,16 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           <div className="min-w-0 flex-1">
             <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
             <div className="mt-3 flex justify-end">
-              <MonitorButton status={status} setStatus={setStatus} builtin={status.builtin} />
+              <MonitorButton status={status} setStatus={setStatus} microphone={status.microphone} />
             </div>
           </div>
         </div>
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
       </Section>
 
-      <div className="mt-6 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
+      <div className="mt-6 grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
-          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id}
-            note={saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."} />
+          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id} />
           {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
           {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
@@ -906,8 +905,10 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
       </div>
 
       <ActionBar>
-        <p className="mr-auto min-w-0 truncate text-[0.68rem] tracking-[0.18em] text-mute uppercase">
-          Recording <span className="text-faint">//</span> {when(rip.created, true)}
+        {/* What happens next, with the release info given (without it, the box says). When the rip was started is
+            in the title bar and the sidebar already. */}
+        <p className="mr-auto min-w-0 truncate text-sm text-mute">
+          {given && (saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks.")}
         </p>
         <Button variant="danger" disabled={!recording} busy={busy === "discard"}
           {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}

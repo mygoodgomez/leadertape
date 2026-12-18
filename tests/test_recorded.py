@@ -122,3 +122,56 @@ def test_another_pressing_isnt_taken_for_the_wrong_speed():
         got = recorded.fit(lengths, db, ["A"] * len(lengths))
         assert got.fits is False and got.speeds == {}, lengths
     assert recorded.wrong_speed([300, 240], ["A", "A"], [300, 240]) is None       # it fits as it is
+
+
+def test_another_record_with_more_tracks_isnt_taken_for_the_wrong_speed():
+    """A side is taken at the wrong speed only whole, every track of it in turn. A release of many tracks has two that,
+    played at 33⅓, would each be as long as one of the two on the recording: only by chance, leaving the rest of the
+    side out, so it's another record, not this one at the wrong speed. A side not recorded at all may still be left
+    out."""
+    slow = 45 / (100 / 3)
+    music = [400.0, 330.0]
+    many = [200, 400 / slow, 150, 330 / slow, 100, 90]
+    assert recorded.runs([x * slow for x in many], music) is not None              # it adds up, leaving tracks out
+    assert recorded.wrong_speed(many, ["A"] * 6, music) is None
+    assert recorded.wrong_speed(many, ["A", "A", "B", "B", "C", "C"], music) is None
+    # Side B whole, at 33⅓, with sides A and C not recorded: that's still the wrong speed.
+    assert recorded.wrong_speed([200, 210, 400 / slow, 330 / slow, 100, 90], ["A", "A", "B", "B", "C", "C"],
+                                music) == ({"B": slow}, [(2, 3), (3, 4)])
+
+
+def test_another_record_with_more_tracks_doesnt_add_up():
+    """Its lengths add up to the music (so it can't be told, rather than not fitting) only with each side it goes by
+    whole: two of a side's many tracks as long as the recording's two stretches of music, the rest left out, is
+    another record. Without sides, as before; a side not recorded at all may still be left out."""
+    music = [400.0, 330.0]
+    many = [200, 400, 150, 330, 100, 90]
+    assert recorded.adds_up(many, music)
+    assert not recorded.adds_up(many, music, ["A"] * 6)
+    assert not recorded.adds_up(many, music, ["A", "A", "B", "B", "C", "C"])
+    assert recorded.adds_up([200, 210, 250, 150, 330, 100, 90], music, ["A", "A", "B", "B", "B", "C", "C"])
+    # Through fit: a side with no gaps (music as steady as a tone), 1183 s long. Four tracks that add up to it can't
+    # be told; six whose middle four add up to it, the first and last left out, are another record.
+    rng = np.random.default_rng(0)
+    db = np.concatenate([-75 + rng.normal(0, 1, 2 * recorded.FPS), np.full(1183 * recorded.FPS, -12.0),
+                         -75 + rng.normal(0, 1, 2 * recorded.FPS)])
+    assert recorded.fit([300, 240, 362, 281], db, ["A"] * 4).adds_up
+    assert recorded.fit([200, 300, 240, 362, 281, 90], db).adds_up                 # (without sides, as before)
+    got = recorded.fit([200, 300, 240, 362, 281, 90], db, ["A"] * 6)
+    assert (got.fits, got.adds_up) == (False, False)
+
+
+def test_a_release_with_sides_fits_only_by_whole_sides():
+    """Track by track, a release whose tracks have sides fits only with every track of each side it goes by: two of
+    a side's four tracks as long as the recording's two is another record. A release with no sides (a download
+    numbered 1, 2…) may still leave tracks out, as one with a bonus track does; a track under 15 s may be left out of
+    a side. With no sides, no other speed is tried: it isn't known to be a record."""
+    db = level([(2, "gap"), (300, 220), (3, "gap"), (240, 330), (2, "gap")])
+    assert recorded.fit([300, 240], db, ["A", "A"]).fits is True
+    assert recorded.fit([300, 240, 200, 150], db, ["A", "A", "A", "A"]).fits is False
+    assert recorded.fit([300, 240, 200, 150], db, ["A", "A", "B", "B"]).fits is True      # side B not recorded
+    assert recorded.fit([300, 240, 200, 150], db, ["", "", "", ""]).fits is True          # bonus tracks
+    assert recorded.fit([300, 240, 8], db, ["A", "A", "A"]).fits is True                  # a locked groove's few s
+    slow = 45 / (100 / 3)
+    assert recorded.fit([300 / slow, 240 / slow], db, ["A", "A"]).speeds == {"A": slow}
+    assert recorded.fit([300 / slow, 240 / slow], db, ["", ""]).speeds == {}

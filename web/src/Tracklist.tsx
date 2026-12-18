@@ -177,6 +177,9 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
   const read = now?.readable ? now : null;
   // An answer is the whole text rewritten: asked only while the text is still the one the question is about.
   const question = now && !now.readable && now.text === text ? now.question : null;
+  // What's wrong, said of the text in the box, or of release info typed before it (so it doesn't blink out at each
+  // key while typing): never of a search's words, as the box has them a moment after a pick, before its link is read.
+  const problem = now && !now.readable && (now.text === text || !isSearch(now.text)) ? now.problem : null;
   // The pick (from this box's search), and how it fits the recording, when it's still what's in the box.
   const pick = usePick(memo, text);
   const fitNow = fit && fit.link === text.trim() ? fit : null;
@@ -234,7 +237,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
           </div>
         )) : searching ? (
           <SearchResults searching={searching} onPick={(p, words) => picked(p.link, words)} />
-        ) : read && pick.pressing ? (
+        ) : pick.pressing && !problem ? (
           <>
             <PickedCard pressing={pick.pressing} onBack={back}>{fitNow && <FitLine fit={fitNow} />}</PickedCard>
             {warning}
@@ -252,7 +255,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
             </Callout>
             <Tracks check={now!} />
           </div>
-        ) : now && !now.readable ? <p className="text-accent-ink">{now.problem}</p>
+        ) : problem ? <p className="text-accent-ink">{problem}</p>
         : read ? (
           <>
             {/* The tracks at the right; with none listed (a link on its own), what was read takes the whole width. */}
@@ -314,6 +317,9 @@ function Tracks({ check }: { check: TracklistCheck }) {
   );
 }
 
+/** Whether two versions of the release info are the same, but for blank space after it. */
+const same = (a: string, b: string | null) => b !== null && a.trimEnd() === b.trimEnd();
+
 /** A rip's tracklist, as typed here, kept on the rip a moment after typing stops (once it reads, or is emptied).
  * `flush` sends what's waiting at once (before Stop or ID tracks); `onSaved` gets the rip as it is then. Another
  * page's change (a phone at the turntable) shows here, unless something's being typed. */
@@ -328,7 +334,10 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
     const load = () => api.tracklist(id).then((t) => {
       if (!live) return;
       const server = t.text ?? "";
-      setText((now) => (now === null || now === saved.current ? server : now));
+      // The server keeps it as a file, ending in a newline: what's shown stays as it is when that's all that differs,
+      // or the box would grow a line by itself a moment after a pick.
+      setText((now) => (now === null ? server
+        : same(now, saved.current) && !same(now, server) ? server : now));
       saved.current = server;
     }).catch(() => {});
     load();

@@ -118,8 +118,8 @@ def test_the_monitor_stops_when_the_input_goes_away_or_the_output_does(tmp_path)
 
 def test_the_monitor_never_plays_the_macs_microphone(tmp_path):
     take = write(tmp_path / "take.wav", T.take(T.music(5)))
-    said = worker({"channels": 2, "fake": {"file": str(take), "speed": 1, "builtin": True}}, 10)
-    assert said[-1] == {"t": "stopped", "reason": "builtin"}
+    said = worker({"channels": 2, "fake": {"file": str(take), "speed": 1, "microphone": True}}, 10)
+    assert said[-1] == {"t": "stopped", "reason": "microphone"}
     assert not [m for m in said if m["t"] == "playing"]
 
 
@@ -270,16 +270,16 @@ def test_never_the_macs_microphone(server, tmp_path):
     """With the Mac's own microphone, the monitor never plays (to speakers it would howl), on or not: the server
     refuses to start it, and says why."""
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(2), T.music(30, peak=0.3)))), speed=2,
-                       name="MacBook Pro Microphone", builtin=True)
-    assert server.get("/api/record/inputs").json()["devices"][0]["builtin"] is True
+                       name="MacBook Pro Microphone", microphone=True)
+    assert server.get("/api/record/inputs").json()["devices"][0]["microphone"] is True
     with server.recorder.watched():
         server.post("/api/record/monitor/on")                     # kept on, from another input
         status = server.post("/api/record", json={"mode": "check"}).json()
-        assert status["builtin"] is True
+        assert status["microphone"] is True
         time.sleep(1.0)
         assert server.recorder.monitor_proc is None
         r = server.post("/api/record/monitor/on")
-        assert r.status_code == 400 and "doesn't play the computer's own microphone" in r.json()["detail"]
+        assert r.status_code == 400 and "doesn't play a microphone" in r.json()["detail"]
         server.post("/api/record/stop-check")
         server.recorder.wait(30)
 

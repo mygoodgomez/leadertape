@@ -168,7 +168,7 @@ export interface InputDevice {
   channels: number;
   default_rate: number;
   default: boolean;
-  builtin: boolean;
+  microphone: boolean;
 }
 
 export interface InputDevices {
@@ -533,7 +533,7 @@ export interface RecordSnapshot {
   job: string | null;
   error: string | null;
   result: RecordResult | null;
-  builtin: boolean;
+  microphone: boolean;
   monitor: boolean;
   monitor_problem: string | null;
   monitor_output: string | null;
@@ -573,7 +573,7 @@ export interface RecordStatus {
   job: string | null;
   error: string | null;
   result: RecordResult | null;
-  builtin: boolean;
+  microphone: boolean;
   monitor: boolean;
   monitor_problem: string | null;
   monitor_output: string | null;

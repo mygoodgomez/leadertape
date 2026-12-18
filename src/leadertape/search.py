@@ -51,6 +51,7 @@ class Hit:
     formats: list[str] = field(default_factory=list)    # ["Vinyl", '12"', "EP"], as the catalog says them
     vinyl: bool = False
     tracks: int | None = None   # how many, when the search says (MusicBrainz's does, Discogs's doesn't)
+    have: int = 0               # how many people have it in their collections there (Discogs's), for the order
     cover: str | None = None    # a small picture of it, as the engine serves it (`cover_path`)
     album: str = ""             # its album at the catalog, for the rest of its pressings: "discogs:master:123",
                                 # "musicbrainz:release-group:<id>", or "" for one with none
@@ -72,9 +73,10 @@ class Row:
         return self.shown.tracks if self.shown.tracks is not None else (self.musicbrainz and self.musicbrainz.tracks)
 
     def key(self) -> tuple:
-        """Vinyl first, then the earliest; on the same date, in both catalogs, then Discogs's, then MusicBrainz's."""
+        """Vinyl first, then the earliest; on the same date, in both catalogs, then Discogs's, then MusicBrainz's, and
+        the one most people have first (of pressings that look the same, the page shows the first)."""
         both = self.discogs is not None and self.musicbrainz is not None
-        return (not self.vinyl, dated(self.date), 0 if both else 1 if self.discogs else 2)
+        return (not self.vinyl, dated(self.date), 0 if both else 1 if self.discogs else 2, -self.shown.have)
 
     @property
     def vinyl(self) -> bool:

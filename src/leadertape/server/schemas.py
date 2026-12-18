@@ -243,7 +243,7 @@ class InputDevice(Out):
     channels: int
     default_rate: int                # the rate it's set to now: the one it records at (Leadertape doesn't set it)
     default: bool                    # the Mac's default input
-    builtin: bool                    # the Mac's own microphone: the monitor never plays it
+    microphone: bool                 # a microphone (the Mac's, a display's, a phone's, headphones'): never monitored
 
 
 class InputDevices(Out):
@@ -291,7 +291,7 @@ class RecordStatus(Out):
     job: str | None                  # the rip the take is for
     error: str | None
     result: RecordResult | None      # how the last take ended
-    builtin: bool                    # the input listened to is the Mac's own microphone: no monitor
+    microphone: bool                 # the input listened to is a microphone: no monitor
     monitor: bool                    # the Monitor button: on as it was left, unless it stopped by itself this take
     monitor_problem: str | None      # why it stopped by itself (it's off for this take; the next starts it again)
     monitor_output: str | None       # the output it plays to, while it plays

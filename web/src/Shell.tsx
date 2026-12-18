@@ -325,7 +325,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
         ))}
       </ul>
       <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-ink/[0.05]"
-        {...help("The interface “Record” records from: change it on New rip or in Settings", true)}>
+        {...help("The interface used to record from. Change it in Settings or on a “New rip”.", true)}>
         <Label className="mb-1.5">Interface</Label>
         {/* (Two lines, as an interface's name and detail are, so the rips above don't move as it's found.) */}
         {iface === null ? <><LoadingInterfaces /><span aria-hidden className="block text-xs">&nbsp;</span></> : iface.name === null ? (

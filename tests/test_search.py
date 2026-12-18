@@ -432,3 +432,15 @@ def test_while_recording_nothing_is_checked_and_at_stop_the_pick_is(client, tmp_
     jobs.take_done(job["id"], take)
     job = wait(client, job["id"], checked)
     assert job["status"] == "recorded" and job["fit"]["state"] == "misfit" and job["fit"]["hold"]
+
+
+def test_a_discogs_pressing_has_what_is_written_beside_its_formats_first_and_how_many_have_it():
+    """What's written beside Discogs's format words ("Clear") comes first, as what most often tells a pressing from
+    the others; and how many people have it, from a search or a master's versions, orders pressings of the same date."""
+    found = discogs._hit({"id": 5, "title": "Burial - Untrue", "year": "2020", "catno": "HDBLP002", "label": ["Hyperdub"],
+                          "format": ["Vinyl", "LP", "Album", "Reissue"], "community": {"have": 458},
+                          "formats": [{"name": "Vinyl", "qty": "2", "text": "Clear, 180 gr", "descriptions": ["LP"]}]})
+    assert found.formats == ["Clear", "180 gr", "Vinyl", "LP", "Album", "Reissue"] and found.have == 458
+    rows = [search.Row(discogs=Hit(source="discogs", id=str(n), link=str(n), artist="Burial", title="Untrue",
+                                   year="2007", date="2007", vinyl=True, have=have)) for n, have in [(1, 30), (2, 14685), (3, 0)]]
+    assert [r.discogs.id for r in sorted(rows, key=search.Row.key)] == ["2", "1", "3"]

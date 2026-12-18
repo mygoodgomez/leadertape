@@ -10,12 +10,12 @@ file, and starting or stopping it never touches the recorder.
 The first line on stdin is the job, as JSON:
 
     {"device": "name" | null, "hostapi": "Core Audio" | null, "first": 1, "channels": 2,
-     "fake": {"file": "...", "speed": 1, "start_at": 12.5, "gone_at": 30.0, "builtin": false,
+     "fake": {"file": "...", "speed": 1, "start_at": 12.5, "gone_at": 30.0, "microphone": false,
               "outputs": [[0, "Pretend speakers"], [20.0, "Pretend headphones"]], "output_rate": 44100} | null}
 
 After it, {"cmd": "stop"}, or stdin closing (the server's gone), stops it. It answers with JSON lines on stdout
 (`t` says which): `playing` (the output it plays to, each time it opens one), then `stopped`, with the reason:
-asked, end (a fake input's file ended), input_lost, output_lost, builtin; or `error`.
+asked, end (a fake input's file ended), input_lost, output_lost, microphone; or `error`.
 
 - **Nothing about either device changes.** The input is opened at the rate it's set to (`coreaudio.rate`), as the
   recorder opens it, so `rate_changed` can't fire because of this; and with the recorder's latency ("high"), as
@@ -27,14 +27,15 @@ asked, end (a fake input's file ended), input_lost, output_lost, builtin; or `er
 - **The two clocks drift** when the output isn't the interface: a small ring buffer (TARGET_S) joins them, and when
   it runs too full a block is dropped, too empty the last one is repeated. A tiny click, in the monitor only.
 - **No level of its own:** it plays the input as it comes, at full level; how loud is the Mac's volume.
-- **Never the Mac's own microphone** (to speakers it would howl; to headphones it plays the room): refused. And it
-  stops if the input goes away, as Core Audio can carry the input on from that microphone (see `coreaudio`): asked
+- **Never a microphone** (the Mac's, a display's, a phone's, headphones': to speakers it would feed back; to
+  headphones it plays the room): refused. And it stops if the input goes away, as Core Audio can carry the input on
+  from the Mac's microphone (see `coreaudio`): asked
   every CHECK_EVERY, as the recorder asks.
 
 `fake`: the job's input is the recorder's fake (see record_worker.FakeInput), and nothing real is opened, input or
 output: the file is played from `start_at` (where the take is) at `speed`, into a null output that takes it at the
 same pace (`output_rate`, or the input's) and keeps nothing. `outputs` are the Mac's current output over the file's
-time (null: none there), `gone_at` has the input go away there, and `builtin` makes it the Mac's microphone.
+time (null: none there), `gone_at` has the input go away there, and `microphone` makes it a microphone.
 """
 
 import json
@@ -195,8 +196,8 @@ class Devices:
             raise Stop("input_lost")
         info = sd.query_devices(index)
         self.in_id = coreaudio.find(info["name"])
-        if self.in_id is not None and coreaudio.builtin(self.in_id):
-            raise Stop("builtin")
+        if self.in_id is not None and coreaudio.microphone(self.in_id):
+            raise Stop("microphone")
         first = int(job.get("first") or 1) - 1
         channels = max(1, min(int(job.get("channels") or 2), info["max_input_channels"] - first))
         need = first + channels
@@ -274,8 +275,8 @@ class Fake:
         from .audio import probe
         if not fake.get("file"):
             raise Stop("input_lost")
-        if fake.get("builtin"):
-            raise Stop("builtin")
+        if fake.get("microphone"):
+            raise Stop("microphone")
         info = probe(Path(fake["file"]))
         self.fake = fake
         self.in_rate, self.channels = info["sample_rate"], info["channels"]

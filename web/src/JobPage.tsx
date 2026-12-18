@@ -241,7 +241,7 @@ export function JobPage({ id }: { id: string }) {
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} />
             : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
-          {active && <p className="mt-4 text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>}
+          {active && <p className="mt-4 text-xs text-mute">You can close this page. It keeps going, and you'll get a notification.</p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
         </>
       )}
@@ -490,7 +490,7 @@ function Check({ state, label, title, aside }: {
 function StillGoing({ events }: { events: ProgressEvent[] }) {
   return (
     <>
-      <p className="text-xs text-mute">You can close this page; it keeps going, and you'll get a notification.</p>
+      <p className="text-xs text-mute">You can close this page. It keeps going, and you'll get a notification.</p>
       <Log events={events} />
     </>
   );
@@ -641,7 +641,7 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
   };
   return (
     <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
-      <p className="mr-auto text-xs text-mute">This writes the {files} anew, from the rip's current settings.</p>
+      <p className="mr-auto text-xs text-mute">This writes new {files} from the rip's current settings.</p>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       <Button variant="danger" onClick={onReplace}>Replace</Button>
     </>}>

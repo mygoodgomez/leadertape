@@ -131,8 +131,9 @@ struct DockTicks: Equatable {
 /// The ticks a bar shows (`lit`), catching up a whole tick at a time on how far it has got, never more than one at
 /// once, as the page's bar does (web/src/ticks.ts's `TickPacer`: the same rules and numbers). The engine reports in
 /// jumps (a track made, a step done), so when the ticks a report lights are several more than are shown, they're
-/// stepped in evenly over the wait for the next report, judged from how far apart the reports have come (each new
-/// gap averaged with the wait judged before), at least `fastest` and at most `slowest` apart. A report that comes
+/// stepped in evenly over the first `spread` of the wait for the next report, judged from how far apart the reports
+/// have come (mostly the latest gap: three parts to the wait judged before's one), at least `fastest` and at most
+/// `slowest` apart. A report that comes
 /// before the bar has caught up sets a new target, and the stepping goes on from the tick it's at. Done (1), with no
 /// next report to wait for, steps the rest in at `fastest`. Fewer ticks than are shown (a new run) are shown at
 /// once, as is the first report: a bar that comes shows how far it has got.
@@ -142,7 +143,10 @@ struct DockTicks: Equatable {
 struct TickPacer {
     /// The shortest and longest time between two ticks while the bar catches up. The shortest is more than a
     /// frame, so no two ticks are ever drawn at once.
-    static let fastest: TimeInterval = 0.03, slowest: TimeInterval = 1
+    static let fastest: TimeInterval = 0.03, slowest: TimeInterval = 0.25
+    /// The part of the wait for the next report a jump is stepped in over: the bar catches up early and waits there,
+    /// close to how far it has really got, rather than a whole report behind.
+    static let spread = 1.0 / 3
 
     private(set) var lit = 0
     private var fits = 0
@@ -168,14 +172,14 @@ struct TickPacer {
             lit = target
             return
         }
-        let gap = now - reported, wait = self.wait.map { ($0 + gap) / 2 } ?? gap
+        let gap = now - reported, wait = self.wait.map { ($0 + 3 * gap) / 4 } ?? gap
         self.wait = wait
         self.fraction = f
         let behind = target - lit
         if behind < 0 {
             lit = target
         } else if behind > 0 {
-            every = f >= 1 ? Self.fastest : min(Self.slowest, max(Self.fastest, wait / Double(behind)))
+            every = f >= 1 ? Self.fastest : min(Self.slowest, max(Self.fastest, wait * Self.spread / Double(behind)))
         }
     }
 

@@ -62,34 +62,34 @@ private func catchUp(_ pacer: inout TickPacer, until end: TimeInterval = .infini
     #expect(catchUp(&pacer) == [101] && pacer.lit == 8)
 }
 
-@Test func aJumpIsSteppedInOneTickAtATimeSpreadOverTheWait() {
+@Test func aJumpIsSteppedInOneTickAtATimeOverAThirdOfTheWait() {
     var pacer = TickPacer()
     pacer.fit(100)
     pacer.report(0.1, at: 0)
-    pacer.report(0.11, at: 0.5)                         // reports half a second apart
+    pacer.report(0.11, at: 3)                           // reports 3 s apart
     _ = catchUp(&pacer)
-    pacer.report(0.12, at: 1)
+    pacer.report(0.12, at: 6)
     _ = catchUp(&pacer)
     #expect(pacer.lit == 12)
-    pacer.report(0.22, at: 1.5)                         // 10 ticks more: one each 0.05 s
+    pacer.report(0.22, at: 9)                           // 10 ticks more, over a third of 3 s: one each 0.1 s
     #expect(pacer.lit == 12 && pacer.target == 22)
-    #expect(abs(pacer.every - 0.05) < 1e-9)
+    #expect(abs(pacer.every - 0.1) < 1e-9)
     let times = catchUp(&pacer)
     #expect(times.count == 10 && pacer.lit == 22 && pacer.due == nil)
-    #expect(times.first == 1.5)
-    for (a, b) in zip(times, times.dropFirst()) { #expect(abs(b - a - 0.05) < 1e-9) }
-    #expect(times.last! < 2)                            // caught up as the next report is due
+    #expect(times.first == 9)
+    for (a, b) in zip(times, times.dropFirst()) { #expect(abs(b - a - 0.1) < 1e-9) }
+    #expect(times.last! < 10)                           // caught up a third of the way to the next report
 }
 
 @Test func theWaitIsJudgedFromHowFarApartTheReportsHaveCome() {
     var pacer = TickPacer()
     pacer.fit(100)
     pacer.report(0.1, at: 0)
-    pacer.report(0.15, at: 2)                           // 2 s apart: 5 ticks over 2 s
-    #expect(abs(pacer.every - 0.4) < 1e-9)
+    pacer.report(0.15, at: 3)                           // 3 s apart: 5 ticks over 1 s
+    #expect(abs(pacer.every - 0.2) < 1e-9)
     _ = catchUp(&pacer)
-    pacer.report(0.25, at: 6)                           // 4 s apart, averaged with 2: 10 ticks over 3 s
-    #expect(abs(pacer.every - 0.3) < 1e-9)
+    pacer.report(0.25, at: 7)                           // 4 s apart, 3 parts to 3 s's 1: 10 over ⅓ of 3.75 s
+    #expect(abs(pacer.every - 0.125) < 1e-9)
 }
 
 @Test func theTicksNeitherRaceNorStall() {
