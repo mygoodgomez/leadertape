@@ -3871,6 +3871,8 @@ def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     expect(foot).to_contain_text("Test input")
     assert places() == pytest.approx(waiting, abs=0.5)
+    expect(foot).to_have_attribute("aria-description",
+                                   "The interface used to record from. Change it in Settings or on a “New rip”.")
 
 
 def test_the_monitor_button_in_the_browser(record_server, page):
