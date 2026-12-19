@@ -21,6 +21,18 @@ communication systems", 1990; "Digital Audio Restoration", 1998, ch. 5):
 5. Then it runs again on the repaired audio: with the biggest impulses gone, the model fits better and
    smaller ones show.
 
+A buzzy synth (a saw or square wave) is the one kind of music this can't tell from crackle by level alone.
+Nothing in the last 0.67 ms says the edge of its wave is coming, so each edge is as much a surprise to the
+model as a tick, and the synth is already playing, so no band's level jumps. What sets its edges apart is
+that they come at even spacing, and crackle comes at random. So a spike is left alone when three more, each
+standing out as crackle would and within EVEN_DB of its size, sit at equal spacing with it: four in a row,
+with it anywhere among them, at a spacing of 1 to 25 ms (1 kHz down to 40 Hz). (That the others stand out
+too matters: a spike only just over the line would otherwise find three peaks of plain noise, half its size,
+lined up with it at one spacing or another, nearly every time.) Dense crackle lines up like that by chance
+now and then, so a few ticks are left in. It can't see a wave below 40 Hz, a note shorter than four cycles,
+one that swells or fades by more than EVEN_DB within four cycles, or a glide fast enough to move an edge more
+than EVEN_TOL from its place from one cycle to the next.
+
 Each channel is repaired on its own: crackle usually comes from one groove wall. Every sample that isn't
 repaired is left exactly as it was. Every size is a time, so it works the same at any sample rate.
 """
@@ -30,10 +42,10 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.linalg import solve_toeplitz
-from scipy.ndimage import median_filter
+from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
-VERSION = 2             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
+VERSION = 3             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
 # Sizes are times (s), so it works the same at any rate. At 48 kHz they're whole samples: ORDER 32, EDGES 1 and
 # 2, MERGE and FRAME 4, AROUND 48.
 ORDER = 32 / 48000      # the AR model predicts each sample from this much audio before it
@@ -48,6 +60,10 @@ PASSES = 2
 LEVELS = {"gentle": 7.0, "normal": 5.5, "strong": 4.5}   # how many times the residual's level (k)
 ONSET_DB = 10.0         # a band rising this much and staying up starts a sound: left alone
 ONSET_KEEP = 10e-3      # how much of that rise is left alone: about 5 ms either side of the start
+EVEN = (1e-3, 25e-3)    # evenly spaced spikes are a synth's edges, at a spacing in this range (s)...
+EVEN_TOL = 60e-6        # ...each within this of its place...
+EVEN_DB = 6.0           # ...and within this many dB of its size, either way...
+EVEN_RUN = 4            # ...this many in a row, the spike anywhere among them
 
 
 @dataclass
@@ -123,6 +139,31 @@ def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
     return near
 
 
+def _evenly_spaced(e: np.ndarray, line: np.ndarray, at: np.ndarray, sr: int) -> np.ndarray:
+    """For each spike in e at `at`: whether it's one of EVEN_RUN in a row at equal spacing, each over `line`
+    (see the module)."""
+    out = np.zeros(len(at), bool)
+    if not len(at):
+        return out
+    over = np.where(np.abs(e) > line, np.abs(e), 0.0)
+    m = maximum_filter1d(over, 2 * _samples(EVEN_TOL, sr) + 1)          # the largest within EVEN_TOL
+    lags = np.arange(_samples(EVEN[0], sr), _samples(EVEN[1], sr) + 1)
+    reach = (EVEN_RUN - 1) * lags[-1]
+    m = np.concatenate([np.zeros(reach), m, np.zeros(reach)])
+    steps = [j for j in range(1 - EVEN_RUN, EVEN_RUN) if j]
+    rows = [[j for j in range(first, first + EVEN_RUN) if j] for first in range(1 - EVEN_RUN, 1)]
+    lo, hi = 10 ** (-EVEN_DB / 20), 10 ** (EVEN_DB / 20)
+    for i in range(0, len(at), 256):                                    # 256 spikes at a time, to bound memory
+        c = at[i:i + 256]
+        size = np.abs(e[c])[:, None]
+        there = {}
+        for j in steps:
+            v = m[reach + c[:, None] + j * lags]
+            there[j] = (v >= lo * size) & (v <= hi * size)
+        out[i:i + 256] = np.any([np.logical_and.reduce([there[j] for j in row]) for row in rows], axis=0).any(axis=1)
+    return out
+
+
 def _scale(e: np.ndarray, sr: int) -> np.ndarray:
     """The residual's typical level around each sample: the larger of the medians just before and just
     after it (so an impulse doesn't raise its own scale, and the start of a noisy sound does)."""
@@ -174,13 +215,17 @@ def _repair_channel(y: np.ndarray, sr: int, k: float, protect: np.ndarray, chang
         coefs.append(coef)
         if coef is not None:
             e[s:s + block] = lfilter(coef, 1.0, seg)[s - lo:]
-    hot = (np.abs(e) > k * _scale(e, sr)) & ~protect
+    line = k * _scale(e, sr)
+    hot = (np.abs(e) > line) & ~protect
     if not hot.any():
         return 0
     # Runs of flagged residual samples, merged when closer than MERGE apart.
     idx = np.flatnonzero(hot)
     breaks = np.flatnonzero(np.diff(idx) > merge)
     starts, ends = idx[np.r_[0, breaks + 1]], idx[np.r_[breaks, len(idx) - 1]] + 1
+    peaks = np.array([a + int(np.argmax(np.abs(e[a:b]))) for a, b in zip(starts, ends)])
+    music = _evenly_spaced(e, line, peaks, sr)              # a buzzy synth's edges
+    starts, ends = starts[~music], ends[~music]
     count = 0
     for a, b in zip(starts, ends):
         a, b = max(p, a - edge0), min(n - p, b + edge1)     # the impulse itself, plus its edges...

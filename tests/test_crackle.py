@@ -80,8 +80,9 @@ def test_drum_hits_are_left_alone():
 # Music with drums under dense crackle: the test bed decrackle's changes were measured on. Synthetic, so the
 # numbers rank one version of decrackle against another; they can't say how a record will sound.
 
-def groove_music(sr, seed, seconds=8.0):
-    """(2, n) of tones and groove noise, with a kick and a hat every half second, and where each starts."""
+def groove_music(sr, seed, seconds=8.0, drums=True):
+    """(2, n) of tones and groove noise, with a kick and a hat every half second if `drums`, and where each
+    starts."""
     rng = np.random.default_rng(seed)
     n = int(seconds * sr)
     t = np.arange(n) / sr
@@ -95,6 +96,8 @@ def groove_music(sr, seed, seconds=8.0):
         m += sosfilt(butter(8, 20000, "lowpass", fs=sr, output="sos"), noise)
         chans.append(m)
     x = np.stack(chans)
+    if not drums:
+        return x, [], []
     drums = np.zeros(n)
     r = np.random.default_rng(seed + 5)
     kicks, hats = [], []
@@ -170,8 +173,9 @@ def test_kick_attacks_are_left_alone(sr):
 
 @pytest.mark.parametrize("per_second, at_least", [(150, 76.0), (400, 74.0)])
 def test_dense_crackle_is_repaired_and_the_hats_left_alone(per_second, at_least):
-    """Ticks close together aren't taken for the start of a sound (the test bed: 77.1% and 75.1% of them
-    fixed, where 70.7% and 54.5% were before)."""
+    """Ticks close together aren't taken for the start of a sound (the test bed: 77.2% and 74.3% of them
+    fixed, where 70.7% and 54.5% were before). Dense crackle sometimes lines up like a synth's edges by
+    chance, and those ticks are left in: without that guard, 77.1% and 75.1%."""
     fixed, hats = dense_crackle(48000, per_second)
     assert fixed >= at_least
     assert hats == 0, f"{hats} hats were changed by more than the crackle on them"
@@ -179,8 +183,53 @@ def test_dense_crackle_is_repaired_and_the_hats_left_alone(per_second, at_least)
 
 def test_dense_crackle_at_96_khz_as_at_48():
     """Its sizes are times, so at 96 kHz they're as long as at 48 (the test bed: 70.9% of ticks fixed
-    against 77.1%, where 55.4% were before)."""
+    against 77.2%, where 55.4% were before)."""
     at_48, _ = dense_crackle(48000, 150)
     at_96, hats = dense_crackle(96000, 150)
     assert at_96 >= at_48 - 7
     assert hats == 0, f"{hats} hats were changed by more than the crackle on them"
+
+
+def synth(kind, f0, seconds, sr, level=0.12):
+    """A band-limited saw or square wave, with harmonics up to 12 kHz."""
+    t = np.arange(int(seconds * sr)) / sr
+    return sum(level / h * np.sin(2 * np.pi * h * f0 * t) for h in range(1, int(12000 / f0), 2 if kind == "square" else 1))
+
+
+def saw_melody(n, sr, seed=9):
+    """Saw notes of 120 ms at changing pitches, 150 ms apart, each with a 2 ms attack and dying away."""
+    rng = np.random.default_rng(seed)
+    x = np.zeros(n)
+    k = int(0.12 * sr)
+    envelope = np.minimum(1, np.arange(k) / (0.002 * sr)) * np.exp(-np.arange(k) / (0.08 * sr))
+    for i in range(0, n - int(0.2 * sr), int(0.15 * sr)):
+        x[i:i + k] += synth("saw", rng.choice([55, 65.4, 82.4, 110, 130.8]), 0.12, sr)[:k] * envelope
+    return x
+
+
+def highs_changed(x, sr, level):
+    """How much decrackle changes the level above 4 kHz, in dB."""
+    y, _ = crackle.repair(x.astype(np.float32), sr, crackle.LEVELS[level])
+    hp = butter(4, 4000, "highpass", fs=sr, output="sos")
+    return 10 * np.log10(np.sum(sosfilt(hp, y.astype(np.float64)) ** 2) / np.sum(sosfilt(hp, x) ** 2))
+
+
+@pytest.mark.parametrize("sr", [48000, 96000])
+@pytest.mark.parametrize("level", ["gentle", "normal", "strong"])
+def test_buzzy_synths_keep_their_highs(level, sr):
+    """Every edge of a saw or square wave is as much a surprise to the model as a tick is, but they come at
+    even spacing, and crackle comes at random."""
+    tones, _, _ = groove_music(sr, 0, seconds=6.0, drums=False)
+    for name, wave in (("a saw bass at 55 Hz", synth("saw", 55, 6.0, sr)), ("a saw lead at 220 Hz", synth("saw", 220, 6.0, sr)),
+                       ("a square wave at 110 Hz", synth("square", 110, 6.0, sr))):
+        changed = highs_changed(tones + wave, sr, level)
+        assert abs(changed) < 0.5, f"{name} at {level}: above 4 kHz {changed:+.1f} dB"
+
+
+@pytest.mark.parametrize("sr", [48000, 96000])
+@pytest.mark.parametrize("level", ["gentle", "normal", "strong"])
+def test_a_melody_of_short_synth_notes_keeps_its_highs(level, sr):
+    """Its notes' first and last few cycles can't be seen as evenly spaced: a little more is allowed."""
+    tones, _, _ = groove_music(sr, 0, seconds=6.0, drums=False)
+    changed = highs_changed(tones + saw_melody(tones.shape[1], sr), sr, level)
+    assert abs(changed) < 1.0, f"above 4 kHz {changed:+.1f} dB"
