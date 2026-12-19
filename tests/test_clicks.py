@@ -142,6 +142,27 @@ def test_a_big_pop_is_taken_out_not_just_its_peak(sr):
         assert 10 * np.log10(left) < -20, seed
 
 
+def smooth_pop(sr: int) -> np.ndarray:
+    """A pop with no sharp edge: a swing down over 0.2 ms, then back over, 1.25 ms in all."""
+    places = np.array([0, 6, 10, 14, 18, 22, 28, 40, 60]) * sr / 48000
+    return np.interp(np.arange(int(places[-1]) + 1), places, [0, -0.03, -0.18, -0.17, -0.13, 0.1, 0.05, 0.03, 0])
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_smooth_pop_is_found_by_its_treble(sr):
+    """The music's model half predicts a smooth pop, so its two-sided error stays under k; but its treble stands
+    far over the treble around it, so it's a click, and at least 6 dB of it comes out."""
+    x = 0.3 * tone_and_noise(sr, 2.0, seed=4)
+    dirty = x.copy()
+    w = smooth_pop(sr)
+    dirty[0, sr:sr + len(w)] += w
+    dirty[1, sr:sr + len(w)] += 0.9 * w
+    y, _ = clicks.repair(dirty.astype(np.float32), sr, clicks.LEVELS["normal"])
+    near = slice(sr - int(0.002 * sr), sr + int(0.006 * sr))
+    left = np.sum((y[:, near] - x[:, near]) ** 2) / np.sum((dirty[:, near] - x[:, near]) ** 2)
+    assert 10 * np.log10(left) < -6
+
+
 def rough_synth(sr: int, seed: int, seconds: float = 4.0, hz: float = 55.0) -> np.ndarray:
     """(2, n): a rough saw bass, each cycle's edge 0 to 12 dB down at random, over a little noise."""
     rng = np.random.default_rng(seed)

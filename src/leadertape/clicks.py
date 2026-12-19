@@ -11,7 +11,9 @@ millisecond, and in one channel more often than both (it comes from one groove w
    how predictable the music is. A sample is part of a click when this stands K_LOW times above its own level
    0.5 to 3 ms before and after, and a click is a run of such samples whose peak reaches `k` times. Each
    channel is judged on its own; runs that overlap in time are one click, and the other channel is repaired
-   too when it shows the click at ALSO of `k`.
+   too when it shows the click at ALSO of `k`. A big pop with no sharp edge is half predicted by the music's
+   model, so a run is a click too when its treble (over TREBLE) peaks BIG times `k` over the treble's level 2 to
+   20 ms either side.
 2. Keep off the music, two ways, with decrackle's tests. A spike at the start of a sound (a kick's beater, a
    snare) is where some band's level jumps and stays up, and about 5 ms either side of that is left alone
    (crackle._onsets): a click leaves the music around it as it was. And a spike that's one of a row at even
@@ -42,7 +44,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, solve_toeplitz
 from scipy.ndimage import maximum_filter1d, median_filter
-from scipy.signal import lfilter
+from scipy.signal import butter, lfilter, sosfiltfilt
 
 from . import crackle
 
@@ -58,6 +60,9 @@ ALSO = 0.5              # the other channel is repaired too when it shows the cl
 HOLE = 6 / 48000        # shorter gaps inside a click are part of it
 JOIN = 16 / 48000       # clicks of either channel this close are one
 MAX_LEN = 4e-3          # a longer run isn't a click
+BIG = 4.0               # a click is also a run whose treble (over TREBLE) peaks this many times k over the
+TREBLE = 2000.0         # treble's level 2 to 20 ms either side (NEAR_TREBLE): a big, smooth pop the music's model
+NEAR_TREBLE = (2e-3, 20e-3)   # half predicts
 EVEN = (1e-3, 50e-3)    # spikes evenly spaced this far apart are a synth's edges (crackle.evenly_spaced)...
 EVEN_LINE = 5.0         # ...the others in the row standing this many times over their level, at every level
                         # (a stronger level mustn't leave more alone)...
@@ -106,14 +111,14 @@ def _two_sided(y: np.ndarray, sr: int, at: int) -> np.ndarray:
     return m
 
 
-def _level(m: np.ndarray, sr: int, at: int) -> np.ndarray:
+def _level(m: np.ndarray, sr: int, at: int, near: tuple[float, float] = NEAR) -> np.ndarray:
     """m's typical size around each sample: the larger of the medians of its frames just before and just after
     (so a click doesn't raise its own level, and the start of a noisy sound does). Frames fall at multiples of
     FRAME from the start of the recording."""
     frame = _samples(FRAME, sr)
     skip = -at % frame
     frames = (len(m) - skip) // frame
-    a, b = int(NEAR[0] * sr / frame), max(int(NEAR[1] * sr / frame), int(NEAR[0] * sr / frame) + 2)
+    a, b = int(near[0] * sr / frame), max(int(near[1] * sr / frame), int(near[0] * sr / frame) + 2)
     if frames < 2 * b:
         return np.full(len(m), np.abs(m).mean() * 1.2533 + 1e-12)
     lv = np.abs(m[skip:skip + frames * frame]).reshape(frames, frame).mean(axis=1)
@@ -142,6 +147,8 @@ def _found(y: np.ndarray, sr: int, k: float, at: int) -> tuple[list[Click], np.n
     over its level)."""
     n = y.shape[1]
     z = np.array([np.abs(m) / _level(m, sr, at) for m in (_two_sided(ch, sr, at) for ch in y)])
+    treble = sosfiltfilt(butter(4, TREBLE, "highpass", fs=sr, output="sos"), y, axis=1) if n > 64 else y
+    t = np.array([np.abs(h) / _level(h, sr, at, NEAR_TREBLE) for h in treble])
     hole, longest = _samples(HOLE, sr), MAX_LEN * sr
     runs = []                                                # (start, end, channel, peak z)
     for ch, zc in enumerate(z):
@@ -151,6 +158,8 @@ def _found(y: np.ndarray, sr: int, k: float, at: int) -> tuple[list[Click], np.n
         br = np.flatnonzero(np.diff(idx) > hole)
         for s, e in zip(idx[np.r_[0, br + 1]], idx[np.r_[br, len(idx) - 1]] + 1):
             top = float(zc[s:e].max())
+            if t[ch, s:e].max() >= BIG * k:                  # a big pop: a click whatever z says
+                top = max(top, k)
             if top >= ALSO * k and e - s <= longest:
                 runs.append((int(s), int(e), ch, top))
     events: list[list] = []                                  # [start, end, {channel: peak z}]
