@@ -66,7 +66,6 @@ EVEN_DB = 20.0          # ...and within this many dB of its size: a rough synth'
 PRE, POST = 16 / 48000, 40 / 48000   # the window a click is split from the music in, before and after it
 MODEL = 1024 / 48000    # the window's AR model is fitted on this much audio either side of it...
 GUARD = 24 / 48000      # ...leaving out this much next to it
-FLAG = 0.25             # the samples flagged for the split to start from: over this share of the click's peak
 SPREAD = 24 / 48000     # a click that spreads this much past what was flagged isn't sparse: rebuild what was
 ROUNDS = 30             # at most this many rounds to learn each sample's click variance...
 SETTLED = 1e-3          # ...stopping once no sample's click part moves by this share of the music's level
@@ -263,7 +262,8 @@ def _mend(y: np.ndarray, sr: int, click: Click, z: np.ndarray) -> bool:
         if coef is None or var <= 0:
             continue
         zc = z[ch, a:b]
-        hit = maximum_filter1d((zc > max(K_LOW, FLAG * zc.max())).astype(np.uint8), dil).astype(bool)
+        hit = maximum_filter1d((zc > K_LOW).astype(np.uint8), dil).astype(bool)   # all of it: a big pop's level
+                                                                               # dips inside it
         c = _split(y[ch], a, b, coef, var, hit, spread)
         if c is not None and c.any():
             y[ch, a:b] -= c

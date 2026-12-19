@@ -115,6 +115,33 @@ def test_a_click_among_evenly_spaced_spikes_is_repaired(sr, spacing_ms):
     assert [c.channels for c in found if c.start <= p < c.end] == [(0,)]
 
 
+def big_pop(sr: int, seed: int) -> np.ndarray:
+    """A pop from a scratch, 1.6 ms long: big swings either way, then a noisy tail that dies away."""
+    rng = np.random.default_rng(seed)
+    n = int(1.6e-3 * sr)
+    w = 0.03 * np.exp(-np.arange(n) / sr / 0.53e-3) * rng.normal(0, 1, n)
+    head = np.repeat([-0.06, -0.24, -0.1, 0.2, 0.05, 0.07], max(1, round(sr / 48000)))
+    w[:len(head)] += head
+    return w
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_big_pop_is_taken_out_not_just_its_peak(sr):
+    """Inside a big pop the two-sided error's level dips, so all of the pop is split out, not only its peak: what's
+    left of it is at least 20 dB down. (Starting from only the samples over a quarter of its peak left as little as
+    14 dB.)"""
+    for seed in range(3):
+        x = 0.3 * tone_and_noise(sr, 2.0, seed=2)
+        dirty = x.copy()
+        w = big_pop(sr, seed)
+        dirty[0, sr:sr + len(w)] += w
+        dirty[1, sr:sr + len(w)] += 0.8 * w
+        y, _ = clicks.repair(dirty.astype(np.float32), sr, clicks.LEVELS["normal"])
+        near = slice(sr - int(0.002 * sr), sr + int(0.006 * sr))
+        left = np.sum((y[:, near] - x[:, near]) ** 2) / np.sum((dirty[:, near] - x[:, near]) ** 2)
+        assert 10 * np.log10(left) < -20, seed
+
+
 def rough_synth(sr: int, seed: int, seconds: float = 4.0, hz: float = 55.0) -> np.ndarray:
     """(2, n): a rough saw bass, each cycle's edge 0 to 12 dB down at random, over a little noise."""
     rng = np.random.default_rng(seed)
