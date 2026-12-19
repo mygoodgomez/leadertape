@@ -6,9 +6,9 @@ Each comes out as a 32-bit float WAV, in step with the recording, so every split
 still applies. Loudness is set per track when encoding.
 
 Backends:
-- Declick is Leadertape's own targeted repair (clicks.py): it finds clicks by how they differ from drum
-  hits and rebuilds only those samples. ffmpeg's adeclick isn't used: on a techno record, at every setting
-  that removed anything, nearly all it removed was drum transients.
+- Declick is Leadertape's own (clicks.py): it finds the clicks the music can't explain, keeps off drum hits
+  and synths, and splits each click from the music in a few samples around it. ffmpeg's adeclick isn't used:
+  on a techno record, at every setting that removed anything, nearly all it removed was drum transients.
 - Decrackle is Leadertape's own too (crackle.py): it finds the impulses the music can't explain and rebuilds
   only those samples.
 - The limiter (for loudness) is Leadertape's own true-peak limiter (limiter.py); ffmpeg's alimiter only if it
@@ -37,8 +37,8 @@ from . import LeadertapeError, audio, clicks, crackle, events
 LEVELS = ("gentle", "normal", "strong")
 
 # Starting points, to be checked on a genuinely dirty record by listening to the "(removed)" files.
-# Declick levels (how far a spike must stand above its surroundings) are in clicks.LEVELS, decrackle's
-# (how far above the music's unpredictable part) in crackle.LEVELS.
+# Declick's levels and decrackle's (how far above the music's unpredictable part) are in clicks.LEVELS and
+# crackle.LEVELS.
 DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 20 Hz, 48 dB/octave below
 MONO_BASS_HZ = (40.0, 300.0)                                       # where mono bass can start
 
@@ -152,7 +152,7 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
     """The stages to run, in order. (`notes` is for anything about them the report should say.)"""
     stages: list[Stage] = []
     if spec.declick:
-        stages.append(Stage("declick", "targeted", {"threshold_db": clicks.LEVELS[spec.declick]}))
+        stages.append(Stage("declick", "targeted", {"k": clicks.LEVELS[spec.declick]}))
     dehiss_db = float(np.clip(spec.dehiss, 3, 12)) if spec.dehiss else None
     if spec.decrackle:
         stages.append(Stage("decrackle", "crackle", {"k": crackle.LEVELS[spec.decrackle]}))
@@ -299,12 +299,12 @@ def run_fir_pass(src: Path, dest: Path, stages: list[Stage], info: dict) -> None
         return
     if side is mid:                                       # the same filter on every channel: derumble alone
         half = len(mid) // 2
-        run_chunked(src, dest, info, half, lambda x, lead, keep:
+        run_chunked(src, dest, info, half, lambda x, lead, keep, _at:
                     oaconvolve(x, mid[None, :], mode="full", axes=1)[:, half + lead:half + lead + keep])
         return
     half = len(side) // 2
 
-    def process(x, lead, keep):
+    def process(x, lead, keep, _at):
         x = x.astype(np.float64)
         m, s = (x[0] + x[1]) / 2, (x[0] - x[1]) / 2
         s = oaconvolve(s, side, mode="full")[half + lead:half + lead + keep]
@@ -315,8 +315,9 @@ def run_fir_pass(src: Path, dest: Path, stages: list[Stage], info: dict) -> None
 
 
 def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: float = 20.0) -> None:
-    """Rewrite the whole file a chunk at a time. `process(x, lead, keep)` gets a chunk with up to `margin`
-    samples of context either side (`lead` of them before) and returns its `keep` samples from `lead` on."""
+    """Rewrite the whole file a chunk at a time. `process(x, lead, keep, at)` gets a chunk with up to `margin`
+    samples of context either side (`lead` of them before), starting at sample `at` of the file, and returns its
+    `keep` samples from `lead` on."""
     sr, ch = info["sample_rate"], info["channels"]
     step = int(chunk * sr)
     total = int(round(info["duration"] * sr))
@@ -333,7 +334,7 @@ def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: 
                 break
             lead = first - lo
             keep = min(step, x.shape[1] - lead)
-            y = process(x, lead, keep)
+            y = process(x, lead, keep, lo)
             writer.stdin.write(np.ascontiguousarray(y.T, dtype=np.float32).tobytes())
             first += keep
             events.progress(first / total)
@@ -391,7 +392,7 @@ def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, floa
 
 MARGIN = 2.0     # (s) cleaned either side of a stretch, then left out: more than any pass needs at an edge
                  # (derumble's and mono bass's filters, one FIR a channel together, reach 0.5 s each way,
-                 # declick looks 50 ms around a click, decrackle 0.1 s)
+                 # declick 0.3 s (clicks.CONTEXT), decrackle 0.1 s)
 
 
 def passes_of(stages: list[Stage]) -> list[list[Stage]]:
@@ -479,7 +480,8 @@ class Cleaner:
             inputs.append(current)
             out = dest.with_name(f"{dest.stem}-{i}.wav")
             with parts.next():
-                self._pass(i, current, out, info, lambda: noise(i, inputs), count=not keep)
+                self._pass(i, current, out, info, lambda: noise(i, inputs), count=not keep,
+                           at=round(a * info["sample_rate"]))
             if not keep:
                 current.unlink()
             current = out
@@ -501,14 +503,15 @@ class Cleaner:
             self._noise_at = at
         return self._noise[i], self._noise_at
 
-    def _pass(self, i: int, src: Path, dest: Path, info: dict, noise, count: bool) -> None:
-        """Pass i of the chain, src → dest. `noise()` gives what the noise reduction learns from."""
+    def _pass(self, i: int, src: Path, dest: Path, info: dict, noise, count: bool, at: int = 0) -> None:
+        """Pass i of the chain, src → dest, src starting at sample `at` of the recording. `noise()` gives what the
+        noise reduction learns from."""
         group = self.passes[i]
         engine = group[0].engine
         if engine == "fir":
             run_fir_pass(src, dest, group, info)
         elif engine == "targeted":
-            found = run_targeted_pass(src, dest, group[0], info)
+            found = run_targeted_pass(src, dest, group[0], info, at)
             if count:
                 self.clicks += found
         elif engine == "crackle":
@@ -519,20 +522,21 @@ class Cleaner:
             run_ffmpeg_pass(src, dest, group, gap, info, gap_src=gap_src)
 
 
-def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict) -> int:
-    """Declick the whole file a chunk at a time, with context either side: 50 ms for each click, and enough
-    to see a burst of them just beyond the chunk (clicks.NEAR_BURST). Returns the count."""
+def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict, at: int = 0) -> int:
+    """Declick the whole file a chunk at a time, with clicks.CONTEXT either side, src starting at sample `at` of
+    the recording (so it comes out as it would in one go, and as a preview of the same place does). Returns the
+    count."""
     sr = info["sample_rate"]
     found = 0
 
-    def process(x, lead, keep):
+    def process(x, lead, keep, start):
         nonlocal found
-        spots = clicks.detect(x, sr, stage.params["threshold_db"])
+        y, spots = clicks.repair(x, sr, stage.params["k"], at + start)
         found += sum(1 for c in spots if lead <= c.start < lead + keep)
-        return clicks.repair(x, spots)[:, lead:lead + keep]
+        return y[:, lead:lead + keep]
 
     try:
-        run_chunked(src, dest, info, int((clicks.NEAR_BURST + clicks.BURST_WINDOW + 0.05) * sr), process)
+        run_chunked(src, dest, info, int(clicks.CONTEXT * sr), process)
     except LeadertapeError:
         raise LeadertapeError("ffmpeg couldn't write the declicked audio") from None
     return found
@@ -543,7 +547,7 @@ def run_crackle_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
     its AR blocks (20 ms), its onset test (20 ms before a sound, 10 ms after) and each repair need."""
     sr = info["sample_rate"]
 
-    def process(x, lead, keep):
+    def process(x, lead, keep, _at):
         y, _ = crackle.repair(x, sr, stage.params["k"])
         return y[:, lead:lead + keep]
 
