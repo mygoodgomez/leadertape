@@ -1,6 +1,10 @@
 """Crackle repair (crackle.py), which --decrackle uses."""
 
+import functools
+
 import numpy as np
+import pytest
+from scipy.signal import butter, sosfilt
 
 from leadertape import crackle
 
@@ -71,3 +75,112 @@ def test_drum_hits_are_left_alone():
     y, result = crackle.repair(x.astype(np.float32), SR, crackle.LEVELS["normal"])
     changed = 10 * np.log10(np.sum((y - x) ** 2) / np.sum(x ** 2) + 1e-30)
     assert changed < -50, f"{result.repairs} repairs changed the drums by {changed:.1f} dB"
+
+
+# Music with drums under dense crackle: the test bed decrackle's changes were measured on. Synthetic, so the
+# numbers rank one version of decrackle against another; they can't say how a record will sound.
+
+def groove_music(sr, seed, seconds=8.0):
+    """(2, n) of tones and groove noise, with a kick and a hat every half second, and where each starts."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * sr)
+    t = np.arange(n) / sr
+    chans = []
+    for _ in range(2):
+        m = np.zeros(n)
+        for f, a in ((110, .15), (164.8, .1), (220, .08), (329.6, .06), (440, .05), (659, .03), (880, .02), (1320, .01)):
+            m += a * np.sin(2 * np.pi * f * t * (1 + 0.002 * np.sin(2 * np.pi * 5 * t)) + rng.uniform(0, 6.28))
+        w = rng.normal(0, 1, n)                   # groove noise: pink-ish below 500 Hz, hiss above
+        noise = sosfilt(butter(1, 500, "lowpass", fs=sr, output="sos"), w) * 0.02 + w * 0.0015
+        m += sosfilt(butter(8, 20000, "lowpass", fs=sr, output="sos"), noise)
+        chans.append(m)
+    x = np.stack(chans)
+    drums = np.zeros(n)
+    r = np.random.default_rng(seed + 5)
+    kicks, hats = [], []
+    for o in np.arange(0.5, seconds - 0.6, 0.5):
+        # A kick: a sine that drops from 460 to 60 Hz in about 20 ms (its punch), with a beater click. A hat:
+        # 40 ms of noise.
+        i = int(o * sr)
+        k = int(0.3 * sr)
+        tt = np.arange(k) / sr
+        drums[i:i + k] += 0.5 * np.sin(2 * np.pi * np.cumsum(60 + 400 * np.exp(-tt / 0.008)) / sr) * np.exp(-tt / 0.08)
+        b = 24 * sr // 48000
+        drums[i:i + b] += 0.4 * np.hanning(b) * np.where((np.arange(b) * 48000 // sr) % 2, 1, -1)
+        j = i + int(0.25 * sr)
+        h = int(0.04 * sr)
+        drums[j:j + h] += r.normal(0, 0.1, h) * np.exp(-np.arange(h) / (0.008 * sr))
+        kicks.append(i)
+        hats.append(j)
+    return x + drums, kicks, hats
+
+
+def ticks(sr, n, per_second, seed):
+    """Crackle at random times, each tick in one channel or both, between about -35 and -10 dBFS: an impulse
+    through a 1-16 kHz band-pass, so it rings for a few samples. And where each is, (sample, channels)."""
+    rng = np.random.default_rng(seed)
+    times = np.sort(rng.uniform(0.2, n / sr - 0.2, int(per_second * n / sr)))
+    c = np.zeros((2, n))
+    where = []
+    for tt in times:
+        i = int(tt * sr)
+        a = rng.choice([-1, 1]) * 10 ** (rng.uniform(-40, -18) / 20)
+        u = rng.uniform()
+        chs = (0, 1) if u > 0.8 else ((0,) if u < 0.4 else (1,))
+        for ch in chs:
+            c[ch, i] += a
+        where.append((i, chs))
+    return sosfilt(butter(2, [1000, 16000], "bandpass", fs=sr, output="sos"), c, axis=1) * 6, where
+
+
+@functools.cache
+def dense_crackle(sr, per_second):
+    """Crackle repaired over four stretches of groove_music at normal: the share of ticks fixed (their energy
+    down 10 dB or more), and how many hats were changed more than the crackle on them had changed them."""
+    fixed = total = hats = 0
+    for seed in (0, 10, 20, 30):
+        clean, _, hat_at = groove_music(sr, seed)
+        crack, where = ticks(sr, clean.shape[1], per_second, seed + 1)
+        x = (clean + crack).astype(np.float32)
+        y, _ = crackle.repair(x, sr, crackle.LEVELS["normal"])
+        before, after = (x - clean) ** 2, (y - clean) ** 2
+        w = int(0.0015 * sr)
+        for i, chs in where:
+            for ch in chs:
+                total += 1
+                fixed += after[ch, i - 8:i + w].sum() < 0.1 * before[ch, i - 8:i + w].sum()
+        for j in hat_at:
+            h = slice(j, j + int(0.04 * sr))
+            hats += after[:, h].sum() > before[:, h].sum()
+    return 100 * fixed / total, hats
+
+
+@pytest.mark.parametrize("sr", [48000, 96000])
+def test_kick_attacks_are_left_alone(sr):
+    """Over tones and groove noise, as well as over hiss: the start of a sound is left alone wherever in its
+    rise the level happens to jump most."""
+    for seed in (0, 10, 20, 30):
+        x, kicks, _ = groove_music(sr, seed)
+        x = x.astype(np.float32)
+        y, _ = crackle.repair(x, sr, crackle.LEVELS["normal"])
+        attack = int(0.001 * sr)
+        changed = [i / sr for i in kicks if not np.array_equal(y[:, i:i + attack], x[:, i:i + attack])]
+        assert not changed, f"kicks at {changed} s (stretch {seed}) had their first millisecond changed"
+
+
+@pytest.mark.parametrize("per_second, at_least", [(150, 76.0), (400, 74.0)])
+def test_dense_crackle_is_repaired_and_the_hats_left_alone(per_second, at_least):
+    """Ticks close together aren't taken for the start of a sound (the test bed: 77.1% and 75.1% of them
+    fixed, where 70.7% and 54.5% were before)."""
+    fixed, hats = dense_crackle(48000, per_second)
+    assert fixed >= at_least
+    assert hats == 0, f"{hats} hats were changed by more than the crackle on them"
+
+
+def test_dense_crackle_at_96_khz_as_at_48():
+    """Its sizes are times, so at 96 kHz they're as long as at 48 (the test bed: 70.9% of ticks fixed
+    against 77.1%, where 55.4% were before)."""
+    at_48, _ = dense_crackle(48000, 150)
+    at_96, hats = dense_crackle(96000, 150)
+    assert at_96 >= at_48 - 7
+    assert hats == 0, f"{hats} hats were changed by more than the crackle on them"

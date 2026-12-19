@@ -255,6 +255,8 @@ SLOW_WITHOUT_THEM = {
     "test_clean.py": {"test_decrackle_repairs_crackle_and_leaves_the_rest",
                       "test_derumble_removes_rumble_and_leaves_the_kick",
                       "test_targeted_pass_keeps_length_and_alignment"},
+    "test_crackle.py": {"test_kick_attacks_are_left_alone", "test_dense_crackle_is_repaired_and_the_hats_left_alone",
+                        "test_dense_crackle_at_96_khz_as_at_48"},
     "test_levels.py": {"test_bass_peaks_that_nearly_reach_the_top_arent_clipping",
                        "test_a_clipped_track_is_a_thing_to_check", "test_a_quiet_recording_is_a_thing_to_check"},
     "test_live.py": {"test_a_side_is_told_apart", "test_steady_music_isnt_taken_for_the_groove",
