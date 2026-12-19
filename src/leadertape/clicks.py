@@ -65,6 +65,7 @@ SPREAD = 24 / 48000     # a click that spreads this much past what was flagged i
 ROUNDS = 30             # at most this many rounds to learn each sample's click variance...
 SETTLED = 1e-3          # ...stopping once no sample's click part moves by this share of the music's level
 ZERO = 2.0              # a click part under this many times the music's unpredictable level is none: the split
+                        # can't tell it from the music, and the sample stays exactly as it was
 PASSES = 2
 CONTEXT = 0.3           # (s) what a chunk needs either side: the guard's reach, a block and the onset test, twice
 
