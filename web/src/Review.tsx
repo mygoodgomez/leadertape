@@ -543,7 +543,7 @@ function around(t: number, span: number, duration: number): View {
 /** How each kind of check is shown: its heading (one, several) and what it means. */
 // Each kind's name in the left column (short: the tip says what it means), with a count where there are several.
 const KINDS: Record<CheckKind, [string, string?]> = {
-  speed: ["Speed", "The record looks like it was played at the wrong speed, so the track changes are likely wrong too. Record it again at the right speed."],
+  speed: ["Speed", "The turntable's speed. A record played at the wrong speed (a 45 at 33⅓) gets its track changes wrong too: record it again at the right speed. A turntable a little fast or slow, measured from the locked groove, makes every file a little sharp or flat: set its pitch control right, or turn on Correct the turntable's speed in Cleanup."],
   split: ["Track change", "Leadertape isn't sure where one track ends and the next starts. Listen across it and move the end or start if it's wrong."],
   cut_off: ["Cut off?", "The track's length is far off the release's, or it stops without fading out: it may be cut off or run into the next. Listen to its ending and move its start or end if needed."],
   not_found: ["No match", "The track's preview wasn't found where it was placed: it may be the wrong track, or elsewhere in the recording. Listen, and move its start or end if needed."],
@@ -611,7 +611,8 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Volume", go: onCleanup };
     if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
-    if (c.kind === "cleanup" || c.kind === "wow") return { label: "Cleanup", go: onCleanup };
+    const toCleanup = c.kind === "cleanup" || c.kind === "wow" || (c.kind === "speed" && plan.settings.speed.by);
+    if (toCleanup) return { label: "Cleanup", go: onCleanup };
     return null;
   };
 

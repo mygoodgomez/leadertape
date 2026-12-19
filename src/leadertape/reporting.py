@@ -89,7 +89,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
     planned = plan.plan_files() if dry_run else [it.files for it in plan.items]
     peaked = "mp3" if "mp3" in spec.formats else spec.formats[0]     # whose true peak the tracks give
     tracks = []
-    for it, files in zip(plan.items, planned):
+    for i, (it, files) in enumerate(zip(plan.items, planned)):
         seg = it.segment
         folder = plan.folder_of(it)
         tracks.append(ReportTrack(
@@ -99,8 +99,8 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             release=release_of[it.release_id],
             number=(it.track.number or None) if it.track else None,
             position=it.track.position if it.track and it.track.position else "",
-            starts_at=format_time(opts.start + seg.cut_start), length=format_time(seg.file_length)[:-4],
-            vs_release=seg.file_diff if seg.reference else None,
+            starts_at=format_time(opts.start + seg.cut_start), length=format_time(plan.made_length(i))[:-4],
+            vs_release=plan.made_diff(i) if seg.reference else None,
             cleanup=it.clean_stats, lufs_before=it.lufs_before, lufs_after=it.out_lufs,
             gain=it.gain,
             limiting_db=it.limiting_db if it.limiter else None,

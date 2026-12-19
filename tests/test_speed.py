@@ -1,13 +1,19 @@
-"""The turntable's speed, measured from the locked groove (speed.py).
+"""The turntable's speed, measured from the locked groove (speed.py), and corrected as the files are made.
 
 The grooves here are made to behave as a real one does: the noise doesn't repeat from turn to turn, the clicks are
 shaped as a cartridge gives them and placed to a fraction of a sample, and each comes round a little different
 (takes.locked_groove)."""
 
+import json
+import subprocess
+
 import numpy as np
 import pytest
 
-from leadertape import speed as S
+from leadertape import LeadertapeError, archive, audio, cli, events, pipeline, speed as S
+from leadertape.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED
+from leadertape.wow import TimeMap
+from conftest import offline
 import takes as T
 
 
@@ -127,3 +133,193 @@ def test_what_notes_and_things_to_check_say():
     assert S.signed(1.0042) == "+0.42%" and S.signed(0.997) == "−0.30%"
     assert S.corrected(1.0042) == "Speed: slowed by 0.42% (the turntable ran fast, measured from the locked groove)"
     assert S.corrected(0.997, given=True) == "Speed: sped up by 0.30% (the turntable ran slow, given by hand)"
+
+
+# --- which reading for which track -------------------------------------------------------------------------------
+
+def quiet(fn, *a):
+    with events.listening(lambda e: None):
+        return fn(*a)
+
+
+def test_readings_that_agree_are_one_speed_for_every_track(job):
+    """Two sides' readings within 0.05% of each other: their median, for every track, including a side that had no
+    locked groove; readings that disagree (the pitch moved between sides): each side its own, and a track of a side
+    with none isn't corrected."""
+    plan = quiet(pipeline.analyse, job, offline())
+    first, second = plan.items[0].segment, plan.items[1].segment
+    a = (first.cut_start, first.cut_end)
+    b = (second.cut_start, second.cut_end)
+    plan.speed_readings = [reading(1.0040, "A", span=a), reading(1.0044, "B", span=b)]
+    assert [plan.speed_of(i) for i in range(2)] == [pytest.approx(1.0042)] * 2
+    assert plan.speed_text() == "+0.42%" and plan.time_map(0) is None      # (off until it's turned on)
+    plan.set_speed(True)
+    assert plan.time_map(0) == TimeMap(speed=pytest.approx(1.0042)) and plan.made_length(1) == pytest.approx(
+        second.file_length * 1.0042)
+    plan.speed_readings = [reading(1.0040, "A", span=a), reading(1.0100, "B", span=b)]
+    assert [plan.speed_of(i) for i in range(2)] == [1.0040, 1.0100]
+    assert plan.speed_text() == "+0.40% on side A, +1.00% on side B"
+    plan.speed_readings = [reading(1.0040, "A", span=a), reading(0.9970, "", span=(500.0, 600.0))]
+    assert [plan.speed_fix(i) for i in range(2)] == [1.0040, None]
+
+
+def test_the_switch_can_only_be_turned_on_when_its_needed(job):
+    plan = quiet(pipeline.analyse, job, offline())
+    assert plan.speed_readings == [] and plan.speed_why() == NO_SPEED_READING
+    with pytest.raises(LeadertapeError, match="No locked groove"):
+        plan.set_speed(True)
+    plan.speed_readings = [reading(1.0005, "")]
+    assert plan.speed_why() == NO_SPEED and plan.speed_text() is None
+    with pytest.raises(LeadertapeError):
+        plan.set_speed(True)
+    plan.speed_readings = [reading(1.0042, "")]
+    plan.set_speed(True)
+    assert plan.options.fix_speed and plan.speed_fix(0) == 1.0042
+
+
+# --- a rip -------------------------------------------------------------------------------------------------------
+
+SR = 48000
+FAST = 0.004
+
+
+def tone(secs, hz, level=0.3, seed=0):
+    t = np.arange(int(secs * SR)) / SR
+    return level * np.sin(2 * np.pi * hz * t) + T.rng(seed).normal(0, 3e-4, len(t))
+
+
+def fast_side(off=FAST, locked=14.0, lap=None, lengths=(35.0, 20.0), lifted=True):
+    """A side recorded `off` fast (0.4%): its 1 kHz and 1.5 kHz tones, `lengths` long on the record, come out that
+    much sharp and short; then the locked groove, at the platter's lap, and the needle up (unless the recording
+    stopped first: not `lifted`). Mono, at SR."""
+    quiet = lambda secs: T.rng(3).normal(0, T.GROOVE, int(secs * SR))         # the groove between tracks
+    s = 1 + off
+    return np.concatenate([quiet(1.0), tone(lengths[0] / s, 1000 * s), quiet(3.0),
+                           tone(lengths[1] / s, 1500 * s, seed=1)]
+                          + ([T.locked_groove(locked, lap or lap_of("33⅓", off), SR, wow=0.008, flutter=0.0005)]
+                             if locked else [])
+                          + ([T.rng(4).normal(0, T.FLOOR, 3 * SR)] if lifted else []))
+
+
+def write(path, x):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+                    "-ac", "2", "-c:a", "pcm_s24le", str(path)], input=x.astype(np.float32).tobytes(), check=True)
+    return path
+
+
+def rip(tmp_path, x, tracklist="First | TEST Artist | TEST EP | 0:35\nSecond | TEST Artist | TEST EP | 0:20\n",
+        fix=()):
+    rec = write(tmp_path / "TEST fast.wav", x)
+    tl = tmp_path / "tracklist.txt"
+    tl.write_text(tracklist)
+    args = cli.build_parser().parse_args([a for f in fix for a in ("--fix", f)])
+    opts = pipeline.Options(audio=rec, tracklist_file=tl, notify=False, out_root=tmp_path / "out",
+                            fix_speed="speed" in args.fix)
+    opts.output.formats = ["flac"]
+    return quiet(pipeline.analyse, opts, offline())
+
+
+def pitch(path, at: float, secs: float = 8.0) -> float:
+    """The tone's frequency (Hz) in `secs` from `at` s into a file: the FFT's peak, to a fraction of a bin."""
+    info = audio.probe(path)
+    x = audio.decode_mono(path, at, secs, sr=info["sample_rate"]).astype(np.float64)
+    n = len(x)
+    spec = np.abs(np.fft.rfft(x * np.hanning(n), 8 * n))
+    i = int(np.argmax(spec))
+    a, b, c = np.log(spec[i - 1:i + 2])
+    return (i + 0.5 * (a - c) / (a - 2 * b + c)) * info["sample_rate"] / (8 * n)
+
+
+def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
+    """A side recorded 0.4% fast, played into the locked groove: Notes says so, and Things to check. With --fix
+    speed, each file is slowed by the reading as it's made: its tones come out at 1000.0 and 1500.0 Hz, 0.4% longer
+    than from its start to its end, faded where its music starts and ends; and the report, the made lengths and
+    splits.json say so."""
+    plan = rip(tmp_path, fast_side(), fix=("speed",))
+    (r,) = plan.speed_readings
+    assert r.rpm == "33⅓" and r.speed == pytest.approx(1 + FAST, abs=0.0001) and r.after == "Second"
+    assert "The turntable ran 0.40% fast at 33⅓ rpm, measured from the locked groove after “Second”." in plan.notes()
+    (check,) = [t for t, c in plan.to_check() if c.kind == "speed"]
+    assert check.startswith("The turntable ran 0.40% fast at 33⅓ rpm (measured from the locked groove)")
+    assert plan.options.fix_speed and plan.speed_text() == "+0.40%"
+    fades, real = [], audio.encode
+    monkeypatch.setattr(audio, "encode", lambda **kw: (fades.append(kw), real(**kw))[1])
+    quiet(pipeline.render, plan)
+    for i, (it, hz) in enumerate(zip(plan.items, (1000.0, 1500.0))):
+        seg, f = it.segment, it.files["flac"]
+        length = audio.probe(f)["duration"]
+        assert length == pytest.approx((seg.cut_end - seg.cut_start) * r.speed, abs=0.002)
+        assert length == pytest.approx(plan.made_length(i), abs=0.002)
+        assert pitch(f, (seg.music_start - seg.cut_start) * r.speed + 2) == pytest.approx(hz, abs=0.05)
+        assert fades[i]["fade_in"] == pytest.approx((seg.music_start - seg.cut_start) * r.speed)
+        assert fades[i]["fade_out"] == pytest.approx((seg.cut_end - seg.music_end) * r.speed)
+        assert fades[i]["duration"] == pytest.approx(length, abs=0.001)
+    line = "Speed: slowed by 0.40% (the turntable ran fast, measured from the locked groove)"
+    assert line in plan.result.chain and line in plan.report_file.read_text()
+    doc = archive.splits_doc(plan)
+    assert [t["speed"] for t in doc["tracks"]] == [pytest.approx(r.speed, abs=1e-6)] * 2
+    assert json.dumps(doc)
+
+
+def test_with_the_fix_off_the_files_are_as_they_were(job):
+    """A reading, even one off by enough to correct, changes nothing in the files until the correction's on: made
+    with it and without, every file's audio is the same, sample for sample."""
+    job.output.formats = ["flac"]
+    plan = quiet(pipeline.analyse, job, offline())
+    assert plan.speed_readings == []
+
+    def made():
+        quiet(pipeline.render, plan)
+        return [audio.decode_mono(it.files["flac"], sr=audio.probe(it.files["flac"])["sample_rate"]).tobytes()
+                for it in plan.items]
+
+    before = made()
+    plan.speed_readings = [reading(1.0042, "", span=(0.0, plan.info["duration"]))]
+    assert plan.time_map(0) is None and made() == before
+    assert not any(c.startswith("Speed") for c in plan.result.chain)
+    plan.set_speed(True)
+    assert made() != before
+
+
+def test_the_wrong_speed_altogether_isnt_corrected(tmp_path):
+    """A 45 played at 33⅓: its locked groove reads as a right-speed 33⅓, and the tracks are 35% long. That's the
+    wrong speed check's, to record again: the reading says nothing, and the switch can't be turned on."""
+    # (Recorded until the needle's still in the locked groove: with the needle up after it, the last track is found
+    # to end at the lift, so its length isn't the music's.)
+    plan = rip(tmp_path, fast_side(off=100 / 3 / 45 - 1, lap=1.8, lengths=(60.0, 45.0), lifted=False),
+               "First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n", fix=("speed",))
+    (r,) = plan.speed_readings
+    assert r.rpm == "33⅓" and abs(r.error) < 0.0001
+    assert [c.kind for _, c in plan.to_check()].count("speed") == 1
+    assert "45 rpm record played at 33⅓" in next(t for t, c in plan.to_check() if c.kind == "speed")
+    assert not any("turntable" in n.lower() for n in plan.notes())
+    assert plan.speed_why() == WRONG_SPEED and plan.time_map(0) is None
+
+
+def test_with_no_locked_groove_the_length_note_says_to_record_one(tmp_path):
+    """Recorded fast with the needle lifted at the end of the music: no reading, and the length note (every track
+    shorter than the release) says how to get one. With a right-speed reading, it blames the release's times."""
+    plan = rip(tmp_path, fast_side(locked=0.0, lengths=(45.0, 40.0)),
+               "First | TEST Artist | TEST EP | 0:50\nSecond | TEST Artist | TEST EP | 0:45\n")
+    assert plan.speed_readings == []
+    note = plan.length_note()
+    assert note.startswith("Every track is ") and note.endswith(
+        "Let the needle ride the locked groove for 15 seconds at the end of a side, and Leadertape measures the "
+        "speed itself.")
+    plan.speed_readings = [reading(1.00002, "", span=(0.0, plan.info["duration"]))]
+    assert plan.length_note().endswith("The turntable's speed was right (measured from the locked groove), so the "
+                                       "release's times are off.")
+
+
+def test_a_speed_given_by_hand_is_corrected_without_a_reading(tmp_path):
+    """--speed 1.004: for every track, with no locked groove; the report says it was given."""
+    args = cli.build_parser().parse_args(["--speed", "1.004"])
+    assert args.speed == 1.004
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--speed", "1.5"])
+    plan = rip(tmp_path, fast_side(locked=0.0))
+    plan.options.speed = args.speed
+    assert plan.speed_why() is None and [plan.speed_fix(i) for i in range(2)] == [1.004, 1.004]
+    quiet(pipeline.render, plan)
+    assert "Speed: slowed by 0.40% (the turntable ran fast, given by hand)" in plan.result.chain
+    assert pitch(plan.items[0].files["flac"], 10) == pytest.approx(1000.0, abs=0.05)

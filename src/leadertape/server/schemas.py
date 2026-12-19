@@ -120,6 +120,7 @@ class PlanEdit(BaseModel):
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
     eq: EqEdit | None = None                    # given (even as null): the new EQ
     wow: bool | None = None                     # given: correct the off-centre wow (refused when no side needs it)
+    speed: bool | None = None                   # given: correct the turntable's speed (refused when it was right)
     output: OutputEdit | None = None            # given: the new formats, level and names
     covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
 
@@ -770,12 +771,22 @@ class WowSettings(Out):
     why: str | None
 
 
+class SpeedSettings(Out):
+    """Correcting the turntable's speed (speed.py): whether it's on, and what it corrects by, as the switch says it
+    ("+0.42%": the turntable ran that much fast; per side, when the sides disagree). When it can't be turned on (no
+    locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why` says why."""
+    on: bool
+    by: str | None
+    why: str | None
+
+
 class PlanSettings(Out):
     clean: CleanSettings | None
     loud: LoudSettings | None
     eq: EqSettings | None
     output: OutputSettings
     wow: WowSettings
+    speed: SpeedSettings
 
 
 class PlanFolder(Out):

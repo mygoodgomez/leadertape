@@ -14,7 +14,17 @@ const LEVELS: { value: Level; label: string }[] = [
 const HISS = ["off", "4", "6", "8", "10"] as const;
 
 export function cleanupKey(plan: Plan) {
-  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level, plan.settings.wow.on]);
+  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level, plan.settings.wow.on,
+    plan.settings.speed.on]);
+}
+
+/** What Correct the turntable's speed says it does, or why it can't be turned on. */
+export function speedTip(plan: Plan) {
+  const { by, why } = plan.settings.speed;
+  if (!by) return why ?? "The turntable's speed was right";
+  return `Makes each file ${by.startsWith("−") ? "faster" : "slower"} by ${by.replace(/^[+−]/, "")}, as the files are `
+    + "made: the speed the turntable ran off by, measured from the locked groove at the end of the side. Pitch and "
+    + "length change together, as they did on the turntable. Review plays the recording as it is.";
 }
 
 /** What Correct off-centre wow says it does: on which sides, or why it can't be turned on. */
@@ -56,6 +66,7 @@ export function toggleCleaned(plan: Plan, index: number): PlanEdit | null {
 export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: PlanEdit) => void }) {
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
+  const speedBy = plan.settings.speed.by;      // what Correct the turntable's speed corrects by, if it can be on
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
   const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
@@ -100,6 +111,13 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           <span {...help(plan.settings.wow.sides.length ? null : wowTip(plan))}>
             <Switch label="Correct off-centre wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
               onChange={(v) => onEdit({ wow: v })} />
+          </span>
+        </label>
+        <label className="flex min-h-7 items-center justify-between gap-3">
+          <Tip tip={speedTip(plan)}>Correct the turntable's speed{speedBy && ` (${speedBy})`}</Tip>
+          <span {...help(speedBy ? null : speedTip(plan))}>
+            <Switch label="Correct the turntable's speed" checked={plan.settings.speed.on} disabled={!speedBy}
+              onChange={(v) => onEdit({ speed: v })} />
           </span>
         </label>
         <div className={row}>
