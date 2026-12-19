@@ -190,7 +190,7 @@ const CLEANUP_TIPS = {
   repairs: "Short bursts the cleanup took out above 1 kHz: mostly clicks.",
   hits: "How many of those repairs were on drum hits. Many suggests the click repair is too strong: listen to what was removed to be sure.",
   hf: "How much the energy from 8 to 16 kHz changed: the cleanup taking out crackle, or the top end with it.",
-  lf: "How much the energy from 40 to 60 Hz changed: the rumble filter and mono bass at work.",
+  lf: "How much the energy from 40 to 60 Hz changed: the rumble filter at work. (Measured on left and right together, so mono bass, which only takes out what differs between them, doesn't show here.)",
 };
 
 function Cleanup({ cleanup: c, tracks }: { cleanup: ReportCleanup; tracks: ReportTrack[] }) {

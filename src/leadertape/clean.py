@@ -15,7 +15,9 @@ Backends:
   fails.
 - Derumble is Leadertape's own: a zero-phase high-pass (a long symmetric FIR), so it takes rumble out
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
-- Mono bass and dehiss use ffmpeg (a side-channel high-pass, afftdn, with the noise learned from a gap).
+- Mono bass is Leadertape's own too, built the same way: a zero-phase high-pass on the side channel only, so
+  the mid is left exactly as it was and the side keeps its timing against it.
+- Dehiss uses ffmpeg (afftdn, with the noise learned from a gap).
 No plugins are needed.
 """
 
@@ -23,6 +25,7 @@ import functools
 import hashlib
 import json
 import math
+import shutil
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -136,7 +139,7 @@ class LoudSpec:
 @dataclass
 class Stage:
     step: str                           # declick | decrackle | derumble | mono_bass | dehiss
-    engine: str                         # targeted (declick) | crackle | fir (derumble) | ffmpeg
+    engine: str                         # targeted (declick) | crackle | fir (derumble, mono bass) | ffmpeg
     params: dict = field(default_factory=dict)
 
     def describe(self) -> str:
@@ -156,7 +159,7 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
     if spec.derumble:
         stages.append(Stage("derumble", "fir", {"cutoff_hz": DERUMBLE_HZ, "order": DERUMBLE_ORDER}))
     if spec.mono_bass:
-        stages.append(Stage("mono_bass", "ffmpeg", {"below_hz": spec.mono_bass}))
+        stages.append(Stage("mono_bass", "fir", {"below_hz": spec.mono_bass}))
     if dehiss_db:
         stages.append(Stage("dehiss", "ffmpeg", {"nr": dehiss_db, "gs": 8}))
     return stages
@@ -180,11 +183,6 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
 
 def ffmpeg_filter(stage: Stage) -> str:
     p = stage.params
-    if stage.step == "mono_bass":
-        hz = p["below_hz"]
-        # To mid/side, two 2-pole high-passes on the side channel only, back to left/right.
-        return (f"stereotools=mode=lr>ms,highpass=f={hz}:p=2:c=FR,highpass=f={hz}:p=2:c=FR,"
-                "stereotools=mode=ms>lr")
     if stage.step == "dehiss":
         return f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
     raise AssertionError(stage.step)
@@ -213,9 +211,8 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     sr = info["sample_rate"]
     src, dest = src.resolve(), dest.resolve()           # ffmpeg runs in dest's folder
     gap_src = (gap_src or src).resolve()
-    chain = [s for s in stages if not (s.step == "mono_bass" and info["channels"] != 2)]
-    nr_at = next((i for i, s in enumerate(chain) if s.step == "dehiss"), None)
-    filters = [ffmpeg_filter(s) for s in chain]
+    nr_at = next((i for i, s in enumerate(stages) if s.step == "dehiss"), None)
+    filters = [ffmpeg_filter(s) for s in stages]
     out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
     if nr_at is None:
         args = ["-i", str(src), "-af", float_filters(*filters), *out]
@@ -242,29 +239,79 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
         dest.with_suffix(".cmds").unlink(missing_ok=True)
 
 
-# --- derumble -----------------------------------------------------------------------------------------
+# --- derumble and mono bass ---------------------------------------------------------------------------
+
+def butterworth_highpass(f: np.ndarray, cutoff_hz: float, order: int) -> np.ndarray:
+    """A Butterworth high-pass's magnitude at frequencies `f`: −3 dB at the cutoff, 6 × order dB/octave below."""
+    with np.errstate(divide="ignore"):
+        return 1 / np.sqrt(1 + (cutoff_hz / f) ** (2 * order))
+
 
 @functools.lru_cache
-def derumble_fir(sample_rate: int, cutoff_hz: float, order: int) -> np.ndarray:
-    """A zero-phase high-pass: a Butterworth's magnitude (−3 dB at the cutoff) with no phase shift, as a
-    symmetric FIR a second long, so it's as sharp at any sample rate. Its only cost is that it rings a
-    little before a sudden sound, at the frequencies it removes."""
+def zero_phase_fir(sample_rate: int, highpasses: tuple[tuple[float, int], ...]) -> np.ndarray:
+    """A zero-phase high-pass: the Butterworth magnitudes of `highpasses` ((cutoff Hz, order) each) multiplied
+    together, with no phase shift, as a symmetric FIR a second long, so it's as sharp at any sample rate. Its
+    only cost is that it rings a little before a sudden sound, at the frequencies it removes."""
     n = sample_rate | 1                                   # odd: symmetric about the middle tap
     f = np.fft.rfftfreq(n, 1 / sample_rate)
-    with np.errstate(divide="ignore"):
-        mag = 1 / np.sqrt(1 + (cutoff_hz / f) ** (2 * order))
+    mag = np.ones_like(f)
+    for cutoff_hz, order in highpasses:
+        mag *= butterworth_highpass(f, cutoff_hz, order)
     mag[0] = 0.0
     return np.fft.fftshift(np.fft.irfft(mag, n)) * np.blackman(n)
 
 
-def run_fir_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
-    """Derumble the whole file, a chunk at a time, with half the filter's length of context either side,
-    so it comes out the same as filtering it in one go: in step and the same length."""
+def derumble_fir(sample_rate: int, cutoff_hz: float, order: int) -> np.ndarray:
+    """Derumble's filter: a Butterworth's magnitude, −3 dB at the cutoff, with no phase shift."""
+    return zero_phase_fir(sample_rate, ((cutoff_hz, order),))
+
+
+def mono_bass_highpasses(below_hz: float) -> tuple[tuple[float, int], ...]:
+    """Mono bass's filter on the side: a 2nd-order Butterworth's magnitude squared, 1 / (1 + (fc / f)^4), −6 dB
+    at the cutoff and 24 dB/octave below (the magnitude of the two 2-pole high-passes it was once made of)."""
+    return ((below_hz, 2), (below_hz, 2))
+
+
+def fir_filters(stages: list[Stage], info: dict) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """The fir pass's stages as one filter for the mid and one for the side (None: left as it is). Derumble is
+    on both; mono bass multiplies its magnitude into the side's, so the pass is one convolution per channel. On
+    a recording that isn't stereo there's no side, and mono bass does nothing."""
+    mid = tuple((s.params["cutoff_hz"], s.params["order"]) for s in stages if s.step == "derumble")
+    side = mid
+    if info["channels"] == 2:
+        for s in stages:
+            if s.step == "mono_bass":
+                side += mono_bass_highpasses(s.params["below_hz"])
+    sr = info["sample_rate"]
+    h_mid = zero_phase_fir(sr, mid) if mid else None
+    return h_mid, (h_mid if side == mid else zero_phase_fir(sr, side))
+
+
+def run_fir_pass(src: Path, dest: Path, stages: list[Stage], info: dict) -> None:
+    """Derumble and mono bass over the whole file, a chunk at a time, with half the filters' length of context
+    either side, so it comes out the same as filtering it in one go: in step and the same length. With mono bass,
+    the left and right are made mid and side, filtered apart, and made left and right again: with derumble off,
+    the mid comes through as it was, sample for sample."""
     from scipy.signal import oaconvolve
-    h = derumble_fir(info["sample_rate"], stage.params["cutoff_hz"], stage.params["order"])
-    half = len(h) // 2
-    run_chunked(src, dest, info, half,
-                lambda x, lead, keep: oaconvolve(x, h[None, :], mode="full", axes=1)[:, half + lead:half + lead + keep])
+    mid, side = fir_filters(stages, info)
+    if mid is None and side is None:
+        shutil.copyfile(src, dest)                         # mono bass on a recording with no side
+        return
+    if side is mid:                                       # the same filter on every channel: derumble alone
+        half = len(mid) // 2
+        run_chunked(src, dest, info, half, lambda x, lead, keep:
+                    oaconvolve(x, mid[None, :], mode="full", axes=1)[:, half + lead:half + lead + keep])
+        return
+    half = len(side) // 2
+
+    def process(x, lead, keep):
+        x = x.astype(np.float64)
+        m, s = (x[0] + x[1]) / 2, (x[0] - x[1]) / 2
+        s = oaconvolve(s, side, mode="full")[half + lead:half + lead + keep]
+        m = m[lead:lead + keep] if mid is None else oaconvolve(m, mid, mode="full")[half + lead:half + lead + keep]
+        return np.stack([m + s, m - s])
+
+    run_chunked(src, dest, info, half, process)
 
 
 def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: float = 20.0) -> None:
@@ -343,8 +390,8 @@ def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, floa
 
 
 MARGIN = 2.0     # (s) cleaned either side of a stretch, then left out: more than any pass needs at an edge
-                 # (derumble's filter reaches 0.5 s each way, declick looks 50 ms around a click,
-                 # decrackle 0.1 s)
+                 # (derumble's and mono bass's filters, one FIR a channel together, reach 0.5 s each way,
+                 # declick looks 50 ms around a click, decrackle 0.1 s)
 
 
 def passes_of(stages: list[Stage]) -> list[list[Stage]]:
@@ -459,7 +506,7 @@ class Cleaner:
         group = self.passes[i]
         engine = group[0].engine
         if engine == "fir":
-            run_fir_pass(src, dest, group[0], info)
+            run_fir_pass(src, dest, group, info)
         elif engine == "targeted":
             found = run_targeted_pass(src, dest, group[0], info)
             if count:
@@ -506,44 +553,30 @@ def run_crackle_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
         raise LeadertapeError("ffmpeg couldn't write the decrackled audio") from None
 
 
-def read_segment(path: Path, start: float | None, end: float | None, info: dict, af: str | None = None) -> np.ndarray:
-    """Float32 samples at the recording's rate and channel count, shape (channels, n). With a filter
-    `af`, it runs from 2 s earlier so the filter has settled by `start`."""
+def read_segment(path: Path, start: float | None, end: float | None, info: dict) -> np.ndarray:
+    """Float32 samples at the recording's rate and channel count, shape (channels, n)."""
     ch, sr = info["channels"], info["sample_rate"]
-    preroll = 0
-    if af and start:
-        preroll = int(round(min(2.0, start) * sr))
-        start -= preroll / sr
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error"]
     if start is not None:
         args += ["-ss", f"{start:.6f}"]
     if end is not None:
         args += ["-to", f"{end:.6f}"]
     args += ["-i", str(path)]
-    if af:
-        args += ["-af", float_filters(af)]
     args += ["-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
     proc = subprocess.run(args, capture_output=True)
     if proc.returncode != 0:
         raise LeadertapeError(f"ffmpeg couldn't read {path.name}: {proc.stderr.decode(errors='replace')[-300:]}")
     x = np.frombuffer(proc.stdout, dtype=np.float32)
-    return x[: len(x) // ch * ch].reshape(-1, ch).T[:, preroll:]
-
-
-def reference_filter(stages: list[Stage], info: dict) -> str | None:
-    """The plain filters in the chain that shift the phase of the bass (mono bass). Applied to the original
-    before comparing, so the shift isn't mistaken for something removed. (Derumble shifts nothing: what it
-    takes out is rumble, and counts as removed.)"""
-    linear = [ffmpeg_filter(s) for s in stages if s.step == "mono_bass" and info["channels"] == 2]
-    return ",".join(linear) or None
+    return x[: len(x) // ch * ch].reshape(-1, ch).T
 
 
 def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0, length: float | None = None) -> int:
     """How many samples the cleaned file is shifted from the original (0 when aligned). The cleaned file can be
     `length` s of it from `offset` s on.
 
-    Phase-only correlation above 500 Hz: the mono-bass filter shifts the phase of bass notes, which
-    would fool a plain correlation of bass-heavy music into seeing a delay."""
+    Phase-only correlation of the mid (the mean of the channels), above 500 Hz, away from the low end that
+    derumble and mono bass take out. It can't see the side's timing: mono bass, the one step that filters the
+    side on its own, leaves the mid exactly as it was, so its own tests check the side is in step."""
     lags = []
     for frac in (0.2, 0.5, 0.8):
         t = (info["duration"] if length is None else length) * frac
@@ -577,10 +610,10 @@ FRAME = 0.002               # 2 ms frames for finding repairs and drum hits
 
 
 def track_stats(original: Path, cleaned: Path, start: float, end: float, info: dict,
-                removed_file: Path | None = None, ref_filter: str | None = None, offset: float = 0.0) -> TrackCleanStats:
-    """Compare the cleaned track with the original, a chunk at a time; optionally save the difference.
-    `ref_filter` (from reference_filter) is applied to the original first. The cleaned file starts `offset` s
-    into the original."""
+                removed_file: Path | None = None, offset: float = 0.0) -> TrackCleanStats:
+    """Compare the cleaned track with the original, a chunk at a time; optionally save the difference. Every
+    step leaves what it doesn't take out in step, so the difference is what was taken out. The cleaned file
+    starts `offset` s into the original."""
     from scipy.signal import butter, sosfilt, welch
 
     sr, ch = info["sample_rate"], info["channels"]
@@ -601,7 +634,7 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
         t = start
         while t < end - 0.01:
             t1 = min(t + 20.0, end)
-            a = read_segment(original, t, t1, info, ref_filter)
+            a = read_segment(original, t, t1, info)
             b = read_segment(cleaned, t - offset, t1 - offset, info)
             n = min(a.shape[1], b.shape[1])
             a, b = a[:, :n].astype(np.float64), b[:, :n].astype(np.float64)
