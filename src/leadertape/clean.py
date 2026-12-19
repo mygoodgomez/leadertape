@@ -17,7 +17,8 @@ Backends:
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
 - Mono bass is Leadertape's own too, built the same way: a zero-phase high-pass on the side channel only, so
   the mid is left exactly as it was and the side keeps its timing against it.
-- Dehiss uses ffmpeg (afftdn, with the noise learned from a gap).
+- Dehiss uses ffmpeg (afftdn), with the noise's shape and level learned from a gap: afftdn learns the shape
+  itself, but not the level, which Leadertape measures and gives it (`afftdn_noise_floor`).
 No plugins are needed.
 """
 
@@ -174,6 +175,8 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
             d["detector"] = clicks.VERSION
         if s.step == "decrackle":
             d["detector"] = crackle.VERSION
+        if s.step == "dehiss":
+            d["version"] = HISS_VERSION
         data.append(d)
     data.append(gap)
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -181,11 +184,73 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
 
 # --- ffmpeg stages ------------------------------------------------------------------------------------
 
-def ffmpeg_filter(stage: Stage) -> str:
+HISS_VERSION = 2              # how dehiss runs (2: given the hiss's level): cleaned audio made before is made again
+HISS_AT_DB = -50.0            # the hiss is turned to this level for afftdn (its own default), and back after...
+HISS_MARGIN_DB = 3.0          # ...with the noise floor set this far above it: at the floor exactly, afftdn falls
+                              # short of the dB asked for (6.5 of 8 on plain noise); a starting point, set by ear
+
+
+def ffmpeg_filter(stage: Stage, hiss_db: float | None = None) -> str:
+    """The stage as ffmpeg filters. Dehiss is given the hiss's level, `hiss_db` (`afftdn_noise_floor`), when it's
+    known: the audio is turned up or down so the hiss sits at HISS_AT_DB, afftdn's noise floor is set there (plus
+    HISS_MARGIN_DB), and the audio is turned back by as much. afftdn learns only the noise's shape and keeps its
+    floor at −50 dB whatever the record, so without this, a quiet record's music is taken for hiss and a noisy
+    record's hiss is left. Turning the audio, not the floor, keeps the floor in afftdn's range (−80 to −20 dB)
+    and makes the filter act alike on every rip; the chain runs in float, so nothing clips in between."""
     p = stage.params
     if stage.step == "dehiss":
-        return f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
+        denoise = f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
+        if hiss_db is None:
+            return denoise
+        gain = HISS_AT_DB - hiss_db
+        return (f"volume={gain:.3f}dB:precision=float,{denoise}:nf={HISS_AT_DB + HISS_MARGIN_DB:g},"
+                f"volume={-gain:.3f}dB:precision=float")
     raise AssertionError(stage.step)
+
+
+def afftdn_bands(sr: int) -> tuple[int, int, np.ndarray, list[int]]:
+    """afftdn's frames at `sr`, as af_afftdn.c sets them up: (hop, window length, the window, and the FFT bins
+    that bound its 15 noise bands)."""
+    hop = sr // 80                                           # sample_advance
+    win = 3 * hop                                            # window_length
+    nfft = 1 << int(win).bit_length()                        # fft_length2
+    window = np.sqrt(8.0 / (9.0 * nfft)) * np.sin(np.arange(win) * np.pi / win) ** 2
+    centre = [80]
+    for _ in range(14):                                      # the band centres, rounded as config_input() does
+        c = round(1.5 * centre[-1] + 5.0)
+        if c < 1000:
+            c = 10 * (c // 10)
+        elif c < 5000:
+            c = 50 * ((c + 20) // 50)
+        elif c < 15000:
+            c = 100 * ((c + 45) // 100)
+        else:
+            c = 1000 * ((c + 495) // 1000)
+        centre.append(c)
+    hz = [c / 1.224745 for c in centre] + [centre[-1] * 1.224745]
+    edges = [min(nfft, nfft * min(round(h), sr // 2) // sr) for h in hz]
+    return hop, win, window, edges
+
+
+def afftdn_noise_floor(noise: np.ndarray, sr: int) -> float | None:
+    """The noise floor (dB, as afftdn's `nf` counts it) of `noise`, (channels, n): the mean of the 15 band levels
+    afftdn measures when it learns a noise, which af_afftdn.c's set_noise_profile() subtracts, keeping only the
+    shape. afftdn has one floor for every channel, so it's the mean over them. None for too little audio, or
+    digital silence."""
+    hop, win, window, edges = afftdn_bands(sr)
+    if noise.shape[1] < win + 4 * hop:
+        return None
+    nfft = 1 << int(win).bit_length()
+    floor = (1 << 48) * np.exp(-23.025558369790467) * 0.5 * (window ** 2).sum()
+    levels = []
+    for x in noise:
+        frames = np.lib.stride_tricks.sliding_window_view(x.astype(np.float64), win)[::hop] * window * (1 << 23)
+        power = (np.abs(np.fft.rfft(frames, nfft, axis=1)) ** 2).mean(axis=0)
+        bands = np.array([power[edges[i]:max(edges[i] + 1, edges[i + 1])].mean() for i in range(15)])
+        if not np.all(bands > 0):
+            return None
+        levels.append(np.mean(10 * np.log10(bands / floor) - 100))
+    return float(np.mean(levels))
 
 
 @functools.lru_cache
@@ -212,7 +277,10 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float
     src, dest = src.resolve(), dest.resolve()           # ffmpeg runs in dest's folder
     gap_src = (gap_src or src).resolve()
     nr_at = next((i for i, s in enumerate(stages) if s.step == "dehiss"), None)
-    filters = [ffmpeg_filter(s) for s in stages]
+    hiss_db = None
+    if nr_at is not None and gap:                         # the hiss's level, over what afftdn learns from (below)
+        hiss_db = afftdn_noise_floor(read_segment(gap_src, gap[0] + 0.05, gap[1] - 0.05, info), sr)
+    filters = [ffmpeg_filter(s, hiss_db if s.step == "dehiss" else None) for s in stages]
     out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
     if nr_at is None:
         args = ["-i", str(src), "-af", float_filters(*filters), *out]
@@ -777,7 +845,8 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
         if any(s.step == "dehiss" for s in stages):
             gap = find_gap(segments, offset, db)
             chain.append(f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
-                         "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile")
+                         "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile, "
+                         "at a level not measured on this record")
         if spec.tracks:
             chain.append("cleaned tracks: " + ", ".join(str(n) for n in sorted(spec.tracks)))
     if loud:
