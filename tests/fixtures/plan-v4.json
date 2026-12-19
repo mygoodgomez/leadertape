@@ -183,7 +183,7 @@
   "uncertain": [],
   "discogs_hint_given": true,
   "chain": [
-   "declick (Leadertape: k 14.0)",
+   "declick (Leadertape: k 20.0)",
    "decrackle (Leadertape: k 7.0)",
    "derumble (Leadertape: cutoff_hz 20, order 8)",
    "dehiss (ffmpeg: nr 8.0, gs 8)",
@@ -201,7 +201,7 @@
    "step": "declick",
    "engine": "targeted",
    "params": {
-    "k": 14.0
+    "k": 20.0
    }
   },
   {

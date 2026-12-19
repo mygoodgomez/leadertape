@@ -248,7 +248,7 @@ leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 |---|---|---|
 | `--clean [light\|standard\|heavy]` | a preset (plain `--clean` is standard): light is derumble + gentle declick, standard adds a normal declick, heavy adds decrackle and 8 dB dehiss | see above; the step options below override it |
 | `--derumble` | removes rumble below 20 Hz; kick and bass are untouched, in shape as well as level | Leadertape's own zero-phase high-pass (below) |
-| `--declick [gentle\|normal\|strong]` | removes clicks: what the music either side can't explain, standing 20 / 14 / 10 times above its level, that doesn't start a new sound and isn't one of a row at even spacing | Leadertape's own (below) |
+| `--declick [gentle\|normal\|strong]` | removes clicks: what the music either side can't explain, standing 28 / 20 / 14 times above its level, that doesn't start a new sound and isn't one of a row at even spacing | Leadertape's own (below) |
 | `--decrackle [gentle\|normal\|strong]` | repairs crackle: the many small ticks between the clicks | Leadertape's own, targeted (see below) |
 | `--dehiss [3–12]` | reduces surface noise and hiss by up to that many dB (default 8) | ffmpeg `afftdn`, with the noise learned from the longest clean stretch of groove noise: a gap between tracks, the lead-in or the run-out |
 | `--mono-bass [Hz]` | makes the bass mono below 100 Hz (or Hz); removes vertical rumble. Never in a preset | Leadertape's own zero-phase high-pass, on the side channel only (below) |
