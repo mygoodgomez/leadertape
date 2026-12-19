@@ -39,8 +39,7 @@
    "name": "{position} {artist} - {title}",
    "folder": "Vinyl Rips {date}",
    "archive": true
-  },
-  "fix_wow": true
+  }
  },
  "items": [
   {
@@ -55,7 +54,6 @@
     "release_id": "TEST Artist — TEST EP",
     "index": 0
    },
-   "match": null,
    "segment": {
     "music_start": 0.98,
     "music_end": 61.01,
@@ -113,7 +111,6 @@
     "release_id": "TEST Artist — TEST EP",
     "index": 1
    },
-   "match": null,
    "segment": {
     "music_start": 63.99,
     "music_end": 109.02,
@@ -153,7 +150,6 @@
      "title": "First",
      "artist": "TEST Artist",
      "duration": 60.0,
-     "clip_url": null,
      "position": ""
     },
     {
@@ -161,7 +157,6 @@
      "title": "Second",
      "artist": "TEST Artist",
      "duration": 45.0,
-     "clip_url": null,
      "position": ""
     }
    ],
@@ -170,7 +165,10 @@
    "source_url": null,
    "label": null,
    "style_hints": [],
-   "format": ""
+   "format": "",
+   "art_file": null,
+   "barcode": "",
+   "catnos": []
   }
  },
  "report": {
@@ -185,7 +183,7 @@
   "uncertain": [],
   "discogs_hint_given": true,
   "chain": [
-   "declick (Leadertape: threshold_db 20.0)",
+   "declick (Leadertape: k 20.0)",
    "decrackle (Leadertape: k 7.0)",
    "derumble (Leadertape: cutoff_hz 20, order 8)",
    "dehiss (ffmpeg: nr 8.0, gs 8)",
@@ -203,7 +201,7 @@
    "step": "declick",
    "engine": "targeted",
    "params": {
-    "threshold_db": 20.0
+    "k": 20.0
    }
   },
   {
@@ -239,48 +237,9 @@
  "peaks_file": "/TEST/cache/8209eef11059660f/peaks-0.000.npy",
  "overrides": {},
  "result": null,
- "made_files": [],
- "leftovers": [],
  "version": 4,
  "started": 1796339508.357475,
  "release_order": [
   "TEST Artist — TEST EP"
- ],
- "wow": [
-  {
-   "side": "A",
-   "rpm": "33⅓",
-   "lap_hz": 0.5573,
-   "coef": [
-    0.0021,
-    0.0006,
-    -0.0002,
-    0.0014,
-    0.0004,
-    0.0001,
-    0.0002,
-    0.0,
-    0.0,
-    -0.0001,
-    0.0,
-    0.0
-   ],
-   "span": [
-    0.78,
-    109.22
-   ],
-   "depth": [
-    0.0025,
-    0.0032
-   ],
-   "peak_cents": 5.9,
-   "clear": 8.4,
-   "tracks_agree": true,
-   "trusted": true,
-   "covered": [
-    0.02,
-    0.98
-   ]
-  }
  ]
 }

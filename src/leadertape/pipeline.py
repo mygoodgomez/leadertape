@@ -522,8 +522,7 @@ def render(plan: Plan) -> Path:
                 if it.cleaned:
                     removed = (plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
                                if opts.keep_removed else None)
-                    it.clean_stats = clean.track_stats(src, source, start, end, info, removed,
-                                                       clean.reference_filter(stages, info), offset)
+                    it.clean_stats = clean.track_stats(src, source, start, end, info, removed, offset)
                     for w in clean.stat_warnings(it.clean_stats):
                         report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
         tags = tagging.Tags(title=title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,

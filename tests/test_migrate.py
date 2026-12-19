@@ -152,6 +152,22 @@ def test_a_plan_set_to_a_plugins_decrackle_uses_leadertapes_own():
     assert len(plan.report.chain) == 1 and plan.report.cleanup_notes == []
 
 
+@pytest.mark.parametrize("db, level", [(24.0, "gentle"), (20.0, "normal"), (16.0, "strong")])
+def test_a_plan_from_before_the_new_declick_keeps_its_level(db, level):
+    """Version 4's declick has levels of another kind (`k`): a plan set to declick keeps its level by name, and its
+    report's chain line follows."""
+    from leadertape import clicks
+    d = fixture("plan-v3.json")
+    d["stages"] = [{**s, "params": {"threshold_db": db}} if s["step"] == "declick" else s for s in d["stages"]]
+    d["report"]["chain"] = [f"declick (Leadertape: threshold_db {db})" if line.startswith("declick (") else line
+                            for line in d["report"]["chain"]]
+    plan = Plan.from_dict(d)
+    stage = next(s for s in plan.stages if s.step == "declick")
+    assert stage.params == {"k": clicks.LEVELS[level]}
+    assert f"declick (Leadertape: k {clicks.LEVELS[level]})" in plan.report.chain
+    assert not any("threshold_db" in line for line in plan.report.chain)
+
+
 def test_the_current_plan_fixture_loads_as_saved():
     d = fixture(f"plan-v{migrate.PLAN_VERSION}.json")
     plan = Plan.from_dict(d)
@@ -160,12 +176,13 @@ def test_the_current_plan_fixture_loads_as_saved():
 
 
 def test_a_plan_from_before_the_wow_was_measured_has_no_readings_and_doesnt_correct_it():
-    plan = Plan.from_dict(fixture("plan-v3.json"))
-    assert plan.wow == [] and not plan.options.fix_wow and plan.time_map(0) is None
-    now = Plan.from_dict(fixture("plan-v4.json"))
+    for name in ("plan-v3.json", "plan-v4.json"):
+        plan = Plan.from_dict(fixture(name))
+        assert plan.wow == [] and not plan.options.fix_wow and plan.time_map(0) is None
+    now = Plan.from_dict(fixture("plan-v5.json"))
     (side,) = now.wow
     assert side.side == "A" and side.fixable and now.options.fix_wow
-    assert now.time_map(0).wow == side and now.to_dict()["wow"] == fixture("plan-v4.json")["wow"]
+    assert now.time_map(0).wow == side and now.to_dict()["wow"] == fixture("plan-v5.json")["wow"]
 
 
 def test_a_rip_from_before_its_checksum_was_kept_has_none():

@@ -65,14 +65,40 @@ def _plan_3(d: dict) -> dict:
             "report": report}
 
 
+DECLICK_LEVELS = {24.0: "gentle", 20.0: "normal", 16.0: "strong"}   # version 3's declick levels (dB)
+
+
 def _plan_4(d: dict) -> dict:
-    """4: each side's once-a-turn wow is measured (wow.py), and can be corrected. A plan from before has no readings,
+    """4: declick finds clicks by what the music can't explain, and its levels are how far above that (`k`), not
+    dB over the level around a spike (`threshold_db`). A plan set to declick keeps its level by name: its stage
+    and its report's chain line follow."""
+    from . import clicks
+
+    stages, lines = [], {}
+    for st in d.get("stages", []):
+        params = st.get("params", {})
+        if st.get("step") == "declick" and "threshold_db" in params:
+            db = float(params["threshold_db"])
+            name = DECLICK_LEVELS.get(db) or min(DECLICK_LEVELS.items(), key=lambda kv: abs(kv[0] - db))[1]
+            old = f"declick (Leadertape: threshold_db {params['threshold_db']})"
+            st = {**st, "params": {"k": clicks.LEVELS[name]}}
+            lines[old] = f"declick (Leadertape: k {clicks.LEVELS[name]})"
+        stages.append(st)
+    if not lines:
+        return d
+    report = {**d.get("report", {})}
+    report["chain"] = [lines.get(line, line) for line in report.get("chain", [])]
+    return {**d, "stages": stages, "report": report}
+
+
+def _plan_5(d: dict) -> dict:
+    """5: each side's once-a-turn wow is measured (wow.py), and can be corrected. A plan from before has no readings,
     and the correction off."""
     return {**d, "wow": [], "options": {**d.get("options", {}), "fix_wow": False}}
 
 
-PLAN_VERSION = 4
-PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4}       # version n → a function from version n to n + 1
+PLAN_VERSION = 5
+PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5}       # version n → a function from version n to n + 1
 
 
 def _job_6(d: dict) -> dict:
