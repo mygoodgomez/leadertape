@@ -16,6 +16,7 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 | `site/` | leadertape.app: a Cloudflare Worker serving the home page and the update feed |
 | `tests/` | The engine's tests, and the page's browser tests (Playwright), in pytest |
 | `docs/` | How the Mac app and its releases are set up |
+| `tools/listen/` | A developer tool for comparing cleanups by ear: renders level-matched clips of a recording through the original, `main` and a branch, finds where they differ, and serves a page to listen and give verdicts, blind if wanted (its [README](tools/listen/README.md)). Not part of the app |
 
 
 ## Setting up
