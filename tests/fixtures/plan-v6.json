@@ -1,0 +1,307 @@
+{
+ "recording": "/TEST/TEST recording.aif",
+ "checksum": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6",
+ "info": {
+  "sample_rate": 48000,
+  "channels": 2,
+  "duration": 111.0
+ },
+ "date": "2026-12-03",
+ "options": {
+  "audio": "/TEST/TEST recording.aif",
+  "tracklist_file": "/TEST/tracklist.txt",
+  "tracklist_text": null,
+  "start": 0.0,
+  "out_root": "/TEST/out",
+  "dry_run": false,
+  "notify": false,
+  "refresh": false,
+  "clean": {
+   "derumble": true,
+   "declick": "normal",
+   "decrackle": "gentle",
+   "dehiss": 8.0,
+   "mono_bass": null,
+   "tracks": null
+  },
+  "loud": null,
+  "eq": null,
+  "keep_removed": false,
+  "output": {
+   "formats": [
+    "aiff",
+    "mp3"
+   ],
+   "mp3": "320",
+   "bits": 16,
+   "rate": "max48",
+   "level": "peak",
+   "name": "{position} {artist} - {title}",
+   "folder": "Vinyl Rips {date}",
+   "archive": true
+  },
+  "fix_wow": true,
+  "fix_speed": true,
+  "speed": null
+ },
+ "items": [
+  {
+   "title": "First",
+   "artist": "TEST Artist",
+   "album": "TEST EP",
+   "screen_time": 60.0,
+   "screen_app": "other",
+   "catno": "",
+   "release_id": "TEST Artist — TEST EP",
+   "track": {
+    "release_id": "TEST Artist — TEST EP",
+    "index": 0
+   },
+   "match": null,
+   "segment": {
+    "music_start": 0.98,
+    "music_end": 61.01,
+    "cut_start": 0.78,
+    "cut_end": 61.21,
+    "reference": 60.0,
+    "split_after": {
+     "time": 63.5,
+     "level": -74.28324360914664
+    },
+    "candidates": [
+     {
+      "time": 63.5,
+      "level": -74.28324360914664
+     },
+     {
+      "time": 61.4,
+      "level": -74.24460391239327
+     },
+     {
+      "time": 42.66,
+      "level": -13.44712053425296
+     },
+     {
+      "time": 58.74,
+      "level": -13.433921745069295
+     }
+    ],
+    "flags": [],
+    "abrupt_end": true
+   },
+   "tags": {},
+   "files": {},
+   "gain": 0.0,
+   "out_peak": null,
+   "out_lufs": null,
+   "cleaned": false,
+   "clean_stats": null,
+   "lufs_before": null,
+   "limiter": "",
+   "limiting_db": 0.0,
+   "cap_hit": false,
+   "trim_in": null,
+   "trim_out": null
+  },
+  {
+   "title": "Second",
+   "artist": "TEST Artist",
+   "album": "TEST EP",
+   "screen_time": 45.0,
+   "screen_app": "other",
+   "catno": "",
+   "release_id": "TEST Artist — TEST EP",
+   "track": {
+    "release_id": "TEST Artist — TEST EP",
+    "index": 1
+   },
+   "match": null,
+   "segment": {
+    "music_start": 63.99,
+    "music_end": 109.02,
+    "cut_start": 63.79,
+    "cut_end": 109.22,
+    "reference": 45.0,
+    "split_after": null,
+    "candidates": [],
+    "flags": [],
+    "abrupt_end": true
+   },
+   "tags": {},
+   "files": {},
+   "gain": 0.0,
+   "out_peak": null,
+   "out_lufs": null,
+   "cleaned": false,
+   "clean_stats": null,
+   "lufs_before": null,
+   "limiter": "",
+   "limiting_db": 0.0,
+   "cap_hit": false,
+   "trim_in": null,
+   "trim_out": null
+  }
+ ],
+ "releases": {
+  "TEST Artist — TEST EP": {
+   "artist": "TEST Artist",
+   "album": "TEST EP",
+   "year": "",
+   "genre": "",
+   "total": 0,
+   "tracks": [
+    {
+     "number": 0,
+     "title": "First",
+     "artist": "TEST Artist",
+     "duration": 60.0,
+     "clip_url": null,
+     "position": ""
+    },
+    {
+     "number": 0,
+     "title": "Second",
+     "artist": "TEST Artist",
+     "duration": 45.0,
+     "clip_url": null,
+     "position": ""
+    }
+   ],
+   "art_url": null,
+   "source": "screenshot",
+   "source_url": null,
+   "label": null,
+   "style_hints": [],
+   "format": ""
+  }
+ },
+ "report": {
+  "warnings": [
+   "TEST EP wasn't found; tagged from the screenshot only.",
+   "No preview audio for “First”, so its identity and order aren't checked.",
+   "No preview audio for “Second”, so its identity and order aren't checked."
+  ],
+  "notes": [
+   "Some releases weren't on Apple Music, and no Discogs token is set. A free Discogs token makes vinyl-only lookups faster and more reliable (see the README)."
+  ],
+  "uncertain": [],
+  "discogs_hint_given": true,
+  "chain": [
+   "declick (Leadertape: k 20.0)",
+   "decrackle (Leadertape: k 7.0)",
+   "derumble (Leadertape: cutoff_hz 20, order 8)",
+   "dehiss (ffmpeg: nr 8.0, gs 8)",
+   "noise profile learned from 0:01–0:03"
+  ],
+  "cleanup_notes": [],
+  "cut_off": {},
+  "split_doubts": {},
+  "checks": {},
+  "settled": []
+ },
+ "unrecorded": [],
+ "stages": [
+  {
+   "step": "declick",
+   "engine": "targeted",
+   "params": {
+    "k": 20.0
+   }
+  },
+  {
+   "step": "decrackle",
+   "engine": "crackle",
+   "params": {
+    "k": 7.0
+   }
+  },
+  {
+   "step": "derumble",
+   "engine": "fir",
+   "params": {
+    "cutoff_hz": 20,
+    "order": 8
+   }
+  },
+  {
+   "step": "dehiss",
+   "engine": "ffmpeg",
+   "params": {
+    "nr": 8.0,
+    "gs": 8
+   }
+  }
+ ],
+ "gap": [
+  1.0,
+  3.0
+ ],
+ "cache": "/TEST/cache/8209eef11059660f",
+ "analysis_file": "/TEST/cache/8209eef11059660f/analysis-0.000.npy",
+ "peaks_file": "/TEST/cache/8209eef11059660f/peaks-0.000.npy",
+ "overrides": {},
+ "result": null,
+ "made_files": [],
+ "leftovers": [],
+ "version": 6,
+ "started": 1796339508.357475,
+ "release_order": [
+  "TEST Artist — TEST EP"
+ ],
+ "wow": [
+  {
+   "side": "A",
+   "rpm": "33⅓",
+   "lap_hz": 0.5573,
+   "coef": [
+    0.0021,
+    0.0006,
+    -0.0002,
+    0.0014,
+    0.0004,
+    0.0001,
+    0.0002,
+    0.0,
+    0.0,
+    -0.0001,
+    0.0,
+    0.0
+   ],
+   "span": [
+    0.78,
+    109.22
+   ],
+   "depth": [
+    0.0025,
+    0.0032
+   ],
+   "peak_cents": 5.9,
+   "clear": 8.4,
+   "tracks_agree": true,
+   "trusted": true,
+   "covered": [
+    0.02,
+    0.98
+   ]
+  }
+ ],
+ "speed_readings": [
+  {
+   "side": "A",
+   "rpm": "45",
+   "lap": 1.327759,
+   "speed": 1.004198,
+   "pairs": 14,
+   "spread": 2e-05,
+   "at": [
+    109.52,
+    121.9
+   ],
+   "after": "Second",
+   "span": [
+    0.78,
+    109.22
+   ]
+  }
+ ]
+}

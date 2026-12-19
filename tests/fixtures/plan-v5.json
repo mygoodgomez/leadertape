@@ -40,9 +40,7 @@
    "folder": "Vinyl Rips {date}",
    "archive": true
   },
-  "fix_wow": true,
-  "fix_speed": true,
-  "speed": null
+  "fix_wow": true
  },
  "items": [
   {
@@ -187,7 +185,7 @@
   "uncertain": [],
   "discogs_hint_given": true,
   "chain": [
-   "declick (Leadertape: threshold_db 20.0)",
+   "declick (Leadertape: k 20.0)",
    "decrackle (Leadertape: k 7.0)",
    "derumble (Leadertape: cutoff_hz 20, order 8)",
    "dehiss (ffmpeg: nr 8.0, gs 8)",
@@ -205,7 +203,7 @@
    "step": "declick",
    "engine": "targeted",
    "params": {
-    "threshold_db": 20.0
+    "k": 20.0
    }
   },
   {
@@ -282,25 +280,6 @@
    "covered": [
     0.02,
     0.98
-   ]
-  }
- ],
- "speed_readings": [
-  {
-   "side": "A",
-   "rpm": "45",
-   "lap": 1.327759,
-   "speed": 1.004198,
-   "pairs": 14,
-   "spread": 2e-05,
-   "at": [
-    109.52,
-    121.9
-   ],
-   "after": "Second",
-   "span": [
-    0.78,
-    109.22
    ]
   }
  ]

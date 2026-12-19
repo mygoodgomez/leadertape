@@ -212,6 +212,45 @@ def test_previews(job, tmp_path):
         preview.preview(long_plan, 0, 90, "original", tmp_path / "long.wav")
 
 
+def test_removed_with_mono_bass_is_only_the_sides_bass(job, tmp_path):
+    """With mono bass alone, what's removed (heard as Removed, and saved in removed/) is the side's low end and
+    nothing else: no mid at all, and next to nothing of the side well above the cutoff, which mono bass leaves in
+    step. The Removed preview and the removed/ file are the same."""
+    import subprocess
+    from scipy.signal import welch
+    from leadertape import clean, preview
+    info = audio.probe(job.audio)
+    m = clean.read_segment(job.audio, None, None, info)[0].astype(np.float64)
+    side = 0.3 * np.roll(m, 37)                         # a wide copy: the side has music at every frequency
+    x = np.stack([m + side, m - side]).astype(np.float32)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(info["sample_rate"]), "-ac", "2",
+                    "-i", "pipe:0", "-c:a", "pcm_s24be", str(job.audio)],
+                   input=np.ascontiguousarray(x.T).tobytes(), check=True)
+    job.clean, job.keep_removed = clean.CleanSpec(mono_bass=100), True
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    assert [s.step for s in plan.stages] == ["mono_bass"]
+    heard = preview.preview(plan, 10.0, 20.0, "removed", tmp_path / "removed.wav", level_match=False)
+    r = clean.read_segment(heard, None, None, audio.probe(heard)).astype(np.float64)
+    quiet(pipeline.render, plan)
+    it = plan.items[0]
+    start = plan.offset + it.segment.cut_start
+    kept = plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
+    saved = clean.read_segment(kept, 10.0 - start, 20.0 - start, audio.probe(kept)).astype(np.float64)
+    assert saved.shape == r.shape and np.abs(saved - r).max() < 1e-4          # the same, to 16 bits
+    o = clean.read_segment(plan.recording, 10.0, 20.0, plan.info).astype(np.float64)
+    for z in (r, saved):
+        assert np.abs(z.mean(axis=0)).max() < 1e-4                              # no mid
+    sr = plan.info["sample_rate"]
+
+    def side(z, lo, hi):
+        """The side's level from lo to hi Hz (dB)."""
+        f, p = welch((z[0] - z[1]) / 2, sr, nperseg=sr)
+        return 10 * np.log10(p[(f >= lo) & (f < hi)].sum())
+
+    assert side(r, 400, sr / 2) < side(o, 400, sr / 2) - 40                    # little above 4 × the cutoff
+    assert side(r, 30, 50) == pytest.approx(side(o, 30, 50), abs=0.5)           # the side's bass: taken out
+
+
 def test_slow_child_gets_its_input():
     got = events.run(["sh", "-c", "sleep 0.6; cat"], input="hello", text=True)
     assert got.returncode == 0 and got.stdout == "hello"

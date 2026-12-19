@@ -1017,11 +1017,12 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             return {"times": []}
         if not 0 < end - start <= 120:
             raise LeadertapeError("Look for clicks in at most 2 minutes at a time.")
-        margin = clean.clicks.NEAR_BURST + clean.clicks.BURST_WINDOW + 0.05      # to see a burst just out of view
+        margin = clean.clicks.CONTEXT                       # what declick needs to see either side
         lo = max(0.0, start - margin)
         x = clean.read_segment(plan.recording, lo, end + margin, plan.info)
         sr = plan.info["sample_rate"]
-        times = [lo + c.start / sr for c in clean.clicks.detect(x, sr, stage.params["threshold_db"])]
+        _, found = clean.clicks.repair(x, sr, stage.params["k"], round(lo * sr))
+        times = [lo + c.start / sr for c in found]
         return {"times": [round(t, 4) for t in times if start <= t <= end]}
 
     @app.get("/api/jobs/{job_id}/spots")
@@ -1432,7 +1433,7 @@ def plain_cleanup(plan: Plan) -> list[str]:
     """The cleanup and loudness steps in plain words, for the page."""
     out = []
     for s in plan.stages:
-        level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("threshold_db")), "")
+        level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("k")), "")
         out.append({
             "declick": f"Click repair ({level or 'custom'})",
             "decrackle": f"Crackle repair ({next((k for k, v in clean.crackle.LEVELS.items() if v == s.params.get('k')), 'custom')})",

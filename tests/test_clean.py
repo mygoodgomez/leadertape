@@ -53,9 +53,10 @@ def test_plan_order():
     spec = clean.CleanSpec(derumble=True, declick="normal", decrackle="strong", dehiss=6, mono_bass=100)
     stages = clean.plan(spec, notes)
     assert [s.step for s in stages] == ["declick", "decrackle", "derumble", "mono_bass", "dehiss"]
-    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "ffmpeg", "ffmpeg"] and not notes
+    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "fir", "ffmpeg"] and not notes
     assert stages[1].params == {"k": crackle.LEVELS["strong"]} and stages[-1].params["nr"] == 6
-    assert len(clean.passes_of(stages)) == 4      # declick and decrackle are passes of their own
+    assert [[s.step for s in p] for p in clean.passes_of(stages)] == [      # declick and decrackle are passes of
+        ["declick"], ["decrackle"], ["derumble", "mono_bass"], ["dehiss"]]   # their own; derumble, mono bass one
 
 
 def test_decrackle_repairs_crackle_and_leaves_the_rest(tmp_path):
@@ -121,7 +122,7 @@ def test_derumble_removes_rumble_and_leaves_the_kick(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "pipe:0",
                     "-c:a", "pcm_s24be", str(src)], input=x.T.tobytes(), check=True)
     info = audio.probe(src)
-    clean.run_fir_pass(src, out, clean.plan(clean.CleanSpec(derumble=True), [])[0], info)
+    clean.run_fir_pass(src, out, clean.plan(clean.CleanSpec(derumble=True), []), info)
     y = clean.read_segment(out, None, None, info).astype(np.float64)
     x = clean.read_segment(src, None, None, info).astype(np.float64)
     assert y.shape == x.shape
@@ -134,6 +135,120 @@ def test_derumble_removes_rumble_and_leaves_the_kick(tmp_path):
     assert 10 * np.log10(((kick(y) - kick(x)) ** 2).sum() / (kick(x) ** 2).sum()) < -40
     assert np.abs(y).max() <= np.abs(x).max()
     assert clean.alignment_lag(src, out, info) == 0
+
+
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+@pytest.mark.parametrize("hz", [40, 100, 300])
+def test_mono_bass_filter_has_the_old_magnitude_and_no_phase(sr, hz):
+    """The side's filter: a 2nd-order Butterworth's magnitude squared, as the two 2-pole high-passes it was made
+    of, at any rate and any cutoff the setting allows, but symmetric: no phase shift."""
+    h = clean.zero_phase_fir(sr, clean.mono_bass_highpasses(hz))
+    assert len(h) == sr | 1 and np.allclose(h, h[::-1])
+    f = np.fft.rfftfreq(8 * len(h), 1 / sr)
+    db = 20 * np.log10(np.abs(np.fft.rfft(h, 8 * len(h))) + 1e-12)
+    at = lambda k: db[np.argmin(np.abs(f - k * hz))]
+    assert at(1) == pytest.approx(-6.02, abs=0.05)
+    assert at(0.5) == pytest.approx(-24.6, abs=0.2)
+    assert at(2) == pytest.approx(-0.53, abs=0.02) and at(4) == pytest.approx(-0.03, abs=0.01)
+    assert abs(at(20)) < 0.001
+
+
+def stereo_file(path: Path, left: np.ndarray, right: np.ndarray, sr: int) -> Path:
+    """A stereo 32-bit float WAV, so the samples are kept exactly."""
+    x = np.stack([left, right]).astype(np.float32)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(path)], input=np.ascontiguousarray(x.T).tobytes(), check=True)
+    return path
+
+
+def tone_at(z: np.ndarray, hz: float, sr: int) -> tuple[float, float]:
+    """(amplitude, phase in degrees) of the sine at `hz` in z, by least squares."""
+    t = np.arange(len(z)) / sr
+    (a, b), *_ = np.linalg.lstsq(np.stack([np.sin(2 * np.pi * hz * t), np.cos(2 * np.pi * hz * t)], axis=1), z,
+                                 rcond=None)
+    return float(np.hypot(a, b)), float(np.degrees(np.arctan2(b, a)))
+
+
+def cleaned_whole(src: Path, workdir: Path, spec: "clean.CleanSpec") -> tuple[np.ndarray, np.ndarray]:
+    """The whole of src cleaned as a rip cleans it (a Cleaner's span), and the original, both float64."""
+    info = audio.probe(src)
+    out, offset = clean.Cleaner(src, workdir, clean.plan(spec, []), None, []).span(0.0, info["duration"])
+    assert offset == 0.0
+    return clean.read_segment(src, None, None, info).astype(np.float64), \
+        clean.read_segment(out, None, None, audio.probe(out)).astype(np.float64)
+
+
+def kicks(n: int, sr: int) -> np.ndarray:
+    """Kicks, a 55 Hz body and a click, twice a second, and a 1 kHz tone: the mid's music."""
+    music = 0.05 * np.sin(2 * np.pi * 1000 * np.arange(n) / sr)
+    for s in range(sr // 4, n - sr, sr // 2):
+        k = np.arange(int(0.3 * sr))
+        music[s:s + len(k)] += 0.5 * np.sin(2 * np.pi * 55 * k / sr) * np.exp(-k / (0.07 * sr))
+        music[s:s + 20] += 0.2
+    return music
+
+
+@pytest.mark.parametrize("hz", [100, 300])
+def test_mono_bass_leaves_the_mid_and_keeps_the_side_in_step(tmp_path, hz):
+    """Over a recording longer than a chunk: the mid comes through as it was, sample for sample; the side keeps
+    its level and timing above the cutoff and loses what's below it. The span checks alignment_lag, but that
+    only sees the mid, so the side's timing is checked here: under 1° at twice the cutoff (one sample is 1.5° at
+    200 Hz)."""
+    from scipy.signal import oaconvolve
+    sr = 48000
+    n = sr * 45
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(2)
+    mid = kicks(n, sr) + rng.normal(0, 0.01, n)
+    side = 0.2 * np.sin(2 * np.pi * 2 * hz * t) + 0.2 * np.sin(2 * np.pi * hz / 2 * t) + rng.normal(0, 0.001, n)
+    src = stereo_file(tmp_path / "TEST wide.wav", mid + side, mid - side, sr)
+    x, y = cleaned_whole(src, tmp_path, clean.CleanSpec(mono_bass=hz))
+    assert y.shape == x.shape                                          # the same length
+    assert np.abs((y[0] + y[1]) / 2 - (x[0] + x[1]) / 2).max() < 1e-6  # the mid, to float precision
+    s_in, s_out = ((z[0] - z[1]) / 2 for z in (x, y))
+    h = clean.zero_phase_fir(sr, clean.mono_bass_highpasses(hz))
+    whole = oaconvolve(s_in, h)[len(h) // 2:len(h) // 2 + n]
+    assert np.abs(s_out - whole).max() < 1e-5                          # chunked: the same as in one go
+    inner = slice(sr, n - sr)                                          # away from the ends
+    a_in, p_in = tone_at(s_in[inner], 2 * hz, sr)
+    a_out, p_out = tone_at(s_out[inner], 2 * hz, sr)
+    assert 20 * np.log10(a_out / a_in) == pytest.approx(-0.53, abs=0.05)
+    assert abs((p_out - p_in + 180) % 360 - 180) < 1.0                 # in step with the mid
+    below = 20 * np.log10(tone_at(s_out[inner], hz / 2, sr)[0] / tone_at(s_in[inner], hz / 2, sr)[0])
+    assert below == pytest.approx(-24.6, abs=0.5)                      # below the cutoff: gone
+
+
+def test_mono_bass_does_nothing_to_a_mono_recording(tmp_path):
+    src = tmp_path / "TEST tone.wav"
+    sr = 48000
+    x = (0.3 * np.sin(2 * np.pi * 50 * np.arange(5 * sr) / sr)).astype(np.float32)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(src)], input=x.tobytes(), check=True)
+    a, b = cleaned_whole(src, tmp_path, clean.CleanSpec(mono_bass=100))
+    assert np.array_equal(a, b)
+
+
+def test_derumble_and_mono_bass_are_both_applied(tmp_path):
+    """Both are fir stages, next to each other, so they run as one pass: neither may be left out of it."""
+    from scipy.signal import oaconvolve
+    sr = 48000
+    n = sr * 25
+    t = np.arange(n) / sr
+    rumble = 0.05 * np.sin(2 * np.pi * 8 * t)
+    mid = kicks(n, sr) + rumble
+    side = rumble + 0.2 * np.sin(2 * np.pi * 50 * t) + 0.2 * np.sin(2 * np.pi * 400 * t)
+    src = stereo_file(tmp_path / "TEST wide rumble.wav", mid + side, mid - side, sr)
+    spec = clean.CleanSpec(derumble=True, mono_bass=100)
+    assert [[s.step for s in p] for p in clean.passes_of(clean.plan(spec, []))] == [["derumble", "mono_bass"]]
+    x, y = cleaned_whole(src, tmp_path, spec)
+    inner = slice(sr, n - sr)
+    m_in, m_out, s_in, s_out = (((z[0] + c * z[1]) / 2)[inner] for c in (1, -1) for z in (x, y))
+    change = lambda hz, a, b: 20 * np.log10(tone_at(b, hz, sr)[0] / tone_at(a, hz, sr)[0])
+    assert change(8, m_in, m_out) < -40 and change(8, s_in, s_out) < -40        # derumble, on both
+    assert change(50, s_in, s_out) == pytest.approx(-24.6, abs=0.5)             # mono bass, on the side
+    assert abs(change(400, s_in, s_out)) < 0.05 and abs(change(1000, m_in, m_out)) < 0.01
+    h = clean.derumble_fir(sr, clean.DERUMBLE_HZ, clean.DERUMBLE_ORDER)
+    assert np.abs(m_out - oaconvolve(x.mean(axis=0), h)[len(h) // 2:len(h) // 2 + n][inner]).max() < 1e-5
 
 
 @pytest.mark.parametrize("lufs,tp,expect", [
@@ -169,11 +284,85 @@ def test_ffmpeg_pass_stays_aligned(tmp_path):
     src = tmp_path / "TEST tone.aif"
     sine_file(src)
     info = audio.probe(src)
-    stages = clean.plan(clean.CleanSpec(mono_bass=100, dehiss=8), [])
+    stages = clean.plan(clean.CleanSpec(dehiss=8), [])
     out = tmp_path / "out.wav"
     clean.run_ffmpeg_pass(src, out, stages, (0.5, 2.0), info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 0.001
     assert clean.alignment_lag(src, out, info) == 0
+
+
+def float_file(path: Path, x: np.ndarray, sr: int) -> None:
+    """(channels, n) as a 32-bit float WAV, so a level far below 24 bits' floor survives."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(len(x)), "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(path)], input=x.T.astype(np.float32).tobytes(), check=True)
+
+
+def dehissed(tmp_path: Path, x: np.ndarray, sr: int = 48000) -> np.ndarray:
+    """x through dehiss at 8 dB, the noise learned from 1–4 s of it, as (channels, n)."""
+    src, out = tmp_path / "in.wav", tmp_path / "out.wav"
+    float_file(src, x, sr)
+    info = audio.probe(src)
+    clean.run_ffmpeg_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), []), (1.0, 4.0), info)
+    return clean.read_segment(out, None, None, info).astype(np.float64)
+
+
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+def test_the_hiss_level_afftdn_drops(sr):
+    """afftdn_noise_floor gives the level afftdn learns from a noise and throws away: −45.0 dB for white noise at
+    −42 dBFS, at any rate."""
+    x = np.random.default_rng(1).normal(0, 10 ** (-42 / 20), (2, 4 * sr))
+    assert clean.afftdn_noise_floor(x, sr) == pytest.approx(-45.0, abs=0.1)
+
+
+@pytest.mark.parametrize("hiss_dbfs", [-30, -50, -70])
+def test_dehiss_takes_the_db_asked_for_however_loud_the_hiss(tmp_path, hiss_dbfs):
+    """Plain hiss comes out 8 dB quieter (within 0.5 dB) at any level. Before afftdn was given the level, it was
+    0, 7.5 and 8 dB at these."""
+    sr = 48000
+    x = np.random.default_rng(2).normal(0, 10 ** (hiss_dbfs / 20), (2, 10 * sr))
+    y = dehissed(tmp_path, x, sr)
+    a, b = 5 * sr, 9 * sr
+    assert 10 * np.log10(np.mean(x[:, a:b] ** 2) / np.mean(y[:, a:b] ** 2)) == pytest.approx(8.0, abs=0.5)
+
+
+def test_dehiss_is_alike_at_any_recording_level(tmp_path):
+    """The same hiss and quiet sound recorded 20 dB lower come out the same, 20 dB lower: the audio is turned to
+    one level for afftdn and back, so a quiet rip is treated as a loud one is."""
+    sr = 48000
+    rng = np.random.default_rng(4)
+    x = rng.normal(0, 10 ** (-60 / 20), (2, 8 * sr))
+    t = np.arange(8 * sr) / sr
+    x[:, 5 * sr:] += 10 ** (-40 / 20) * np.sin(2 * np.pi * 3000 * t[5 * sr:])
+    full = dehissed(tmp_path, x, sr)
+    quiet = dehissed(tmp_path, x / 10, sr) * 10
+    assert 10 * np.log10(np.sum((quiet - full) ** 2) / np.sum(full ** 2)) < -40
+
+
+def test_dehiss_keeps_a_quiet_sound_over_the_hiss(tmp_path):
+    """A quiet sound (band noise at 2.6–3.4 kHz) over hiss at −70 dBFS keeps its level within 1 dB when it's 20 dB
+    over the hiss in its band, and loses under 3 dB when it's only 10 dB over. Before afftdn was given the level,
+    both lost about 8 dB, as if they were hiss."""
+    from scipy.signal import butter, sosfiltfilt
+
+    sr, n = 48000, 12 * 48000
+    band = butter(4, [2600, 3400], "bandpass", fs=sr, output="sos")
+    power = lambda y: np.mean(sosfiltfilt(band, y) ** 2)
+    for over, at_least in ((20, -1.0), (10, -3.0)):
+        rng = np.random.default_rng(3)
+        hiss = rng.normal(0, 10 ** (-70 / 20), (2, n))
+        sound = sosfiltfilt(band, rng.normal(0, 1, n))
+        sound[:6 * sr] = 0
+        sound *= np.sqrt(power(hiss[0]) * 10 ** (over / 10) / power(sound[6 * sr:]))
+        y = dehissed(tmp_path, hiss + sound, sr).mean(axis=0)[7 * sr:11 * sr]
+        s = sound[7 * sr:11 * sr]
+        assert 20 * np.log10(np.dot(y, s) / np.dot(s, s)) > at_least, over
+
+
+def test_dehiss_version_cleans_again(monkeypatch):
+    stages = clean.plan(clean.CleanSpec(dehiss=8), [])
+    before = clean.chain_key(stages, (1.0, 4.0))
+    monkeypatch.setattr(clean, "HISS_VERSION", clean.HISS_VERSION + 1)
+    assert clean.chain_key(stages, (1.0, 4.0)) != before
 
 
 def test_loudness_meter(tmp_path):
@@ -201,13 +390,13 @@ def test_targeted_declick_fixes_clicks_and_leaves_drums(tmp_path):
     assert len(clicks.detect(x, sr, clicks.LEVELS["normal"])) == 0        # the hats aren't clicks
     found = clicks.detect(dirty, sr, clicks.LEVELS["normal"])
     assert len(found) == len(spots)
-    y = clicks.repair(dirty, found)
+    y, done = clicks.repair(dirty, sr, clicks.LEVELS["normal"])
     for p in spots:
         assert np.abs(y - x)[:, p - 24:p + 30].max() < 0.3 * np.abs(dirty - x)[:, p - 24:p + 30].max()
-    untouched = np.ones(n, bool)
-    for c in found:
-        untouched[c.start:c.end] = False
-    assert np.array_equal(y[:, untouched], dirty[:, untouched])          # nothing else changes
+    untouched = np.ones((2, n), bool)
+    for c in done:
+        untouched[list(c.channels), c.start:c.end] = False
+    assert np.array_equal(y[untouched], dirty[untouched])                 # nothing else changes
 
 
 def test_targeted_pass_keeps_length_and_alignment(tmp_path):
@@ -215,7 +404,7 @@ def test_targeted_pass_keeps_length_and_alignment(tmp_path):
     sine_file(src, seconds=45)                               # crosses a 20 s chunk boundary
     info = audio.probe(src)
     out = tmp_path / "out.wav"
-    clean.run_targeted_pass(src, out, clean.Stage("declick", "targeted", {"threshold_db": 20.0}), info)
+    clean.run_targeted_pass(src, out, clean.Stage("declick", "targeted", {"k": 14.0}), info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 1e-4
     assert clean.alignment_lag(src, out, info) == 0
 
@@ -251,32 +440,32 @@ def click(x: np.ndarray, sr: int, s: float) -> None:
     x[:, p:p + 6] += np.array([0.6, -0.5, 0.4, -0.3, 0.2, -0.1])
 
 
-def test_a_gritty_synth_is_not_clicks():
-    """Spikes that come in bursts, as a synth's do, are the music; a click on its own (even 1.5 s from the
-    synth) is still a click. Without the burst rule the synth is nearly a hundred clicks."""
+@pytest.mark.parametrize("level", ["gentle", "normal", "strong"])
+def test_a_gritty_synth_is_not_clicks(level, monkeypatch):
+    """Spikes that come evenly spaced, as a synth's do, are the music; a click on its own (even 1.5 s from the
+    synth) is still a click. Without that test the synth is nearly a hundred clicks."""
     from leadertape import clicks
     sr = 48000
     x = gritty_synth(sr, 8, (3.0, 5.0), np.random.default_rng(4))
     for s in (0.7, 1.5, 6.5, 7.4):
         click(x, sr, s)
-    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])]
+    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS[level])]
     assert found == pytest.approx([0.7, 1.5, 6.5, 7.4], abs=0.002)
-    burst = clicks.BURST
-    try:
-        clicks.BURST = 10 ** 6                                   # no burst rule
-        assert len(clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])) > 80
-    finally:
-        clicks.BURST = burst
+    monkeypatch.setattr(clicks.crackle, "evenly_spaced", lambda e, line, at, sr, *rest: np.zeros(len(at), bool))
+    assert len(clicks.detect(x.astype(np.float32), sr, clicks.LEVELS[level])) > 80
 
 
 def test_clicks_close_together_are_still_clicks():
-    """A double click, or a few on a dusty stretch, isn't a burst; a run of them, and those near it, is."""
-    from leadertape.clicks import Click, not_in_bursts
-    sr = 1000
-    at = lambda *ms: [Click(m, m + 2, 30.0) for m in ms]
-    assert not_in_bursts(at(1000, 1040, 3000, 3020, 3060, 3500), sr) == at(1000, 1040, 3000, 3020, 3060, 3500)
-    run = at(*range(5000, 5100, 20))                             # 5 in 100 ms
-    assert not_in_bursts(at(1000, 3900) + run + at(5900, 6200, 8000), sr) == at(1000, 3900, 6200, 8000)
+    """A double click, or a few on a dusty stretch, are all clicks: five within 100 ms too, which the old burst
+    rule took for the music."""
+    from leadertape import clicks
+    sr = 48000
+    x = gritty_synth(sr, 4, (0.0, 0.0), np.random.default_rng(5))
+    at = (1.0, 1.04, 2.0, 2.017, 2.043, 2.06, 2.09, 3.5)
+    for s in at:
+        click(x, sr, s)
+    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])]
+    assert found == pytest.approx(at, abs=0.002)
 
 
 def test_cleaned_audio_is_made_again_when_the_click_detector_changes(monkeypatch):
