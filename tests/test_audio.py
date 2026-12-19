@@ -320,6 +320,54 @@ def test_a_side_change_with_a_long_run_out_is_one_gap():
     assert b + 150 + 90 < timed[1].split_after.time < c - 3
 
 
+def locked_groove(secs: float, rng, rpm=45.0, level=-28.0) -> np.ndarray:
+    """The locked groove at the end of a side: a pop once a turn (on the groove's noise, from `side`)."""
+    x = np.zeros(int(secs * SR8))
+    for k in range(int(secs * rpm / 60)):
+        p = int((0.3 + k * 60 / rpm) * SR8)
+        x[p:p + 400] += pop(level)
+    return x
+
+
+def needle_lift(rng) -> tuple:
+    return ("sound", rng.normal(0, _db(-48), int(1.5 * SR8)))
+
+
+@pytest.mark.parametrize("after", [1.0, 4.0, 120.0])
+def test_the_last_track_ends_at_the_music_when_the_needle_is_lifted_from_the_locked_groove(after):
+    # The needle rode the locked groove for 20 s and was lifted, and the recording went on a little (or
+    # a long time) after. The last track ends where the music does, as when the recording stops in the
+    # groove: not at the lift, with the groove in it.
+    ends = []
+    for lifted in (False, True):
+        rng = np.random.default_rng(8)
+        one, two = beats(60, rng), beats(50, rng)
+        tail = [needle_lift(rng), ("silence", after)] if lifted else []
+        x, (a, b) = side(rng, [("gap", 2.0), one, ("gap", 3.0), two, ("sound", locked_groove(20, rng)), *tail])
+        last_kick = b + (int(50 / (60 / 124)) - 1) * 60 / 124
+        for lengths in ([None, None], [60.0, 50.0]):
+            seg = audio.find_segments(audio.sound_db(x), lengths)[1]
+            assert last_kick + 0.2 < seg.music_end < b + 50 + 0.3
+            assert seg.flags == []                       # nor is the lift's sound more music after it
+            ends.append(seg.music_end)
+    assert max(ends) - min(ends) < 0.1
+
+
+def test_a_fade_into_the_locked_groove_ends_as_it_does_when_the_needle_is_lifted():
+    # A fade-out keeps its tail until it reaches the groove's noise, whether the recording stops in the
+    # groove or goes on after the needle is lifted.
+    ends = []
+    for lifted in (False, True):
+        rng = np.random.default_rng(9)
+        music = beats(40, rng)
+        music[-int(4 * SR8):] *= np.logspace(0, -3, int(4 * SR8))    # the last 4 s fade by 60 dB
+        tail = [needle_lift(rng), ("silence", 5.0)] if lifted else []
+        x, (a,) = side(rng, [("gap", 2.0), music, ("sound", locked_groove(15, rng, rpm=100 / 3)), *tail])
+        ends.append(audio.find_segments(audio.sound_db(x), [None])[0].music_end)
+    assert a + 37.5 < ends[0] < a + 40.3                              # into the fade, and no groove
+    assert abs(ends[1] - ends[0]) < 0.1
+
+
 def test_a_fade_into_silence_keeps_its_tail():
     # No run-out recorded: the music fades out, then the needle's off the record. The fade isn't groove noise.
     rng = np.random.default_rng(6)
