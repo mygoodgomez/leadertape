@@ -14,7 +14,7 @@ export type OutputLevel = "peak" | "as-recorded";
 export type RecordPhase = "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
 export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up";
 export type AdviceLevel = "restart" | "fix" | "info";
-export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 /** What's happening anywhere, for the title bar and the sidebar: one request for both. */
 export interface Activity {
@@ -364,7 +364,7 @@ export interface Plan {
 /** A thing to check: an uncertain split or a warning. */
 export interface PlanCheck {
   text: string;
-  kind: "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+  kind: "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
   track: number | null;
   at: number | null;
 }
@@ -377,6 +377,7 @@ export interface PlanEdit {
   cleanup?: CleanupEdit | null;
   loud?: LoudEdit | null;
   eq?: EqEdit | null;
+  wow?: boolean | null;
   output?: OutputEdit | null;
   covers?: Record<string, string | null>;
 }
@@ -408,6 +409,7 @@ export interface PlanSettings {
   loud: LoudSettings | null;
   eq: EqSettings | null;
   output: OutputSettings;
+  wow: WowSettings;
 }
 
 export interface PlanTrack {
@@ -802,4 +804,11 @@ export interface TracklistText {
 export interface TrimEdit {
   start?: number | null;
   end?: number | null;
+}
+
+/** Correcting the off-centre wow (wow.py): whether it's on, and the sides it corrects: those whose wow was measured, trusted and deep enough to hear ("" for a recording of one side). With none, it can't be turned on, and `why` says so. */
+export interface WowSettings {
+  on: boolean;
+  sides: string[];
+  why: string | null;
 }

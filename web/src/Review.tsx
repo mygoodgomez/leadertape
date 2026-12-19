@@ -117,11 +117,12 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
     return () => player.stop();
   }, [job.id, setError]);
 
-  // With nothing to clean there's nothing removed, and with no EQ either, nothing but the original to hear.
+  // With nothing to clean there's nothing removed, and with no EQ or wow correction either, nothing but the
+  // original to hear.
   useEffect(() => {
     if (variant === "removed" && !plan.settings.clean) setVariant("original");
-    if (variant === "cleaned" && !plan.settings.clean && !plan.settings.eq) setVariant("original");
-  }, [plan.settings.clean, plan.settings.eq, variant]);
+    if (variant === "cleaned" && !plan.settings.clean && !plan.settings.eq && !plan.settings.wow.on) setVariant("original");
+  }, [plan.settings.clean, plan.settings.eq, plan.settings.wow.on, variant]);
 
   // The EQ is played in the page (not baked into the audio from the server), on Cleaned only: Original is
   // the recording without the cleanup or the EQ.
@@ -344,7 +345,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const current = editing ?? selected?.track ?? null;
   const cleaning = !!plan.settings.clean;
   const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
-  const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
+  const nothingToHear = cleaning || eq || plan.settings.wow.on ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
   const r = plan.releases.length, n = plan.tracks.length;
   const counts = `${r} release${r === 1 ? "" : "s"} · ${n} track${n === 1 ? "" : "s"}`;
   // The recording: its file, when the rip was started, and what's on it.
@@ -395,7 +396,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
           <Timecode tracks={plan.tracks} />
           <Segmented label="What to hear" value={variant} onChange={setVariant}
             options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
-              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning), disabled: nothingToHear },
+              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning, plan.settings.wow.on), disabled: nothingToHear },
               { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
           {view && (
             <div className="ml-auto flex h-8 items-stretch border border-ink text-sm">
@@ -519,9 +520,10 @@ function loadingText(variant: Variant) {
   return variant === "original" ? "Loading the audio…" : variant === "cleaned" ? "Cleaning this stretch…" : "Working out what's been removed…";
 }
 
-function variantHint(variant: Variant, cleaning: boolean) {
+function variantHint(variant: Variant, cleaning: boolean, wow = false) {
   if (variant === "removed") return "Only what the cleanup takes out: you should hear clicks and hiss, not drums.";
-  if (variant === "cleaned") return "As the files will sound, with the cleanup and the EQ.";
+  if (variant === "cleaned") return wow ? "As the files will sound, with the cleanup, the EQ and the off-centre wow corrected."
+    : "As the files will sound, with the cleanup and the EQ.";
   return cleaning ? "The recording as it is, without the cleanup or the EQ, at the files' level."
     : "The recording, without the EQ, at the files' level.";
 }
@@ -549,6 +551,7 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
   quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −16 and −6 dBFS."],
   hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
+  wow: ["Off-centre", "The record's hole isn't at the centre of its grooves, so held notes rise and fall in pitch once a turn, more towards the label. Re-centre the record and record the side again, or turn on Correct off-centre wow in Cleanup."],
   channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
   preview: ["No preview", "Other tracks on the release had preview audio to find in the recording, but this one didn't, so it was placed by its length and the gaps around it. Listen to check it's the right track."],
   tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
@@ -608,7 +611,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Volume", go: onCleanup };
     if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
-    if (c.kind === "cleanup") return { label: "Cleanup", go: onCleanup };
+    if (c.kind === "cleanup" || c.kind === "wow") return { label: "Cleanup", go: onCleanup };
     return null;
   };
 

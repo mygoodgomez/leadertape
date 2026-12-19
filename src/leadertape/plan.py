@@ -15,12 +15,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, events, migrate, output
+from . import LeadertapeError, audio, events, migrate, output, wow
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
+from .wow import TimeMap, WowReading
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
 # ("preview" is only in rips made before previews were removed: "No preview audio for …".)
@@ -33,6 +34,7 @@ PLACED_BY_EDGES = ("cut_off", "not_found")
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
+NO_WOW = "No side of this recording wobbles enough to need it."
 
 
 @dataclass
@@ -49,6 +51,7 @@ class Options:
     loud: LoudSpec | None = None       # loudness target, if asked for
     eq: EqSpec | None = None           # tone, if asked for (applied to every track, before loudness)
     keep_removed: bool = False               # save what the cleanup took out, per track
+    fix_wow: bool = False                    # correct the once-a-turn wow of the sides deep enough to (see wow.py)
     output: OutputSpec = field(default_factory=OutputSpec)    # the formats, level and names
 
 
@@ -182,6 +185,7 @@ class Plan:
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    wow: list[WowReading] = field(default_factory=list)      # each side's once-a-turn wow, where it was measured
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 
@@ -425,6 +429,29 @@ class Plan:
         self.stages, self.gap, self.report.chain = plan_chain(
             self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
             self.report.cleanup_notes)
+
+    def set_wow(self, on: bool) -> None:
+        """Correct the once-a-turn wow of the sides deep enough to need it, or don't. It can only be turned on when
+        a side is."""
+        if on and not self.wow_sides():
+            raise LeadertapeError(NO_WOW)
+        self.options.fix_wow = on
+
+    def wow_sides(self) -> list[WowReading]:
+        """The sides whose wow is measured, trusted and deep enough to correct."""
+        return [r for r in self.wow if r.fixable]
+
+    def wow_of(self, index: int) -> WowReading | None:
+        """The reading of the side track `index` is on: the one whose stretch its middle is in."""
+        seg = self.items[index].segment
+        mid = self.offset + (seg.cut_start + seg.cut_end) / 2
+        return next((r for r in self.wow if r.span[0] <= mid <= r.span[1]), None)
+
+    def time_map(self, index: int) -> TimeMap | None:
+        """How track `index` is resampled as it's made: through its side's wow when that's being corrected, else
+        not at all (None)."""
+        r = self.wow_of(index) if self.options.fix_wow else None
+        return TimeMap(wow=r) if r is not None and r.fixable else None
 
     def set_output(self, spec: OutputSpec) -> None:
         """Change the formats, level or names. Nothing needs working out again: they're used when encoding."""
