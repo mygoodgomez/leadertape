@@ -227,7 +227,8 @@ remembered; its background, its buttons and the shell's own screens follow the p
 start the next launch as the page last had them, so nothing flashes white. Full screen hides the toolbar with the menu bar (`.autoHideToolbar`: shown, macOS would put it over
 the page's title bar as an opaque bar), and sends the page `window` as it begins and ends. Dragging the window by the page's title bar is decided by the shell in `mouseDown`, from where the
 page says its title bar and the things in it to click are (`titleBar`): a message from the page would come after the
-press is over. A double-click there zooms, as the Mac's setting says.
+press is over. A double-click there zooms, as the Mac's setting says. Opened hidden (`open -j`, or a login item set to
+hide), it stays hidden, its window shown when the app is, from the Dock or the menu bar; otherwise it comes to the front.
 
 **The web view.**
 - Sound may play without a click first (`mediaTypesRequiringUserActionForPlayback = []`).
