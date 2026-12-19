@@ -33,8 +33,8 @@ def turned(a: float, b: float) -> float:
     Wow(offset=0.3, rpm="33⅓", speed=1.003, phase=40),
     Wow(offset=0.6, rpm="33⅓", speed=0.997, phase=-120),
     Wow(offset=0.3, rpm="45", speed=1.003, phase=200),
-    Wow(offset=0.2, rpm="45", speed=0.996, phase=100, r0=120, r1=85),
-], ids=["0.3 mm at 33, fast", "0.6 mm at 33, slow", "0.3 mm at 45, fast", "0.2 mm at 45, slow"])
+    Wow(offset=0.25, rpm="45", speed=0.996, phase=100, r0=120, r1=85),
+], ids=["0.3 mm at 33, fast", "0.6 mm at 33, slow", "0.3 mm at 45, fast", "0.25 mm at 45, slow"])
 def test_a_sides_wow_is_measured_and_corrected(wow):
     """Six minutes of music, two tracks at different tempos, from a record off-centre by a known amount, on a deck a
     little off speed: the speed and lap rate are found, the depth is within 15% and the phase within 15° of the
@@ -117,23 +117,23 @@ def reading(peak_cents: float, trusted: bool = True, side: str = "B", depth=None
 
 
 def test_what_notes_and_things_to_check_say():
-    """Notes says what was measured on every side with a reading; Things to check, only at ±0.2% or deeper, and
+    """Notes says what was measured on every side with a reading; Things to check, only at ±0.25% or deeper, and
     only when it's sure."""
     at = W.cents(W.THRESHOLD)
     deep = reading(at + 0.01)
     assert deep.fixable
-    assert W.note(deep) == "Side B wobbles once a turn (±2–3 cents, deeper towards the label): the record is off-centre."
-    assert W.warning(deep) == ("Side B's record is off-centre: held notes wobble ±3 cents once a turn by the end of "
+    assert W.note(deep) == "Side B wobbles once a turn (±3–4 cents, deeper towards the label): the record is off-centre."
+    assert W.warning(deep) == ("Side B's record is off-centre: held notes wobble ±4 cents once a turn by the end of "
                                "the side. Re-centre it and record the side again, or turn on Correct off-centre wow "
                                "in Cleanup.")
     shallow = reading(at - 0.01)
     assert not shallow.fixable and W.warning(shallow) is None
-    assert W.note(shallow) == ("Side B wobbles slightly once a turn (±2–3 cents, deeper towards the label): the "
+    assert W.note(shallow) == ("Side B wobbles slightly once a turn (±3–4 cents, deeper towards the label): the "
                                "record is a little off-centre, which is normal.")
     assert W.note(reading(0.6)) == "Side B was steady (under ±1 cent): the record is well centred."
     unsure = reading(8.0, trusted=False)
     assert not unsure.fixable and W.warning(unsure) is None
-    assert W.note(unsure) == ("Leadertape couldn't tell whether side b wobbles once a turn: the music's own pitch "
+    assert W.note(unsure) == ("Leadertape couldn't tell whether side B wobbles once a turn: the music's own pitch "
                               "moves got in the way.")
     assert W.note(reading(8.0, trusted=False, clear=1.5)) is None        # nothing stood out: nothing to say
     one = reading(8.0, side="", depth=(0.0046, 0.0046))

@@ -51,7 +51,7 @@ GROWS = 3.0                  # over this many times its first third's (and a cen
 MIN_FRAMES_S = 30.0          # (s) a side's frames with a drift add up to this much at least...
 MIN_SHARE = 0.1              # ...and this share of it, or there's no reading (drums alone)
 IN_STEP = 0.4                # the music's beats repeat at the lap this strongly (correlation): a bar as long as a turn
-THRESHOLD = 0.002            # ±0.2% (about ±3.5 cents) at the deepest: deep enough to hear, and to correct
+THRESHOLD = 0.0025           # ±0.25% (about ±4.3 cents) at the deepest: deep enough to hear, and to correct
 STEADY = 1.0                 # (cents) under this, a side was steady
 HELPED = 0.5                 # a correction that leaves more than this share of the wow didn't help
 
@@ -462,7 +462,7 @@ def note(r: WowReading) -> str | None:
     if not r.trusted:
         if r.clear < CLEAR:
             return None                 # nothing stands out at the lap rate: nothing to say
-        return (f"Leadertape couldn't tell whether {r.name.lower() if r.side else 'the record'} wobbles once a turn: "
+        return (f"Leadertape couldn't tell whether {'side ' + r.side if r.side else 'the record'} wobbles once a turn: "
                 "the music's own pitch moves got in the way.")
     if r.peak < THRESHOLD:
         return (f"{r.name} wobbles slightly once a turn ({depth_text(r)}): the record is a little off-centre, "
