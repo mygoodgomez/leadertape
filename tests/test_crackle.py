@@ -171,7 +171,7 @@ def test_kick_attacks_are_left_alone(sr):
         assert not changed, f"kicks at {changed} s (stretch {seed}) had their first millisecond changed"
 
 
-@pytest.mark.parametrize("per_second, at_least", [(150, 76.0), (400, 73.0)])
+@pytest.mark.parametrize("per_second, at_least", [(150, 76.0), (400, 74.0)])
 def test_dense_crackle_is_repaired_and_the_hats_left_alone(per_second, at_least):
     """Ticks close together aren't taken for the start of a sound (the test bed: 77.2% and 74.3% of them
     fixed, where 70.7% and 54.5% were before). Dense crackle sometimes lines up like a synth's edges by
