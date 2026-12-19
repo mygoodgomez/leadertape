@@ -115,6 +115,36 @@ def test_a_click_among_evenly_spaced_spikes_is_repaired(sr, spacing_ms):
     assert [c.channels for c in found if c.start <= p < c.end] == [(0,)]
 
 
+def rough_synth(sr: int, seed: int, seconds: float = 4.0, hz: float = 55.0) -> np.ndarray:
+    """(2, n): a rough saw bass, each cycle's edge 0 to 12 dB down at random, over a little noise."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(seconds * sr)) / sr
+    cycle = np.floor(t * hz).astype(int)
+    size = 10 ** (rng.uniform(-12, 0, cycle.max() + 1) / 20)
+    m = 0.3 * size[cycle] * (2 * ((t * hz) % 1) - 1) + rng.normal(0, 0.001, len(t))
+    return np.stack([m, 0.95 * m]).astype(np.float32)
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_rough_synth_is_left_alone(sr):
+    """A rough synth's biggest edges stand far over its others, so its row is judged on the others too: nothing is
+    repaired, at any level. (Within decrackle's 6 dB and over half of k, it repaired 3 to 32 in 4 s.)"""
+    for seed in range(4):
+        x = rough_synth(sr, seed)
+        for level in clicks.LEVELS:
+            assert clicks.repair(x, sr, clicks.LEVELS[level])[1] == [], (seed, level)
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_click_on_a_rough_synth_is_repaired(sr):
+    """A click in one channel, between two of the synth's edges, is still a click."""
+    x = rough_synth(sr, 0)
+    p = int((2.0 + 0.5 / 55) * sr)
+    add_click(x, sr, p, 1, 0.3)
+    found = clicks.detect(x, sr, clicks.LEVELS["normal"])
+    assert [c.channels for c in found if c.start <= p < c.end] == [(1,)]
+
+
 @pytest.mark.parametrize("sr", RATES)
 def test_buzzy_synths_come_through_unchanged(sr):
     """Decrackle's buzzy synths (test_crackle.py): a saw bass at 55 Hz, a saw lead at 220 Hz and a square wave at

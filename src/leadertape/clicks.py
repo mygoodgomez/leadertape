@@ -16,7 +16,9 @@ millisecond, and in one channel more often than both (it comes from one groove w
    snare) is where some band's level jumps and stays up, and about 5 ms either side of that is left alone
    (crackle._onsets): a click leaves the music around it as it was. And a spike that's one of a row at even
    spacing is a buzzy or gritty synth's edge, where dust falls at random (crackle.evenly_spaced, at a spacing
-   of 1 to 50 ms).
+   of 1 to 50 ms). Declick only looks at the biggest spikes, and a rough synth's biggest edges can stand 10 dB
+   or more over its others, so here the others in the row count from EVEN_LINE times their level, within EVEN_DB
+   of its size.
 3. Split, don't cut. In a window from PRE before the click to POST after it, in each channel that has it, the
    audio is split into music and click: the music has to fit an AR model taken from the audio either side,
    and the click has to be sparse. Each sample has its own click variance, learned a round at a time ("Digital
@@ -56,7 +58,11 @@ ALSO = 0.5              # the other channel is repaired too when it shows the cl
 HOLE = 6 / 48000        # shorter gaps inside a click are part of it
 JOIN = 16 / 48000       # clicks of either channel this close are one
 MAX_LEN = 4e-3          # a longer run isn't a click
-EVEN = (1e-3, 50e-3)    # spikes evenly spaced this far apart are a synth's edges (crackle.evenly_spaced)
+EVEN = (1e-3, 50e-3)    # spikes evenly spaced this far apart are a synth's edges (crackle.evenly_spaced)...
+EVEN_LINE = 5.0         # ...the others in the row standing this many times over their level, at every level
+                        # (a stronger level mustn't leave more alone)...
+EVEN_DB = 20.0          # ...and within this many dB of its size: a rough synth's biggest edges stand far over the
+                        # rest, where decrackle's ticks are its smaller edges, alike in size
 PRE, POST = 16 / 48000, 40 / 48000   # the window a click is split from the music in, before and after it
 MODEL = 1024 / 48000    # the window's AR model is fitted on this much audio either side of it...
 GUARD = 24 / 48000      # ...leaving out this much next to it
@@ -164,7 +170,7 @@ def _found(y: np.ndarray, sr: int, k: float, at: int) -> tuple[list[Click], np.n
     synth = np.zeros(len(events), bool)
     for ch in set(main.tolist()):
         mine = np.flatnonzero(main == ch)
-        synth[mine] = crackle.evenly_spaced(z[ch], ALSO * k, peaks[mine], sr, EVEN)
+        synth[mine] = crackle.evenly_spaced(z[ch], EVEN_LINE, peaks[mine], sr, EVEN, EVEN_DB)
     pre, post, edge = _samples(PRE, sr), _samples(POST, sr), _samples(ORDER, sr)
     sound = starts_a_sound(y, sr, at)
     out = []

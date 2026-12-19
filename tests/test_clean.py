@@ -377,7 +377,7 @@ def test_a_gritty_synth_is_not_clicks(level, monkeypatch):
         click(x, sr, s)
     found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS[level])]
     assert found == pytest.approx([0.7, 1.5, 6.5, 7.4], abs=0.002)
-    monkeypatch.setattr(clicks.crackle, "evenly_spaced", lambda e, line, at, sr, spacing: np.zeros(len(at), bool))
+    monkeypatch.setattr(clicks.crackle, "evenly_spaced", lambda e, line, at, sr, *rest: np.zeros(len(at), bool))
     assert len(clicks.detect(x.astype(np.float32), sr, clicks.LEVELS[level])) > 80
 
 

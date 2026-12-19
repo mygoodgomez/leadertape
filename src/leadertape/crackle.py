@@ -140,9 +140,9 @@ def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
 
 
 def evenly_spaced(e: np.ndarray, line: np.ndarray | float, at: np.ndarray, sr: int,
-                  spacing: tuple[float, float] = EVEN) -> np.ndarray:
+                  spacing: tuple[float, float] = EVEN, within_db: float = EVEN_DB) -> np.ndarray:
     """For each spike in e at `at`: whether it's one of EVEN_RUN in a row at equal spacing (`spacing`, s), each
-    over `line` and within EVEN_DB of its size (see the module). Declick (clicks.py) uses it too."""
+    over `line` and within `within_db` of its size (see the module). Declick (clicks.py) uses it too."""
     out = np.zeros(len(at), bool)
     if not len(at):
         return out
@@ -153,7 +153,7 @@ def evenly_spaced(e: np.ndarray, line: np.ndarray | float, at: np.ndarray, sr: i
     m = np.concatenate([np.zeros(reach), m, np.zeros(reach)])
     steps = [j for j in range(1 - EVEN_RUN, EVEN_RUN) if j]
     rows = [[j for j in range(first, first + EVEN_RUN) if j] for first in range(1 - EVEN_RUN, 1)]
-    lo, hi = 10 ** (-EVEN_DB / 20), 10 ** (EVEN_DB / 20)
+    lo, hi = 10 ** (-within_db / 20), 10 ** (within_db / 20)
     for i in range(0, len(at), 256):                                    # 256 spikes at a time, to bound memory
         c = at[i:i + 256]
         size = np.abs(e[c])[:, None]
