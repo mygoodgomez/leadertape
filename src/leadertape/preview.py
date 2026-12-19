@@ -99,5 +99,8 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
 
 
 def time_map(plan: Plan, t: float) -> wow.TimeMap | None:
-    """The time map Cleaned plays the stretch from `t` (s, recording) through: its track's, as it's made."""
-    return plan.time_map(track_at(plan, t)) if plan.items and plan.options.fix_wow else None
+    """The time map Cleaned plays the stretch from `t` (s, recording) through: its track's wow, as it's made. Not
+    the turntable's speed, if that's corrected too: Review plays in the recording's time, so every marker stays
+    where it is, and a speed off by enough to correct is still too little to hear against the recording."""
+    tm = plan.time_map(track_at(plan, t)) if plan.items and plan.options.fix_wow else None
+    return wow.TimeMap(wow=tm.wow) if tm is not None and tm.wow is not None else None
