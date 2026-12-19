@@ -139,20 +139,21 @@ def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
     return near
 
 
-def _evenly_spaced(e: np.ndarray, line: np.ndarray, at: np.ndarray, sr: int) -> np.ndarray:
-    """For each spike in e at `at`: whether it's one of EVEN_RUN in a row at equal spacing, each over `line`
-    (see the module)."""
+def evenly_spaced(e: np.ndarray, line: np.ndarray | float, at: np.ndarray, sr: int,
+                  spacing: tuple[float, float] = EVEN, within_db: float = EVEN_DB) -> np.ndarray:
+    """For each spike in e at `at`: whether it's one of EVEN_RUN in a row at equal spacing (`spacing`, s), each
+    over `line` and within `within_db` of its size (see the module). Declick (clicks.py) uses it too."""
     out = np.zeros(len(at), bool)
     if not len(at):
         return out
     over = np.where(np.abs(e) > line, np.abs(e), 0.0)
     m = maximum_filter1d(over, 2 * _samples(EVEN_TOL, sr) + 1)          # the largest within EVEN_TOL
-    lags = np.arange(_samples(EVEN[0], sr), _samples(EVEN[1], sr) + 1)
+    lags = np.arange(_samples(spacing[0], sr), _samples(spacing[1], sr) + 1)
     reach = (EVEN_RUN - 1) * lags[-1]
     m = np.concatenate([np.zeros(reach), m, np.zeros(reach)])
     steps = [j for j in range(1 - EVEN_RUN, EVEN_RUN) if j]
     rows = [[j for j in range(first, first + EVEN_RUN) if j] for first in range(1 - EVEN_RUN, 1)]
-    lo, hi = 10 ** (-EVEN_DB / 20), 10 ** (EVEN_DB / 20)
+    lo, hi = 10 ** (-within_db / 20), 10 ** (within_db / 20)
     for i in range(0, len(at), 256):                                    # 256 spikes at a time, to bound memory
         c = at[i:i + 256]
         size = np.abs(e[c])[:, None]
@@ -224,7 +225,7 @@ def _repair_channel(y: np.ndarray, sr: int, k: float, protect: np.ndarray, chang
     breaks = np.flatnonzero(np.diff(idx) > merge)
     starts, ends = idx[np.r_[0, breaks + 1]], idx[np.r_[breaks, len(idx) - 1]] + 1
     peaks = np.array([a + int(np.argmax(np.abs(e[a:b]))) for a, b in zip(starts, ends)])
-    music = _evenly_spaced(e, line, peaks, sr)              # a buzzy synth's edges
+    music = evenly_spaced(e, line, peaks, sr)              # a buzzy synth's edges
     starts, ends = starts[~music], ends[~music]
     count = 0
     for a, b in zip(starts, ends):

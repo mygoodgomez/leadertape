@@ -390,13 +390,13 @@ def test_targeted_declick_fixes_clicks_and_leaves_drums(tmp_path):
     assert len(clicks.detect(x, sr, clicks.LEVELS["normal"])) == 0        # the hats aren't clicks
     found = clicks.detect(dirty, sr, clicks.LEVELS["normal"])
     assert len(found) == len(spots)
-    y = clicks.repair(dirty, found)
+    y, done = clicks.repair(dirty, sr, clicks.LEVELS["normal"])
     for p in spots:
         assert np.abs(y - x)[:, p - 24:p + 30].max() < 0.3 * np.abs(dirty - x)[:, p - 24:p + 30].max()
-    untouched = np.ones(n, bool)
-    for c in found:
-        untouched[c.start:c.end] = False
-    assert np.array_equal(y[:, untouched], dirty[:, untouched])          # nothing else changes
+    untouched = np.ones((2, n), bool)
+    for c in done:
+        untouched[list(c.channels), c.start:c.end] = False
+    assert np.array_equal(y[untouched], dirty[untouched])                 # nothing else changes
 
 
 def test_targeted_pass_keeps_length_and_alignment(tmp_path):
@@ -404,7 +404,7 @@ def test_targeted_pass_keeps_length_and_alignment(tmp_path):
     sine_file(src, seconds=45)                               # crosses a 20 s chunk boundary
     info = audio.probe(src)
     out = tmp_path / "out.wav"
-    clean.run_targeted_pass(src, out, clean.Stage("declick", "targeted", {"threshold_db": 20.0}), info)
+    clean.run_targeted_pass(src, out, clean.Stage("declick", "targeted", {"k": 14.0}), info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 1e-4
     assert clean.alignment_lag(src, out, info) == 0
 
@@ -440,32 +440,32 @@ def click(x: np.ndarray, sr: int, s: float) -> None:
     x[:, p:p + 6] += np.array([0.6, -0.5, 0.4, -0.3, 0.2, -0.1])
 
 
-def test_a_gritty_synth_is_not_clicks():
-    """Spikes that come in bursts, as a synth's do, are the music; a click on its own (even 1.5 s from the
-    synth) is still a click. Without the burst rule the synth is nearly a hundred clicks."""
+@pytest.mark.parametrize("level", ["gentle", "normal", "strong"])
+def test_a_gritty_synth_is_not_clicks(level, monkeypatch):
+    """Spikes that come evenly spaced, as a synth's do, are the music; a click on its own (even 1.5 s from the
+    synth) is still a click. Without that test the synth is nearly a hundred clicks."""
     from leadertape import clicks
     sr = 48000
     x = gritty_synth(sr, 8, (3.0, 5.0), np.random.default_rng(4))
     for s in (0.7, 1.5, 6.5, 7.4):
         click(x, sr, s)
-    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])]
+    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS[level])]
     assert found == pytest.approx([0.7, 1.5, 6.5, 7.4], abs=0.002)
-    burst = clicks.BURST
-    try:
-        clicks.BURST = 10 ** 6                                   # no burst rule
-        assert len(clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])) > 80
-    finally:
-        clicks.BURST = burst
+    monkeypatch.setattr(clicks.crackle, "evenly_spaced", lambda e, line, at, sr, *rest: np.zeros(len(at), bool))
+    assert len(clicks.detect(x.astype(np.float32), sr, clicks.LEVELS[level])) > 80
 
 
 def test_clicks_close_together_are_still_clicks():
-    """A double click, or a few on a dusty stretch, isn't a burst; a run of them, and those near it, is."""
-    from leadertape.clicks import Click, not_in_bursts
-    sr = 1000
-    at = lambda *ms: [Click(m, m + 2, 30.0) for m in ms]
-    assert not_in_bursts(at(1000, 1040, 3000, 3020, 3060, 3500), sr) == at(1000, 1040, 3000, 3020, 3060, 3500)
-    run = at(*range(5000, 5100, 20))                             # 5 in 100 ms
-    assert not_in_bursts(at(1000, 3900) + run + at(5900, 6200, 8000), sr) == at(1000, 3900, 6200, 8000)
+    """A double click, or a few on a dusty stretch, are all clicks: five within 100 ms too, which the old burst
+    rule took for the music."""
+    from leadertape import clicks
+    sr = 48000
+    x = gritty_synth(sr, 4, (0.0, 0.0), np.random.default_rng(5))
+    at = (1.0, 1.04, 2.0, 2.017, 2.043, 2.06, 2.09, 3.5)
+    for s in at:
+        click(x, sr, s)
+    found = [c.start / sr for c in clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["gentle"])]
+    assert found == pytest.approx(at, abs=0.002)
 
 
 def test_cleaned_audio_is_made_again_when_the_click_detector_changes(monkeypatch):
