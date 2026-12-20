@@ -474,6 +474,8 @@ def render(plan: Plan) -> Path:
     src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
     spec = opts.output
     report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
+    for text in plan.corrected():              # (corrected as they're made: not to check in what's made)
+        report.drop(text)
     for it in items:
         for name in RESULT_FIELDS:
             f = Item.__dataclass_fields__[name]
