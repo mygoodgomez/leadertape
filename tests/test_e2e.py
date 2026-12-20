@@ -552,16 +552,16 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
-    # By its label, the guide to what Leadertape reads, in a modal over the page.
+    # By "Typed out", the guide to what Leadertape reads, in a modal over the page.
     box.fill("")
-    page.get_by_role("button", name="How to type it").click()
+    page.get_by_role("button", name="Format", exact=True).click()
     guide = page.get_by_role("dialog", name="Release Info input")
     expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
     expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
     shoot(page, "1b2-home-tracklist-guide")
     page.keyboard.press("Escape")
     expect(guide).to_be_hidden()
-    expect(page.get_by_role("button", name="How to type it")).to_be_focused()
+    expect(page.get_by_role("button", name="Format", exact=True)).to_be_focused()
 
 
 @pytest.mark.cold_cache
@@ -1264,7 +1264,7 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     record = page.get_by_role("button", name="Record", exact=True)
     expect(record).to_be_enabled()
     for clickable in (record, page.get_by_role("button", name="Choose a file"), page.get_by_role("link", name="Rips"),
-                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="How to type it")):
+                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="Format", exact=True)):
         assert cursor(clickable) == "pointer", clickable
     page.get_by_label("Release info").fill("1. First 1:00\n")                   # a list that can't be read
     expect(record).to_be_disabled()
