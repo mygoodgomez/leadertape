@@ -5140,6 +5140,29 @@ def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(se
     assert page.evaluate("window.said") is False
 
 
+def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page):
+    """The box's corner dragged up as far as it goes, empty or with three lines in it: it stays a line tall at least,
+    as it is empty, and dragged down again it grows."""
+    page.goto(server)
+    box = page.get_by_label("Release info")
+    one = box.bounding_box()["height"]
+    line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
+
+    def drag(by):
+        at = box.bounding_box()
+        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3)      # the resize corner
+        page.mouse.down()
+        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3 + by, steps=10)
+        page.mouse.up()
+        return box.bounding_box()["height"]
+
+    assert drag(3 * line) > one + 2 * line                     # (the corner is where it's dragged from)
+    assert abs(drag(-6 * line) - one) < 1
+    box.fill("one\ntwo\nthree")
+    assert abs(drag(-6 * line) - one) < 1
+    assert box.evaluate("b => b.scrollHeight > b.clientHeight")    # (the rest scrolls)
+
+
 def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page):
     """One line that isn't a link is a search, asked a second after typing stops: the pressings found, by album, both
     catalogs' in one list; a pick puts its link in the box, and "Back to the results" brings them back, asking nothing.

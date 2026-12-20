@@ -213,7 +213,8 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
         </span>
         <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
           aria-label="Release info" placeholder="Artist and album, or the catalogue number"
-          className={cx("block w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",
+          // (Dragged no shorter than one line: its borders, padding and a line of its text.)
+          className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",
             "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
       </div>
       <div className="mt-4 text-xs" aria-live="polite">
