@@ -231,16 +231,17 @@ def pitch(path, at: float, secs: float = 8.0) -> float:
 
 
 def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
-    """A side recorded 0.4% fast, played into the locked groove: Notes says so, and Things to check. With --fix
-    speed, each file is slowed by the reading as it's made: its tones come out at 1000.0 and 1500.0 Hz, 0.4% longer
-    than from its start to its end, faded where its music starts and ends; and the report, the made lengths and
-    splits.json say so."""
+    """A side recorded 0.4% fast, played into the locked groove: Notes says so, and the warning is made, but with
+    --fix speed it isn't a thing to check, there or in the files' report: the correction deals with it. Each file is
+    slowed by the reading as it's made: its tones come out at 1000.0 and 1500.0 Hz, 0.4% longer than from its start
+    to its end, faded where its music starts and ends; and the report, the made lengths and splits.json say so."""
     plan = rip(tmp_path, fast_side(), fix=("speed",))
     (r,) = plan.speed_readings
     assert r.rpm == "33⅓" and r.speed == pytest.approx(1 + FAST, abs=0.0001) and r.after == "Second"
     assert "The turntable ran 0.40% fast at 33⅓ rpm, measured from the locked groove after “Second”." in plan.notes()
-    (check,) = [t for t, c in plan.to_check() if c.kind == "speed"]
-    assert check.startswith("The turntable ran 0.40% fast at 33⅓ rpm (measured from the locked groove)")
+    (warned,) = [t for t in plan.report.warnings if plan.report.check(t).kind == "speed"]
+    assert warned.startswith("The turntable ran 0.40% fast at 33⅓ rpm (measured from the locked groove)")
+    assert not [t for t, c in plan.to_check() if c.kind == "speed"]            # corrected: not a thing to check
     assert plan.options.fix_speed and plan.speed_text() == "+0.40%"
     fades, real = [], audio.encode
     monkeypatch.setattr(audio, "encode", lambda **kw: (fades.append(kw), real(**kw))[1])
@@ -256,6 +257,8 @@ def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
         assert fades[i]["duration"] == pytest.approx(length, abs=0.001)
     line = "Speed: slowed by 0.40% (the turntable ran fast, measured from the locked groove)"
     assert line in plan.result.chain and line in plan.report_file.read_text()
+    assert warned not in plan.report_file.read_text() and warned not in plan.result.warnings
+    assert not [t for t, c in plan.to_check() if c.kind == "speed"]
     doc = archive.splits_doc(plan)
     assert [t["speed"] for t in doc["tracks"]] == [pytest.approx(r.speed, abs=1e-6)] * 2
     assert json.dumps(doc)
