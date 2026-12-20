@@ -53,7 +53,7 @@ def test_plan_order():
     spec = clean.CleanSpec(derumble=True, declick="normal", decrackle="strong", dehiss=6, mono_bass=100)
     stages = clean.plan(spec, notes)
     assert [s.step for s in stages] == ["declick", "decrackle", "derumble", "mono_bass", "dehiss"]
-    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "fir", "ffmpeg"] and not notes
+    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "fir", "hiss"] and not notes
     assert stages[1].params == {"k": crackle.LEVELS["strong"]} and stages[-1].params["nr"] == 6
     assert [[s.step for s in p] for p in clean.passes_of(stages)] == [      # declick and decrackle are passes of
         ["declick"], ["decrackle"], ["derumble", "mono_bass"], ["dehiss"]]   # their own; derumble, mono bass one
@@ -284,9 +284,9 @@ def test_ffmpeg_pass_stays_aligned(tmp_path):
     src = tmp_path / "TEST tone.aif"
     sine_file(src)
     info = audio.probe(src)
-    stages = clean.plan(clean.CleanSpec(dehiss=8), [])
+    stages = [clean.without_gap(s) for s in clean.plan(clean.CleanSpec(dehiss=8), [])]   # (afftdn: no gap)
     out = tmp_path / "out.wav"
-    clean.run_ffmpeg_pass(src, out, stages, (0.5, 2.0), info)
+    clean.run_ffmpeg_pass(src, out, stages, info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 0.001
     assert clean.alignment_lag(src, out, info) == 0
 
@@ -302,22 +302,13 @@ def dehissed(tmp_path: Path, x: np.ndarray, sr: int = 48000) -> np.ndarray:
     src, out = tmp_path / "in.wav", tmp_path / "out.wav"
     float_file(src, x, sr)
     info = audio.probe(src)
-    clean.run_ffmpeg_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), []), (1.0, 4.0), info)
+    clean.run_hiss_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), [])[0], info, src, (1.0, 4.0))
     return clean.read_segment(out, None, None, info).astype(np.float64)
-
-
-@pytest.mark.parametrize("sr", [44100, 48000, 96000])
-def test_the_hiss_level_afftdn_drops(sr):
-    """afftdn_noise_floor gives the level afftdn learns from a noise and throws away: −45.0 dB for white noise at
-    −42 dBFS, at any rate."""
-    x = np.random.default_rng(1).normal(0, 10 ** (-42 / 20), (2, 4 * sr))
-    assert clean.afftdn_noise_floor(x, sr) == pytest.approx(-45.0, abs=0.1)
 
 
 @pytest.mark.parametrize("hiss_dbfs", [-30, -50, -70])
 def test_dehiss_takes_the_db_asked_for_however_loud_the_hiss(tmp_path, hiss_dbfs):
-    """Plain hiss comes out 8 dB quieter (within 0.5 dB) at any level. Before afftdn was given the level, it was
-    0, 7.5 and 8 dB at these."""
+    """Plain hiss comes out 8 dB quieter (within 0.5 dB) at any level."""
     sr = 48000
     x = np.random.default_rng(2).normal(0, 10 ** (hiss_dbfs / 20), (2, 10 * sr))
     y = dehissed(tmp_path, x, sr)
@@ -326,8 +317,8 @@ def test_dehiss_takes_the_db_asked_for_however_loud_the_hiss(tmp_path, hiss_dbfs
 
 
 def test_dehiss_is_alike_at_any_recording_level(tmp_path):
-    """The same hiss and quiet sound recorded 20 dB lower come out the same, 20 dB lower: the audio is turned to
-    one level for afftdn and back, so a quiet rip is treated as a loud one is."""
+    """The same hiss and quiet sound recorded 20 dB lower come out the same, 20 dB lower: a quiet rip is treated
+    as a loud one is."""
     sr = 48000
     rng = np.random.default_rng(4)
     x = rng.normal(0, 10 ** (-60 / 20), (2, 8 * sr))
@@ -340,8 +331,7 @@ def test_dehiss_is_alike_at_any_recording_level(tmp_path):
 
 def test_dehiss_keeps_a_quiet_sound_over_the_hiss(tmp_path):
     """A quiet sound (band noise at 2.6–3.4 kHz) over hiss at −70 dBFS keeps its level within 1 dB when it's 20 dB
-    over the hiss in its band, and loses under 3 dB when it's only 10 dB over. Before afftdn was given the level,
-    both lost about 8 dB, as if they were hiss."""
+    over the hiss in its band, and loses under 3 dB when it's only 10 dB over."""
     from scipy.signal import butter, sosfiltfilt
 
     sr, n = 48000, 12 * 48000
@@ -361,8 +351,12 @@ def test_dehiss_keeps_a_quiet_sound_over_the_hiss(tmp_path):
 def test_dehiss_version_cleans_again(monkeypatch):
     stages = clean.plan(clean.CleanSpec(dehiss=8), [])
     before = clean.chain_key(stages, (1.0, 4.0))
-    monkeypatch.setattr(clean, "HISS_VERSION", clean.HISS_VERSION + 1)
+    monkeypatch.setattr(clean.hiss, "VERSION", clean.hiss.VERSION + 1)
     assert clean.chain_key(stages, (1.0, 4.0)) != before
+    fallback = [clean.without_gap(s) for s in stages]                   # afftdn's, with no gap, has its own
+    before = clean.chain_key(fallback, None)
+    monkeypatch.setattr(clean, "AFFTDN_VERSION", clean.AFFTDN_VERSION + 1)
+    assert clean.chain_key(fallback, None) != before
 
 
 def test_loudness_meter(tmp_path):

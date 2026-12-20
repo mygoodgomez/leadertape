@@ -135,7 +135,7 @@ def test_a_plan_set_to_a_plugins_decrackle_uses_leadertapes_own():
     d["report"]["chain"] = ["decrackle (Decrackler: quality High, strength 5.0)", "dehiss (ffmpeg: nr 6.0, gs 8)",
                             "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
     plan = Plan.from_dict(d)
-    assert [(s.step, s.engine) for s in plan.stages] == [("decrackle", "crackle"), ("dehiss", "ffmpeg")]
+    assert [(s.step, s.engine) for s in plan.stages] == [("decrackle", "crackle"), ("dehiss", "hiss")]
     assert plan.options.clean.decrackle == "strong" and plan.options.clean.tracks == {2}
     assert plan.gap == (1.0, 3.0)
     assert plan.report.chain[0].startswith("decrackle (Leadertape") and plan.report.chain[2:] == [
@@ -171,8 +171,25 @@ def test_a_plan_from_before_the_new_declick_keeps_its_level(db, level):
 def test_the_current_plan_fixture_loads_as_saved():
     d = fixture(f"plan-v{migrate.PLAN_VERSION}.json")
     plan = Plan.from_dict(d)
-    assert [s.engine for s in plan.stages] == ["targeted", "crackle", "fir", "ffmpeg"]
+    assert [s.engine for s in plan.stages] == ["targeted", "crackle", "fir", "hiss"]
     assert plan.to_dict()["stages"] == d["stages"] and plan.report.chain == d["report"]["chain"]
+
+
+def test_a_plan_from_before_leadertapes_own_dehiss_uses_it():
+    """Version 5's dehiss is Leadertape's own, learned from the plan's stretch of groove noise: a plan set to
+    dehiss moves to it, at the dB it had, and its report's chain line follows. One with no stretch keeps afftdn,
+    with its built-in profile."""
+    d = fixture("plan-v4.json")
+    plan = Plan.from_dict(d)
+    assert plan.stages[-1].engine == "hiss" and plan.stages[-1].params == {"nr": 8.0} and plan.gap == (1.0, 3.0)
+    assert "dehiss (Leadertape: nr 8.0)" in plan.report.chain and "noise profile learned from 0:01–0:03" in plan.report.chain
+    assert not any(line.startswith("dehiss (ffmpeg") for line in plan.report.chain)
+    d["gap"] = None
+    d["stages"][-1]["params"]["nr"] = 6.0
+    d["report"]["chain"] = [line.replace("nr 8.0", "nr 6.0") for line in d["report"]["chain"]]
+    plan = Plan.from_dict(d)
+    assert plan.stages[-1].engine == "ffmpeg" and plan.stages[-1].params == {"nr": 6.0, "gs": 8}
+    assert "dehiss (ffmpeg: nr 6.0, gs 8)" in plan.report.chain
 
 
 def test_a_rip_from_before_its_checksum_was_kept_has_none():
