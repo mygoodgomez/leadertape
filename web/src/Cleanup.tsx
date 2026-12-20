@@ -42,7 +42,7 @@ export const WOW_TIP = "Corrects off-centre wow: when a record's hole isn't at t
 /** What the Wow switch says of this recording: on which sides it corrects, or why it can't be turned on. */
 export function wowTip(plan: Plan) {
   const { sides, why } = plan.settings.wow;
-  if (!sides.length) return why ?? "No side of this recording wobbles enough to need it";
+  if (!sides.length) return why ?? "No side of this recording wobbles enough to need correction";
   const where = sides[0] ? `side${sides.length > 1 ? "s" : ""} ${sides.join(" and ")}` : "the record";
   return `Corrects the wow on ${where}. Listen with Cleaned to a held note near the end of the side.`;
 }

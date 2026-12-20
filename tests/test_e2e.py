@@ -881,7 +881,7 @@ def test_the_wow_switch_in_the_browser(server, page):
     switch = page.get_by_role("switch", name="Wow", exact=True)
     cleaned = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Cleaned")
     expect(switch).to_be_disabled()
-    expect(switch.locator("..")).to_have_attribute("aria-description", "No side of this recording wobbles enough to need it.")
+    expect(switch.locator("..")).to_have_attribute("aria-description", "No side of this recording wobbles enough to need correction.")
     name = page.locator("[data-tip]", has_text=re.compile(r"^Wow$"))
     expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects off-centre wow: "))
     expect(cleaned).to_be_disabled()
