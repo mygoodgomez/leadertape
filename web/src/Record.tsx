@@ -894,7 +894,6 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
       <div className="mt-6 grid grid-cols-[minmax(0,7fr)_minmax(0,3fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
           <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id} />
-          {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
           {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
         </Section>
@@ -905,7 +904,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
       </div>
 
       <ActionBar>
-        {/* What happens next, with the release info given (without it, the box says). When the rip was started is
+        {/* What happens next, with the release info given (without it, Stop's tip says). When the rip was started is
             in the title bar and the sidebar already. */}
         <p className="mr-auto min-w-0 truncate text-sm text-mute">
           {given && (saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks.")}
