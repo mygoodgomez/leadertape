@@ -551,7 +551,7 @@ const KINDS: Record<CheckKind, [string, string?]> = {
   dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
   quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −16 and −6 dBFS."],
   hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
-  wow: ["Off-centre", "The record's hole isn't at the centre of its grooves, so held notes rise and fall in pitch once a turn, more towards the label. Re-centre the record and record the side again, or turn on Correct off-centre wow in Cleanup."],
+  wow: ["Off-centre", "The record's hole isn't at the centre of its grooves, so held notes rise and fall in pitch once a turn, more towards the label. Re-centre the record and record the side again, or turn on Wow in Cleanup."],
   channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
   preview: ["No preview", "Other tracks on the release had preview audio to find in the recording, but this one didn't, so it was placed by its length and the gaps around it. Listen to check it's the right track."],
   tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],

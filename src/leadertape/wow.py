@@ -478,7 +478,7 @@ def warning(r: WowReading) -> str | None:
     whose = f"{r.name}'s record" if r.side else "The record"
     return (f"{whose} is off-centre: held notes wobble ±{round(r.peak_cents)} cents once a turn"
             + (" by the end of the side" if grows else "") + ". Re-centre it and record the side again, or turn on "
-            "Correct off-centre wow in Cleanup.")
+            "Wow in Cleanup.")
 
 
 def describe(r: WowReading) -> str:

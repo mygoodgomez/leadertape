@@ -868,7 +868,7 @@ def deep_wow(client, job_id):
 
 
 def test_the_wow_switch_is_only_for_a_side_that_needs_it(client):
-    """Correct off-centre wow can't be turned on when no side wobbles enough (the server refuses it), and can when
+    """Wow can't be turned on when no side wobbles enough (the server refuses it), and can when
     one does. It's the rip's own: not a default for the next."""
     from leadertape.plan import NO_WOW
     job_id = start(client)

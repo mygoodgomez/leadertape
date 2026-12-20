@@ -256,7 +256,7 @@ leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 | `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
 | `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
 | `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
-| `--fix wow` | corrects the once-a-turn wow of an off-centre record, on the sides where it's deep enough to hear (±0.25% or more) and Leadertape is sure of it. In a rip's review, **Correct off-centre wow** in Cleanup, which can only be turned on for such a side | Leadertape's own measurement and resampler (below) |
+| `--fix wow` | corrects the once-a-turn wow of an off-centre record, on the sides where it's deep enough to hear (±0.25% or more) and Leadertape is sure of it. In a rip's review, **Wow** in Cleanup, which can only be turned on for such a side | Leadertape's own measurement and resampler (below) |
 
 How it works:
 

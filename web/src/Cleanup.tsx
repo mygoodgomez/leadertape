@@ -17,14 +17,18 @@ export function cleanupKey(plan: Plan) {
   return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level, plan.settings.wow.on]);
 }
 
-/** What Correct off-centre wow says it does: on which sides, or why it can't be turned on. */
+/** What Wow does, said by its name whatever this recording's wow: what the switch is for. */
+export const WOW_TIP = "Corrects off-centre wow: when a record's hole isn't at the centre of its grooves, held notes rise "
+  + "and fall in pitch once a turn, more towards the label. Measured from the music, it's undone as each file is made. "
+  + "It can only be turned on for a side that wobbles enough to hear. Re-centring the record and recording the side "
+  + "again is better, when you can.";
+
+/** What the Wow switch says of this recording: on which sides it corrects, or why it can't be turned on. */
 export function wowTip(plan: Plan) {
   const { sides, why } = plan.settings.wow;
   if (!sides.length) return why ?? "No side of this recording wobbles enough to need it";
   const where = sides[0] ? `side${sides.length > 1 ? "s" : ""} ${sides.join(" and ")}` : "the record";
-  return `Undoes the slow wobble in pitch, once a turn, of an off-centre record on ${where}, as each file is made. `
-    + "Listen with Cleaned to a held note near the end of the side. Re-centring the record and recording the side "
-    + "again is better, when you can.";
+  return `Corrects the wow on ${where}. Listen with Cleaned to a held note near the end of the side.`;
 }
 
 /** The cleanup as an edit would send it, with every step spelled out. */
@@ -96,9 +100,9 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
         </label>
         <label className="flex min-h-7 items-center justify-between gap-3">
-          <Tip tip={wowTip(plan)}>Correct off-centre wow</Tip>
-          <span {...help(plan.settings.wow.sides.length ? null : wowTip(plan))}>
-            <Switch label="Correct off-centre wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
+          <Tip tip={WOW_TIP}>Wow</Tip>
+          <span {...help(wowTip(plan))}>
+            <Switch label="Wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
               onChange={(v) => onEdit({ wow: v })} />
           </span>
         </label>

@@ -124,8 +124,7 @@ def test_what_notes_and_things_to_check_say():
     assert deep.fixable
     assert W.note(deep) == "Side B wobbles once a turn (±3–4 cents, deeper towards the label): the record is off-centre."
     assert W.warning(deep) == ("Side B's record is off-centre: held notes wobble ±4 cents once a turn by the end of "
-                               "the side. Re-centre it and record the side again, or turn on Correct off-centre wow "
-                               "in Cleanup.")
+                               "the side. Re-centre it and record the side again, or turn on Wow in Cleanup.")
     shallow = reading(at - 0.01)
     assert not shallow.fixable and W.warning(shallow) is None
     assert W.note(shallow) == ("Side B wobbles slightly once a turn (±3–4 cents, deeper towards the label): the "
