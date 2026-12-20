@@ -945,6 +945,27 @@ def fast_turntable(client, job_id, speed=1.0042):
     jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
 
 
+def test_the_speeds_thing_to_check_goes_while_turntable_speed_is_on(client):
+    """The turntable's speed is a thing to check until Turntable speed is turned on, which deals with it; turned
+    off, it's one again. What was measured stays in Notes either way."""
+    from leadertape import speed as S
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    fast_turntable(client, job_id)
+    jobs = client.app.state.jobs
+    plan = jobs.plan(job_id)
+    text, note = S.warning(plan.speed_readings[0]), S.note(plan.speed_readings[0])
+    plan.report.warn(text, "speed")
+    plan.report.notes.append(note)
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+    checks = lambda p: [c["text"] for c in p["checks"]]          # noqa: E731
+    assert text in checks(client.get(f"/api/jobs/{job_id}/plan").json())
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": True}).json()
+    assert text not in checks(plan) and note in plan["notes"]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": False}).json()
+    assert text in checks(plan)
+
+
 def test_the_speed_switch_is_only_for_a_turntable_that_was_off(client, monkeypatch):
     """Turntable speed can't be turned on with no locked groove to measure, nor with a speed that was
     right (the server refuses it, and says why), and can with one 0.1% off or more, saying by how much. On, the

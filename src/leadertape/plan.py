@@ -431,9 +431,13 @@ class Plan:
         return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
 
     def corrected(self) -> set[str]:
-        """The things to check that a correction turned on deals with: a side's wow, with Wow on. They're no longer
-        to check while it's on (Notes still says what was measured), and are again if it's turned off."""
-        return {t for r in self.wow_sides() if (t := wow.warning(r))} if self.options.fix_wow else set()
+        """The things to check that a correction turned on deals with: a side's wow, with Wow on, and the
+        turntable's speed, with Turntable speed on. They're no longer to check while it's on (Notes still says what
+        was measured), and are again if it's turned off."""
+        done = {t for r in self.wow_sides() if (t := wow.warning(r))} if self.options.fix_wow else set()
+        if self.options.fix_speed:
+            done |= {t for r in self.speed_readings if (t := speed.warning(r))}
+        return done
 
     def to_check(self) -> list[tuple[str, Check]]:
         """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
