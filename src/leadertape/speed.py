@@ -380,8 +380,8 @@ def warning(r: SpeedReading) -> str | None:
     fast = r.error > 0
     return (f"The turntable ran {percent(r)} {'fast' if fast else 'slow'} at {r.rpm} rpm (measured from the locked "
             f"groove), so the tracks play {percent(r)} {'sharp and short' if fast else 'flat and long'}. Set the "
-            "pitch control to zero, or the speed, before the next record; or turn on Correct the turntable's speed "
-            "in Cleanup.")
+            "pitch control to zero, or the speed, before the next record; or turn on Turntable speed in "
+            "Cleanup.")
 
 
 def signed(s: float) -> str:

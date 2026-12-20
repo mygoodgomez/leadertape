@@ -925,7 +925,7 @@ def fast_turntable(client, job_id, speed=1.0042):
 
 
 def test_the_speed_switch_is_only_for_a_turntable_that_was_off(client, monkeypatch):
-    """Correct the turntable's speed can't be turned on with no locked groove to measure, nor with a speed that was
+    """Turntable speed can't be turned on with no locked groove to measure, nor with a speed that was
     right (the server refuses it, and says why), and can with one 0.1% off or more, saying by how much. On, the
     tracks' lengths are as the files will be; Review's Cleaned still plays in the recording's time."""
     from leadertape import preview

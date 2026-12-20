@@ -18,13 +18,19 @@ export function cleanupKey(plan: Plan) {
     plan.settings.speed.on]);
 }
 
-/** What Correct the turntable's speed says it does, or why it can't be turned on. */
+/** What Turntable speed does, said by its name whatever this recording's speed: what the switch is for. */
+export const SPEED_TIP = "Corrects a turntable that ran a little fast or slow. The speed is measured from the locked "
+  + "groove at the end of each side, and each file is made that much slower or faster, its pitch and length together, "
+  + "as they changed on the turntable. It can only be turned on when the speed was off by 0.1% or more. Review plays "
+  + "the recording as it is.";
+
+/** What the Turntable speed switch says of this recording: what it corrects by, or why it can't be turned on. */
 export function speedTip(plan: Plan) {
   const { by, why } = plan.settings.speed;
   if (!by) return why ?? "The turntable's speed was right";
-  return `Makes each file ${by.startsWith("−") ? "faster" : "slower"} by ${by.replace(/^[+−]/, "")}, as the files are `
-    + "made: the speed the turntable ran off by, measured from the locked groove at the end of the side. Pitch and "
-    + "length change together, as they did on the turntable. Review plays the recording as it is.";
+  if (by.includes("side")) return `Corrects the speed on each side by what it was off by: ${by} (+ is fast).`;
+  const much = by.replace(/^[+−]/, ""), slow = by.startsWith("−");
+  return `Makes each file ${slow ? "faster" : "slower"} by ${much}: the turntable ran ${much} ${slow ? "slow" : "fast"}.`;
 }
 
 /** What Wow does, said by its name whatever this recording's wow: what the switch is for. */
@@ -70,7 +76,7 @@ export function toggleCleaned(plan: Plan, index: number): PlanEdit | null {
 export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: PlanEdit) => void }) {
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
-  const speedBy = plan.settings.speed.by;      // what Correct the turntable's speed corrects by, if it can be on
+  const speedBy = plan.settings.speed.by;      // what Turntable speed corrects by, if it can be on
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
   const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
@@ -118,9 +124,9 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           </span>
         </label>
         <label className="flex min-h-7 items-center justify-between gap-3">
-          <Tip tip={speedTip(plan)}>Correct the turntable's speed{speedBy && ` (${speedBy})`}</Tip>
-          <span {...help(speedBy ? null : speedTip(plan))}>
-            <Switch label="Correct the turntable's speed" checked={plan.settings.speed.on} disabled={!speedBy}
+          <Tip tip={SPEED_TIP}>Turntable speed{speedBy && ` (${speedBy})`}</Tip>
+          <span {...help(speedTip(plan))}>
+            <Switch label="Turntable speed" checked={plan.settings.speed.on} disabled={!speedBy}
               onChange={(v) => onEdit({ speed: v })} />
           </span>
         </label>

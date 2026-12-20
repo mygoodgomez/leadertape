@@ -421,8 +421,8 @@ class Plan:
                     "times are off.")
         if any(self.speed_fix(i) for i in range(len(self.items))):
             return f"{said} That's with the turntable's speed corrected, so the release's times are off."
-        return (f"{said} Part of that may be the turntable's speed, measured from the locked groove: Correct the "
-                "turntable's speed in Cleanup puts it right.")
+        return (f"{said} Part of that may be the turntable's speed, measured from the locked groove: Turntable "
+                "speed in Cleanup puts it right.")
 
     def notes(self, report: Report | None = None) -> list[str]:
         """The notes to show: the report's, the warnings only worth knowing, and the lengths compared as

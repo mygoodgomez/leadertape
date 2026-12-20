@@ -257,7 +257,7 @@ leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 | `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
 | `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
 | `--fix wow` | corrects the once-a-turn wow of an off-centre record, on the sides where it's deep enough to hear (±0.25% or more) and Leadertape is sure of it. In a rip's review, **Wow** in Cleanup, which can only be turned on for such a side | Leadertape's own measurement and resampler (below) |
-| `--fix speed` | corrects the turntable's speed, as measured from the locked groove, when it ran 0.1% or more fast or slow. In a rip's review, **Correct the turntable's speed** in Cleanup, which can only be turned on then | Leadertape's own measurement and resampler (below) |
+| `--fix speed` | corrects the turntable's speed, as measured from the locked groove, when it ran 0.1% or more fast or slow. In a rip's review, **Turntable speed** in Cleanup, which can only be turned on then | Leadertape's own measurement and resampler (below) |
 | `--speed RATIO` | corrects every track by this ratio instead, for a recording with no locked groove: 1.0042 for a turntable 0.42% fast | Leadertape's own resampler |
 
 How it works:

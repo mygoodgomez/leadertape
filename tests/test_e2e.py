@@ -914,14 +914,17 @@ def test_the_wow_switch_in_the_browser(server, page):
 
 
 def test_the_speed_switch_in_the_browser(server, page):
-    """Correct the turntable's speed can't be turned on, and says why, with no locked groove measured. Given a
-    reading 0.42% fast it can, and says by how much; and the thing to check that the reading makes leads to it."""
+    """Turntable speed can't be turned on, and its switch says why, with no locked groove measured; its name says what
+    it does, either way. Given a reading 0.42% fast it can, and says by how much; and the thing to check that the
+    reading makes leads to it."""
     from playwright.sync_api import expect
     from leadertape import speed as S
     plan_url = analysed(page, server)
-    switch = page.get_by_role("switch", name="Correct the turntable's speed")
+    switch = page.get_by_role("switch", name="Turntable speed", exact=True)
     expect(switch).to_be_disabled()
     expect(switch.locator("..")).to_have_attribute("aria-description", re.compile(r"^No locked groove was recorded"))
+    name = page.locator("[data-tip]", has_text=re.compile(r"^Turntable speed"))
+    expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects a turntable that ran a little fast or slow\. "))
     # The TEST recording has no locked groove: the rip is given a reading, as if one had been measured.
     job_id = plan_url.split("/")[-2]
     jobs = live_jobs(server)
@@ -933,7 +936,10 @@ def test_the_speed_switch_in_the_browser(server, page):
     jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
     page.reload()
     expect(switch).to_be_enabled()
-    expect(page.get_by_text("Correct the turntable's speed (+0.42%)", exact=True)).to_be_visible()
+    expect(page.get_by_text("Turntable speed (+0.42%)", exact=True)).to_be_visible()
+    expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects a turntable that ran a little fast or slow\. "))
+    expect(switch.locator("..")).to_have_attribute("aria-description",
+                                                   "Makes each file slower by 0.42%: the turntable ran 0.42% fast.")
     expect(page.get_by_text(re.compile(r"^The turntable ran 0\.42% fast at 33⅓ rpm"))).to_be_visible()
     switch.click()
     expect(switch).to_have_attribute("aria-checked", "true", timeout=10_000)

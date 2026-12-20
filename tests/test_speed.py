@@ -124,8 +124,8 @@ def test_what_notes_and_things_to_check_say():
     assert S.note(fast) == "The turntable ran 0.42% fast at 45 rpm, measured from the locked groove after “TEST Last”."
     assert S.warning(fast) == (
         "The turntable ran 0.42% fast at 45 rpm (measured from the locked groove), so the tracks play 0.42% sharp and "
-        "short. Set the pitch control to zero, or the speed, before the next record; or turn on Correct the "
-        "turntable's speed in Cleanup.")
+        "short. Set the pitch control to zero, or the speed, before the next record; or turn on Turntable "
+        "speed in Cleanup.")
     assert S.note(reading(1.00005)) == ("The turntable's speed was right (within 0.01%), measured from the locked "
                                         "groove after “TEST Last”.")
     slow = reading(0.9995)
