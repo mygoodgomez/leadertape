@@ -611,3 +611,27 @@ def test_dehiss_says_how_far_it_went_and_warns_when_it_took_more_than_the_hiss(t
     assert clean.hiss_warning(checks[0]) is None and clean.hiss_warning(None) is None
     said = clean.hiss_warning(checks[3])
     assert said and said.startswith("dehiss took out 2.1 dB more") and "it may be taking some music" in said
+
+
+def test_a_stretch_with_a_click_is_learned_from_and_one_with_a_tail_of_music_isnt(tmp_path):
+    """A stretch of groove noise with a click in it is learned from (the click is left out of what's learned), and
+    comes down the dB asked for; one where a note is still dying away isn't learned from, as it doesn't come down as
+    plain hiss does. The first, the longest, always is."""
+    sr = 48000
+    rng = np.random.default_rng(21)
+    x = rng.normal(0, 10 ** (-60 / 20), (2, 16 * sr))
+    x[:, 6 * sr:6 * sr + 30] += 0.2                                  # a click in the second stretch
+    t = np.arange(4 * sr) / sr
+    x[:, 10 * sr:14 * sr] += 10 ** (-40 / 20) * np.exp(-t / 0.8) * np.sin(2 * np.pi * 3000 * t)  # a tail, in the third
+    src, out = tmp_path / "in.wav", tmp_path / "out.wav"
+    float_file(src, x, sr)
+    info = audio.probe(src)
+    stage = clean.plan(clean.CleanSpec(dehiss=8), [])[0]
+    stretches = [(src, g, g) for g in ((0.5, 4.5), (5.0, 8.0), (10.5, 13.5))]
+    check = clean.run_hiss_pass(src, out, stage, info, clean.Learned(stretches[:2], []))
+    assert check.reached_db == pytest.approx(8.0, abs=0.7)             # the click's stretch learned from, and down 8
+    assert clean.run_hiss_pass(src, out, stage, info, clean.Learned(stretches, [])).reached_db == check.reached_db
+    learned = clean.Learned(stretches[2:], [])
+    clean.run_hiss_pass(src, out, stage, info, learned)
+    p, _, _, hisslike = next(iter(learned.memo.values()))
+    assert not hisslike and clean.hiss.peak_db(p, sr) > clean.hiss.SMOOTH_DB      # the ringing note stands out

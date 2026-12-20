@@ -108,6 +108,30 @@ def above(x: np.ndarray, sr: int, hz: float = 1000.0) -> float:
     return float(2 * (np.abs(X[..., f >= hz]) ** 2).sum() / x.shape[-1] ** 2) if x.shape[-1] else 0.0
 
 
+def reached(x: np.ndarray, y: np.ndarray, sr: int, hz: float = 1000.0) -> float:
+    """How far y is down on x above `hz` (dB), in the median window: a click, which isn't hiss and is left, doesn't
+    count."""
+    n, hop = sizes(sr)
+    px, py = (np.median((np.abs(_stft(np.asarray(v, np.float64), n, hop, 0)[0]) ** 2)[:, np.fft.rfftfreq(n, 1 / sr) >= hz]
+                        .sum(axis=(1, 2))[n // hop:-(n // hop + 1)]) for v in (x, y))
+    return float(10 * np.log10(px / py)) if px > 0 and py > 0 else 0.0
+
+
+HISS_LIKE = 0.75        # a stretch cleaned with what was learned from it comes down this share of the dB asked for,
+                        # if it's plain hiss: a tail of music, or a needle settling, is partly taken for music
+SMOOTH_DB = 4.0         # and its spectrum stays within this of itself smoothed over an octave, from 1 to 16 kHz: a
+                        # note left ringing puts a peak in it (plain hiss on records: 0.4 to 3.1 dB)
+
+
+def peak_db(noise: np.ndarray, sr: int) -> float:
+    """How far a `profile`'s mid (or one channel) stands over itself smoothed over an octave, at most, 1–16 kHz."""
+    f = np.fft.rfftfreq(sizes(sr)[0], 1 / sr)
+    level = 10 * np.log10(noise[:, 0])
+    smooth = 10 * np.log10(_fsmooth(noise.T[:1], 1.0, 4)[0])
+    band = (f >= 1000) & (f <= 16000)
+    return float((level - smooth)[band].max())
+
+
 class Blend:
     """The hiss at each moment of a recording, from what was learned at each stretch of its groove noise: `learned`,
     (the stretch's middle in s, its `profile`), and `sides`, where the sides change (s). A moment gets a blend, in
