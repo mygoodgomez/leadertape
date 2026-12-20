@@ -811,7 +811,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
             lengths = fill_lengths(rel, services)
             log(f"  Found on {cat.label}: {rel.source_url}" + (f" (the lengths from {lengths})" if lengths else ""))
             return keep_screen_album(rel, first)
-    hint = f"Add its {links.sources()} link to the release info to fill in the rest."
+    hint = f"A {links.sources()} link fills in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets Leadertape find "
@@ -820,7 +820,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
     why = f"wasn't found on {where}" if where else "wasn't looked up"
     if unreached:
         why += f" ({' and '.join(unreached)} couldn't be reached)"
-    report.warn(f"{album or first.title} {why}, so it's tagged from the tracklist alone. {hint}", "release")
+    report.warn(f"{album or first.title} {why}, so it is tagged from the tracklist alone. {hint}", "release")
     return tracklist_release(members)
 
 
