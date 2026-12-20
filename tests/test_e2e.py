@@ -593,6 +593,11 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(page.get_by_text("Search for the release first, or paste its link, or type its tracks.")).to_be_visible()
     expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
+    # What "ID tracks" does is said under the box, at its left, as New rip says what's made.
+    what = page.get_by_text("“ID tracks” works out where each track starts and ends, and names the files.", exact=True)
+    info = page.get_by_label("Release info").bounding_box()
+    at = what.bounding_box()
+    assert at["y"] > info["y"] + info["height"] and abs(at["x"] - info["x"]) < 40
     shoot(page, "1c-needs-release-info")
     # Delete rip asks first; Esc leaves the rip as it is.
     page.get_by_role("button", name="Delete rip").click()
