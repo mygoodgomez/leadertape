@@ -153,5 +153,9 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
     startedFor.current = null;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { ours, elsewhere, pending, error };
+  // A check due to start (by the effect above, once this is drawn) is pending already: otherwise Record could be
+  // pressed for a moment as the page opens, or another interface is chosen, before it greys out until the check
+  // listens.
+  const due = !!status && phase === "idle" && !!key && shown && !error && !recordPressed.current;
+  return { ours, elsewhere, pending: pending || due, error };
 }
