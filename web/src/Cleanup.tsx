@@ -30,7 +30,7 @@ export function speedTip(plan: Plan) {
   if (!by) return why ?? "The turntable's speed was right";
   if (by.includes("side")) return `Corrects the speed on each side by what it was off by: ${by} (+ is fast).`;
   const much = by.replace(/^[+−]/, ""), slow = by.startsWith("−");
-  return `Makes each file ${slow ? "faster" : "slower"} by ${much}: the turntable ran ${much} ${slow ? "slow" : "fast"}.`;
+  return `Makes each file ${much} ${slow ? "faster" : "slower"} based on the measured turntable speed.`;
 }
 
 /** What Wow does, said by its name whatever this recording's wow: what the switch is for. */

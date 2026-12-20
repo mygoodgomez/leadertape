@@ -939,7 +939,7 @@ def test_the_speed_switch_in_the_browser(server, page):
     expect(page.get_by_text("Turntable speed (+0.42%)", exact=True)).to_be_visible()
     expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects a turntable that ran a little fast or slow\. "))
     expect(switch.locator("..")).to_have_attribute("aria-description",
-                                                   "Makes each file slower by 0.42%: the turntable ran 0.42% fast.")
+                                                   "Makes each file 0.42% slower based on the measured turntable speed.")
     expect(page.get_by_text(re.compile(r"^The turntable ran 0\.42% fast at 33⅓ rpm"))).to_be_visible()
     switch.click()
     expect(switch).to_have_attribute("aria-checked", "true", timeout=10_000)
