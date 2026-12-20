@@ -268,8 +268,8 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
             <SwitchLine tight label="Rumble filter" checked={rumble}
               title="Cuts everything below 20 Hz: the turntable's rumble and warps, which you feel more than hear. The kick and bass are left as they were."
               onChange={(v) => save({ derumble: v === presetRumble ? null : v })} />
-            <SwitchLine tight label={`Mono bass below ${s.mono_bass ?? 100} Hz`} checked={s.mono_bass !== null}
-              title="Makes the bass mono: a warped record moves the stylus up and down, which comes out as bass that differs between left and right."
+            <SwitchLine tight label="Mono bass" checked={s.mono_bass !== null}
+              title={`Makes the bass below ${s.mono_bass ?? 100} Hz mono: a warped record moves the stylus up and down, which comes out as bass that differs between left and right.`}
               onChange={(v) => save({ mono_bass: v ? 100 : null })} />
           </div>
         </Row>

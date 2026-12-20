@@ -80,7 +80,8 @@ for want in '<img src="/logo.svg"' '<link rel="icon" href="/logo.svg"' '<link re
     '<meta property="og:description" content="Rip vinyl into cleaned, tagged tracks.">'; do
   grep -qF "$want" "$T/body" || fail "the home page has no $want"
 done
-ok "the home page: the logo, the touch icon, the link preview's picture, title and words, Download, GitHub and Donate"
+awk '/<nav>/,/<\/nav>/' "$T/body" | grep -qF 'sponsors' && fail "the home page's header has Donate (it's at the foot only)"
+ok "the home page: the logo, the touch icon, the link preview's picture, title and words, Download, GitHub, and Donate at the foot only"
 for f in moving-paper.js moving-paper.css; do
   curl -s -o "$T/$f" "$URL/$f"
   cmp -s "$T/$f" "../web/src/$f" || fail "/$f isn't web/src/$f as it is"

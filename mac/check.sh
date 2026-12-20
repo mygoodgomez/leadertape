@@ -1234,7 +1234,8 @@ APP=$APP_BUILT
 # Without the hooks (issue vinylrip#181): the shell built again without CHECK_HOOKS, as mac/install.sh and mac/release.sh
 # build it, put in a copy of this app (in the temporary folder, and signed again as the copies for updates are). Its
 # binary holds none of their names (mac/check-hooks.sh). Launched hidden, with a check's environment, it ignores it:
-# its engine gets ready (its log says so), and it writes no info file; quit, nothing's left running. It keeps what it
+# its engine gets ready (its log says so), it stays hidden, as an app opened hidden does (so it's never seen, though
+# it ignores LEADERTAPE_UNSEEN), and it writes no info file; quit, nothing's left running. It keeps what it
 # keeps as an installed Leadertape does, so it has an identifier of its own (PLAIN_ID): its preferences, Sparkle's and
 # WebKit's data are never the person's app.leadertape's, and are taken away after.
 P=$T/plain
@@ -1254,7 +1255,9 @@ APP=$P/Leadertape.app
 ready_before=$(grep -c "engine ready on port" "$T/logs/shell.log" || true)
 asked_before=$(grep -c "asked to be moved" "$T/logs/shell.log" || true)
 check_env "$P/shell.json" "$T/side.wav"
-open -n -g -j "${ENV[@]}" "$APP" --args --close-window --pretend-at /Volumes/Leadertape/Leadertape.app ||
+# (The path right after --pretend-at: after --close-window, AppKit would take --pretend-at as that's value and the
+# path, left alone, as a file to open, and opening a file brings the app forward.)
+open -n -g -j "${ENV[@]}" "$APP" --args --pretend-at /Volumes/Leadertape/Leadertape.app --close-window ||
   fail "open couldn't launch the copy without the hooks"
 for _ in $(seq 600); do
   [ "$(grep -c "engine ready on port" "$T/logs/shell.log" || true)" -gt "$ready_before" ] && break
@@ -1265,12 +1268,14 @@ done
 SHELL_PID=$(pgrep -n -x -U "$(id -u)" Leadertape || true)
 [ -n "$SHELL_PID" ] || fail "the copy without the hooks isn't running"
 sleep 2
+lsappinfo info "$(lsappinfo find pid="$SHELL_PID")" | head -1 | grep -q '(hidden)' ||
+  fail "the copy without the hooks, opened hidden, showed itself"
 [ ! -e "$P/shell.json" ] || fail "the copy without the hooks wrote the info file: $(cat "$P/shell.json")"
 [ "$(grep -c "asked to be moved" "$T/logs/shell.log" || true)" = "$asked_before" ] ||
   fail "the copy without the hooks obeyed --pretend-at: it asked to be moved"
 all_quit
 SHELL_PID=
-ok "a check's environment and launch arguments ignored by the copy without the hooks: its engine ready, no info file written; quit, nothing left"
+ok "a check's environment and launch arguments ignored by the copy without the hooks: its engine ready, still hidden, no info file written; quit, nothing left"
 forget_plain
 APP=$APP_BUILT
 

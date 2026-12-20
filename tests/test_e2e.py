@@ -552,16 +552,16 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
-    # By its label, the guide to what Leadertape reads, in a modal over the page.
+    # By "Typed out", the guide to what Leadertape reads, in a modal over the page.
     box.fill("")
-    page.get_by_role("button", name="How to type it").click()
+    page.get_by_role("button", name="Format", exact=True).click()
     guide = page.get_by_role("dialog", name="Release Info input")
     expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
     expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
     shoot(page, "1b2-home-tracklist-guide")
     page.keyboard.press("Escape")
     expect(guide).to_be_hidden()
-    expect(page.get_by_role("button", name="How to type it")).to_be_focused()
+    expect(page.get_by_role("button", name="Format", exact=True)).to_be_focused()
 
 
 @pytest.mark.cold_cache
@@ -593,6 +593,11 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(page.get_by_text("Search for the release first, or paste its link, or type its tracks.")).to_be_visible()
     expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
+    # What "ID tracks" does is said under the box, at its left, as New rip says what's made.
+    what = page.get_by_text("“ID tracks” works out where each track starts and ends, and names the files.", exact=True)
+    info = page.get_by_label("Release info").bounding_box()
+    at = what.bounding_box()
+    assert at["y"] > info["y"] + info["height"] and abs(at["x"] - info["x"]) < 40
     shoot(page, "1c-needs-release-info")
     # Delete rip asks first; Esc leaves the rip as it is.
     page.get_by_role("button", name="Delete rip").click()
@@ -1335,7 +1340,7 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     record = page.get_by_role("button", name="Record", exact=True)
     expect(record).to_be_enabled()
     for clickable in (record, page.get_by_role("button", name="Choose a file"), page.get_by_role("link", name="Rips"),
-                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="How to type it")):
+                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="Format", exact=True)):
         assert cursor(clickable) == "pointer", clickable
     page.get_by_label("Release info").fill("1. First 1:00\n")                   # a list that can't be read
     expect(record).to_be_disabled()
@@ -3282,7 +3287,7 @@ def test_settings_panes_in_the_browser(server, page):
     tabs.get_by_role("link", name="Cleanup").click()
     cleanup = page.get_by_role("radiogroup", name="Default cleanup")
     rumble = page.get_by_role("switch", name="Rumble filter")
-    mono = page.get_by_role("switch", name="Mono bass below 100 Hz")
+    mono = page.get_by_role("switch", name="Mono bass", exact=True)
     saved = lambda: page.request.get(server + "api/settings").json()
     expect(cleanup.get_by_role("radio", name="Off")).to_have_attribute("aria-checked", "true")
     expect(rumble).to_have_attribute("aria-checked", "false")
@@ -3757,11 +3762,11 @@ def test_record_in_the_browser(record_server, page):
     shoot(page, "8-recording")
     page.get_by_role("button", name="Dismiss").first.click()
     expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
-    # Release info takes three quarters of the width, Notes a quarter; what happens next is said in the bar at the
+    # Release info takes 70% of the width, Notes 30%; what happens next is said in the bar at the
     # bottom (when the rip was started is in the title bar and the sidebar), once there's release info to go on.
     section = lambda name: page.get_by_role("heading", name=name, exact=True).locator("xpath=ancestor::section[1]")  # noqa: E731
     info, notes = section("Release info").bounding_box(), section("Notes").bounding_box()
-    assert 0.2 < notes["width"] / (info["width"] + notes["width"]) < 0.3
+    assert 0.28 < notes["width"] / (info["width"] + notes["width"]) < 0.32
     next_step = page.get_by_text("When recording stops, the app will ID the tracks.")
     expect(next_step).to_have_count(0)
     expect(page.get_by_text(re.compile(r"^Recording // ", re.I))).to_have_count(0)
@@ -5214,6 +5219,29 @@ def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(se
     page.wait_for_timeout(2500)                  # (its link read meanwhile)
     expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible()
     assert page.evaluate("window.said") is False
+
+
+def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page):
+    """The box's corner dragged up as far as it goes, empty or with three lines in it: it stays a line tall at least,
+    as it is empty, and dragged down again it grows."""
+    page.goto(server)
+    box = page.get_by_label("Release info")
+    one = box.bounding_box()["height"]
+    line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
+
+    def drag(by):
+        at = box.bounding_box()
+        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3)      # the resize corner
+        page.mouse.down()
+        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3 + by, steps=10)
+        page.mouse.up()
+        return box.bounding_box()["height"]
+
+    assert drag(3 * line) > one + 2 * line                     # (the corner is where it's dragged from)
+    assert abs(drag(-6 * line) - one) < 1
+    box.fill("one\ntwo\nthree")
+    assert abs(drag(-6 * line) - one) < 1
+    assert box.evaluate("b => b.scrollHeight > b.clientHeight")    # (the rest scrolls)
 
 
 def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page):

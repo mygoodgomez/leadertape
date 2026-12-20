@@ -144,11 +144,12 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
         {job.take_problem && <Callout title={job.take_problem} />}
         {notice}
         {error && <Callout tone="red" title={error} onDismiss={() => setError(null)} />}
-        <Section title="Release info" aside={stopped ? "If it was wrong, change it, then try again"
-          : "“ID tracks” works out where each track starts and ends, and names the files"}>
+        <Section title="Release info" aside={stopped ? "If it was wrong, change it, then try again" : undefined}>
           {field}
         </Section>
       </div>
+      {/* (Under the box at the left, as New rip's line on what's made.) */}
+      {!stopped && <p className="mt-3 text-xs text-mute">“ID tracks” works out where each track starts and ends, and names the files.</p>}
       {confirmDelete.element}
       <ActionBar>
         <div className="mr-auto -ml-1.5 flex min-w-0 items-center gap-2">
