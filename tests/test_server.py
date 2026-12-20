@@ -887,6 +887,27 @@ def test_the_wow_switch_is_only_for_a_side_that_needs_it(client):
     assert not plan["settings"]["wow"]["on"] and plan["cleanup"] == []
 
 
+def test_the_wows_thing_to_check_goes_while_wow_is_on(client):
+    """A side's wow is a thing to check until Wow is turned on, which deals with it; turned off, it's one again.
+    What was measured stays in Notes either way."""
+    from leadertape import wow as W
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    deep_wow(client, job_id)
+    jobs = client.app.state.jobs
+    plan = jobs.plan(job_id)
+    text = W.warning(plan.wow[0])
+    plan.report.warn(text, "wow")
+    plan.report.notes.append(W.note(plan.wow[0]))
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+    checks = lambda p: [c["text"] for c in p["checks"]]          # noqa: E731
+    assert text in checks(client.get(f"/api/jobs/{job_id}/plan").json())
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True}).json()
+    assert text not in checks(plan) and W.note(jobs.plan(job_id).wow[0]) in plan["notes"]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": False}).json()
+    assert text in checks(plan)
+
+
 def test_cleaned_has_the_wow_corrected_and_removed_doesnt(client, monkeypatch):
     """With the switch on, Cleaned is the stretch as the files will have it, the wow corrected (here, a steady tone
     made to swing by the ±1% said to be there): it can be heard with no other cleanup, and a Cleaned stretch already

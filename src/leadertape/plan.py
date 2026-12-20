@@ -430,10 +430,16 @@ class Plan:
         r = report or self.report
         return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
 
+    def corrected(self) -> set[str]:
+        """The things to check that a correction turned on deals with: a side's wow, with Wow on. They're no longer
+        to check while it's on (Notes still says what was measured), and are again if it's turned off."""
+        return {t for r in self.wow_sides() if (t := wow.warning(r))} if self.options.fix_wow else set()
+
     def to_check(self) -> list[tuple[str, Check]]:
-        """The uncertain splits and warnings as they stand, then those from making the MP3s."""
-        r = self.report
-        lines = [(t, r.check(t)) for t in r.uncertain + r.actionable()]
+        """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
+        from making the MP3s."""
+        r, done = self.report, self.corrected()
+        lines = [(t, r.check(t)) for t in r.uncertain + r.actionable() if t not in done]
         if self.result:
             res = self.result
             seen = set(r.uncertain + r.warnings)
