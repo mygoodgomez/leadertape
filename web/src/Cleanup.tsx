@@ -81,9 +81,9 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
           <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
         </label>
         <label className="flex min-h-7 items-center justify-between gap-3">
-          <Tip tip={"Makes the bass below 100 Hz mono. A warped record moves the stylus up and down, which comes out as "
-            + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass below 100 Hz</Tip>
-          <Switch label="Mono bass below 100 Hz" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
+          <Tip tip={`Makes the bass below ${current.mono_bass || 100} Hz mono. A warped record moves the stylus up and down, which comes out as `
+            + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass</Tip>
+          <Switch label="Mono bass" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
         </label>
         <div className={row}>
           <Tip tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>Volume</Tip>

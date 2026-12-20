@@ -3211,7 +3211,7 @@ def test_settings_panes_in_the_browser(server, page):
     tabs.get_by_role("link", name="Cleanup").click()
     cleanup = page.get_by_role("radiogroup", name="Default cleanup")
     rumble = page.get_by_role("switch", name="Rumble filter")
-    mono = page.get_by_role("switch", name="Mono bass below 100 Hz")
+    mono = page.get_by_role("switch", name="Mono bass", exact=True)
     saved = lambda: page.request.get(server + "api/settings").json()
     expect(cleanup.get_by_role("radio", name="Off")).to_have_attribute("aria-checked", "true")
     expect(rumble).to_have_attribute("aria-checked", "false")
