@@ -663,7 +663,7 @@ def wow_corrected(reading: wow.WowReading, made: list[tuple[float, np.ndarray]],
     log(f"  Off-centre wow on {side}: ±{reading.peak_cents:.1f} → ±{after:.1f} cents")
     if after > wow.HELPED * reading.peak_cents:
         report.warn(f"The off-centre wow correction didn't help {side} (±{before} → ±{round(after)} cents, measured): "
-                    "turn off Correct off-centre wow in Cleanup and make the files again.", "wow")
+                    "turn off Wow in Cleanup and make the files again.", "wow")
 
 
 class MakeProgress:

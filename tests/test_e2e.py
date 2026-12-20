@@ -873,15 +873,17 @@ def test_cleanup_in_the_browser(server, page):
 
 
 def test_the_wow_switch_in_the_browser(server, page):
-    """Correct off-centre wow can't be turned on, and says why, until a side wobbles enough to need it. Then it
-    can, and with it alone on, Cleaned can be heard (the stretch with the wow corrected)."""
+    """Wow can't be turned on, and its switch says why, until a side wobbles enough to need it; its name says what it
+    does, either way. Then it can, and with it alone on, Cleaned can be heard (the stretch with the wow corrected)."""
     from playwright.sync_api import expect
     from leadertape.wow import LAPS, WowReading
     plan_url = analysed(page, server)
-    switch = page.get_by_role("switch", name="Correct off-centre wow")
+    switch = page.get_by_role("switch", name="Wow", exact=True)
     cleaned = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Cleaned")
     expect(switch).to_be_disabled()
     expect(switch.locator("..")).to_have_attribute("aria-description", "No side of this recording wobbles enough to need it.")
+    name = page.locator("[data-tip]", has_text=re.compile(r"^Wow$"))
+    expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects off-centre wow: "))
     expect(cleaned).to_be_disabled()
     # The TEST recording's tones are steady: the rip is given a side that wobbles ±1%, as if it had been measured.
     job_id = plan_url.split("/")[-2]
@@ -892,6 +894,8 @@ def test_the_wow_switch_in_the_browser(server, page):
     jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
     page.reload()
     expect(switch).to_be_enabled()
+    expect(switch.locator("..")).to_have_attribute("aria-description", re.compile(r"^Corrects the wow on the record\."))
+    expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects off-centre wow: "))
     expect(switch).to_have_attribute("aria-checked", "false")
     switch.click()
     expect(switch).to_have_attribute("aria-checked", "true", timeout=10_000)
