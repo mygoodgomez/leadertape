@@ -1283,6 +1283,24 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     expect(page.get_by_role("button", name="Done", exact=True)).to_have_attribute("aria-expanded", "true")
 
 
+def test_record_waits_for_the_level_check_without_a_flicker_in_the_browser(server, page):
+    """As New rip opens, Record is greyed out until the level check listens, then pressable: never pressable for a
+    moment first, before the check starts."""
+    from playwright.sync_api import expect
+    page.add_init_script("""
+      window.recordWas = [];
+      new MutationObserver(() => {
+        const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Record');
+        const was = window.recordWas, now = b && (b.disabled ? 'greyed' : 'pressable');
+        if (now && was[was.length - 1] !== now) was.push(now);
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    """)
+    page.goto(server)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # the check listening
+    expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
+    assert page.evaluate("window.recordWas") == ["greyed", "pressable"]
+
+
 def test_playing_a_made_file_in_the_browser(server, page):
     """Done: playing a file opens its row on the file's waveform, where a click or a drag moves it; Space pauses and
     plays it; playing another file closes it; and it stops at the end of the file, not going on to the next."""
