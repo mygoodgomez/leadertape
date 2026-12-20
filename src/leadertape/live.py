@@ -657,7 +657,7 @@ class Take:
             return "Nothing loud enough yet: play the loudest part of the record."
         if p < LOW_DB:
             return f"Turn the input gain up by about {max(round(AIM_DB - p), 1)} dB."
-        return f"The level's right: the loudest part peaks at {db(p, 1)} dBFS, and nothing clipped."
+        return "The level's right!"
 
     def summary(self) -> dict:
         return {"state": self.state, "seconds": round(self.seconds, 2), "music_seconds": round(self.music_seconds(), 1),
