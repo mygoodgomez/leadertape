@@ -891,7 +891,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
       </Section>
 
-      <div className="mt-6 grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
+      <div className="mt-6 grid grid-cols-[minmax(0,7fr)_minmax(0,3fr)] gap-5 [&>section]:mt-0">
         <Section title="Release info">
           <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id} />
           {!tracklist.text.trim() && <p className="mt-4 text-xs text-mute">It can wait. Without it, the rip asks for it when you press “Stop”.</p>}

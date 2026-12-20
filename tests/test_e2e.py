@@ -3686,11 +3686,11 @@ def test_record_in_the_browser(record_server, page):
     shoot(page, "8-recording")
     page.get_by_role("button", name="Dismiss").first.click()
     expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
-    # Release info takes three quarters of the width, Notes a quarter; what happens next is said in the bar at the
+    # Release info takes 70% of the width, Notes 30%; what happens next is said in the bar at the
     # bottom (when the rip was started is in the title bar and the sidebar), once there's release info to go on.
     section = lambda name: page.get_by_role("heading", name=name, exact=True).locator("xpath=ancestor::section[1]")  # noqa: E731
     info, notes = section("Release info").bounding_box(), section("Notes").bounding_box()
-    assert 0.2 < notes["width"] / (info["width"] + notes["width"]) < 0.3
+    assert 0.28 < notes["width"] / (info["width"] + notes["width"]) < 0.32
     next_step = page.get_by_text("When recording stops, the app will ID the tracks.")
     expect(next_step).to_have_count(0)
     expect(page.get_by_text(re.compile(r"^Recording // ", re.I))).to_have_count(0)
