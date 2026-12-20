@@ -302,7 +302,8 @@ def dehissed(tmp_path: Path, x: np.ndarray, sr: int = 48000) -> np.ndarray:
     src, out = tmp_path / "in.wav", tmp_path / "out.wav"
     float_file(src, x, sr)
     info = audio.probe(src)
-    clean.run_hiss_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), [])[0], info, src, (1.0, 4.0))
+    clean.run_hiss_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), [])[0], info,
+                        clean.Learned([(src, (1.0, 4.0), (1.0, 4.0))], []))
     return clean.read_segment(out, None, None, info).astype(np.float64)
 
 
@@ -565,5 +566,48 @@ def test_loudness_uses_leadertapes_limiter(tmp_path):
 
 
 def test_the_report_names_the_limiter():
-    _, _, chain = clean.plan_chain(None, clean.LoudSpec(), 0.0, [], np.zeros(10), [])
+    _, _, _, chain = clean.plan_chain(None, clean.LoudSpec(), 0.0, [], np.zeros(10), [])
     assert "Leadertape's true-peak limiter" in chain[-1]
+
+
+def test_every_stretch_of_groove_noise_is_found_and_a_side_change_splits_its_gap():
+    """The lead-in, each gap, the run-out; a gap where the needle was off the record gives the run-out before the
+    lift and the lead-in after the drop, and says where the side changes. The longest stretch comes first (the gap
+    `find_gap` gives), and none is longer than GAP_MAX."""
+    fps = audio.FPS
+    db = np.full(200 * fps, -20.0)                       # music
+    db[0:5 * fps] = -62.0                                # lead-in of side A
+    db[60 * fps:64 * fps] = -62.0                        # a gap between two tracks
+    db[110 * fps:116 * fps] = -62.0                      # side A's run-out...
+    db[116 * fps:121 * fps] = -100.0                     # ...the needle off the record...
+    db[121 * fps:124 * fps] = -60.0                      # ...and side B's lead-in
+    db[185 * fps:200 * fps] = -60.0                      # side B's run-out, 15 s
+    seg = lambda a, b: audio.Segment(a, b, a, b, None)
+    found = clean.noise_map([seg(5, 60), seg(64, 110), seg(124, 185)], 2.0, db)
+    assert found.sides == [118.0]                                # (in the needle-up stretch, 116-121 s + 2)
+    # Starting 2 s into the recording: the lead-in from 0.3 s after the needle drop, each gap 0.15 s off the music,
+    # the run-out before the lift and the lead-in after the drop 0.3 s off them, the last run-out cut to 10 s.
+    assert found.stretches == [(187.3, 197.3), (2.3, 6.84), (62.15, 65.85), (112.15, 117.69), (123.3, 125.85)]
+    assert list(found.side(np.array([g[0] for g in found.stretches]))) == [1, 0, 0, 0, 1]
+    assert clean.find_gap([seg(5, 60), seg(64, 110), seg(124, 185)], 2.0, db) == found.stretches[0]
+
+
+def test_dehiss_says_how_far_it_went_and_warns_when_it_took_more_than_the_hiss(tmp_path):
+    """The dehiss pass measures how far it turned the groove noise down (8 dB asked for, within 0.5), and what it took
+    out of the stretch it cleaned against the most it takes out of plain groove noise. Hiss like what was learned
+    gives no warning; broadband sound 3 dB over it, partly taken for hiss, does (as an ambient pad would)."""
+    sr = 48000
+    rng = np.random.default_rng(20)
+    learned = rng.normal(0, 10 ** (-60 / 20), (2, 4 * sr))
+    stage = clean.plan(clean.CleanSpec(dehiss=8), [])[0]
+    checks = {}
+    for over_db in (0, 3):
+        x = np.concatenate([learned, rng.normal(0, 10 ** ((-60 + over_db) / 20), (2, 20 * sr))], axis=1)
+        src, out = tmp_path / f"in-{over_db}.wav", tmp_path / f"out-{over_db}.wav"
+        float_file(src, x, sr)
+        info = audio.probe(src)
+        checks[over_db] = clean.run_hiss_pass(src, out, stage, info, clean.Learned([(src, (0.5, 3.5), (0.5, 3.5))], []))
+        assert checks[over_db].reached_db == pytest.approx(8.0, abs=0.5)
+    assert clean.hiss_warning(checks[0]) is None and clean.hiss_warning(None) is None
+    said = clean.hiss_warning(checks[3])
+    assert said and said.startswith("dehiss took out 2.1 dB more") and "it may be taking some music" in said

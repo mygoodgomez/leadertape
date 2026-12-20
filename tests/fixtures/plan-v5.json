@@ -236,6 +236,15 @@
  "peaks_file": "/TEST/cache/8209eef11059660f/peaks-0.000.npy",
  "overrides": {},
  "result": null,
+ "noise": {
+  "stretches": [
+   [
+    1.0,
+    3.0
+   ]
+  ],
+  "sides": []
+ },
  "version": 5,
  "started": 1796339508.357475,
  "release_order": [

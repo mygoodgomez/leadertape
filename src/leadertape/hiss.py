@@ -15,6 +15,11 @@ tracks, in the lead-in and the run-out). So:
 5. The low end is left alone: nothing below 300 Hz, all of it from 1 kHz up. Groove noise down there is rumble,
    which derumble and mono bass are for.
 
+6. The hiss changes along a side (the groove passes the stylus faster at the outer edge, so its roughness comes
+   out higher in pitch there), so it's learned at every stretch of groove noise there is (the lead-in, each gap, the
+   run-out), and each moment gets a blend, in dB, of the stretch before it and the one after it on the same side
+   (`Blend`). Never across a side change.
+
 Windows are 21 ms with a quarter hop, set in time, so every sample rate behaves alike. The transform reconstructs
 exactly and adds no delay, and its frames sit on a grid fixed to the recording, so a stretch cleaned on its own
 comes out as it does from cleaning the whole recording (given CONTEXT either side).
@@ -96,18 +101,61 @@ def profile(noise: np.ndarray, sr: int) -> np.ndarray | None:
     return np.maximum(N, 1e-30)
 
 
-def reduce(x: np.ndarray, noise: np.ndarray, sr: int, nr_db: float, at: int = 0) -> np.ndarray:
+def above(x: np.ndarray, sr: int, hz: float = 1000.0) -> float:
+    """The power of x (channels, samples) above `hz`, per sample, summed over its channels."""
+    X = np.fft.rfft(np.asarray(x, np.float64), axis=-1)
+    f = np.fft.rfftfreq(x.shape[-1], 1 / sr)
+    return float(2 * (np.abs(X[..., f >= hz]) ** 2).sum() / x.shape[-1] ** 2) if x.shape[-1] else 0.0
+
+
+class Blend:
+    """The hiss at each moment of a recording, from what was learned at each stretch of its groove noise: `learned`,
+    (the stretch's middle in s, its `profile`), and `sides`, where the sides change (s). A moment gets a blend, in
+    dB, of the stretch before it and the one after it on its side, by how far it is from each; before the first or
+    after the last, that one's. A side with no stretch of its own gets `fallback`."""
+
+    def __init__(self, learned: list[tuple[float, np.ndarray]], sides: list[float], fallback: np.ndarray):
+        order = sorted(range(len(learned)), key=lambda k: learned[k][0])
+        self.middle = np.array([learned[k][0] for k in order])
+        self.level = np.log(np.stack([learned[k][1] for k in order]))          # (stretches, bins, channels)
+        self.sides = np.asarray(sides, float)
+        self.side = np.searchsorted(self.sides, self.middle, side="right")
+        self.fallback = np.log(fallback)
+
+    def __call__(self, times: np.ndarray) -> np.ndarray:
+        """The hiss at each of `times` (s): (len(times), bins, channels)."""
+        side = np.searchsorted(self.sides, times, side="right")
+        out = np.empty((len(times), *self.fallback.shape))
+        for s in np.unique(side):
+            here, on = side == s, np.flatnonzero(self.side == s)
+            if not len(on):
+                out[here] = self.fallback
+                continue
+            t, mid = times[here], self.middle[on]
+            k = np.searchsorted(mid, t)
+            before, after = np.clip(k - 1, 0, len(on) - 1), np.clip(k, 0, len(on) - 1)
+            span = mid[after] - mid[before]
+            w = np.clip(np.divide(t - mid[before], span, out=np.zeros_like(t), where=span > 0), 0, 1)
+            out[here] = (1 - w)[:, None, None] * self.level[on[before]] + w[:, None, None] * self.level[on[after]]
+        return np.exp(out)
+
+
+def reduce(x: np.ndarray, noise, sr: int, nr_db: float, at: int = 0) -> np.ndarray:
     """x (channels, samples), starting at sample `at` of the recording, with its hiss `nr_db` quieter. `noise` is
-    `profile`'s."""
+    `profile`'s, or a `Blend` of several."""
     n, hop = sizes(sr)
     x = np.asarray(x, np.float64)
     m = _mid_side(x)
     Z, shift = _stft(m, n, hop, at)
+    if callable(noise):                           # the hiss at the middle of each frame
+        noise = noise((at - shift - n // 2 + hop * np.arange(len(Z))) / sr)
+    else:
+        noise = noise[None]
     f = np.fft.rfftfreq(n, 1 / sr)
     depth = np.clip(np.log(np.maximum(f, 1) / TAPER_HZ[0]) / np.log(TAPER_HZ[1] / TAPER_HZ[0]), 0, 1)
     floor = 10 ** (-nr_db * depth / 20)
     for c in range(Z.shape[2]):
-        snr = np.abs(Z[..., c]) ** 2 / noise[None, :, c]
+        snr = np.abs(Z[..., c]) ** 2 / noise[..., c]
         # A first judgement, from the level smoothed over time and over a width that grows with frequency...
         pilot = _fsmooth(uniform_filter1d(snr, FRAMES, axis=0, mode="nearest"), WIDTH, 1)
         g1 = np.maximum(pilot - LAMBDA, 0)

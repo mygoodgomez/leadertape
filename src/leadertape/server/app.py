@@ -80,7 +80,8 @@ class PreviewCache:
             with self.lock:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, gain, clean.clicks.VERSION]))
+                                             plan.gap, plan.noise and dataclasses.asdict(plan.noise), gain,
+                                             clean.clicks.VERSION, clean.hiss.VERSION]))
         return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
 
     def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:

@@ -28,14 +28,13 @@ def cleaned_plan(job):
 
 
 def test_a_track_cleaned_alone_is_as_the_whole_recording_cleaned(job, tmp_path):
-    # With tracks of 1:00 and 0:45. With a first track of 31 to 40 s (tried on 10 December 2026, not understood),
-    # the noise reduction's output at the second track's first sample is up to 4e-5 apart, cleaned alone or
-    # with the whole recording; with 25 s, or 50 s or more, it's the same.
+    # With tracks of 1:00 and 0:45, and dehiss learning from every stretch of groove noise.
     longer(job)
     plan = clean_plan(job)
-    c = clean.Cleaner(plan.recording, tmp_path, plan.stages, plan.gap, [])
+    c = clean.Cleaner(plan.recording, tmp_path, plan.stages, plan.gap, [], plan.noise)
     whole = tmp_path / "whole.wav"
-    c._chain(0.0, c.info["duration"], whole, lambda i, own: (own[i], plan.gap))     # in one go, as it was
+    c._chain(0.0, c.info["duration"], whole,                 # in one go, as it was
+             lambda i, own: clean.Learned([(own[i], g, g) for g in c.map.stretches], c.map.sides))
     for it in plan.items:
         start, end = plan.offset + it.segment.cut_start, plan.offset + it.segment.cut_end
         got, offset = c.span(start, end)

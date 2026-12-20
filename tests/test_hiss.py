@@ -123,3 +123,36 @@ def test_a_click_in_the_noise_stretch_is_left_out_of_what_is_learned():
 
 def test_too_short_a_stretch_gives_no_profile():
     assert hiss.profile(groove(0.03), SR) is None
+
+
+def test_hiss_that_changes_along_a_side_comes_out_the_db_asked_for_at_both_ends():
+    """Hiss 8 dB louder at the start of a side than at its end (the outer edge against the label), learned at both
+    ends: at each end it comes out 8 dB quieter (within 1 dB). Learned at the quiet end alone, as from one stretch,
+    the start falls short."""
+    seconds = 40
+    x = groove(seconds, seed=16)
+    t = np.arange(x.shape[1]) / SR
+    x *= 10 ** ((8 - 8 * t / seconds) / 20)                     # 8 dB louder at the start, falling to the end
+    start, end = groove(4, seed=17) * 10 ** ((8 - 8 * 2 / seconds) / 20), groove(4, seed=18) * 10 ** (8 * -2 / seconds / 20)
+    learned = [(2.0, hiss.profile(start, SR)), (seconds - 2.0, hiss.profile(end, SR))]
+    blend = hiss.Blend(learned, [], fallback=learned[0][1])
+    both = hiss.reduce(x, blend, SR, 8.0).astype(np.float64)
+    one = hiss.reduce(x, learned[1][1], SR, 8.0).astype(np.float64)
+    near_start, near_end = slice(1 * SR, 4 * SR), slice((seconds - 4) * SR, (seconds - 1) * SR)
+    drop = lambda y, at: power_db(band(x, 1000, 16000)[:, at]) - power_db(band(y, 1000, 16000)[:, at])
+    assert drop(both, near_start) == pytest.approx(8.0, abs=1.0)
+    assert drop(both, near_end) == pytest.approx(8.0, abs=1.0)
+    assert drop(one, near_start) < 6.5
+
+
+def test_the_hiss_is_never_blended_across_a_side_change():
+    """A moment just after a side change gets its own side's hiss, not a blend with the last side's; and a side with
+    no stretch of its own gets the fallback."""
+    bins = 4
+    loud, quiet, other = np.full((bins, 2), 100.0), np.full((bins, 2), 1.0), np.full((bins, 2), 7.0)
+    blend = hiss.Blend([(10.0, loud), (50.0, quiet), (70.0, loud)], sides=[60.0, 100.0], fallback=other)
+    at = blend(np.array([10.0, 30.0, 50.0, 55.0, 60.5, 70.0, 99.0, 120.0]))
+    assert np.allclose(at[0], loud) and np.allclose(at[2], quiet) and np.allclose(at[3], quiet)
+    assert np.allclose(at[1], 10.0)                             # half-way in dB between 100 and 1
+    assert np.allclose(at[4], loud) and np.allclose(at[5], loud) and np.allclose(at[6], loud)   # side 2: its own
+    assert np.allclose(at[7], other)                            # side 3 has none
