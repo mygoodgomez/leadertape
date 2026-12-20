@@ -34,7 +34,7 @@ PLACED_BY_EDGES = ("cut_off", "not_found")
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
-NO_WOW = "No side of this recording wobbles enough to need it."
+NO_WOW = "No side of this recording wobbles enough to need correction."
 
 
 @dataclass
