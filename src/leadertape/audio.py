@@ -50,6 +50,8 @@ TURNTABLE_MAX = 4.0         # ...to this (s) is the turntable (the arm settling,
 LOUD_HOLD = TURNTABLE_MAX   # (s) the music stays loud longer than any of the turntable's sounds
 DIP_LOUD = 0.5              # (s) dips in the music's level shorter than this don't end it
 NEEDLE_UP_DB = 25.0         # a gap this much quieter than the groove's noise beside it is the needle off the record
+LIFT_LOOK = 5               # (s) the groove's level before a needle lift is taken over this much audio...
+LIFT_PERCENTILE = 25       # ...at this percentile, under the lift's own sound
 EDGE_SPAN = 60              # (s) how far from a side change to look for the music's level
 
 
@@ -479,8 +481,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(n, end + PAD * FPS) / FPS,
                           reference=ref)
-            if n - end > 60 * FPS:
-                tail = sound_after(db, end + FPS, music_thr)
+            if n - end > 60 * FPS:           # (not the needle lift's own sound)
+                tail = sound_after(db, end + FPS, music_thr, lifted_at(db, start, n))
                 if tail is not None:
                     seg.flags.append(f"more sound after the last track, at {tail / FPS:.0f}s")
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
@@ -670,12 +672,14 @@ def _music_between(med: np.ndarray, a: int, b: int, quiet: float) -> bool:
 def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
     """Where the last track's sound ends (frame). If the recording ends on a steady noise, such as the
     run-out groove, the track ends where the level first falls to within 6 dB of that noise after the
-    music, so run-out clicks and the needle lift after it don't count. A fade-out keeps its tail until
-    it reaches the noise. Levels are medians over 0.5 s."""
+    music, so run-out clicks and the needle lift after it don't count. If the needle was lifted and the
+    recording went on, that noise is the groove's before the lift (`lifted_at`), not the quiet after
+    it. A fade-out keeps its tail until it reaches the noise. Levels are medians over 0.5 s."""
     from scipy.ndimage import median_filter
 
     if n - start < 2 * FPS:
         return n
+    n = lifted_at(db, start, n)
     med = median_filter(db[start:n], size=FPS // 2, mode="nearest")
     body = float(np.median(med))
     loud = last_above(med, 0, len(med), body - 20)
@@ -689,6 +693,42 @@ def last_track_end(db: np.ndarray, start: int, n: int, floor: float) -> int:
                 return start + loud + int(below[0])
     end = last_above(med, 0, len(med), threshold)
     return start + end + 1 if end is not None else n
+
+
+def lifted_at(db: np.ndarray, start: int, n: int) -> int:
+    """Where the groove's noise ends (frame), between `start` and `n`, when the needle was lifted and the
+    recording went on (`_groove_ends`); `n` when it wasn't."""
+    from scipy.ndimage import median_filter
+
+    return start + _groove_ends(median_filter(db[start:n], size=FPS // 2, mode="nearest"))
+
+
+def _groove_ends(med: np.ndarray) -> int:
+    """Where the groove's noise ends, in `med` (levels as medians over 0.5 s), when the needle was lifted
+    and the recording went on. Its end is then the needle off the record: NEEDLE_UP_DB or more under the
+    groove's noise (itself 20 dB or more under the music, as in `last_track_end`), after a sudden drop.
+    Half a second after the drop the level is already that far down, where a fade-out falls slowly. The
+    groove's level is taken over the LIFT_LOOK seconds before the drop, at its LIFT_PERCENTILE, so the
+    lift's own sound, louder and short, doesn't count; and that sound is left out too: the groove ends where
+    the level was last within 6 dB of it for a quarter of a second. Without such a drop, the whole of `med`."""
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+
+    n = len(med)
+    if n < 2 * FPS:
+        return n
+    quiet = float(np.median(med[-FPS // 2:]))           # the last half second: the recording may stop soon after
+    above = np.flatnonzero(med >= quiet + NEEDLE_UP_DB)
+    if not len(above) or above[-1] + 1 >= n:
+        return n
+    drop = int(above[-1]) + 1
+    look = max(0, drop - LIFT_LOOK * FPS)
+    groove = float(np.percentile(med[look:drop], LIFT_PERCENTILE))
+    if groove > float(np.median(med[:drop])) - 20 or med[min(drop + FPS // 2, n - 1)] > groove - NEEDLE_UP_DB:
+        return n                    # the music's own end, or a fade-out
+    near = np.abs(med[look:drop] - groove) <= 6
+    held = maximum_filter1d(minimum_filter1d(near.astype(np.int8), FPS // 4), FPS // 4)   # a quarter of a second
+    ends = np.flatnonzero(held)
+    return look + int(ends[-1]) + 1 if len(ends) else drop
 
 
 def _needle_up_after(half: np.ndarray, frame: int, stop: int) -> int:

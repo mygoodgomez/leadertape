@@ -8,8 +8,8 @@ import { useDiscogs } from "./discogs";
 import { FitLine, FitWarning, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useSearch } from "./ReleaseSearch";
 import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
 
-/** "How to type it": the release info's forms, in a modal, for anyone who'd rather read than guess. */
-function FormatHelp({ label = "How to type it" }: { label?: string }) {
+/** "Format": the release info's forms, in a modal, for anyone who'd rather read than guess. */
+function FormatHelp({ label = "Format" }: { label?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -111,7 +111,7 @@ export function sendable(text: string, check: TracklistCheck | null): boolean {
 export { isSearch };
 
 /** The three ways to give it, side by side under the empty box, searching first, each with an example. (A copied page
- * is in "How to type it".) */
+ * is in "Format", by "Typed out".) */
 const hints = (discogs: boolean): [string, string, string?][] => [
   ["A search", "The artist and album, or the catalogue number on the spine: pick your pressing from what's found.",
     "burial untrue"],
@@ -202,9 +202,8 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
   }
   return (
     <div className="@container">
-      <div className="mb-2 flex items-baseline justify-between gap-4">
+      <div className="mb-2">
         <Label>Search for the release, or paste its link, or type its tracks</Label>
-        <span className="shrink-0 text-xs text-mute"><FormatHelp /></span>
       </div>
       <div className="relative">
         {/* (Centred on the first line: below the box's border and padding, as tall as a line of its text.) */}
@@ -213,7 +212,8 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
         </span>
         <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
           aria-label="Release info" placeholder="Artist and album, or the catalogue number"
-          className={cx("block w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",
+          // (Dragged no shorter than one line: its borders, padding and a line of its text.)
+          className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",
             "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
       </div>
       <div className="mt-4 text-xs" aria-live="polite">
@@ -221,7 +221,11 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
           <div className="grid gap-4 @xl:grid-cols-3 @xl:gap-6">
             {hints(discogs).map(([title, what, example]) => (
               <div key={title}>
-                <div className="mb-1 text-[0.68rem] font-medium tracking-[0.15em] uppercase">{title}</div>
+                <div className="mb-1 flex items-baseline justify-between gap-4 text-[0.68rem] font-medium tracking-[0.15em] uppercase">
+                  {title}
+                  {/* (The guide to typing it, by the way that's typed.) */}
+                  {example?.includes("\n") && <span className="shrink-0 font-normal text-mute [&>button]:uppercase"><FormatHelp /></span>}
+                </div>
                 <p className="leading-relaxed text-mute">{what}</p>
                 {example?.includes("\n") ? (
                   // A typed list: "e.g." and then its lines as they'd be typed.

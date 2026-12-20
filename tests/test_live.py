@@ -345,9 +345,9 @@ def test_check_level_says_how_to_set_the_gain():
     assert take.gain_advice() == "Turn the input gain up by about 15 dB."     # −26 dBFS to −11, the middle of the range
     assert not take.messages
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.25)), check=True)
-    assert take.gain_advice().startswith("The level's right")
+    assert take.gain_advice() == "The level's right!"
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.75)), check=True)   # loud, but not clipped: fine
-    assert take.gain_advice() == "The level's right: the loudest part peaks at −2.5 dBFS, and nothing clipped."
+    assert take.gain_advice() == "The level's right!"
     take, _, _ = record(T.take(T.up(1), T.clipped_music(5)), check=True)
     assert take.gain_advice() == "It clipped: turn the input gain down by about 11 dB, and play the loudest part again."
 
@@ -357,7 +357,7 @@ def test_check_level_says_turn_it_up_only_under_minus_16():
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.14)), check=True)       # −17 dBFS
     assert take.gain_advice() == "Turn the input gain up by about 6 dB."
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.18)), check=True)       # −15 dBFS: in the range
-    assert take.gain_advice().startswith("The level's right")
+    assert take.gain_advice() == "The level's right!"
 
 
 def test_measure_again_forgets_a_clip_before_it():

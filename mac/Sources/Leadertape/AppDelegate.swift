@@ -270,7 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             window.alphaValue = 0
             window.ignoresMouseEvents = true
             window.orderFront(nil)
-        } else {
+        } else if NSApp.isHidden {
+            window.orderFront(nil)      // launched hidden (`open -j`, a login item set to hide): it stays hidden, and
+        } else {                        // the window shows when the app does, from the Dock or the menu bar
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
