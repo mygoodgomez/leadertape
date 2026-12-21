@@ -5461,3 +5461,21 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
         remove.click()
     expect(listed).to_have_count(0)
     assert plan()["marks"] == []
+
+    # ⌘-scrolling zooms around the pointer; past the closest it goes (2 s), the view stays where it is.
+    seconds = page.locator('[data-tip="Seconds in view"]')
+    drawn = lambda: page.evaluate("document.querySelector('[aria-label^=\"Zoomed view\"] canvas').toDataURL()")
+    page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + 60)
+    page.keyboard.down("Meta")
+    for _ in range(40):
+        page.mouse.wheel(0, -100)
+        if seconds.inner_text() == "2s":
+            break
+    expect(seconds).to_have_text("2s")
+    page.wait_for_timeout(300)
+    before = drawn()
+    for _ in range(5):
+        page.mouse.wheel(0, -100)
+    page.wait_for_timeout(300)
+    page.keyboard.up("Meta")
+    assert drawn() == before

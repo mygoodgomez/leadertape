@@ -590,7 +590,9 @@ export function Waveform(props: Props) {
       e.preventDefault();
       const r = el.getBoundingClientRect();
       const at = view.t0 + ((e.clientX - r.left) / r.width) * span;
-      const next = span * Math.exp(e.deltaY * 0.01);
+      // Held to how far it zooms first, so the place under the pointer stays put: at either end, nothing moves.
+      const next = Math.min(Math.max(span * Math.exp(e.deltaY * 0.01), MIN_SPAN), duration);
+      if (Math.abs(next - span) < 1e-9) return;
       props.onView(clampView(at - ((at - view.t0) / span) * next, next));
     } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
       e.preventDefault();
