@@ -233,3 +233,43 @@ def test_a_melody_of_short_synth_notes_keeps_its_highs(level, sr):
     tones, _, _ = groove_music(sr, 0, seconds=6.0, drums=False)
     changed = highs_changed(tones + saw_melody(tones.shape[1], sr), sr, level)
     assert abs(changed) < 1.0, f"above 4 kHz {changed:+.1f} dB"
+
+
+def rough_synths(n, sr):
+    """Two saws at 110 Hz that the row test misses, as a rough synth's edges are: one whose cycles each come out
+    up to 7 dB louder or quieter, so few four in a row are within EVEN_DB of each other, and one with its rate
+    cut to 8 kHz (held 6 samples at 48 kHz), whose steps come far closer together than EVEN reaches."""
+    t = np.arange(n) / sr
+    saw = synth("saw", 110, n / sr, sr)[:n]
+    cycle = np.floor(t * 110).astype(int)
+    size = 10 ** (np.random.default_rng(3).uniform(-7, 7, cycle.max() + 1) / 20)
+    hold = round(6 / 48000 * sr)
+    return {"uneven cycles": saw * size[cycle], "a cut rate": np.repeat(saw[::hold], hold)[:n]}
+
+
+@pytest.mark.parametrize("sr", [48000, 96000])
+@pytest.mark.parametrize("level", ["gentle", "normal", "strong"])
+def test_a_rough_synth_is_left_alone(level, sr):
+    """Most of a rough synth's edges aren't in a row the row test sees, but where it plays, enough of them are
+    that every spike there is left alone (before: 294 to 1383 repairs on the uneven saw, its highs down 0.7 to
+    3.0 dB; 1150 to 3005 on the cut-rate one)."""
+    tones, _, _ = groove_music(sr, 0, seconds=6.0, drums=False)
+    for name, wave in rough_synths(tones.shape[1], sr).items():
+        y, result = crackle.repair((tones + wave).astype(np.float32), sr, crackle.LEVELS[level])
+        assert result.repairs == 0, f"the saw with {name} at {level}: {result.repairs} repairs"
+
+
+@pytest.mark.parametrize("level", ["gentle", "normal", "strong"])
+def test_crackle_a_little_after_a_rough_synth_is_repaired(level):
+    """Where a synth plays is judged a quarter of a second either side of each spike: crackle a second after it
+    stops is repaired as any other."""
+    x = music(seconds=4.0)
+    n = x.shape[1]
+    synth_part = rough_synths(n, SR)["uneven cycles"] * (np.arange(n) < 2 * SR)
+    clean = x + synth_part
+    dirty, at = add_crackle(clean)
+    late = at[at > 3 * SR]
+    y, _ = crackle.repair(dirty.astype(np.float32), SR, crackle.LEVELS[level])
+    left = [np.abs(y[:, a:a + 3] - clean[:, a:a + 3]).max() / np.abs(dirty[:, a:a + 3] - clean[:, a:a + 3]).max()
+            for a in late]
+    assert len(late) > 50 and np.median(left) < 0.2
