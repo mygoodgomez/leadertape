@@ -5433,3 +5433,15 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.keyboard.press("c")
     page.wait_for_timeout(1_000)
     assert not edits and plan()["marks"] == [] and listed.count() == 0
+
+    # A right-click in a track offers to clean a click there; a click anywhere else closes the menu, marking
+    # nothing: in the sidebar, or anywhere in the page's main part, which has the focus (and so held it open).
+    for elsewhere in [(5, 5), (box["x"] + box["width"] * 0.8, box["y"] + 60)]:
+        page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+        menu = page.get_by_role("menu", name="Click")
+        expect(menu.get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click in ")])
+        page.mouse.click(*elsewhere)
+        expect(page.get_by_role("menu")).to_have_count(0)
+    page.keyboard.press("Space")
+    assert not edits and plan()["marks"] == []
+

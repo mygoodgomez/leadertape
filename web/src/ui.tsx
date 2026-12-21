@@ -837,7 +837,9 @@ function MenuList({ label, items, at, onClose }: {
   useEffect(() => {
     const outside = (e: Event) => {
       const t = e.target as Node;
-      if (ref.current?.contains(t) || at.from?.contains(t)) return;   // its button opens and closes it itself
+      if (ref.current?.contains(t)) return;
+      if (at.under && at.from?.contains(t)) return;      // its button opens and closes it itself (a right-click's
+                                                         // `from` is only where the focus was: maybe the whole page)
       shut.current(false);
     };
     const gone = () => shut.current(false);
