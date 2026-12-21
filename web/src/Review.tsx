@@ -603,10 +603,10 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
   const destination = (c: PlanCheck): Destination | null => {
     const t = trackOf(c), sp = splitOf(c);
     if (sp) return { label: "Show", go: () => onShow(sp) };
-    if (c.kind === "cut_off" && t) return { label: "Show its ending", go: () => onShowEnd(t) };
+    if (c.kind === "cut_off" && t) return { label: "Show", go: () => onShowEnd(t) };
     if (c.at !== null) return { label: "Show", go: () => onShowAt(c.at!) };
     if (c.kind === "loudness" || c.kind === "limit_cap") return { label: "Volume", go: onCleanup };
-    if (c.kind === "release" || c.kind === "art") return { label: "Edit release info", go: () => onRelease(c) };
+    if (c.kind === "release" || c.kind === "art") return { label: "Edit info", go: () => onRelease(c) };
     if (t) return { label: `Open ${trackNumber(t)}`, go: () => onTrack(t.index) };
     if (c.kind === "cleanup") return { label: "Cleanup", go: onCleanup };
     return null;
