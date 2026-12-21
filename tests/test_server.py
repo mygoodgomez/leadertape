@@ -2105,7 +2105,7 @@ def test_a_moved_recording_is_found_before_its_tracks_are_IDd(app_client, tmp_pa
 
 def test_a_click_marked_by_hand_is_found_kept_and_cleaned(client, tmp_path):
     """A pop 20 s in, marked by hand: found (with its track), joined by a second mark on it, kept while Clicks is
-    off, cleaned out of the review's slices at Only set markers, and taken off again. Marks outside every track, or
+    off, cleaned out of the review's slices at Only marked, and taken off again. Marks outside every track, or
     looking in more than 2 s, are refused; one where nothing stands out is kept, with nothing found."""
     from conftest import SR, TRACKS
     from test_clicks import big_pop
@@ -2151,7 +2151,7 @@ def test_a_click_marked_by_hand_is_found_kept_and_cleaned(client, tmp_path):
     assert heard("cleaned").tolist() == heard("original").tolist()
     plan = edit({"cleanup": {"derumble": False, "declick": "marked"}}).json()
     assert plan["cleanup"] == ["Click repair (only the clicks marked by hand)"] and len(plan["marks"]) == 2
-    # At Only set markers: the pop comes out, and nothing else changes.
+    # At Only marked: the pop comes out, and nothing else changes.
     removed = np.abs(heard("removed"))
     around = slice(int(0.99 * SR), int(1.01 * SR))
     assert removed[around].max() > 0.1 and np.delete(removed, np.r_[around]).max() < 1e-3

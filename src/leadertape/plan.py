@@ -464,7 +464,7 @@ class Plan:
         self.marks = [m for m in self.marks if abs(m.at - at) >= 5e-4]
 
     def cleans_marks(self) -> bool:
-        """Whether marked clicks are cleaned: while Clicks is on, at any level, Only set markers too."""
+        """Whether marked clicks are cleaned: while Clicks is on, at any level, Only marked too."""
         return bool(self.options.clean and self.options.clean.declick)
 
     def marked(self) -> list[clicks.Marked]:

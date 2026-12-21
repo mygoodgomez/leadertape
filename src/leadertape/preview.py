@@ -53,7 +53,7 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
     if not 0 < end - start <= MAX_SECONDS:
         raise LeadertapeError(f"A preview must be between 0 and {MAX_SECONDS:g} s long.")
     marks = plan.marked()
-    if variant == "removed" and not plan.stages and not plan.options.clean:    # (Only set markers: nothing, or its marks)
+    if variant == "removed" and not plan.stages and not plan.options.clean:    # (Only marked: nothing, or its marks)
         raise LeadertapeError("This rip has no cleanup steps, so nothing is removed.")
     gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0

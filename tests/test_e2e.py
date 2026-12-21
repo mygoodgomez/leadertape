@@ -5352,7 +5352,7 @@ def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, p
 
 def test_a_click_marked_by_hand_in_the_browser(server, page):
     """C marks a click: while playing, in the stretch just heard, and while stopped, at the playhead; ⌘Z takes it off,
-    and so does its ×. It's listed under Clicks, cleaned only while Clicks is on (Only set markers too). C outside
+    and so does its ×. It's listed under Clicks, cleaned only while Clicks is on (Only marked too). C outside
     every track marks nothing."""
     from playwright.sync_api import expect
     plan_url = analysed(page, server)
@@ -5390,7 +5390,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     listed.click()
     remove = page.get_by_role("button", name=re.compile(r"^Remove the mark at \d+:\d\d\.\d\d$"))
     expect(remove).to_be_visible()
-    pick(page, page.get_by_role("combobox", name="Click repair"), "Only set markers")
+    pick(page, page.get_by_role("combobox", name="Click repair"), "Only marked")
     expect(waiting).to_have_count(0, timeout=10_000)
     got = plan()
     assert got["settings"]["clean"]["declick"] == "marked" and len(got["marks"]) == 1

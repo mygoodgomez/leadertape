@@ -14,10 +14,10 @@ const LEVELS: { value: Level; label: string }[] = [
 ];
 // Clicks has one more: only the clicks marked by hand.
 type ClickLevel = Level | "marked";
-const CLICK_LEVELS: { value: ClickLevel; label: string }[] = [LEVELS[0], { value: "marked", label: "Only set markers" }, ...LEVELS.slice(1)];
+const CLICK_LEVELS: { value: ClickLevel; label: string }[] = [LEVELS[0], { value: "marked", label: "Only marked" }, ...LEVELS.slice(1)];
 const CLICKS_TIP = "Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you "
   + "zoom in to 2 minutes or less. Hear one it leaves in? Press C as you hear it, or right-click where it is on the waveform.";
-const MARKED_TIP = "Clicks you marked by hand are cleaned one by one while Clicks is on, even at Only set markers. "
+const MARKED_TIP = "Clicks you marked by hand are cleaned one by one while Clicks is on, even at Only marked. "
   + "Mark one with C as you hear it, or right-click the waveform.";
 const NOTHING_TIP = "Nothing stood out as a click here. Zoom in and right-click on the click itself.";
 const SPINNER_AFTER_MS = 300;       // a search quicker than this shows no spinner
