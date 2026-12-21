@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clicks, events, migrate, output
+from . import LeadertapeError, audio, clicks, events, migrate, output, paths
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats
 from .metadata import Release, Track
@@ -188,6 +188,8 @@ class Plan:
     unrecorded: list[str]
     stages: list[Stage]
     gap: tuple[float, float] | None
+    # Where the recording's cached files are. Saved, but a saved plan works them out again (`from_dict`), as the cache
+    # may have been emptied, or be in another place, since; `analysis` and `peaks` make the files again if so.
     cache: Path
     analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
@@ -265,13 +267,32 @@ class Plan:
             out.append({f: spec.path(folder, name, f) for f in spec.formats})
         return out
 
+    # --- the recording's cached files ---------------------------------------------------------------
+
+    def analysis(self) -> np.ndarray:
+        """The recording's analysis copy, made again from the recording if it's gone from the cache (macOS may
+        empty it, and a Mac restored from a backup has none). That takes a while for a long recording."""
+        return self._cached(peaks_only=False)[0]
+
+    def peaks(self) -> Path:
+        """The file of the waveform's peaks, made again (with the analysis copy) if it's gone from the cache."""
+        return self._cached(peaks_only=True)[2]
+
+    def _cached(self, peaks_only: bool):
+        from . import pipeline
+        wanted = self.peaks_file if peaks_only else self.analysis_file
+        if not (wanted and wanted.exists()) and not self.recording.is_file():
+            raise LeadertapeError(f"Can't find “{self.recording.name}”.")
+        self.cache.mkdir(parents=True, exist_ok=True)
+        return pipeline.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
+
     def level_db(self) -> np.ndarray:
-        return audio.level_db(np.load(self.analysis_file))
+        return audio.level_db(self.analysis())
 
     def sound_db(self) -> tuple[np.ndarray, np.ndarray]:
         """The levels for finding where tracks start and end (see `audio.sound_db`): all of it, and above
         the groove's rumble, for where fade-outs end."""
-        x = np.load(self.analysis_file)
+        x = self.analysis()
         return audio.sound_db(x), audio.sound_db(x, cutoff=audio.FADE_HZ)
 
     # --- edits -------------------------------------------------------------------------------------
@@ -588,6 +609,9 @@ class Plan:
         for it, ref in zip(plan.items, refs):
             if ref:
                 it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
+        # The cache as it is now, not as it was when the plan was saved: the saved paths aren't read
+        plan.cache = cache_folder(plan.checksum)
+        plan.analysis_file, plan.peaks_file = analysis_files(plan.cache, plan.offset)
         return plan
 
     def save(self, path: Path) -> None:
@@ -598,6 +622,17 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
+
+
+def cache_folder(checksum: str) -> Path:
+    """The folder in the cache of the recording with this checksum."""
+    return paths.cache() / checksum[:16]
+
+
+def analysis_files(cache: Path, start: float) -> tuple[Path, Path]:
+    """A recording's analysis copy from `start`, and its waveform's peaks, in its `cache` folder (see
+    `pipeline.analysis_copy`)."""
+    return cache / f"analysis-{start:.3f}.npy", cache / f"peaks-{start:.3f}.npy"
 
 
 def mark_time(t: float) -> str:

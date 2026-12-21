@@ -735,6 +735,42 @@ def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypat
     until(page, server, job, "done", timeout=120)
 
 
+def test_a_rip_in_review_once_the_cache_is_emptied_in_the_browser(server, tmp_path, page):
+    """macOS may empty ~/Library/Caches, and a Mac set up from a backup has none: a rip in review draws its waveform
+    again, and takes a typed start. With its recording gone too, a typed start is refused and said, and the field
+    goes back to what the rip has."""
+    from playwright.sync_api import expect
+    from leadertape import paths
+    job, _ = found(page, server)
+    plan_url = f"{server}api/jobs/{job}/plan"
+    shutil.rmtree(paths.cache())
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    expect(page.get_by_label(re.compile("^Zoomed view"))).to_be_visible()      # drawn again
+
+    before = page.request.get(plan_url).json()["tracks"][1]["starts_at"]
+    page.get_by_role("button", name="Track 2: Second").click()
+    start = page.get_by_label("Start", exact=True)
+    typed = f"{int((before + 0.5) // 60)}:{(before + 0.5) % 60:06.3f}"
+    start.fill(typed)
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url) as answer:
+        start.press("Enter")
+    assert answer.value.ok
+    assert page.request.get(plan_url).json()["tracks"][1]["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
+    row = page.locator("#track-1")
+    expect(row.get_by_text("Set by hand", exact=True)).to_be_visible()
+
+    shutil.rmtree(paths.cache())
+    (tmp_path / "inbox" / RECORDING).unlink()
+    start.fill(f"{int((before + 1) // 60)}:{(before + 1) % 60:06.3f}")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url) as answer:
+        start.press("Enter")
+    assert answer.value.status == 400
+    expect(page.get_by_role("alert")).to_have_text(f"Can't find “{RECORDING}”.")
+    expect(start).to_have_value(typed)                     # what the rip has, not what was typed
+    assert page.request.get(plan_url).json()["tracks"][1]["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
+
+
 def test_review_by_keyboard_in_the_browser(server, page):
     """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
     while its save is on its way; J and K go through the in and out points."""
