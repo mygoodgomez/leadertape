@@ -23,8 +23,18 @@ def test_clean_alone_is_standard():
 
 
 def test_presets_and_overrides():
-    _, (spec, _) = parse(["--clean", "heavy", "--declick", "strong", "--dehiss", "6"])
-    assert (spec.derumble, spec.declick, spec.decrackle, spec.dehiss) == (True, "strong", "gentle", 6.0)
+    _, (spec, _) = parse(["--clean", "heavy", "--declick", "strong", "--dehiss", "8"])
+    assert (spec.derumble, spec.declick, spec.decrackle, spec.dehiss) == (True, "strong", "gentle", 8.0)
+
+
+def test_dehiss_is_6_db_unless_asked_for_more_or_less():
+    """Set by ear: on records where more could be heard to cost anything, 6 dB was best and 8 next, every time; 10
+    and 12 last, and alike. So 6 is the default, and 10 the most."""
+    assert parse(["--clean", "heavy"])[1][0].dehiss == 6.0
+    assert parse(["--dehiss"])[1][0].dehiss == 6.0
+    assert parse(["--dehiss", "10"])[1][0].dehiss == 10.0
+    with pytest.raises(LeadertapeError, match="3 to 10 dB; more than 6 can dull hats"):
+        parse(["--dehiss", "12"])
 
 
 def test_optional_value_gives_back_a_file_name():

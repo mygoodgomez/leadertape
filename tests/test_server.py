@@ -823,6 +823,8 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"loud": None}).json()
     assert plan["settings"]["loud"] is None and plan["settings"]["clean"]["dehiss"] == 6
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"dehiss": 30}}).status_code == 400
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"dehiss": 12}})     # 10 dB at most
+    assert r.status_code == 400 and r.json()["detail"] == "Hiss reduction takes 3 to 10 dB."
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": None}).json()
     assert plan["settings"]["clean"] is None and plan["cleanup"] == []
     spots = client.get(f"/api/jobs/{job_id}/spots").json()
