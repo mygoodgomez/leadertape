@@ -5445,6 +5445,16 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.keyboard.press("Space")
     assert not edits and plan()["marks"] == []
 
+    # Space with the right-click menu open closes it and plays, as Space does on the page: it doesn't mark.
+    page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+    expect(page.get_by_role("menu", name="Click").get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click in ")])
+    page.keyboard.press("Space")
+    expect(page.get_by_role("menu")).to_have_count(0)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    assert plan()["marks"] == [] and listed.count() == 0
+
     # A CLICK flag shows an × beside it while the pointer is on it, which removes the mark. (The view is 20 s around
     # the first track's end; the flag starts at the click, along the bottom of the zoomed view, 180 px high.)
     page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
@@ -5479,3 +5489,4 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.wait_for_timeout(300)
     page.keyboard.up("Meta")
     assert drawn() == before
+
