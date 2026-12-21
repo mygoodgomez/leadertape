@@ -9,7 +9,7 @@
 // the waveform stuttered. A stretch is at most 30 s of 16-bit WAV from this Mac: fetched and decoded at once.
 
 import { useSyncExternalStore } from "react";
-import type { EqSettings } from "./api";
+import { ownTask, type EqSettings } from "./api";
 
 export const FLAT: EqSettings = {
   low_shelf_hz: 100, low_shelf_db: 0, bell_hz: 3000, bell_db: 0, bell_q: 1, high_shelf_hz: 6000, high_shelf_db: 0,
@@ -122,7 +122,7 @@ class Player {
         if (this.url === url) this.buffer = buffer;
         return buffer;
       });
-    Promise.all([sound, woke])
+    ownTask(Promise.all([sound, woke]))           // (never drawn in the middle of a key typed: see ownTask)
       .then(([buffer]) => {
         if (n !== this.asked) return;          // another stretch was asked for meanwhile, or it was paused
         this.fetching = null;

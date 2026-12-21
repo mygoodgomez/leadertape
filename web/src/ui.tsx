@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { YOUR_TURN, type Job, type Status } from "./api";
+import { YOUR_TURN, ownTask, type Job, type Status } from "./api";
 import { ditherCover, type CoverPixels } from "./dither";
 import { host } from "./host";
 import { TickPacer } from "./ticks";
@@ -287,7 +287,7 @@ function DitheredCover({ url, develop, onError, className }: {
       setStage((s) => s !== "loading" ? s
         : develop && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "placeholder" : "done");
     };
-    createImageBitmap(el).then(ready, () => ready(el));
+    ownTask(createImageBitmap(el)).then(ready, () => ready(el));        // (never drawn mid-key: see ownTask)
   };
   useLayoutEffect(() => {
     if (img.current?.complete && img.current.naturalWidth) loaded();       // already loaded, from the cache
