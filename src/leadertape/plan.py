@@ -532,8 +532,9 @@ class Plan:
         self.options.clean = spec if spec and spec.any else None
         self.options.loud = loud
         self.report.cleanup_notes = []
+        sound = audio.sound_db(self.analysis()) if spec and spec.dehiss else None      # (about 0.4 s for 30 minutes)
         self.stages, self.gap, self.noise, self.report.chain = plan_chain(
-            self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
+            self.options.clean, loud, self.offset, [it.segment for it in self.items], sound,
             self.report.cleanup_notes)
 
     def set_output(self, spec: OutputSpec) -> None:

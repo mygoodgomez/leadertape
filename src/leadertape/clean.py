@@ -368,14 +368,18 @@ class NoiseMap:
         return NoiseMap([tuple(g) for g in d.get("stretches", [])], list(d.get("sides", [])))
 
 
-def noise_map(segments: list, offset: float, db: np.ndarray) -> NoiseMap | None:
+def noise_map(segments: list, offset: float, sound: np.ndarray) -> NoiseMap | None:
     """Every stretch of plain groove noise (s, in the recording): the lead-in groove before the first track, each gap
     between tracks, the run-out after the last. A gap where the needle was off the record (a side change) gives the
-    run-out before the lift and the lead-in after the drop, each on its own side. None if there's none."""
+    run-out before the lift and the lead-in after the drop, each on its own side. None if there's none.
+
+    `sound` is the level of what's heard (`audio.sound_db`), without rumble: a lead-in's or a run-out's is often far
+    louder than its hiss, and comes and goes with the record's warps, so by the plain level the groove's noise seemed
+    to end within a second, or wasn't found at all."""
     from scipy.ndimage import median_filter
 
     fps = audio.FPS
-    med = median_filter(db, size=fps // 4, mode="nearest")
+    med = median_filter(sound, size=fps // 4, mode="nearest")
 
     def stretch(edge: int, step: int) -> int:
         """From `edge`, walk away from the music while the level stays near the noise beside it."""
@@ -409,7 +413,7 @@ def noise_map(segments: list, offset: float, db: np.ndarray) -> NoiseMap | None:
     for g0, g1 in spans:
         if g1 - g0 < 0.5:
             continue
-        lv = db[int(g0 * fps):int(g1 * fps)]
+        lv = sound[int(g0 * fps):int(g1 * fps)]
         if not len(lv) or np.median(lv) < -95:       # digital silence or interface noise, not the record
             continue
         kept.append((g0, g1))
@@ -425,9 +429,9 @@ def noise_map(segments: list, offset: float, db: np.ndarray) -> NoiseMap | None:
                     sides)
 
 
-def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, float] | None:
+def find_gap(segments: list, offset: float, sound: np.ndarray) -> tuple[float, float] | None:
     """The longest stretch of plain surface noise (s, in the recording), if any (`noise_map`'s first)."""
-    found = noise_map(segments, offset, db)
+    found = noise_map(segments, offset, sound)
     return found.stretches[0] if found else None
 
 
@@ -970,10 +974,11 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
         raise AssertionError(limiter)
 
 
-def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,
+def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, sound: np.ndarray | None,
                notes: list[str]) -> tuple[list[Stage], tuple[float, float] | None, NoiseMap | None, list[str]]:
     """The cleanup stages, the noise-profile stretch and every stretch of groove noise (if a stage needs them) and
-    the report's description of the cleanup and loudness settings. `offset` is the start point (s)."""
+    the report's description of the cleanup and loudness settings. `offset` is the start point (s), and `sound` the
+    level of what's heard (`audio.sound_db`), which only dehiss needs."""
     from .inputs import format_time
 
     stages: list[Stage] = []
@@ -983,7 +988,7 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
         stages = plan(spec, notes)
         chain = [s.describe() for s in stages]
         if any(s.step == "dehiss" for s in stages):
-            noise = noise_map(segments, offset, db)
+            noise = noise_map(segments, offset, sound)
             gap = noise.stretches[0] if noise else None
             if gap is None:
                 stages = [without_gap(s) for s in stages]
