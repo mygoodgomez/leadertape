@@ -5348,3 +5348,67 @@ def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, p
     page.get_by_role("button", name="Keep it").click()
     expect(page.get_by_text("Kept, though it may not fit the recording.")).to_be_visible()
     expect(find).to_be_enabled()
+
+
+def test_a_click_marked_by_hand_in_the_browser(server, page):
+    """C marks a click: while playing, in the stretch just heard, and while stopped, at the playhead; ⌘Z takes it off,
+    and so does its ×. It's listed under Clicks, cleaned only while Clicks is on (Only set markers too). C outside
+    every track marks nothing."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    plan = lambda: page.request.get(plan_url).json()
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    listed = page.get_by_role("button", name=re.compile(r"^\d+ marked by hand$"))
+    zoomed = page.get_by_label(re.compile(r"^Zoomed view"))
+    box = zoomed.bounding_box()
+
+    # Playing from 12 s or so into the first track (the view opens on its start, 20 s around it, from 0), C marks
+    # the stretch just heard: from 0.6 s before to 0.1 s after.
+    page.mouse.click(box["x"] + box["width"] * 0.6, box["y"] + 60)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    with page.expect_response(is_edit, timeout=10_000):
+        page.keyboard.press("c")
+    expect(listed).to_have_accessible_name("1 marked by hand")
+    [m] = plan()["marks"]
+    assert m["search"][1] - m["search"][0] == pytest.approx(0.7, abs=0.002) and 11 < m["at"] < 16
+    assert m["search"][0] < m["at"] < m["search"][1]
+    page.keyboard.press("Space")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    with page.expect_response(is_edit, timeout=10_000):
+        page.keyboard.press("Meta+z")
+    expect(listed).to_have_count(0)
+    assert plan()["marks"] == []
+
+    # Stopped, C marks 50 ms either side of the playhead. With Clicks off it's kept, to be cleaned once it's on.
+    with page.expect_response(is_edit, timeout=10_000):
+        page.keyboard.press("c")
+    expect(listed).to_have_accessible_name("1 marked by hand")
+    [m] = plan()["marks"]
+    assert m["search"][1] - m["search"][0] == pytest.approx(0.1, abs=0.002)
+    waiting = page.get_by_text("cleaned when Clicks is on")
+    expect(waiting).to_be_visible()
+    listed.click()
+    remove = page.get_by_role("button", name=re.compile(r"^Remove the mark at \d+:\d\d\.\d\d$"))
+    expect(remove).to_be_visible()
+    pick(page, page.get_by_role("combobox", name="Click repair"), "Only set markers")
+    expect(waiting).to_have_count(0, timeout=10_000)
+    got = plan()
+    assert got["settings"]["clean"]["declick"] == "marked" and len(got["marks"]) == 1
+    assert got["cleanup"] == ["Click repair (only the clicks marked by hand)"]
+    with page.expect_response(is_edit, timeout=10_000):
+        remove.click()
+    expect(listed).to_have_count(0)
+    assert plan()["marks"] == []
+
+    # Between the tracks: K brings the first track's end to the middle of the view; play from 1.5 s after it.
+    page.keyboard.press("k")
+    end = plan()["tracks"][0]["ends_at"]
+    assert plan()["tracks"][1]["starts_at"] - end > 2
+    page.mouse.click(box["x"] + box["width"] * (0.5 + 1.5 / 20), box["y"] + 60)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    edits = []
+    page.on("request", lambda r: edits.append(r) if r.method == "PATCH" else None)
+    page.keyboard.press("c")
+    page.wait_for_timeout(1_000)
+    assert not edits and plan()["marks"] == [] and listed.count() == 0

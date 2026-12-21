@@ -80,7 +80,8 @@ class PreviewCache:
             with self.lock:
                 self.gains[gkey] = gain
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, gain, clean.clicks.VERSION]))
+                                             plan.gap, gain, clean.clicks.VERSION,
+                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]))
         return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
 
     def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
@@ -998,7 +999,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 if key not in plan.releases:
                     raise LeadertapeError("That release isn't in this rip.")
                 plan.set_cover(key, jobs.cover_file(job_id, name) if name else None)
-        return summarise(jobs.edit(job_id, change), job_id, files_folder.path)
+            for at in body.unmark:
+                plan.unmark(at)
+            if body.mark:
+                joined.append(plan.mark(body.mark.at, body.mark.search).at)
+        joined: list[float] = []
+        out = summarise(jobs.edit(job_id, change), job_id, files_folder.path)
+        if body.mark and joined and abs(joined[0] - body.mark.at) >= 5e-4:     # it found a click marked already
+            out["marks"] = [{**m, "joined": True} if abs(m["at"] - joined[0]) < 5e-4 else m for m in out["marks"]]
+        return out
 
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
@@ -1369,7 +1378,16 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
             "output": dataclasses.asdict(plan.options.output),
         },
+        "marks": [plain_mark(plan, m) for m in plan.marks],
     }
+
+
+def plain_mark(plan: Plan, m) -> dict:
+    """A click marked by hand, as the page shows it."""
+    sr = plan.info["sample_rate"]
+    found = m.found.peak / sr if m.found else None
+    return {"at": m.at, "search": list(m.search), "found": round(found, 5) if found is not None else None,
+            "track": plan.track_at(found if found is not None else m.at)}
 
 
 def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
@@ -1421,7 +1439,7 @@ def split_info(plan: Plan, i: int) -> dict | None:
 
 def plain_cleanup(plan: Plan) -> list[str]:
     """The cleanup and loudness steps in plain words, for the page."""
-    out = []
+    out = ["Click repair (only the clicks marked by hand)"] if plan.options.clean and plan.options.clean.declick == "marked" else []
     for s in plan.stages:
         level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("k")), "")
         out.append({

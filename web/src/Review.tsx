@@ -4,7 +4,7 @@
 // before (and after) the files are made. Every change is saved straight away and can be undone with ⌘Z.
 
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
+import { api, problem, type CheckKind, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanRelease, type PlanTrack, type Split, type Variant } from "./api";
 import { CleanupPanel, cleanupKey, cleansTrack, toggleCleaned } from "./Cleanup";
 import { EqPanel } from "./Eq";
 import { useHostEvent } from "./host";
@@ -18,11 +18,14 @@ import {
   help,
 } from "./ui";
 import {
-  Waveform, changeAt, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type View,
+  Waveform, changeAt, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type HandMark, type View,
 } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
 const SAVING_AFTER_MS = 400;   // a save quicker than this isn't announced, so the title bar doesn't blink
+// C while playing looks for the click just heard from this long before it was heard to this long after (a person
+// presses some 0.2 to 0.3 s after hearing a click); C while stopped, this far either side of the playhead.
+const HEARD = [0.6, 0.1] as const, AT_PLAYHEAD = 0.05;
 
 /** Saving edits to the plan, with ⌘Z to undo them. The rip page holds it, so the header's release fields
  * share the undo history with the rest. */
@@ -106,7 +109,9 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const [shortcuts, setShortcuts] = useState(false);
   const [variant, setVariant] = useState<Variant>("original");
   const [marks, setMarks] = useState<number[] | null>(null);
-  const version = cleanupKey(plan);
+  const [marking, setMarking] = useState<HandMark[]>([]);              // clicks marked, being looked for
+  const listenAfter = useRef<number | null>(null);                    // a mark to listen to once it's found
+  const versionOf = (v: Variant) => cleanupKey(plan, v);
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
   // Where one track ends and the next starts, after track i; those Leadertape is unsure of are to check.
@@ -143,17 +148,19 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   }, [job.id, view?.t0, view?.t1, JSON.stringify(plan.settings.clean)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Changing what to hear, or the settings, carries on from the same moment, also while the stretch
-  // is still loading (else the one asked for before would start once ready, under the wrong button).
-  const lastKey = useRef(`${variant}|${version}`);
+  // is still loading (else the one asked for before would start once ready, under the wrong button). Marking a
+  // click doesn't change the original, so marking a run of them while it plays doesn't stop it.
+  const keyNow = `${variant}|${versionOf(variant)}`;
+  const lastKey = useRef(keyNow);
   useEffect(() => {
-    const key = `${variant}|${version}`;
+    const key = keyNow;
     if (key === lastKey.current) return;
     lastKey.current = key;
     if (player.state.playing || player.state.loading) {
       const { start, end } = player.state;
-      player.play(api.audioUrl(job.id, start, end, variant, version), start, end, player.lastPosition);
+      player.play(api.audioUrl(job.id, start, end, variant, versionOf(variant)), start, end, player.lastPosition);
     }
-  }, [variant, version, job.id]);
+  }, [keyNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Start on the end before the first track change to check, if any (it's what gets set, not the split,
   // which in a long gap such as a side change can be far from it); otherwise on the first track's start,
@@ -236,10 +243,10 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
     }, 500);
   };
 
-  const playRange = (a: number, b: number, from = a) => {
+  const playRange = (a: number, b: number, from = a, as: Variant = variant) => {
     a = Math.max(0, a);
     b = Math.min(plan.duration, b);
-    player.play(api.audioUrl(job.id, a, b, variant, version), a, b, from);
+    player.play(api.audioUrl(job.id, a, b, as, versionOf(as)), a, b, from);
   };
   const playFrom = (t: number) => playRange(t, t + 30);
   const playOrPause = () => {
@@ -273,6 +280,52 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
     setTimeout(() => showAndFlash(document.getElementById(`track-${i}`)), 0);   // once it's open
   };
   const showCleanup = () => showAndFlash(document.getElementById("cleanup"));
+
+  // --- clicks marked by hand ---
+
+  /** Mark a click at t (s, recording), looked for in search: undoable; looked for straight away, its flag dashed
+   * and its stretch shaded until it's found. `listen`: then play it (a right-click, with playback stopped). */
+  const markClick = (t: number, search: [number, number], listen = false) => {
+    const at = round3(t);
+    if (!plan.tracks.some((tr) => at >= tr.starts_at && at < tr.ends_at)) return;     // clicks are cleaned in tracks
+    const pending: HandMark = { at, search, found: null, track: null, pending: true };
+    setMarking((m) => [...m, pending]);
+    if (listen) listenAfter.current = at;
+    edit({ mark: { at, search: [round3(search[0]), round3(search[1])] } }, { unmark: [at] })
+      .finally(() => setMarking((m) => m.filter((x) => x !== pending)));
+  };
+  /** C: the click just heard, while playing; at the playhead, while stopped. */
+  const markHeard = () => {
+    if (playerState.playing) {
+      const heard = (player.position() ?? player.lastPosition) - player.outputLatency();
+      markClick(heard, [heard - HEARD[0], heard + HEARD[1]]);
+    } else if (player.state.end) {
+      const at = player.lastPosition;
+      markClick(at, [at - AT_PLAYHEAD, at + AT_PLAYHEAD]);
+    }
+  };
+  const unmarkClick = (m: PlanMark) =>
+    edit({ unmark: [m.at] }, { mark: { at: m.at, search: m.search } });
+  /** Hear a marked click: 4 s around it in view, and from 1.5 s before it to 1 s after, cleaned (where it can be). */
+  const listenTo = (m: PlanMark) => {
+    const t = m.found ?? m.at;
+    setView(around(t, 4, plan.duration));
+    const as: Variant = variant === "original" && (cleaning || eq) ? "cleaned" : variant;
+    if (as !== variant) {
+      lastKey.current = `${as}|${versionOf(as)}`;    // (so switching doesn't play it twice)
+      setVariant(as);
+    }
+    playRange(t - 1.5, t + 1, t - 1.5, as);
+  };
+  useEffect(() => {
+    const at = listenAfter.current;
+    if (at === null) return;
+    const m = plan.marks.find((x) => Math.abs(x.at - at) < 5e-4);
+    if (!m) return;
+    listenAfter.current = null;
+    if (m.found !== null) listenTo(m);
+  }, [plan.marks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handMarks: HandMark[] = [...plan.marks, ...marking];
 
   /** ⌘Z, or Edit › Undo in the Mac app. */
   const undoHere = () => {
@@ -322,6 +375,8 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
         setView(around(edge === "end" ? t.ends_at : t.starts_at, view ? view.t1 - view.t0 : SPAN, plan.duration));
       } else if ((e.key === "i" || e.key === "o") && !e.metaKey && !e.ctrlKey) {
         trimAtPlayhead(e.key === "i" ? "start" : "end");
+      } else if (e.key === "c" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        markHeard();
       } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && selected !== null) {
         e.preventDefault();
         nudgeEdge((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
@@ -345,6 +400,11 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const cleaning = !!plan.settings.clean;
   const noCleanup = cleaning ? undefined : "Turn on a cleanup step to hear what it takes out";
   const nothingToHear = cleaning || eq ? undefined : "Turn on a cleanup step or the EQ to hear the difference";
+  // In view: declick's, and the clicks marked by hand that are found (once, if declick has one there too).
+  const byHand = !view || !plan.settings.clean?.declick ? [] : plan.marks.flatMap((m) =>
+    m.found !== null && m.track !== null && m.found >= view.t0 && m.found <= view.t1
+      && !(marks ?? []).some((t) => Math.abs(t - m.found!) < 0.002) ? [m.found] : []);
+  const inView = marks === null && !byHand.length ? null : (marks?.length ?? 0) + byHand.length;
   const r = plan.releases.length, n = plan.tracks.length;
   const counts = `${r} release${r === 1 ? "" : "s"} · ${n} track${n === 1 ? "" : "s"}`;
   // The recording: its file, when the rip was started, and what's on it.
@@ -354,10 +414,10 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       <section ref={waveformBox} className="@container scroll-mt-4 scroll-mb-4 border border-ink bg-panel">
         <TitleBar title={<span {...help(about)}>Recording</span>} squeeze aside={
           <>
-            {marks !== null && cleaning && (
+            {inView !== null && cleaning && (
               <span className="tabular shrink-0" {...help("Clicks the cleanup would repair in view, marked in orange", true)}>
-                <span className={cx(marks.length > 0 && "text-accent-ink")}>
-                  {marks.length} click{marks.length === 1 ? "" : "s"}<span className="hidden @2xl:inline"> in view</span>
+                <span className={cx(inView > 0 && "text-accent-ink")}>
+                  {inView} click{inView === 1 ? "" : "s"}<span className="hidden @2xl:inline"> in view</span>
                 </span>
                 <span className="text-faint"> //</span>
               </span>
@@ -377,7 +437,9 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
           {peaks && view ? (
             <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
               draft={draft} toCheck={toCheck} onView={setView} onSelect={setSelected} current={current}
-              onSeek={playFrom} marks={marks ?? undefined}
+              onSeek={playFrom} marks={marks ?? undefined} handMarks={handMarks}
+              onMark={(t, half) => markClick(t, [t - half, t + half], !playerState.playing)}
+              onListenMark={listenTo} onRemoveMark={unmarkClick}
               onTrim={(i, edge, t) => setTrim(i, edge, t)}
               busy={playerState.loading ? loadingText(variant) : null} />
           ) : (
@@ -446,7 +508,9 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
 
       <Inspector>
         <div className="space-y-7 px-3.5 pt-6 pb-6">
-          <CleanupPanel plan={plan} onEdit={(body) => edit(body)} />
+          <CleanupPanel plan={plan} onEdit={(body) => edit(body)} marking={marking.length > 0}
+            onShowMark={(m) => setView(around(m.found ?? m.at, view ? Math.min(view.t1 - view.t0, 20) : 4, plan.duration))}
+            onListenMark={listenTo} onRemoveMark={unmarkClick} />
           <EqPanel jobId={job.id} eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
           <OutputGroup plan={plan} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />
@@ -1127,6 +1191,7 @@ const SHORTCUTS: [string, string][] = [
   ["J / K", "Previous or next start or end"],
   ["← / →", "Nudge the selected start or end 10 ms (⇧ 100 ms)"],
   ["I / O", "Set the track's start or end at the playhead"],
+  ["C", "Clean a click you just heard"],
   ["⌘Z", "Undo the last change"],
   ["⌘ scroll", "Zoom the waveform"],
   ["?", "Show or hide these"],

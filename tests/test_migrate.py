@@ -690,3 +690,9 @@ def test_a_recording_a_rip_that_cant_be_read_may_use_stays_when_a_rip_of_it_is_d
         (broken / "job.json").write_text(cut_short(job_text(first)))     # (it names the first: the second goes)
         assert c.delete("/api/jobs/NOW-2").status_code == 200
         assert first.is_file() and not second.exists() and trashed[1:] == [second, home / "jobs" / "NOW-2"]
+
+
+def test_a_plan_from_before_marked_clicks_has_none():
+    """Version 5 keeps the clicks marked by hand. A version 4 plan reads with none, and cleans as it did."""
+    plan = Plan.from_dict(fixture("plan-v4.json"))
+    assert plan.marks == [] and plan.version == migrate.PLAN_VERSION and plan.marked() == []

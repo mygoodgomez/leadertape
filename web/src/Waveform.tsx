@@ -4,10 +4,10 @@
 // edge past it moves it along.)
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { Peaks, PlanTrack } from "./api";
+import type { Peaks, PlanMark, PlanTrack } from "./api";
 import { player } from "./player";
 import { useTheme } from "./theme";
-import { CANVAS_FONT, Spinner, colours, cx, help } from "./ui";
+import { CANVAS_FONT, Spinner, colours, cx, help, useMenu, type MenuItem } from "./ui";
 
 export interface View {
   t0: number;
@@ -23,6 +23,10 @@ interface Props {
   draft?: EdgeAt | null;                         // one being nudged, not saved yet
   toCheck: number[];                             // track changes to check: after track i, for each i
   marks?: number[];                              // clicks that declick will repair
+  handMarks?: HandMark[];                        // clicks marked by hand, and one being looked for
+  onMark?: (t: number, half: number) => void;    // right-click: clean a click at t, looked for within half (s) of it
+  onListenMark?: (m: PlanMark) => void;
+  onRemoveMark?: (m: PlanMark) => void;
   busy?: string | null;                          // shown over the zoomed view, such as while the audio loads
   current?: number | null;                       // the track the review is on, inverted in the names over the overview
   onView: (v: View) => void;
@@ -30,6 +34,10 @@ interface Props {
   onSeek: (time: number) => void;
   onTrim?: (track: number, edge: Edge, time: number) => void;   // a track's start or end dragged to a new place
 }
+
+/** A click marked by hand as the waveform draws it: one saved, or one being looked for (`pending`, with no
+ * answer yet), whose stretch is shaded. */
+export type HandMark = PlanMark & { pending?: boolean };
 
 export type Edge = "start" | "end";
 export interface EdgeRef { track: number; edge: Edge }
@@ -77,6 +85,10 @@ const FLAG_H = 15, FLAG_Y = 0;
 const flagText = (tr: PlanTrack, edge: Edge) => `${edge === "start" ? "START" : "END"} // ${trackNumber(tr)}`;
 const flagW = (tr: PlanTrack, edge: Edge) => flagText(tr, edge).length * 7 + 9;
 const MIN_SPAN = 2;
+// The flags on clicks marked by hand, "CLICK", along the bottom of the zoomed view (START and END keep the top).
+const CLICK = "CLICK", CLICK_W = CLICK.length * 7 + 9;
+const RIGHT_CLICK_PX = 8;                     // a right-click looks this far either side of it...
+const RIGHT_CLICK_MIN = 0.01;                 // ...and at least this far (s)
 // The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
 const OVER_H = 50;
 
@@ -85,7 +97,7 @@ function palette() {
   const c = colours();
   return { edge: c.ink, dragging: c.accent, excluded: c.line, wave: c.ink, pad: c.mute, outside: c.lineStrong, flagged: c.accent,
     play: c.accent, mark: c.accent, veil: c.panel, windowEdge: c.ink, text: c.mute, grid: c.lineStrong,
-    axis: c.ink };
+    axis: c.ink, nothing: c.mute };
 }
 
 /** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
@@ -260,6 +272,13 @@ export function Waveform(props: Props) {
       ctx.fillRect(x, 0, 1, OVER_H);
       ctx.fillRect(x - 2, 0, 5, 3);
     }
+    // Clicks marked by hand: a short tick under the overview, orange where a click is, grey where nothing stood out.
+    for (const m of props.handMarks ?? []) {
+      ctx.fillStyle = m.found === null && !m.pending ? c.nothing : c.mark;
+      const x = Math.round(((m.found ?? m.at) / duration) * width);
+      ctx.fillRect(x, OVER_H - 7, 1, 7);
+      ctx.fillRect(x - 1, OVER_H - 2, 3, 2);
+    }
     // The zoomed window, outlined: the waveform drawn as the zoomed view draws it either side (not veiled), so the
     // outline is ink inside a line of the panel's colour, which keeps it seen over the waveform.
     const x0 = Math.round((view.t0 / duration) * width), x1 = Math.max(x0 + 5, Math.round((view.t1 / duration) * width));
@@ -362,6 +381,44 @@ export function Waveform(props: Props) {
       if (m < t0 || m > t1) continue;
       ctx.fillRect(Math.round(tx(m)), DETAIL_H - 9, 1, 9);
     }
+    // Clicks marked by hand: the stretch being looked in, shaded, with a dashed flag where it was marked; then a
+    // filled flag on the click found, or a grey outlined one where it was marked, if nothing stood out.
+    ctx.save();
+    ctx.letterSpacing = "1px";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    for (const m of props.handMarks ?? []) {
+      const at = m.found ?? m.at;
+      if (m.pending) {
+        const [a, b] = m.search;
+        if (b >= t0 && a <= t1) {
+          ctx.globalAlpha = 0.15;
+          ctx.fillStyle = c.mark;
+          ctx.fillRect(tx(a), 0, Math.max(1, tx(b) - tx(a)), DETAIL_H);
+          ctx.globalAlpha = 1;
+        }
+      }
+      if (at < t0 - CLICK_W * (t1 - t0) / width || at > t1) continue;
+      const x = Math.round(tx(at)), y = DETAIL_H - FLAG_H;
+      const colour = m.found === null && !m.pending ? c.nothing : c.mark;
+      ctx.fillStyle = colour;
+      ctx.strokeStyle = colour;
+      if (m.found !== null && !m.pending) {
+        ctx.fillRect(x, DETAIL_H / 2, 1, DETAIL_H / 2);
+        ctx.fillRect(x, y, CLICK_W, FLAG_H);
+        ctx.fillStyle = "#fff";
+      } else {
+        for (let yy = DETAIL_H / 2; yy < DETAIL_H; yy += 6) ctx.fillRect(x, yy, 1, 4);
+        ctx.fillStyle = c.veil;
+        ctx.fillRect(x, y, CLICK_W, FLAG_H);
+        if (m.pending) ctx.setLineDash([3, 2]);
+        ctx.strokeRect(x + 0.5, y + 0.5, CLICK_W - 1, FLAG_H - 1);
+        ctx.setLineDash([]);
+        ctx.fillStyle = colour;
+      }
+      ctx.fillText(CLICK, x + CLICK_W / 2 + 0.5, y + FLAG_H / 2 + 0.5);
+    }
+    ctx.restore();
   });
 
   // The playhead, on its own canvases, looked at every frame and redrawn when it's moved a pixel (or come or gone).
@@ -430,7 +487,49 @@ export function Waveform(props: Props) {
     return { t0, t1: t0 + span };
   };
 
+  // A right-click on the zoomed view: on a click marked by hand, listen to it or take the mark off; elsewhere in
+  // a track, clean a click there.
+  const [menuAt, setMenuAt] = useState<{ t: number; half: number; mark: PlanMark | null } | null>(null);
+  const markItems = (): MenuItem[] => {
+    if (!menuAt) return [];
+    const { t, half, mark } = menuAt;
+    if (mark) {
+      const at = clock(mark.found ?? mark.at, 2);
+      return [
+        ...(mark.found !== null && props.onListenMark ? [{ label: `Listen to the click at ${at}`, run: () => props.onListenMark!(mark) }] : []),
+        ...(props.onRemoveMark ? [{ label: `Remove the mark at ${at}`, run: () => props.onRemoveMark!(mark) }] : []),
+      ];
+    }
+    const tr = tracks.find((x) => t >= x.starts_at && t < x.ends_at);
+    return tr && props.onMark ? [{ label: `Clean a click in ${trackNumber(tr)} at ${clock(t, 2)}`, run: () => props.onMark!(t, half) }] : [];
+  };
+  const menu = useMenu("Click", markItems());
+  /** The click marked by hand under the pointer, if any: on its flag, or within a few pixels of its line. */
+  const markUnder = (e: React.MouseEvent<HTMLElement>): PlanMark | null => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const px = (t: number) => ((t - view.t0) / (view.t1 - view.t0)) * r.width;
+    for (const m of props.handMarks ?? []) {
+      if (m.pending) continue;
+      const mx = px(m.found ?? m.at);
+      if ((y >= DETAIL_H - FLAG_H && y <= DETAIL_H && x >= mx && x <= mx + CLICK_W) || Math.abs(x - mx) <= 4) return m;
+    }
+    return null;
+  };
+  const onDetailMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!props.onMark && !props.onListenMark) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const t = view.t0 + ((e.clientX - r.left) / r.width) * (view.t1 - view.t0);
+    const half = Math.max(RIGHT_CLICK_MIN, (RIGHT_CLICK_PX * (view.t1 - view.t0)) / r.width);
+    const mark = markUnder(e);
+    if (!mark && !tracks.some((x) => t >= x.starts_at && t < x.ends_at)) return;     // outside every track: none
+    setMenuAt({ t, half, mark });
+    menu.onContextMenu(e);
+  };
+
   const onDetailDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || e.ctrlKey) return;                 // a right-click (or ⌃-click) opens the menu instead
     const edge = nearEdge(e);
     if (edge) {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -516,7 +615,8 @@ export function Waveform(props: Props) {
       </div>
       <div ref={wheelBox} className="relative touch-none border-t border-ink" style={{ height: DETAIL_H + AXIS_H, cursor: (trimDrag && !trimDrag.saving) || hoverEdge ? "ew-resize" : "text" }}
         aria-label="Zoomed view: drag a track's start or end to adjust it (the arrow keys nudge the one selected), click to listen from there"
-        onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}>
+        onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}
+        onContextMenu={onDetailMenu}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />
         {props.busy && (
@@ -528,6 +628,7 @@ export function Waveform(props: Props) {
           </div>
         )}
       </div>
+      {menu.element}
     </div>
   );
 }

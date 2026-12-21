@@ -53,7 +53,7 @@ PRESETS = {
 @dataclass
 class CleanSpec:
     derumble: bool = False
-    declick: str | None = None          # gentle | normal | strong
+    declick: str | None = None          # gentle | normal | strong | marked (only the clicks marked by hand)
     decrackle: str | None = None        # gentle | normal | strong
     dehiss: float | None = None         # dB of reduction, 3–12
     mono_bass: float | None = None      # Hz: below this, the side channel is removed
@@ -152,7 +152,7 @@ class Stage:
 def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
     """The stages to run, in order. (`notes` is for anything about them the report should say.)"""
     stages: list[Stage] = []
-    if spec.declick:
+    if spec.declick in clicks.LEVELS:             # ("marked": only the clicks marked by hand, which aren't a stage)
         stages.append(Stage("declick", "targeted", {"k": clicks.LEVELS[spec.declick]}))
     dehiss_db = float(np.clip(spec.dehiss, 3, 12)) if spec.dehiss else None
     if spec.decrackle:
@@ -484,23 +484,35 @@ class Cleaner:
     """Runs the chain over a stretch of the recording at a time: a track, or a preview's window. Each stretch is
     cleaned with MARGIN either side, so it comes out as it would from cleaning the whole recording.
 
+    Clicks marked by hand (`marks`) are repaired first, on the recording as it is (clicks.repair_marked). They're
+    not part of the chain's key, so marking one makes only the stretches it's in again, and the gap is cleaned
+    without them, so what's learned from it doesn't change.
+
     The noise reduction (afftdn) learns the noise from the gap (`find_gap`) as the earlier passes leave it, as
     it did when the whole recording was cleaned in one go: the gap goes through those passes first, once.
     Cleaned stretches stay in `workdir` (named by the chain and where they are), so a make that was stopped
     picks up where it left off: `forget` removes them."""
 
     def __init__(self, src: Path, workdir: Path, stages: list[Stage], gap: tuple[float, float] | None,
-                 notes: list[str]):
+                 notes: list[str], marks: list[clicks.Marked] | None = None):
         self.src, self.workdir, self.gap, self.notes = src, workdir, gap, notes
         self.info = audio.probe(src)
         self.key = chain_key(stages, gap)
         self.passes = passes_of(stages)
+        self.marks = sorted(marks or [], key=lambda m: m.start)
         self.clicks = 0                                  # repaired by declick, in the stretches cleaned
+        self.marked = 0                                  # marked by hand and repaired, in them
+        self._patches: dict[int, np.ndarray] = {}        # each marked click's window, repaired (by its start)
         self._noise: list[Path] | None = None            # the gap's audio as each pass gets it
         self._noise_at: tuple[float, float] | None = None
 
     def describe(self) -> str:
-        return " → ".join(s.describe() for group in self.passes for s in group)
+        return " → ".join([*(["clicks marked by hand (Leadertape)"] if self.marks else []),
+                           *(s.describe() for group in self.passes for s in group)])
+
+    def _marks_in(self, a: int, b: int) -> list[clicks.Marked]:
+        """The marked clicks whose windows are in samples a..b of the recording."""
+        return [m for m in self.marks if a <= m.start and m.end <= b]
 
     def span(self, start: float, end: float, *, refresh: bool = False) -> tuple[Path, float]:
         """start..end (s, in the recording) cleaned: a 32-bit float WAV that starts `offset` s into the recording
@@ -508,25 +520,35 @@ class Cleaner:
         sr = self.info["sample_rate"]
         a = max(0, math.floor((start - MARGIN) * sr))
         b = min(round(self.info["duration"] * sr), math.ceil((end + MARGIN) * sr))
-        dest = self.workdir / f"clean-{self.key}-{a}-{b}.wav"
+        marks = self._marks_in(a, b)
+        key = self.key
+        if marks:                       # (the marks in it, and how they're repaired, name it too)
+            key += "-" + hashlib.sha256(json.dumps([clicks.MARK_VERSION, *map(asdict, marks)]).encode()).hexdigest()[:8]
+        dest = self.workdir / f"clean-{key}-{a}-{b}.wav"
         counted = dest.with_suffix(".json")
         if dest.exists() and counted.exists() and not refresh:
-            self.clicks += json.loads(counted.read_text())["clicks"]
+            done = json.loads(counted.read_text())
+            self.clicks += done["clicks"]
+            self.marked += done.get("marked", 0)
             events.progress(1.0)
             return dest, a / sr
-        before = self.clicks
+        before, marked = self.clicks, self.marked
         self._chain(a / sr, b / sr, dest, self._gap_noise)
         lag = alignment_lag(self.src, dest, self.info, a / sr, (b - a) / sr)
         if lag:
             dest.unlink()
             raise LeadertapeError(f"the cleaned audio came out {lag} samples out of step with the original")
-        counted.write_text(json.dumps({"clicks": self.clicks - before}))
+        counted.write_text(json.dumps({"clicks": self.clicks - before, "marked": self.marked - marked}))
         return dest, a / sr
 
     def note_clicks(self) -> None:
+        by_hand = f"{self.marked} marked by hand"
         if any(g[0].engine == "targeted" for g in self.passes):
             self.notes.append(f"Declick repaired {self.clicks} click{'s' if self.clicks != 1 else ''} "
-                              "in the tracks it cleaned.")
+                              f"in the tracks it cleaned{f', and {by_hand}' if self.marks else ''}.")
+        elif self.marks:
+            self.notes.append(f"{self.marked} click{'s' if self.marked != 1 else ''} marked by hand "
+                              f"{'were' if self.marked != 1 else 'was'} cleaned.")
 
     def forget(self) -> None:
         """Remove the cleaned audio (1–2 GB of float audio for a whole record) and the gap's."""
@@ -537,12 +559,19 @@ class Cleaner:
     def _chain(self, a: float, b: float, dest: Path, noise, keep: bool = False) -> list[Path]:
         """Clean a..b (s) of the recording into `dest`. `noise(i, inputs)` is the (file, (start, end)) to learn the
         noise from in pass i, given the files each pass so far was given. Returns those files, which are kept
-        with `keep` (else removed as it goes)."""
+        with `keep` (else removed as it goes), and leaves marked clicks alone: that's the gap's own cleaning."""
         parts = events.Parts(1 + len(self.passes))
         current = dest.with_name(f"{dest.stem}-in.wav")
         with parts.next():
             cut(self.src, a, b, current)
         info = audio.probe(current)
+        sr = info["sample_rate"]
+        marks = [] if keep else self._marks_in(round(a * sr), round(a * sr) + round(info["duration"] * sr))
+        if marks:
+            marked = current.with_name(f"{dest.stem}-marked.wav")
+            self.marked += run_marked_pass(current, marked, info, round(a * sr), [(m, self._patch(m)) for m in marks])
+            current.unlink()
+            current = marked
         inputs: list[Path] = []
         for i in range(len(self.passes)):
             inputs.append(current)
@@ -555,6 +584,15 @@ class Cleaner:
             current = out
         current.replace(dest)
         return inputs
+
+    def _patch(self, m: clicks.Marked) -> np.ndarray:
+        """The marked click's window repaired, from the recording around it (once, then kept)."""
+        if m.start not in self._patches:
+            sr = self.info["sample_rate"]
+            ctx = round(clicks.CONTEXT * sr)
+            lo, hi = max(0, m.start - ctx), min(round(self.info["duration"] * sr), m.end + ctx)
+            self._patches[m.start] = clicks.repair_marked(read_segment(self.src, lo / sr, hi / sr, self.info), sr, lo, m)
+        return self._patches[m.start]
 
     def _gap_noise(self, i: int, inputs: list[Path]) -> tuple[Path, tuple[float, float]] | tuple[None, None]:
         """The gap as pass i gets it, cleaned by the passes before (once, then kept), and where it is in that file."""
@@ -608,6 +646,25 @@ def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict, at: int =
     except LeadertapeError:
         raise LeadertapeError("ffmpeg couldn't write the declicked audio") from None
     return found
+
+
+def run_marked_pass(src: Path, dest: Path, info: dict, at: int, patches: list[tuple[clicks.Marked, np.ndarray]]) -> int:
+    """Put each marked click's repaired window (`patches`) in place, src starting at sample `at` of the recording.
+    Returns how many."""
+    def process(x, lead, keep, start):
+        y = x[:, lead:lead + keep].copy()
+        a = at + start + lead                   # the recording's sample at y[:, 0]
+        for m, patch in patches:
+            s, e = max(m.start, a), min(m.end, a + keep)
+            if s < e:
+                y[:, s - a:e - a] = patch[:, s - m.start:e - m.start]
+        return y
+
+    try:
+        run_chunked(src, dest, info, 0, process)
+    except LeadertapeError:
+        raise LeadertapeError("ffmpeg couldn't write the audio with the marked clicks repaired") from None
+    return len(patches)
 
 
 def run_crackle_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
@@ -847,6 +904,8 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
             chain.append(f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
                          "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile, "
                          "at a level not measured on this record")
+        if spec.declick == "marked":
+            chain.append("clicks: only those marked by hand")
         if spec.tracks:
             chain.append("cleaned tracks: " + ", ".join(str(n) for n in sorted(spec.tracks)))
     if loud:

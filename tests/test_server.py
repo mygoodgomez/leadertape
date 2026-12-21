@@ -2101,3 +2101,59 @@ def test_a_moved_recording_is_found_before_its_tracks_are_IDd(app_client, tmp_pa
     assert app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(moved)}).status_code == 200
     assert app_client.post(f"/api/jobs/{rip}/find").status_code == 200
     assert wait(app_client, rip, ("review", "failed"))["status"] == "review"
+
+
+def test_a_click_marked_by_hand_is_found_kept_and_cleaned(client, tmp_path):
+    """A pop 20 s in, marked by hand: found (with its track), joined by a second mark on it, kept while Clicks is
+    off, cleaned out of the review's slices at Only set markers, and taken off again. Marks outside every track, or
+    looking in more than 2 s, are refused; one where nothing stands out is kept, with nothing found."""
+    from conftest import SR, TRACKS
+    from test_clicks import big_pop
+    # The TEST recording, its tones with a quieter hiss (a click stands out from the music, not the hiss), and a pop.
+    rec = tmp_path / "inbox" / "TEST recording.aif"
+    rng = np.random.default_rng(0)
+    parts = []
+    for secs, level, freq in TRACKS:
+        t = np.arange(int(secs * SR)) / SR
+        parts.append((level * np.sin(2 * np.pi * freq * t) if freq else 0) + rng.normal(0, level / 40 if freq else level, len(t)))
+    x = np.concatenate(parts)
+    pop = big_pop(SR, 1)
+    x[20 * SR:20 * SR + len(pop)] += 0.3 * pop / np.abs(pop).max()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+                    "-ac", "2", "-c:a", "pcm_s24be", str(rec)], input=x.astype(np.float32).tobytes(), check=True)
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    edit = lambda body: client.patch(f"/api/jobs/{job_id}/plan", json=body)
+
+    r = edit({"mark": {"at": 20.25, "search": [19.65, 20.35]}})
+    assert r.status_code == 200, r.text
+    [m] = r.json()["marks"]
+    assert m["at"] == 20.25 and m["found"] == pytest.approx(20.0, abs=0.001) and m["track"] == 0 and not m["joined"]
+    # A second mark on the same click is the first.
+    [again] = edit({"mark": {"at": 20.002, "search": [19.99, 20.01]}}).json()["marks"]
+    assert again["at"] == 20.25 and again["joined"]
+    # Nothing to find: kept, with nothing found.
+    marks = edit({"mark": {"at": 10.0, "search": [9.95, 10.05]}}).json()["marks"]
+    assert [(m["at"], m["found"]) for m in marks] == [(10.0, None), (20.25, pytest.approx(20.0, abs=0.001))]
+    for bad in ({"at": 37.5, "search": [37.45, 37.55]}, {"at": 20.0, "search": [17.0, 20.0]}):
+        r = edit({"mark": bad})
+        assert r.status_code == 400
+    assert "between a track's start and end" in edit({"mark": {"at": 37.5, "search": [37.45, 37.55]}}).json()["detail"]
+
+    def heard(variant):
+        wav = client.get(f"/api/jobs/{job_id}/audio", params={"start": 19, "end": 21, "variant": variant})
+        assert wav.status_code == 200, wav.text
+        import io
+        import wave
+        with wave.open(io.BytesIO(wav.content)) as w:
+            return np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2)[:, 0].astype(float) / 32768
+    # Clicks off: nothing cleaned, nothing removed; the marks are kept.
+    assert heard("cleaned").tolist() == heard("original").tolist()
+    plan = edit({"cleanup": {"derumble": False, "declick": "marked"}}).json()
+    assert plan["cleanup"] == ["Click repair (only the clicks marked by hand)"] and len(plan["marks"]) == 2
+    # At Only set markers: the pop comes out, and nothing else changes.
+    removed = np.abs(heard("removed"))
+    around = slice(int(0.99 * SR), int(1.01 * SR))
+    assert removed[around].max() > 0.1 and np.delete(removed, np.r_[around]).max() < 1e-3
+    assert edit({"unmark": [20.25]}).json()["marks"][0]["at"] == 10.0
+    assert np.abs(heard("removed")).max() < 1e-3

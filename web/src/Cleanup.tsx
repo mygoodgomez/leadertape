@@ -2,19 +2,33 @@
 // Cleaned / Removed) is in the action bar, and whether a track is cleaned is in the track, opened in the table.
 
 import { useEffect, useState } from "react";
-import { api, type CleanSettings, type Plan, type PlanEdit } from "./api";
+import { api, type CleanSettings, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
-import { Group, Select, Switch, Tip } from "./ui";
+import { Icon, Group, Select, Spinner, Switch, Tip, cx, help } from "./ui";
+import { clock, trackNumber } from "./Waveform";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [
   { value: "off", label: "Off" }, { value: "gentle", label: "Gentle" },
   { value: "normal", label: "Normal" }, { value: "strong", label: "Strong" },
 ];
+// Clicks has one more: only the clicks marked by hand.
+type ClickLevel = Level | "marked";
+const CLICK_LEVELS: { value: ClickLevel; label: string }[] = [LEVELS[0], { value: "marked", label: "Only set markers" }, ...LEVELS.slice(1)];
+const CLICKS_TIP = "Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you "
+  + "zoom in to 2 minutes or less. Hear one it leaves in? Press C as you hear it, or right-click where it is on the waveform.";
+const MARKED_TIP = "Clicks you marked by hand are cleaned one by one while Clicks is on, even at Only set markers. "
+  + "Mark one with C as you hear it, or right-click the waveform.";
+const NOTHING_TIP = "Nothing stood out as a click here. Zoom in and right-click on the click itself.";
+const SPINNER_AFTER_MS = 300;       // a search quicker than this shows no spinner
+const OPEN_KEY = "leadertape.marks-open";
 const HISS = ["off", "4", "6", "8", "10"] as const;
 
-export function cleanupKey(plan: Plan) {
-  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level]);
+/** What the audio to hear is made from: the settings, and for Cleaned and Removed the clicks marked by hand too
+ * (the original is the same, however many are marked). */
+export function cleanupKey(plan: Plan, variant: Variant = "cleaned") {
+  return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level,
+    ...(variant === "original" ? [] : [plan.marks.map((m) => [m.found, m.track])])]);
 }
 
 /** The cleanup as an edit would send it, with every step spelled out. */
@@ -43,7 +57,10 @@ export function toggleCleaned(plan: Plan, index: number): PlanEdit | null {
   return { cleanup: { ...cleanupNow(plan), tracks: chosen.size === all.length ? null : [...chosen].sort((a, b) => a - b) } };
 }
 
-export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: PlanEdit) => void }) {
+export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onListenMark, onRemoveMark }: {
+  plan: Plan; onEdit: (body: PlanEdit) => void; marking?: boolean;
+  onShowMark?: (m: PlanMark) => void; onListenMark?: (m: PlanMark) => void; onRemoveMark?: (m: PlanMark) => void;
+}) {
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
@@ -59,10 +76,11 @@ export function CleanupPanel({ plan, onEdit }: { plan: Plan; onEdit: (body: Plan
     <Group legend="Cleanup" id="cleanup">
       <div className="mt-1 space-y-2.5 text-sm">
         <div className={row}>
-          <Tip tip="Repairs clicks and pops. The ones it would repair show as orange marks under the waveform when you zoom in to 2 minutes or less.">Clicks</Tip>
-          <Select label="Click repair" value={(current.declick ?? "off") as Level} options={LEVELS}
+          <Tip tip={CLICKS_TIP}>Clicks</Tip>
+          <Select label="Click repair" value={(current.declick ?? "off") as ClickLevel} options={CLICK_LEVELS}
             onChange={(v) => set({ declick: v === "off" ? null : v })} />
         </div>
+        <MarkedClicks plan={plan} marking={marking} onShow={onShowMark} onListen={onListenMark} onRemove={onRemoveMark} />
         <div className={row}>
           <Tip tip="Repairs the many small ticks of crackle, leaving the music in between alone. Strong catches quieter ticks.">Crackle</Tip>
           <Select label="Crackle reduction" value={(current.decrackle ?? "off") as Level} options={LEVELS}
@@ -120,5 +138,71 @@ function NumberField({ label, value, step, min, max, onCommit }: {
         className="tabular w-12 bg-panel px-1.5 text-right text-sm focus:bg-paper focus:outline-none" />
       <span className="grid place-items-center border-l border-ink px-1.5 text-mute">{label}</span>
     </label>
+  );
+}
+
+/** Under the Clicks row: the clicks marked by hand, folded to "› N marked by hand" (remembered), each with its track,
+ * its time (bringing it into view), Listen and Remove. Not there with none marked. */
+function MarkedClicks({ plan, marking, onShow, onListen, onRemove }: {
+  plan: Plan; marking: boolean; onShow?: (m: PlanMark) => void; onListen?: (m: PlanMark) => void;
+  onRemove?: (m: PlanMark) => void;
+}) {
+  const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === "open");
+  const [slow, setSlow] = useState(false);          // a search taking longer than SPINNER_AFTER_MS
+  useEffect(() => {
+    if (!marking) return setSlow(false);
+    const t = setTimeout(() => setSlow(true), SPINNER_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [marking]);
+  const n = plan.marks.length + (marking ? 1 : 0);
+  if (!n) return null;
+  const off = !plan.settings.clean?.declick;
+  const toggle = () => {
+    localStorage.setItem(OPEN_KEY, open ? "closed" : "open");
+    setOpen(!open);
+  };
+  return (
+    <div className="-mt-1 text-sm">
+      <div className="flex items-center gap-2 text-mute">
+        <button type="button" onClick={toggle} aria-expanded={open} {...help(MARKED_TIP)}
+          className="flex items-center gap-1 hover:text-ink">
+          <span aria-hidden className={cx("inline-block w-2 transition-transform", open && "rotate-90")}>›</span>
+          {n} marked by hand
+        </button>
+        {slow && <Spinner />}
+        {off && <span className="text-xs">cleaned when Clicks is on</span>}
+      </div>
+      {open && plan.marks.length > 0 && (
+        <ul className="mt-1 space-y-0.5 pl-3" aria-label="Clicks marked by hand">
+          {plan.marks.map((m) => {
+            const t = m.found ?? m.at;
+            const tr = m.track !== null ? plan.tracks[m.track] : null;
+            const at = clock(t, 2);
+            return (
+              <li key={m.at} className="flex items-center gap-2">
+                <span className="w-8 shrink-0 font-medium" {...help(tr ? `${trackNumber(tr)}: ${tr.title}` : "Outside the tracks")}>
+                  {tr ? trackNumber(tr) : "–"}
+                </span>
+                <button type="button" className="tabular hover:text-accent-ink" onClick={() => onShow?.(m)}
+                  {...help("Show it on the waveform")}>{at}</button>
+                <span className="min-w-0 flex-1 truncate text-xs text-mute">
+                  {m.found === null ? <Tip tip={NOTHING_TIP}>nothing found</Tip> : m.track === null ? "outside the tracks" : ""}
+                </span>
+                {m.found !== null && (
+                  <button type="button" aria-label={`Listen to the click at ${at}`} {...help("Listen")}
+                    className="grid size-6 place-items-center hover:bg-ink hover:text-paper" onClick={() => onListen?.(m)}>
+                    <Icon name="play" className="size-3" />
+                  </button>
+                )}
+                <button type="button" aria-label={`Remove the mark at ${at}`} {...help("Remove the mark")}
+                  className="grid size-6 place-items-center hover:bg-ink hover:text-paper" onClick={() => onRemove?.(m)}>
+                  <Icon name="close" className="size-3.5" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }

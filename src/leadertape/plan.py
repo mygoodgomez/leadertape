@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, events, migrate, output
+from . import LeadertapeError, audio, clicks, events, migrate, output
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
 from .metadata import Release, Track
@@ -32,6 +32,7 @@ FYI = frozenset({"preview", "limit_cap", "loudness"})
 PLACED_BY_EDGES = ("cut_off", "not_found")
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
+MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 
 
@@ -94,6 +95,16 @@ class Item:
     @property
     def out_artist(self) -> str:
         return self.tags.get("artist") or (self.track.artist if self.track else self.artist)
+
+
+@dataclass
+class Mark:
+    """A click the person marked on Review: where (s, recording), the stretch it was looked for in, and the click
+    found there (None: nothing stood out). A better search later can look again in the same stretch."""
+    at: float
+    search: tuple[float, float]
+    found: clicks.Marked | None = None
+    version: int = clicks.MARK_VERSION
 
 
 @dataclass
@@ -182,6 +193,7 @@ class Plan:
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 
@@ -416,6 +428,82 @@ class Plan:
                       if t not in seen and (res.check(t).made if res.checks else True)]
         return lines
 
+    # --- clicks marked by hand ---------------------------------------------------------------------------
+
+    def track_at(self, t: float) -> int | None:
+        """The track whose file has t (s, recording) in it, if one does."""
+        rel = t - self.offset
+        return next((i for i, it in enumerate(self.items) if it.segment.cut_start <= rel < it.segment.cut_end), None)
+
+    def mark(self, at: float, search: tuple[float, float]) -> Mark:
+        """Mark a click at `at` (s, recording), looked for in `search` (s, recording), which the page works out from
+        how it was marked. One found where a mark already found it is that mark: it's returned, and nothing is
+        added."""
+        if self.track_at(at) is None:
+            raise LeadertapeError("A click is cleaned inside a track: mark one between a track's start and end.")
+        sr, duration = self.info["sample_rate"], self.info["duration"]
+        s0, s1 = max(0.0, min(search)), min(duration, max(search))
+        if not 0 < s1 - s0 <= MARK_SEARCH:
+            raise LeadertapeError(f"A click is looked for in at most {MARK_SEARCH:g} s.")
+        a, b = round(s0 * sr), round(s1 * sr)
+        ctx = round(clicks.CONTEXT * sr)
+        lo, hi = max(0, a - ctx), min(round(duration * sr), b + ctx)
+        from .clean import read_segment
+        found = clicks.find_marked(read_segment(self.recording, lo / sr, hi / sr, self.info), sr, lo, (a, b))
+        if found:
+            same = next((m for m in self.marks if m.found and m.found.start < found.end and found.start < m.found.end),
+                        None)
+            if same:
+                return same
+        mark = Mark(round(at, 3), (round(s0, 4), round(s1, 4)), found)
+        self.marks = sorted([*(m for m in self.marks if abs(m.at - mark.at) >= 5e-4), mark], key=lambda m: m.at)
+        return mark
+
+    def unmark(self, at: float) -> None:
+        """Take off the mark made at `at` (s, recording)."""
+        self.marks = [m for m in self.marks if abs(m.at - at) >= 5e-4]
+
+    def cleans_marks(self) -> bool:
+        """Whether marked clicks are cleaned: while Clicks is on, at any level, Only set markers too."""
+        return bool(self.options.clean and self.options.clean.declick)
+
+    def marked(self) -> list[clicks.Marked]:
+        """The marked clicks to clean: found, in a track (where they are now: a start or end moved since can leave
+        one outside), and a track that's cleaned, while Clicks is on."""
+        if not self.cleans_marks():
+            return []
+        only = self.options.clean.tracks
+        sr = self.info["sample_rate"]
+        out = []
+        for m in self.marks:
+            i = self.track_at(m.found.peak / sr) if m.found else None
+            if i is not None and (not only or i + 1 in only):
+                out.append(m.found)
+        return out
+
+    def mark_notes(self) -> list[str]:
+        """What the report says about the marks it didn't clean: where nothing stood out, those outside the tracks,
+        and all of them while Clicks is Off."""
+        if not self.marks:
+            return []
+        sr = self.info["sample_rate"]
+        say = lambda ms: " and ".join(filter(None, [", ".join(t for t in ms[:-1]), ms[-1]]))   # noqa: E731
+        notes = []
+        if not self.cleans_marks():
+            n = len(self.marks)
+            notes.append(f"{n} click{'s' if n != 1 else ''} marked by hand {'weren' if n != 1 else 'wasn'}'t cleaned: "
+                         "Clicks is Off.")
+            return notes
+        nothing = [mark_time(m.at) for m in self.marks if not m.found]
+        if nothing:
+            notes.append(f"Nothing stood out as a click where one was marked by hand at {say(nothing)}.")
+        outside = [mark_time(m.at) for m in self.marks if m.found and self.track_at(m.found.peak / sr) is None]
+        if outside:
+            notes.append(f"The click{'s' if len(outside) > 1 else ''} marked by hand at {say(outside)} "
+                         f"{'are' if len(outside) > 1 else 'is'} outside the tracks now, so "
+                         f"{'they were' if len(outside) > 1 else 'it was'} left alone.")
+        return notes
+
     def set_cleanup(self, spec: CleanSpec | None, loud: LoudSpec | None) -> None:
         """Change the cleanup and loudness settings; the stages are planned again."""
         from .clean import plan_chain
@@ -509,6 +597,12 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
+
+
+def mark_time(t: float) -> str:
+    """A time in the recording to a hundredth, as Review's Pos shows it: 7:29.20."""
+    m, s = divmod(max(round(t, 2), 0.0), 60)
+    return f"{int(m)}:{s:05.2f}"
 
 
 def relative(path: Path, root: Path) -> str:
