@@ -5445,3 +5445,19 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.keyboard.press("Space")
     assert not edits and plan()["marks"] == []
 
+    # A CLICK flag shows an × beside it while the pointer is on it, which removes the mark. (The view is 20 s around
+    # the first track's end; the flag starts at the click, along the bottom of the zoomed view, 180 px high.)
+    page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+    with page.expect_response(is_edit, timeout=10_000):
+        page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
+    expect(listed).to_have_accessible_name("1 marked by hand")
+    [m] = plan()["marks"]
+    x = box["x"] + box["width"] * ((m["found"] if m["found"] is not None else m["at"]) - (end - 10)) / 20
+    remove = page.get_by_role("button", name="Remove this mark")
+    expect(remove).to_have_count(0)
+    page.mouse.move(x + 20, box["y"] + 172)
+    expect(remove).to_be_visible()
+    with page.expect_response(is_edit, timeout=10_000):
+        remove.click()
+    expect(listed).to_have_count(0)
+    assert plan()["marks"] == []

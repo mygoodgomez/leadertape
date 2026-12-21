@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import type { Peaks, PlanMark, PlanTrack } from "./api";
 import { player } from "./player";
 import { useTheme } from "./theme";
-import { CANVAS_FONT, Spinner, colours, cx, help, useMenu, type MenuItem } from "./ui";
+import { CANVAS_FONT, Icon, Spinner, colours, cx, help, useMenu, type MenuItem } from "./ui";
 
 export interface View {
   t0: number;
@@ -87,6 +87,7 @@ const flagW = (tr: PlanTrack, edge: Edge) => flagText(tr, edge).length * 7 + 9;
 const MIN_SPAN = 2;
 // The flags on clicks marked by hand, "CLICK", along the bottom of the zoomed view (START and END keep the top).
 const CLICK = "CLICK", CLICK_W = CLICK.length * 7 + 9;
+const CLICK_X_W = FLAG_H + 2;                 // the × that slides out of a flag's right side, to remove the mark
 const RIGHT_CLICK_PX = 8;                     // a right-click looks this far either side of it...
 const RIGHT_CLICK_MIN = 0.01;                 // ...and at least this far (s)
 // The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
@@ -231,6 +232,8 @@ export function Waveform(props: Props) {
   const detail = useRef<HTMLCanvasElement>(null);
   const detailPlay = useRef<HTMLCanvasElement>(null);
   const [hoverEdge, setHoverEdge] = useState(false);
+  // The CLICK flag the pointer is on (or on its ×), which shows its ×: `open` while it's there, sliding back after.
+  const [flagHover, setFlagHover] = useState<{ at: number; open: boolean } | null>(null);
   const [trimDrag, setTrimDrag] = useState<{ track: number; edge: Edge; t: number; moved: boolean; saving?: boolean } | null>(null);
   // A dropped start or end stays where it was dropped until the saved plan comes back (or, failing that, a moment).
   useEffect(() => setTrimDrag((d) => (d?.saving ? null : d)), [tracks]);
@@ -516,6 +519,24 @@ export function Waveform(props: Props) {
     }
     return null;
   };
+  /** Where the CLICK flag under the pointer was marked (`at`), if it's on one: its word, or its × while that shows. */
+  const flagUnder = (e: React.MouseEvent<HTMLElement>): number | null => {
+    if (!props.onRemoveMark) return null;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (y < DETAIL_H - FLAG_H || y > DETAIL_H) return null;
+    for (const m of props.handMarks ?? []) {
+      if (m.pending) continue;
+      const mx = Math.round(((m.found ?? m.at) - view.t0) / (view.t1 - view.t0) * r.width);
+      const reach = flagHover?.open && flagHover.at === m.at ? CLICK_W + CLICK_X_W : CLICK_W;
+      if (x >= mx && x <= mx + reach) return m.at;
+    }
+    return null;
+  };
+  const hoverFlag = (at: number | null) =>
+    setFlagHover((h) => (at !== null ? (h?.open && h.at === at ? h : { at, open: true }) : h?.open ? { ...h, open: false } : h));
+  const hovered = flagHover && (props.handMarks ?? []).find((m) => !m.pending && m.at === flagHover.at);
+
   const onDetailMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (!props.onMark && !props.onListenMark) return;
@@ -548,6 +569,7 @@ export function Waveform(props: Props) {
       return;
     }
     setHoverEdge(nearEdge(e) !== null);
+    hoverFlag(flagUnder(e));
   };
 
   const onDetailUp = () => {
@@ -616,9 +638,26 @@ export function Waveform(props: Props) {
       <div ref={wheelBox} className="relative touch-none border-t border-ink" style={{ height: DETAIL_H + AXIS_H, cursor: (trimDrag && !trimDrag.saving) || hoverEdge ? "ew-resize" : "text" }}
         aria-label="Zoomed view: drag a track's start or end to adjust it (the arrow keys nudge the one selected), click to listen from there"
         onPointerDown={onDetailDown} onPointerMove={onDetailMove} onPointerUp={onDetailUp} onPointerCancel={onDetailUp}
-        onContextMenu={onDetailMenu}>
+        onPointerLeave={() => hoverFlag(null)} onContextMenu={onDetailMenu}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />
+        {hovered && flagHover && (
+          // Behind the flag's right edge, slid out from under it: filled like the flag on a click found, outlined in
+          // grey on one where nothing stood out.
+          <div className={cx("absolute overflow-hidden", !flagHover.open && "pointer-events-none")}
+            style={{ left: Math.round(((hovered.found ?? hovered.at) - view.t0) / (view.t1 - view.t0) * width) + CLICK_W - 1,
+                     top: DETAIL_H - FLAG_H, width: CLICK_X_W, height: FLAG_H }}>
+            <button type="button" aria-label="Remove this mark" {...help("Remove the mark")} aria-hidden={!flagHover.open}
+              tabIndex={-1}
+              className={cx("grid size-full place-items-center border transition-transform duration-150 ease-out motion-reduce:transition-none",
+                hovered.found !== null ? "border-accent bg-accent text-white" : "border-mute bg-panel text-mute",
+                "hover:border-ink hover:bg-ink hover:text-paper", flagHover.open ? "translate-x-0" : "-translate-x-full")}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => { e.stopPropagation(); setFlagHover(null); props.onRemoveMark?.(hovered); }}>
+              <Icon name="close" className="size-2.5" />
+            </button>
+          </div>
+        )}
         {props.busy && (
           <div className="pointer-events-none absolute inset-x-0 top-0 grid place-items-center" style={{ height: DETAIL_H }}
             role="status" aria-live="polite">
