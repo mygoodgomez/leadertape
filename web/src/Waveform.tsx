@@ -504,7 +504,7 @@ export function Waveform(props: Props) {
       ];
     }
     const tr = tracks.find((x) => t >= x.starts_at && t < x.ends_at);
-    return tr && props.onMark ? [{ label: `Clean a click in ${trackNumber(tr)} at ${clock(t, 2)}`, run: () => props.onMark!(t, half) }] : [];
+    return tr && props.onMark ? [{ label: `Clean a click at ${clock(t, 2)}`, run: () => props.onMark!(t, half) }] : [];
   };
   const menu = useMenu("Click", markItems());
   /** The click marked by hand under the pointer, if any: on its flag, or within a few pixels of its line. */

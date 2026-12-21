@@ -5439,7 +5439,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     for elsewhere in [(5, 5), (box["x"] + box["width"] * 0.8, box["y"] + 60)]:
         page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
         menu = page.get_by_role("menu", name="Click")
-        expect(menu.get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click in ")])
+        expect(menu.get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click at \d+:\d\d\.\d\d$")])
         page.mouse.click(*elsewhere)
         expect(page.get_by_role("menu")).to_have_count(0)
     page.keyboard.press("Space")
@@ -5447,7 +5447,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
 
     # Space with the right-click menu open closes it and plays, as Space does on the page: it doesn't mark.
     page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
-    expect(page.get_by_role("menu", name="Click").get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click in ")])
+    expect(page.get_by_role("menu", name="Click").get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click at \d+:\d\d\.\d\d$")])
     page.keyboard.press("Space")
     expect(page.get_by_role("menu")).to_have_count(0)
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
