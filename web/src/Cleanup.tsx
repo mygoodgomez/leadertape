@@ -87,7 +87,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
             onChange={(v) => set({ decrackle: v === "off" ? null : v })} />
         </div>
         <div className={row}>
-          <Tip tip="Learned from the quiet groove between tracks. More than 8 dB can dull hats.">Hiss</Tip>
+          <Tip tip="Learned from the quiet groove between tracks. More than 6 dB can dull hats and fades.">Hiss</Tip>
           <Select label="Hiss reduction" value={current.dehiss ? String(Math.round(current.dehiss)) : "off"}
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />

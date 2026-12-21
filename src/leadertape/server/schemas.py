@@ -39,13 +39,14 @@ class CleanupEdit(BaseModel):
     derumble: bool = False
     declick: ClickLevel | None = None
     decrackle: Level | None = None
-    dehiss: float | None = None                 # dB, 3–12
+    dehiss: float | None = None                 # dB, clean.DEHISS_DB
     mono_bass: float | None = None              # Hz, 40–300
     tracks: list[int] | None = None             # positions to clean (1 = first); None = all
 
     def spec(self) -> clean.CleanSpec | None:
-        if self.dehiss is not None and not 3 <= self.dehiss <= 12:
-            raise LeadertapeError("Hiss reduction takes 3 to 12 dB.")
+        lo, hi = clean.DEHISS_DB
+        if self.dehiss is not None and not lo <= self.dehiss <= hi:
+            raise LeadertapeError(f"Hiss reduction takes {lo:g} to {hi:g} dB.")
         clean.check_mono_bass(self.mono_bass)
         spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
                                dehiss=self.dehiss, mono_bass=self.mono_bass,

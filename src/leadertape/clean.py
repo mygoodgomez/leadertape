@@ -43,11 +43,15 @@ LEVELS = ("gentle", "normal", "strong")
 # crackle.LEVELS.
 DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 20 Hz, 48 dB/octave below
 MONO_BASS_HZ = (40.0, 300.0)                                       # where mono bass can start
+# Dehiss: how far it can turn the hiss down (dB), and how far by default. Set by ear, blind, on dance records: where a
+# difference was heard (hats in a quiet intro, two long fades), 6 dB was best and 8 next every time; 10 and 12 last,
+# and alike; elsewhere all four sounded the same.
+DEHISS_DB, DEHISS_DEFAULT = (3.0, 10.0), 6.0
 
 PRESETS = {
     "light": {"derumble": True, "declick": "gentle"},
     "standard": {"derumble": True, "declick": "normal"},
-    "heavy": {"derumble": True, "declick": "normal", "decrackle": "gentle", "dehiss": 8.0},
+    "heavy": {"derumble": True, "declick": "normal", "decrackle": "gentle", "dehiss": DEHISS_DEFAULT},
 }
 
 
@@ -56,7 +60,7 @@ class CleanSpec:
     derumble: bool = False
     declick: str | None = None          # gentle | normal | strong | marked (only the clicks marked by hand)
     decrackle: str | None = None        # gentle | normal | strong
-    dehiss: float | None = None         # dB of reduction, 3–12
+    dehiss: float | None = None         # dB of reduction, DEHISS_DB
     mono_bass: float | None = None      # Hz: below this, the side channel is removed
     tracks: set[int] | None = None      # positions in the recording (1 = first); None = all
 
@@ -156,7 +160,7 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
     stages: list[Stage] = []
     if spec.declick in clicks.LEVELS:             # ("marked": only the clicks marked by hand, which aren't a stage)
         stages.append(Stage("declick", "targeted", {"k": clicks.LEVELS[spec.declick]}))
-    dehiss_db = float(np.clip(spec.dehiss, 3, 12)) if spec.dehiss else None
+    dehiss_db = float(np.clip(spec.dehiss, *DEHISS_DB)) if spec.dehiss else None
     if spec.decrackle:
         stages.append(Stage("decrackle", "crackle", {"k": crackle.LEVELS[spec.decrackle]}))
     if spec.derumble:
