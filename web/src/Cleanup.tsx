@@ -71,7 +71,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
     api.settings().then((s) => setStart({ target_lufs: s.loud_target, max_gr_db: s.loud_max_gr_db })).catch(() => {});
   }, []);
 
-  const row = "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-3";
+  const row = "grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-3";
   return (
     <Group legend="Cleanup" id="cleanup">
       <div className="mt-1 space-y-2.5 text-sm">
