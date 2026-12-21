@@ -135,10 +135,11 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             unrecorded.append(f"{rel.artist} – {rel.album}: " + ", ".join(missing))
     releases = {k: r for k, r in releases.items() if any(it.release_id == k for it in items)}
 
-    stages, gap, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db, report.cleanup_notes)
+    stages, gap, noise, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db,
+                                                        report.cleanup_notes)
 
     plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
-                releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
+                releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
                 cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={})
     return plan
 
@@ -426,7 +427,7 @@ def render(plan: Plan) -> Path:
     cleaner, failed = None, False
     marks = plan.marked()
     if stages or marks:
-        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, marks)
+        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
     progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
@@ -451,8 +452,9 @@ def render(plan: Plan) -> Path:
                     removed = (plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
                                if opts.keep_removed else None)
                     it.clean_stats = clean.track_stats(src, source, start, end, info, removed, offset)
-                    for w in clean.stat_warnings(it.clean_stats):
-                        report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
+                    for w in [*clean.stat_warnings(it.clean_stats), clean.hiss_warning(cleaner.hiss)]:
+                        if w:
+                            report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
         tags = tagging.Tags(title=title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,
                             number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
                             genre=rel.genre, art=art_files[it.release_id])

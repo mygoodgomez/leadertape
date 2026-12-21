@@ -4581,6 +4581,27 @@ def test_a_missing_recording_in_a_browser(server, offline_rip, tmp_path, page):
     expect(missing).to_have_count(0, timeout=15_000)
 
 
+@pytest.fixture
+def underscore_server(tmp_path):
+    """A server whose token starts with "__", as the placeholder in index.html that it's written over does. A token is
+    random: one in 4096 starts so."""
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), token="__TEST" + "x" * 26)
+    yield from serve(app)
+
+
+def test_a_token_that_starts_like_the_placeholder_is_still_sent_in_the_browser(underscore_server, page):
+    """The page sends the token written into it even when it starts with "__": a change is kept, not refused."""
+    from playwright.sync_api import expect
+    page.goto(f"{underscore_server}#/settings/cleanup")
+    cleanup = page.get_by_role("radiogroup", name="Default cleanup")
+    with page.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "PUT") as put:
+        cleanup.get_by_role("radio", name="Gentle").click()
+    assert put.value.status == 200
+    page.reload()
+    expect(cleanup.get_by_role("radio", name="Gentle")).to_be_checked()
+
+
 def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):
     """Settings and rips a newer Leadertape saved are said, under the title bar, on every page; a change in Settings
     is refused, and a rip of them opened by its address says why it can't be (as does one whose plan is newer).

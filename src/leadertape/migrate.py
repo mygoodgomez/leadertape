@@ -92,12 +92,34 @@ def _plan_4(d: dict) -> dict:
 
 
 def _plan_5(d: dict) -> dict:
-    """5: a rip keeps the clicks marked by hand on Review (`marks`): none before."""
+    """5: dehiss is Leadertape's own (hiss.py), learned from the plan's stretch of groove noise. A plan with no such
+    stretch keeps ffmpeg's afftdn with its built-in profile (`clean.without_gap`). Its report's chain line follows."""
+    from . import clean
+
+    stages, lines = [], {}
+    for st in d.get("stages", []):
+        if st.get("step") == "dehiss":
+            old = clean.Stage(**st)
+            new = clean.Stage("dehiss", "hiss", {"nr": float(st.get("params", {}).get("nr", 8.0))})
+            if not d.get("gap"):
+                new = clean.without_gap(new)
+            lines[old.describe()] = new.describe()
+            st = dataclasses.asdict(new)
+        stages.append(st)
+    if not lines:
+        return d
+    report = {**d.get("report", {})}
+    report["chain"] = [lines.get(line, line) for line in report.get("chain", [])]
+    return {**d, "stages": stages, "report": report}
+
+
+def _plan_6(d: dict) -> dict:
+    """6: a rip keeps the clicks marked by hand on Review (`marks`): none before."""
     return {**d, "marks": []}
 
 
-PLAN_VERSION = 5
-PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5}       # version n → a function from version n to n + 1
+PLAN_VERSION = 6
+PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5, 5: _plan_6}   # version n → a function from n to n + 1
 
 
 def _job_6(d: dict) -> dict:

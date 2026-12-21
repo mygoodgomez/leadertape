@@ -64,7 +64,7 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
             clean.cut(plan.recording, start, end, raw)
             body, a, b = raw, 0.0, end - start
         else:
-            cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [], marks)
+            cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [], plan.noise, marks)
             body, offset = cleaner.span(start, end)
             a, b = start - offset, end - offset
         events.checkpoint()

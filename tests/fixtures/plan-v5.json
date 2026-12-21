@@ -186,7 +186,7 @@
    "declick (Leadertape: k 20.0)",
    "decrackle (Leadertape: k 7.0)",
    "derumble (Leadertape: cutoff_hz 20, order 8)",
-   "dehiss (ffmpeg: nr 8.0, gs 8)",
+   "dehiss (Leadertape: nr 8.0)",
    "noise profile learned from 0:01–0:03"
   ],
   "cleanup_notes": [],
@@ -221,10 +221,9 @@
   },
   {
    "step": "dehiss",
-   "engine": "ffmpeg",
+   "engine": "hiss",
    "params": {
-    "nr": 8.0,
-    "gs": 8
+    "nr": 8.0
    }
   }
  ],
@@ -237,7 +236,15 @@
  "peaks_file": "/TEST/cache/8209eef11059660f/peaks-0.000.npy",
  "overrides": {},
  "result": null,
- "marks": [],
+ "noise": {
+  "stretches": [
+   [
+    1.0,
+    3.0
+   ]
+  ],
+  "sides": []
+ },
  "version": 5,
  "started": 1796339508.357475,
  "release_order": [

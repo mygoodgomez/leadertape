@@ -17,8 +17,9 @@ Backends:
   without shifting the bass in time, which would change the kick's shape and raise the peaks.
 - Mono bass is Leadertape's own too, built the same way: a zero-phase high-pass on the side channel only, so
   the mid is left exactly as it was and the side keeps its timing against it.
-- Dehiss uses ffmpeg (afftdn), with the noise's shape and level learned from a gap: afftdn learns the shape
-  itself, but not the level, which Leadertape measures and gives it (`afftdn_noise_floor`).
+- Dehiss is Leadertape's own (hiss.py): it learns the hiss from a stretch of plain groove noise (`find_gap`),
+  works in mid and side, and turns what it judges to be hiss down by exactly the dB asked for. A recording with
+  no clean stretch uses ffmpeg's afftdn with its built-in vinyl noise profile, as before.
 No plugins are needed.
 """
 
@@ -33,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clicks, crackle, events
+from . import LeadertapeError, audio, clicks, crackle, events, hiss
 
 LEVELS = ("gentle", "normal", "strong")
 
@@ -140,7 +141,8 @@ class LoudSpec:
 @dataclass
 class Stage:
     step: str                           # declick | decrackle | derumble | mono_bass | dehiss
-    engine: str                         # targeted (declick) | crackle | fir (derumble, mono bass) | ffmpeg
+    engine: str                         # targeted (declick) | crackle | fir (derumble, mono bass) | hiss (dehiss) |
+                                        # ffmpeg (dehiss with no stretch of groove noise to learn from)
     params: dict = field(default_factory=dict)
 
     def describe(self) -> str:
@@ -162,12 +164,19 @@ def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
     if spec.mono_bass:
         stages.append(Stage("mono_bass", "fir", {"below_hz": spec.mono_bass}))
     if dehiss_db:
-        stages.append(Stage("dehiss", "ffmpeg", {"nr": dehiss_db, "gs": 8}))
+        stages.append(Stage("dehiss", "hiss", {"nr": dehiss_db}))
     return stages
 
 
-def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
-    """Names the cleaned file: changes with the chain, its settings, the noise gap and the detectors' versions."""
+def without_gap(stage: Stage) -> Stage:
+    """Dehiss for a recording with no stretch of plain groove noise to learn from: ffmpeg's afftdn, with its
+    built-in vinyl noise profile."""
+    return Stage("dehiss", "ffmpeg", {"nr": stage.params["nr"], "gs": 8}) if stage.engine == "hiss" else stage
+
+
+def chain_key(stages: list[Stage], gap: tuple[float, float] | None, noise: "NoiseMap | None" = None) -> str:
+    """Names the cleaned file: changes with the chain, its settings, the noise gap (or every stretch of groove noise)
+    and the detectors' versions."""
     data = []
     for s in stages:
         d = asdict(s)
@@ -176,81 +185,26 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None) -> str:
         if s.step == "decrackle":
             d["detector"] = crackle.VERSION
         if s.step == "dehiss":
-            d["version"] = HISS_VERSION
+            d["version"] = hiss.VERSION if s.engine == "hiss" else AFFTDN_VERSION
         data.append(d)
     data.append(gap)
+    if noise and len(noise.stretches) > 1:              # (one stretch is the gap: named as before)
+        data.append(asdict(noise))
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
 # --- ffmpeg stages ------------------------------------------------------------------------------------
 
-HISS_VERSION = 2              # how dehiss runs (2: given the hiss's level): cleaned audio made before is made again
-HISS_AT_DB = -50.0            # the hiss is turned to this level for afftdn (its own default), and back after...
-HISS_MARGIN_DB = 3.0          # ...with the noise floor set this far above it: at the floor exactly, afftdn falls
-                              # short of the dB asked for (6.5 of 8 on plain noise); a starting point, set by ear
+AFFTDN_VERSION = 3            # how afftdn's dehiss runs (3: only with no stretch of groove noise, its built-in
+                              # vinyl profile): cleaned audio made before is made again
 
 
-def ffmpeg_filter(stage: Stage, hiss_db: float | None = None) -> str:
-    """The stage as ffmpeg filters. Dehiss is given the hiss's level, `hiss_db` (`afftdn_noise_floor`), when it's
-    known: the audio is turned up or down so the hiss sits at HISS_AT_DB, afftdn's noise floor is set there (plus
-    HISS_MARGIN_DB), and the audio is turned back by as much. afftdn learns only the noise's shape and keeps its
-    floor at −50 dB whatever the record, so without this, a quiet record's music is taken for hiss and a noisy
-    record's hiss is left. Turning the audio, not the floor, keeps the floor in afftdn's range (−80 to −20 dB)
-    and makes the filter act alike on every rip; the chain runs in float, so nothing clips in between."""
+def ffmpeg_filter(stage: Stage) -> str:
+    """The stage as ffmpeg filters: afftdn with its built-in vinyl noise profile (`without_gap`)."""
     p = stage.params
     if stage.step == "dehiss":
-        denoise = f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
-        if hiss_db is None:
-            return denoise
-        gain = HISS_AT_DB - hiss_db
-        return (f"volume={gain:.3f}dB:precision=float,{denoise}:nf={HISS_AT_DB + HISS_MARGIN_DB:g},"
-                f"volume={-gain:.3f}dB:precision=float")
+        return f"afftdn=nt=v:nr={p['nr']}:gs={p['gs']}:tn=0"
     raise AssertionError(stage.step)
-
-
-def afftdn_bands(sr: int) -> tuple[int, int, np.ndarray, list[int]]:
-    """afftdn's frames at `sr`, as af_afftdn.c sets them up: (hop, window length, the window, and the FFT bins
-    that bound its 15 noise bands)."""
-    hop = sr // 80                                           # sample_advance
-    win = 3 * hop                                            # window_length
-    nfft = 1 << int(win).bit_length()                        # fft_length2
-    window = np.sqrt(8.0 / (9.0 * nfft)) * np.sin(np.arange(win) * np.pi / win) ** 2
-    centre = [80]
-    for _ in range(14):                                      # the band centres, rounded as config_input() does
-        c = round(1.5 * centre[-1] + 5.0)
-        if c < 1000:
-            c = 10 * (c // 10)
-        elif c < 5000:
-            c = 50 * ((c + 20) // 50)
-        elif c < 15000:
-            c = 100 * ((c + 45) // 100)
-        else:
-            c = 1000 * ((c + 495) // 1000)
-        centre.append(c)
-    hz = [c / 1.224745 for c in centre] + [centre[-1] * 1.224745]
-    edges = [min(nfft, nfft * min(round(h), sr // 2) // sr) for h in hz]
-    return hop, win, window, edges
-
-
-def afftdn_noise_floor(noise: np.ndarray, sr: int) -> float | None:
-    """The noise floor (dB, as afftdn's `nf` counts it) of `noise`, (channels, n): the mean of the 15 band levels
-    afftdn measures when it learns a noise, which af_afftdn.c's set_noise_profile() subtracts, keeping only the
-    shape. afftdn has one floor for every channel, so it's the mean over them. None for too little audio, or
-    digital silence."""
-    hop, win, window, edges = afftdn_bands(sr)
-    if noise.shape[1] < win + 4 * hop:
-        return None
-    nfft = 1 << int(win).bit_length()
-    floor = (1 << 48) * np.exp(-23.025558369790467) * 0.5 * (window ** 2).sum()
-    levels = []
-    for x in noise:
-        frames = np.lib.stride_tricks.sliding_window_view(x.astype(np.float64), win)[::hop] * window * (1 << 23)
-        power = (np.abs(np.fft.rfft(frames, nfft, axis=1)) ** 2).mean(axis=0)
-        bands = np.array([power[edges[i]:max(edges[i] + 1, edges[i + 1])].mean() for i in range(15)])
-        if not np.all(bands > 0):
-            return None
-        levels.append(np.mean(10 * np.log10(bands / floor) - 100))
-    return float(np.mean(levels))
 
 
 @functools.lru_cache
@@ -268,43 +222,16 @@ def afftdn_delay(sample_rate: int) -> int:
     return max(0, k if k < n else k - 2 * n)
 
 
-def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], gap: tuple[float, float] | None, info: dict,
-                    gap_src: Path | None = None) -> None:
-    """One ffmpeg run over the whole file. If it reduces noise, the noise profile is learned from `gap`
-    (a stretch of surface noise between tracks, in `gap_src`, by default `src`), which is played first
-    and then cut off again."""
-    sr = info["sample_rate"]
+def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], info: dict) -> None:
+    """One ffmpeg run over the whole file. afftdn delays what it gives (`afftdn_delay`): the input is padded by as
+    much and the start cut off again, so it comes out in step."""
     src, dest = src.resolve(), dest.resolve()           # ffmpeg runs in dest's folder
-    gap_src = (gap_src or src).resolve()
-    nr_at = next((i for i, s in enumerate(stages) if s.step == "dehiss"), None)
-    hiss_db = None
-    if nr_at is not None and gap:                         # the hiss's level, over what afftdn learns from (below)
-        hiss_db = afftdn_noise_floor(read_segment(gap_src, gap[0] + 0.05, gap[1] - 0.05, info), sr)
-    filters = [ffmpeg_filter(s, hiss_db if s.step == "dehiss" else None) for s in stages]
-    out = ["-c:a", "pcm_f32le", "-rf64", "auto", dest.name]
-    if nr_at is None:
-        args = ["-i", str(src), "-af", float_filters(*filters), *out]
-    else:
-        delay = afftdn_delay(sr)
-        before, denoise, after = filters[:nr_at], filters[nr_at], filters[nr_at + 1:]
-        if gap:
-            g0, g1 = gap
-            gap_samples = int((g1 - g0) * sr)
-            commands = dest.with_suffix(".cmds")
-            commands.write_text(f"0.05 afftdn sn start;\n{(g1 - g0) - 0.05:.3f} afftdn sn stop;\n")
-            head = (f"[0:a]atrim=end_sample={gap_samples},asetpts=PTS-STARTPTS[gap];"
-                    f"[gap][1:a]concat=n=2:v=0:a=1,")
-            learn = [f"asendcmd=f={commands.name}"]
-            inputs = ["-ss", f"{g0:.6f}", "-t", f"{g1 - g0 + 0.5:.6f}", "-i", str(gap_src), "-i", str(src)]
-        else:
-            gap_samples, head, learn, inputs = 0, "[0:a]", [], ["-i", str(src)]
-        graph = head + float_filters(f"apad=pad_len={delay}", *before, *learn, denoise, *after,
-                                     f"atrim=start_sample={gap_samples + delay}", "asetpts=PTS-STARTPTS") + "[out]"
-        args = [*inputs, "-filter_complex", graph, "-map", "[out]", *out]
-    try:
-        audio.run_ffmpeg(["-v", "error", "-y", *args], cwd=dest.parent, length=info["duration"])
-    finally:
-        dest.with_suffix(".cmds").unlink(missing_ok=True)
+    filters = [ffmpeg_filter(s) for s in stages]
+    if any(s.step == "dehiss" for s in stages):
+        delay = afftdn_delay(info["sample_rate"])
+        filters = [f"apad=pad_len={delay}", *filters, f"atrim=start_sample={delay}", "asetpts=PTS-STARTPTS"]
+    audio.run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-af", float_filters(*filters),
+                      "-c:a", "pcm_f32le", "-rf64", "auto", dest.name], cwd=dest.parent, length=info["duration"])
 
 
 # --- derumble and mono bass ---------------------------------------------------------------------------
@@ -415,9 +342,32 @@ def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: 
 
 # --- the whole recording ------------------------------------------------------------------------------
 
-def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, float] | None:
-    """The longest stretch of plain surface noise (s, in the recording), if any: between tracks, or in
-    the lead-in groove before the first track or the run-out after the last."""
+GAP_MAX = 10.0       # (s) of a stretch of groove noise used: plenty to learn the noise from
+
+
+@dataclass
+class NoiseMap:
+    """Where a recording's plain groove noise is (`stretches`, s in the recording, each at most GAP_MAX, the longest
+    first), which dehiss learns the hiss from, and where its sides change (`sides`: the needle off the record, s),
+    which it never blends across."""
+    stretches: list[tuple[float, float]]
+    sides: list[float] = field(default_factory=list)
+
+    def side(self, t: float | np.ndarray) -> int | np.ndarray:
+        """Which side (0, 1, …) a time is on."""
+        return np.searchsorted(np.asarray(self.sides, float), t, side="right")
+
+    @staticmethod
+    def of(d: "dict | NoiseMap | None") -> "NoiseMap | None":
+        if d is None or isinstance(d, NoiseMap):
+            return d
+        return NoiseMap([tuple(g) for g in d.get("stretches", [])], list(d.get("sides", [])))
+
+
+def noise_map(segments: list, offset: float, db: np.ndarray) -> NoiseMap | None:
+    """Every stretch of plain groove noise (s, in the recording): the lead-in groove before the first track, each gap
+    between tracks, the run-out after the last. A gap where the needle was off the record (a side change) gives the
+    run-out before the lift and the lead-in after the drop, each on its own side. None if there's none."""
     from scipy.ndimage import median_filter
 
     fps = audio.FPS
@@ -432,35 +382,54 @@ def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, floa
             i += step
         return i
 
-    best = None
-    spans = []
+    spans, sides = [], []
     lead_end = int((segments[0].music_start - 0.15) * fps)
     if lead_end > fps:                                 # lead-in: back to just after the needle drop
         spans.append((stretch(lead_end, -1) / fps + 0.3, lead_end / fps))
-    spans += [(a.music_end + 0.15, b.music_start - 0.15) for a, b in zip(segments, segments[1:])]
+    for a, b in zip(segments, segments[1:]):
+        g0, g1 = int((a.music_end + 0.15) * fps), int((b.music_start - 0.15) * fps)
+        out, back = stretch(g0, 1), stretch(g1, -1)
+        if g1 - g0 > fps and out < back:               # the walks don't meet: the needle may have been up between
+            lifted = med[out + 1:back]
+            noise = min(np.median(med[g0:out + 1]), np.median(med[back:g1 + 1]))
+            if len(lifted) and lifted.min() <= noise - audio.NEEDLE_UP_DB:
+                spans += [(g0 / fps, out / fps - 0.3), (back / fps + 0.3, g1 / fps)]   # (off the lift and drop)
+                low = out + 1 + int(np.argmin(lifted))
+                sides.append(round(low / fps + offset, 3))
+                continue
+        spans.append((g0 / fps, g1 / fps))
     out_start = int((segments[-1].music_end + 0.3) * fps)
     if out_start < len(med) - fps:                     # run-out: up to just before the needle lift
         spans.append((out_start / fps, stretch(out_start, 1) / fps - 0.3))
+    kept, steady = [], []
     for g0, g1 in spans:
         if g1 - g0 < 0.5:
             continue
-        lv = db[int(g0 * audio.FPS):int(g1 * audio.FPS)]
+        lv = db[int(g0 * fps):int(g1 * fps)]
         if not len(lv) or np.median(lv) < -95:       # digital silence or interface noise, not the record
             continue
-        if lv.max() - np.median(lv) > 15:           # a click or a tail of music: not a clean profile
-            continue
-        if best is None or g1 - g0 > best[1] - best[0]:
-            best = (g0, g1)
-    if best is None:
+        kept.append((g0, g1))
+        if lv.max() - np.median(lv) <= 15:          # no click or tail of music in it: the one to learn from alone
+            steady.append((g0, g1))
+    if not steady:
         return None
-    g0, g1 = best
-    g1 = min(g1, g0 + 10.0)                          # 10 s of noise is plenty
-    return round(g0 + offset, 3), round(g1 + offset, 3)
+    # The longest clean one first (`find_gap`'s, chosen by its whole length); the rest are learned from if they sound
+    # like plain hiss (`run_hiss_pass`): a click is left out of what's learned, a tail of music isn't.
+    longest = max(steady, key=lambda g: g[1] - g[0])
+    kept.remove(longest)
+    return NoiseMap([(round(g0 + offset, 3), round(min(g1, g0 + GAP_MAX) + offset, 3)) for g0, g1 in [longest, *kept]],
+                    sides)
+
+
+def find_gap(segments: list, offset: float, db: np.ndarray) -> tuple[float, float] | None:
+    """The longest stretch of plain surface noise (s, in the recording), if any (`noise_map`'s first)."""
+    found = noise_map(segments, offset, db)
+    return found.stretches[0] if found else None
 
 
 MARGIN = 2.0     # (s) cleaned either side of a stretch, then left out: more than any pass needs at an edge
                  # (derumble's and mono bass's filters, one FIR a channel together, reach 0.5 s each way,
-                 # declick 0.3 s (clicks.CONTEXT), decrackle 0.1 s)
+                 # declick 0.3 s (clicks.CONTEXT), decrackle 0.1 s, dehiss 0.1 s (hiss.CONTEXT))
 
 
 def passes_of(stages: list[Stage]) -> list[list[Stage]]:
@@ -485,26 +454,32 @@ class Cleaner:
     cleaned with MARGIN either side, so it comes out as it would from cleaning the whole recording.
 
     Clicks marked by hand (`marks`) are repaired first, on the recording as it is (clicks.repair_marked). They're
-    not part of the chain's key, so marking one makes only the stretches it's in again, and the gap is cleaned
-    without them, so what's learned from it doesn't change.
+    not part of the chain's key, so marking one makes only the stretches it's in again, and the stretches of groove
+    noise are cleaned without them, so what's learned from them doesn't change.
 
-    The noise reduction (afftdn) learns the noise from the gap (`find_gap`) as the earlier passes leave it, as
-    it did when the whole recording was cleaned in one go: the gap goes through those passes first, once.
+    Dehiss learns the hiss from every stretch of groove noise (`noise_map`; or the one gap, `find_gap`) as the
+    earlier passes leave it, as it would when the whole recording was cleaned in one go: each stretch goes through
+    those passes first, once.
     Cleaned stretches stay in `workdir` (named by the chain and where they are), so a make that was stopped
     picks up where it left off: `forget` removes them."""
 
     def __init__(self, src: Path, workdir: Path, stages: list[Stage], gap: tuple[float, float] | None,
-                 notes: list[str], marks: list[clicks.Marked] | None = None):
+                 notes: list[str], noise: "NoiseMap | dict | None" = None,
+                 marks: list[clicks.Marked] | None = None):
         self.src, self.workdir, self.gap, self.notes = src, workdir, gap, notes
+        self.map = NoiseMap.of(noise) or (NoiseMap([gap]) if gap else None)
         self.info = audio.probe(src)
-        self.key = chain_key(stages, gap)
+        self.key = chain_key(stages, gap, self.map)
         self.passes = passes_of(stages)
         self.marks = sorted(marks or [], key=lambda m: m.start)
         self.clicks = 0                                  # repaired by declick, in the stretches cleaned
         self.marked = 0                                  # marked by hand and repaired, in them
         self._patches: dict[int, np.ndarray] = {}        # each marked click's window, repaired (by its start)
-        self._noise: list[Path] | None = None            # the gap's audio as each pass gets it
-        self._noise_at: tuple[float, float] | None = None
+        self.hiss: HissCheck | None = None               # how dehiss went, on the stretch last cleaned
+        self.reached: list[HissCheck] = []               # how dehiss went, on each stretch cleaned
+        self._noise: list[list[Path]] | None = None      # each stretch's audio as each pass gets it
+        self._noise_at: list[tuple[float, float]] = []   # and where the stretch is in those files
+        self._learned: dict = {}                         # what dehiss learned from each (`Learned.memo`)
 
     def describe(self) -> str:
         return " → ".join([*(["clicks marked by hand (Leadertape)"] if self.marks else []),
@@ -526,10 +501,13 @@ class Cleaner:
             key += "-" + hashlib.sha256(json.dumps([clicks.MARK_VERSION, *map(asdict, marks)]).encode()).hexdigest()[:8]
         dest = self.workdir / f"clean-{key}-{a}-{b}.wav"
         counted = dest.with_suffix(".json")
+        self.hiss = None
         if dest.exists() and counted.exists() and not refresh:
-            done = json.loads(counted.read_text())
-            self.clicks += done["clicks"]
-            self.marked += done.get("marked", 0)
+            kept = json.loads(counted.read_text())
+            self.clicks += kept["clicks"]
+            self.marked += kept.get("marked", 0)
+            self.hiss = HissCheck(**kept["hiss"]) if kept.get("hiss") else None
+            self._reached()
             events.progress(1.0)
             return dest, a / sr
         before, marked = self.clicks, self.marked
@@ -538,10 +516,18 @@ class Cleaner:
         if lag:
             dest.unlink()
             raise LeadertapeError(f"the cleaned audio came out {lag} samples out of step with the original")
-        counted.write_text(json.dumps({"clicks": self.clicks - before, "marked": self.marked - marked}))
+        counted.write_text(json.dumps({"clicks": self.clicks - before, "marked": self.marked - marked,
+                                       "hiss": self.hiss and asdict(self.hiss)}))
+        self._reached()
         return dest, a / sr
 
+    def _reached(self) -> None:
+        if self.hiss:
+            self.reached.append(self.hiss)
+
     def note_clicks(self) -> None:
+        """The report's notes on what was repaired: declick's clicks and the clicks marked by hand, and how far dehiss
+        turned the hiss down."""
         by_hand = f"{self.marked} marked by hand"
         if any(g[0].engine == "targeted" for g in self.passes):
             self.notes.append(f"Declick repaired {self.clicks} click{'s' if self.clicks != 1 else ''} "
@@ -549,6 +535,14 @@ class Cleaner:
         elif self.marks:
             self.notes.append(f"{self.marked} click{'s' if self.marked != 1 else ''} marked by hand "
                               f"{'were' if self.marked != 1 else 'was'} cleaned.")
+        nr = next((s.params["nr"] for g in self.passes for s in g if s.engine == "hiss"), None)
+        if nr is not None and self.reached:
+            last = self.reached[-1]
+            some = (f"{last.learned} of the {last.of} stretches of groove noise (the rest weren't plain hiss)"
+                    if last.learned < last.of else
+                    f"the {last.of} stretches of groove noise" if last.of > 1 else "the stretch of groove noise")
+            self.notes.append(f"Dehiss learned the hiss from {some}, and turned it down "
+                              f"{min(c.reached_db for c in self.reached):.1f} dB above 1 kHz ({nr:g} dB asked for).")
 
     def forget(self) -> None:
         """Remove the cleaned audio (1–2 GB of float audio for a whole record) and the gap's."""
@@ -594,20 +588,23 @@ class Cleaner:
             self._patches[m.start] = clicks.repair_marked(read_segment(self.src, lo / sr, hi / sr, self.info), sr, lo, m)
         return self._patches[m.start]
 
-    def _gap_noise(self, i: int, inputs: list[Path]) -> tuple[Path, tuple[float, float]] | tuple[None, None]:
-        """The gap as pass i gets it, cleaned by the passes before (once, then kept), and where it is in that file."""
-        if not self.gap:
-            return None, None
+    def _gap_noise(self, i: int, inputs: list[Path]) -> "Learned":
+        """Each stretch of groove noise as pass i gets it, cleaned by the passes before (once, then kept)."""
+        if not self.map:
+            return Learned([], [])
         if self._noise is None:
-            g0, g1 = self.gap
-            a = max(0.0, g0 - MARGIN)
-            b = min(self.info["duration"], g1 + 0.5 + MARGIN)   # run_ffmpeg_pass reads half a second past the gap
-            at = (g0 - a, g1 - a)
-            with events.reporting(None):                          # a few seconds, within the first track's cleaning
-                self._noise = self._chain(a, b, self.workdir / f"noise-{self.key}.wav",
-                                          lambda j, own: (own[j], at), keep=True)
-            self._noise_at = at
-        return self._noise[i], self._noise_at
+            self._noise = []
+            for k, (g0, g1) in enumerate(self.map.stretches):
+                a = max(0.0, g0 - MARGIN)
+                b = min(self.info["duration"], g1 + MARGIN)
+                at = (g0 - a, g1 - a)
+                with events.reporting(None):                      # a few seconds each, within the first track's
+                    self._noise.append(self._chain(a, b, self.workdir / f"noise-{self.key}-{k}.wav",
+                                                   lambda j, own, at=at, g=(g0, g1): Learned([(own[j], at, g)], []),
+                                                   keep=True))
+                self._noise_at.append(at)
+        return Learned([(files[i], at, g) for files, at, g in zip(self._noise, self._noise_at, self.map.stretches)],
+                       self.map.sides, self._learned)
 
     def _pass(self, i: int, src: Path, dest: Path, info: dict, noise, count: bool, at: int = 0) -> None:
         """Pass i of the chain, src → dest, src starting at sample `at` of the recording. `noise()` gives what the
@@ -622,10 +619,12 @@ class Cleaner:
                 self.clicks += found
         elif engine == "crackle":
             run_crackle_pass(src, dest, group[0], info)
+        elif engine == "hiss":
+            check = run_hiss_pass(src, dest, group[0], info, noise(), at)
+            if count:
+                self.hiss = check
         else:
-            learns = any(s.step == "dehiss" for s in group)
-            gap_src, gap = noise() if learns else (None, None)
-            run_ffmpeg_pass(src, dest, group, gap, info, gap_src=gap_src)
+            run_ffmpeg_pass(src, dest, group, info)
 
 
 def run_targeted_pass(src: Path, dest: Path, stage: Stage, info: dict, at: int = 0) -> int:
@@ -680,6 +679,86 @@ def run_crackle_pass(src: Path, dest: Path, stage: Stage, info: dict) -> None:
         run_chunked(src, dest, info, int(0.1 * sr), process)
     except LeadertapeError:
         raise LeadertapeError("ffmpeg couldn't write the decrackled audio") from None
+
+
+@dataclass
+class Learned:
+    """What dehiss learns from: each stretch of groove noise as (the file it's in, where it is in that file (s),
+    where it is in the recording (s)), and where the sides change (s)."""
+    stretches: list[tuple[Path, tuple[float, float], tuple[float, float]]]
+    sides: list[float]
+    memo: dict = field(default_factory=dict)       # what's learned from each, kept for the next track
+
+
+@dataclass
+class HissCheck:
+    """How dehiss went, for the report: how far it turned plain groove noise down (`reached_db`, the least over the
+    stretches), the most it takes out of plain groove noise anywhere (`most`), and what it took out of the stretch
+    it cleaned (`removed`); both as power above 1 kHz per sample."""
+    reached_db: float
+    most: float
+    removed: float
+    learned: int = 1        # how many stretches of groove noise it learned from...
+    of: int = 1             # ...of how many there were (the rest weren't plain hiss)
+
+
+MUSIC_WENT_DB = 1.5     # dehiss taking out this much more than plain groove noise gives anywhere: music went too.
+                        # (What it takes out tops out about 2.4 dB over, from broadband sound a few dB over the
+                        # hiss, which it partly takes for hiss: an ambient pad, a reverb's tail. Music well over the
+                        # hiss, or under it, takes out less.)
+
+
+def hiss_warning(check: HissCheck | None) -> str | None:
+    """The report's warning for a track whose dehiss took out more than the hiss could have been, if it did."""
+    if not check or check.most <= 0 or check.removed <= 0:
+        return None
+    over = 10 * math.log10(check.removed / check.most)
+    if over < MUSIC_WENT_DB:
+        return None
+    return (f"dehiss took out {over:.1f} dB more above 1 kHz than this record's groove noise holds anywhere; it may "
+            "be taking some music (listen to the removed file, or lower Hiss)")
+
+
+def run_hiss_pass(src: Path, dest: Path, stage: Stage, info: dict, learned: Learned, at: int = 0) -> HissCheck:
+    """Dehiss the whole file a chunk at a time (hiss.py), with hiss.CONTEXT either side, src starting at sample
+    `at` of the recording, the hiss learned from each stretch of groove noise (as the passes before left it) and
+    blended between them (`hiss.Blend`); from one, that one's. Returns how it went."""
+    sr, nr = info["sample_rate"], stage.params["nr"]
+    found, reached, most = [], [], 0.0
+    for path, (r0, r1), (g0, g1) in learned.stretches:
+        key = (str(path), r0, r1, nr)
+        if key not in learned.memo:
+            x = read_segment(path, r0 + 0.05, r1 - 0.05, info)
+            p = hiss.profile(x, sr)
+            down = taken = 0.0
+            hisslike = False
+            if p is not None:
+                y = hiss.reduce(x, p, sr, nr)
+                down, taken = hiss.reached(x, y, sr), hiss.above(x - y, sr)
+                hisslike = down >= hiss.HISS_LIKE * nr and hiss.peak_db(p, sr) < hiss.SMOOTH_DB
+            learned.memo[key] = p, down, taken, hisslike
+        p, down, taken, hisslike = learned.memo[key]
+        if p is not None and (not found or hisslike):                       # (the first is always learned from)
+            found.append(((g0 + g1) / 2, p))
+            reached.append(down)
+            most = max(most, taken)
+    if not found:
+        raise LeadertapeError("there was no stretch of groove noise to learn the hiss from")
+    noise = found[0][1] if len(found) == 1 else hiss.Blend(found, learned.sides, fallback=found[0][1])
+    removed = []
+
+    def process(x, lead, keep, start):
+        y = hiss.reduce(x, noise, sr, nr, at + start)[:, lead:lead + keep]
+        removed.append((hiss.above(x[:, lead:lead + keep] - y, sr), keep))
+        return y
+
+    try:                                          # (20 s chunks at 48 kHz, shorter above it: as much memory)
+        run_chunked(src, dest, info, int(hiss.CONTEXT * sr), process, chunk=min(20.0, 20.0 * 48000 / sr))
+    except LeadertapeError:
+        raise LeadertapeError("ffmpeg couldn't write the dehissed audio") from None
+    n = sum(k for _, k in removed)
+    return HissCheck(min(reached) if reached else nr, most, sum(p * k for p, k in removed) / n if n else 0.0,
+                     len(found), len(learned.stretches))
 
 
 def read_segment(path: Path, start: float | None, end: float | None, info: dict) -> np.ndarray:
@@ -888,20 +967,27 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
 
 
 def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, db: np.ndarray,
-               notes: list[str]) -> tuple[list[Stage], tuple[float, float] | None, list[str]]:
-    """The cleanup stages, the noise-profile stretch (if a stage needs one) and the report's description of
-    the cleanup and loudness settings. `offset` is the start point (s)."""
+               notes: list[str]) -> tuple[list[Stage], tuple[float, float] | None, NoiseMap | None, list[str]]:
+    """The cleanup stages, the noise-profile stretch and every stretch of groove noise (if a stage needs them) and
+    the report's description of the cleanup and loudness settings. `offset` is the start point (s)."""
     from .inputs import format_time
 
     stages: list[Stage] = []
-    gap = None
+    gap, noise = None, None
     chain: list[str] = []
     if spec and spec.any:
         stages = plan(spec, notes)
         chain = [s.describe() for s in stages]
         if any(s.step == "dehiss" for s in stages):
-            gap = find_gap(segments, offset, db)
-            chain.append(f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
+            noise = noise_map(segments, offset, db)
+            gap = noise.stretches[0] if noise else None
+            if gap is None:
+                stages = [without_gap(s) for s in stages]
+                chain = [s.describe() for s in stages]
+            more = len(noise.stretches) if noise else 0
+            chain.append(f"noise profile learned from the groove noise ({more} stretches found), the longest "
+                         f"{format_time(gap[0])}–{format_time(gap[1])}" if more > 1 else
+                         f"noise profile learned from {format_time(gap[0])}–{format_time(gap[1])}" if gap else
                          "no clean gap between tracks, so noise reduction used ffmpeg's built-in vinyl noise profile, "
                          "at a level not measured on this record")
         if spec.declick == "marked":
@@ -911,4 +997,4 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
     if loud:
         chain.append(f"loudness: {loud.target_lufs:g} LUFS per track, true peak ≤ {loud.ceiling_dbtp:g} dBTP, "
                      f"at most {loud.max_gr_db:g} dB of limiting ({LIMITER_NAMES[LIMITER]} when limiting is needed)")
-    return stages, gap, chain
+    return stages, gap, noise, chain
