@@ -87,10 +87,12 @@ export interface TitleBarPlace {
   holes: [number, number, number, number][];
 }
 
-/** What the server wrote into the page (index.html's meta tags), or null where it didn't (the dev server). */
+/** What the server wrote into the page (index.html's meta tags), or null where it didn't (the dev server): the tag
+ * still holds its own placeholder ("leadertape-token": "__LEADERTAPE_TOKEN__"). Only that one: a token can start with
+ * "__" too. */
 function meta(name: string): string | null {
   const v = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content;
-  return v && !v.startsWith("__") ? v : null;
+  return v && v !== `__${name.toUpperCase().replaceAll("-", "_")}__` ? v : null;
 }
 
 function shell(): LeadertapeHost | undefined {
