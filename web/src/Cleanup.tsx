@@ -141,6 +141,8 @@ function NumberField({ label, value, step, min, max, onCommit }: {
   );
 }
 
+const WAITING_TIP = "Cleaned when Clicks is on";
+
 /** Under the Clicks row: the clicks marked by hand, folded to "› N marked by hand" (remembered), each with its track,
  * its time (bringing it into view), Listen and Remove. Not there with none marked. */
 function MarkedClicks({ plan, marking, onShow, onListen, onRemove }: {
@@ -170,7 +172,13 @@ function MarkedClicks({ plan, marking, onShow, onListen, onRemove }: {
           {n} marked by hand
         </button>
         {slow && <Spinner />}
-        {off && <span className="text-xs">cleaned when Clicks is on</span>}
+        {off && (
+          // With Clicks off, a hazard sign: what it means is in its balloon.
+          <span role="img" tabIndex={0} {...help(WAITING_TIP, true)} aria-label={WAITING_TIP} aria-description={undefined}
+            className="cursor-help text-accent-ink">
+            <Icon name="alert" className="size-3.5" />
+          </span>
+        )}
       </div>
       {open && plan.marks.length > 0 && (
         <ul className="mt-1 space-y-0.5 pl-3" aria-label="Clicks marked by hand">

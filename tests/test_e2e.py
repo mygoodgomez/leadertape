@@ -5406,7 +5406,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     expect(listed).to_have_accessible_name("1 marked by hand")
     [m] = plan()["marks"]
     assert m["search"][1] - m["search"][0] == pytest.approx(0.1, abs=0.002)
-    waiting = page.get_by_text("cleaned when Clicks is on")
+    waiting = page.get_by_role("img", name="Cleaned when Clicks is on")      # a hazard sign; the words in its balloon
     expect(waiting).to_be_visible()
     listed.click()
     remove = page.get_by_role("button", name=re.compile(r"^Remove the mark at \d+:\d\d\.\d\d$"))
