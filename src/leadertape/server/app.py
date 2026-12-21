@@ -1058,7 +1058,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def peaks(job_id: str):
         """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
         PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level. Before the
-        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks)."""
+        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks).
+        After, the rip's, made again if the cache was emptied (Plan.peaks)."""
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
         import numpy as np
@@ -1068,12 +1069,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 raise HTTPException(404, "No waveform yet.")
             offset = inputs.parse_time(job.settings.start)
             peaks_file, gaps = pipeline.recording_peaks(src, offset), []
-        elif plan.peaks_file and plan.peaks_file.exists():
+        else:
             segs = [it.segment for it in plan.items]
             gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
-            peaks_file, offset = plan.peaks_file, plan.offset
-        else:
-            raise HTTPException(404, "No waveform yet.")
+            peaks_file, offset = plan.peaks(), plan.offset     # (made again if the cache was emptied)
         data, noise = pipeline.waveform_for_page(np.load(peaks_file), gaps)
         return Response(data, media_type="application/octet-stream", headers={
             "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(offset),

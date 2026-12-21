@@ -100,6 +100,8 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
 }) {
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
+  // The waveform's own trouble, kept apart from a change's: a change saved after it doesn't take it away.
+  const [noPeaks, setNoPeaks] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [selected, setSelected] = useState<EdgeRef | null>(null);   // the start or end the arrow keys nudge
   const [draft, setDraft] = useState<EdgeAt | null>(null);           // where it's been nudged to, not saved yet
@@ -118,9 +120,10 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   const toCheck = useMemo(() => splits.filter((s) => s.flagged).map((s) => s.index), [splits]);
 
   useEffect(() => {
-    api.peaks(job.id).then(setPeaks).catch((e) => setError(problem(e)));
+    setNoPeaks(null);
+    api.peaks(job.id).then(setPeaks).catch((e) => setNoPeaks(problem(e)));
     return () => player.stop();
-  }, [job.id, setError]);
+  }, [job.id]);
 
   // With nothing to clean there's nothing removed, and with no EQ either, nothing but the original to hear.
   useEffect(() => {
@@ -444,7 +447,10 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               onTrim={(i, edge, t) => setTrim(i, edge, t)}
               busy={playerState.loading ? loadingText(variant) : null} />
           ) : (
-            <div className="flex h-[267px] items-center justify-center text-mute">{error ? <span className="text-sm">{error}</span> : <Spinner />}</div>
+            // Made again if the cache was emptied, which for a long recording takes a while.
+            <div className="flex h-[267px] items-center justify-center gap-2 text-sm text-mute">
+              {noPeaks ?? <><Spinner /> Drawing the waveform</>}
+            </div>
           )}
         </div>
         {/* Playing it, under the waveform: play, where the playhead is and what to hear; the zoom at the right. */}
@@ -474,7 +480,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
           )}
         </div>
       </section>
-      {error && peaks && <p role="alert" className="mt-2 text-sm text-accent-ink">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-accent-ink">{error}</p>}
 
       {near && <ChangeToCheck split={near} tracks={plan.tracks} onDismiss={() => near.doubt && edit({ dismiss: [near.doubt] })} />}
       {!onlyNear && (
@@ -845,14 +851,21 @@ function shownAt(c: Column) {
 }
 
 type TrimTo = number | null | "playhead";
+/** What a change sends back: whether the rip took it (false: refused, and the page says why), or nothing. */
+type Saved = Promise<boolean> | void;
+
+/** After a field sends a change: `putBack` what the rip has in the field, if the change was refused. */
+function putBackIfRefused(saved: Saved, putBack: () => void) {
+  void saved?.then((ok) => { if (!ok) putBack(); });
+}
 
 function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelease, jobId, onCover, onSave, onPlay, onClean,
   loading, onTrim, onRevert, onAuto, selected, onSelectEdge }: {
   plan: Plan; editing: number | null; current: number | null; onEdit: (i: number | null) => void;
   editingRelease: string | null; onEditRelease: (id: string | null) => void; jobId: string; onCover: OnCover;
-  onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => Saved;
   onPlay: (a: number, b: number) => void; onClean: (i: number) => void; loading: string | null;
-  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
+  onTrim: (i: number, edge: Edge, t: TrimTo) => Saved; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
   selected: EdgeRef | null; onSelectEdge: (track: number, edge: Edge) => void;
 }) {
   const unrecorded = plan.releases.some((r) => r.missing.length > 0);
@@ -941,7 +954,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
 const INPUT = "mt-1 h-8 w-full border border-ink bg-panel px-2.5 text-sm focus:bg-paper focus:outline-1 focus:outline-offset-0 focus:outline-ink";
 
 export function Field({ label, value, onCommit, className }: {
-  label: string; value: string; onCommit: (v: string) => void; className?: string;
+  label: string; value: string; onCommit: (v: string) => Saved; className?: string;
 }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
@@ -949,7 +962,7 @@ export function Field({ label, value, onCommit, className }: {
     <label className={cx("block", className)}>
       <Label>{label}</Label>
       <input value={v} onChange={(e) => setV(e.target.value)}
-        onBlur={() => v.trim() !== value && onCommit(v.trim())}
+        onBlur={() => v.trim() !== value && putBackIfRefused(onCommit(v.trim()), () => setV(value))}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "Escape") { setV(value); (e.target as HTMLInputElement).blur(); }
@@ -963,7 +976,7 @@ export function Field({ label, value, onCommit, className }: {
  * selected on the waveform, which "Set … to playhead" and the arrow keys move. Under it, whether it was set by
  * hand or auto-detected; set by hand, "Auto" puts it back where Leadertape had it. */
 function TimeField({ label, at, set, onFocus, onCommit, onAuto }: {
-  label: string; at: number; set: boolean; onFocus: () => void; onCommit: (t: number) => void; onAuto: () => void;
+  label: string; at: number; set: boolean; onFocus: () => void; onCommit: (t: number) => Saved; onAuto: () => void;
 }) {
   const shown = clock(at, 3);
   const [v, setV] = useState(shown);
@@ -972,7 +985,7 @@ function TimeField({ label, at, set, onFocus, onCommit, onAuto }: {
   const commit = () => {
     const m = v.trim().match(/^(?:(\d+):)?(\d+(?:\.\d*)?)$/);
     const t = m ? Number(m[1] ?? 0) * 60 + Number(m[2]) : NaN;
-    if (Number.isFinite(t) && Math.abs(t - at) >= 0.0005) onCommit(t);
+    if (Number.isFinite(t) && Math.abs(t - at) >= 0.0005) putBackIfRefused(onCommit(t), () => setV(shown));
     else setV(shown);
   };
   return (
@@ -1007,9 +1020,9 @@ function againstRelease(t: PlanTrack) {
 }
 
 function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, onAuto, onClean, selected, onSelectEdge, onClose }: {
-  plan: Plan; track: PlanTrack; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  plan: Plan; track: PlanTrack; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => Saved;
   onPlay: (a: number, b: number) => void; loading: string | null;
-  onTrim: (i: number, edge: Edge, t: TrimTo) => void; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
+  onTrim: (i: number, edge: Edge, t: TrimTo) => Saved; onRevert: (i: number) => void; onAuto: (i: number, edge: Edge) => void;
   onClean: (i: number) => void;
   selected: EdgeRef | null; onSelectEdge: (track: number, edge: Edge) => void; onClose: () => void;
 }) {
@@ -1021,7 +1034,7 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
   const cleaning = !!plan.settings.clean;
   const typed = (e: Edge) => (t: number) => {
     const [lo, hi] = edgeRange(plan.tracks, i, e);
-    onTrim(i, e, Math.min(Math.max(t, lo), hi));
+    return onTrim(i, e, Math.min(Math.max(t, lo), hi));
   };
   return (
     <div className="border-t border-ink bg-accent-soft px-3 pt-3 pb-3 pl-[3.25rem] text-sm">
@@ -1104,7 +1117,7 @@ function releaseName(r: PlanRelease) {
  * ground, as a track opens under its row (the only place they're edited). */
 function ReleaseHeading({ plan, release, first, open, onToggle, onOpen, onSave, jobId, onCover }: {
   plan: Plan; release: PlanRelease; first: boolean; open: boolean; onToggle: () => void; onOpen: () => void;
-  onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => Saved;
   jobId: string; onCover: OnCover;
 }) {
   const n = plan.releases.indexOf(release);
@@ -1145,7 +1158,7 @@ function labelName(label: string | null) {
 
 /** A release's cover, album, album artist, year and genre: the tags saved through its first track. */
 export function ReleaseFields({ plan, release, onSave, jobId, onCover }: {
-  plan: Plan; release: PlanRelease; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => void;
+  plan: Plan; release: PlanRelease; onSave: (i: number, tags: Record<string, string>, before: Record<string, string>) => Saved;
   jobId: string; onCover: OnCover;
 }) {
   const first = plan.tracks.find((t) => t.release === release.id);

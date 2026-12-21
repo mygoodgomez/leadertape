@@ -20,9 +20,9 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, metadata,
-               output, paths, recorded, rig, tagging, tracklist)
+               output, recorded, rig, tagging, tracklist)
 from .inputs import format_length, format_time
-from .plan import NO_GENRE, Item, Options, Plan, Report
+from .plan import NO_GENRE, Item, Options, Plan, Report, analysis_files, cache_folder
 from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
@@ -92,7 +92,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     log("Checksumming the recording…", step="checksum")
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
     checksum = recording_checksum(src)
-    cache = paths.cache() / checksum[:16]
+    cache = cache_folder(checksum)
     cache.mkdir(parents=True, exist_ok=True)
     # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
     scanning = events.meanwhile(recording_scan, src, info, cache, opts.refresh)
@@ -282,8 +282,7 @@ def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
     kept in its `cache`: (the copy, its file, the peaks' file). Made once, one at a time, so the waveform asked
     for before Find tracks is the one Find tracks keeps, and isn't made twice. `peaks_only`: the copy isn't
     wanted (None), only the peaks' file, made if it isn't there."""
-    env_path = cache / f"analysis-{start:.3f}.npy"
-    peaks_file = cache / f"peaks-{start:.3f}.npy"
+    env_path, peaks_file = analysis_files(cache, start)
     with one_at_a_time(env_path):
         if peaks_only and peaks_file.exists() and not refresh:
             return None, env_path, peaks_file
@@ -301,7 +300,7 @@ def recording_peaks(src: Path, start: float = 0.0) -> Path:
     """The file of the waveform's peaks of a recording whose tracks aren't found yet: the ones `analyse` keeps,
     made by it the same way and kept in the same place, so the waveform doesn't change when the tracks are found
     and Find tracks doesn't make them again. Made on the first ask, which for a long recording takes a while."""
-    cache = paths.cache() / recording_checksum(src)[:16]
+    cache = cache_folder(recording_checksum(src))
     cache.mkdir(parents=True, exist_ok=True)
     return analysis_copy(src.resolve(), cache, start, peaks_only=True)[2]
 
@@ -403,6 +402,7 @@ def render(plan: Plan) -> Path:
     """Clean (if asked), encode, tag and report. Returns the rip's folder (the first track's)."""
     opts, items, releases = plan.options, plan.items, plan.releases
     src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
+    cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
     spec = opts.output
     report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
     for it in items:

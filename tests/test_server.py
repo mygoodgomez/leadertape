@@ -731,6 +731,32 @@ def test_listening_slices_have_one_limit_across_every_rip(client):
     assert play(two, 2) == b and kept() == {b}
 
 
+def test_a_rip_in_review_is_changed_as_before_once_the_cache_is_emptied(client, tmp_path):
+    """macOS may empty ~/Library/Caches, and a Mac set up from a backup has none: a rip in review still has its
+    waveform, its places to listen, and every change it took before. With its recording gone too, a change says
+    the recording can't be found."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    peaks = client.get(f"/api/jobs/{job_id}/peaks").content
+    shutil.rmtree(paths.cache())    # as macOS may empty it
+
+    got = client.get(f"/api/jobs/{job_id}/peaks")
+    assert got.status_code == 200 and got.content == peaks
+    assert client.get(f"/api/jobs/{job_id}/spots").status_code == 200
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
+    assert r.status_code == 200, r.text
+    first = r.json()["tracks"][0]
+    assert (first["starts_at"], first["ends_at"]) == (5.0, 20.0)
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"derumble": True, "declick": "normal"}})
+    assert r.status_code == 200, r.text
+
+    shutil.rmtree(paths.cache())
+    (tmp_path / "inbox" / "TEST recording.aif").unlink()
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 6.0}}})
+    assert r.status_code == 400 and r.json()["detail"] == "Can't find “TEST recording.aif”."
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["tracks"][0]["starts_at"] == 5.0     # nothing changed
+
+
 @pytest.mark.cold_cache
 def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
     """While a take is being recorded, or after it was started again, there's no waveform; once it's in, there is."""
