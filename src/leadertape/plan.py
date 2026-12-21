@@ -17,7 +17,7 @@ import numpy as np
 
 from . import LeadertapeError, audio, events, migrate, output
 from .audio import Segment
-from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
+from .clean import CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
@@ -182,6 +182,7 @@ class Plan:
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 
@@ -422,7 +423,7 @@ class Plan:
         self.options.clean = spec if spec and spec.any else None
         self.options.loud = loud
         self.report.cleanup_notes = []
-        self.stages, self.gap, self.report.chain = plan_chain(
+        self.stages, self.gap, self.noise, self.report.chain = plan_chain(
             self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
             self.report.cleanup_notes)
 

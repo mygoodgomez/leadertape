@@ -53,7 +53,7 @@ def test_plan_order():
     spec = clean.CleanSpec(derumble=True, declick="normal", decrackle="strong", dehiss=6, mono_bass=100)
     stages = clean.plan(spec, notes)
     assert [s.step for s in stages] == ["declick", "decrackle", "derumble", "mono_bass", "dehiss"]
-    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "fir", "ffmpeg"] and not notes
+    assert [s.engine for s in stages] == ["targeted", "crackle", "fir", "fir", "hiss"] and not notes
     assert stages[1].params == {"k": crackle.LEVELS["strong"]} and stages[-1].params["nr"] == 6
     assert [[s.step for s in p] for p in clean.passes_of(stages)] == [      # declick and decrackle are passes of
         ["declick"], ["decrackle"], ["derumble", "mono_bass"], ["dehiss"]]   # their own; derumble, mono bass one
@@ -284,9 +284,9 @@ def test_ffmpeg_pass_stays_aligned(tmp_path):
     src = tmp_path / "TEST tone.aif"
     sine_file(src)
     info = audio.probe(src)
-    stages = clean.plan(clean.CleanSpec(dehiss=8), [])
+    stages = [clean.without_gap(s) for s in clean.plan(clean.CleanSpec(dehiss=8), [])]   # (afftdn: no gap)
     out = tmp_path / "out.wav"
-    clean.run_ffmpeg_pass(src, out, stages, (0.5, 2.0), info)
+    clean.run_ffmpeg_pass(src, out, stages, info)
     assert abs(audio.probe(out)["duration"] - info["duration"]) < 0.001
     assert clean.alignment_lag(src, out, info) == 0
 
@@ -302,22 +302,14 @@ def dehissed(tmp_path: Path, x: np.ndarray, sr: int = 48000) -> np.ndarray:
     src, out = tmp_path / "in.wav", tmp_path / "out.wav"
     float_file(src, x, sr)
     info = audio.probe(src)
-    clean.run_ffmpeg_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), []), (1.0, 4.0), info)
+    clean.run_hiss_pass(src, out, clean.plan(clean.CleanSpec(dehiss=8), [])[0], info,
+                        clean.Learned([(src, (1.0, 4.0), (1.0, 4.0))], []))
     return clean.read_segment(out, None, None, info).astype(np.float64)
-
-
-@pytest.mark.parametrize("sr", [44100, 48000, 96000])
-def test_the_hiss_level_afftdn_drops(sr):
-    """afftdn_noise_floor gives the level afftdn learns from a noise and throws away: −45.0 dB for white noise at
-    −42 dBFS, at any rate."""
-    x = np.random.default_rng(1).normal(0, 10 ** (-42 / 20), (2, 4 * sr))
-    assert clean.afftdn_noise_floor(x, sr) == pytest.approx(-45.0, abs=0.1)
 
 
 @pytest.mark.parametrize("hiss_dbfs", [-30, -50, -70])
 def test_dehiss_takes_the_db_asked_for_however_loud_the_hiss(tmp_path, hiss_dbfs):
-    """Plain hiss comes out 8 dB quieter (within 0.5 dB) at any level. Before afftdn was given the level, it was
-    0, 7.5 and 8 dB at these."""
+    """Plain hiss comes out 8 dB quieter (within 0.5 dB) at any level."""
     sr = 48000
     x = np.random.default_rng(2).normal(0, 10 ** (hiss_dbfs / 20), (2, 10 * sr))
     y = dehissed(tmp_path, x, sr)
@@ -326,8 +318,8 @@ def test_dehiss_takes_the_db_asked_for_however_loud_the_hiss(tmp_path, hiss_dbfs
 
 
 def test_dehiss_is_alike_at_any_recording_level(tmp_path):
-    """The same hiss and quiet sound recorded 20 dB lower come out the same, 20 dB lower: the audio is turned to
-    one level for afftdn and back, so a quiet rip is treated as a loud one is."""
+    """The same hiss and quiet sound recorded 20 dB lower come out the same, 20 dB lower: a quiet rip is treated
+    as a loud one is."""
     sr = 48000
     rng = np.random.default_rng(4)
     x = rng.normal(0, 10 ** (-60 / 20), (2, 8 * sr))
@@ -340,8 +332,7 @@ def test_dehiss_is_alike_at_any_recording_level(tmp_path):
 
 def test_dehiss_keeps_a_quiet_sound_over_the_hiss(tmp_path):
     """A quiet sound (band noise at 2.6–3.4 kHz) over hiss at −70 dBFS keeps its level within 1 dB when it's 20 dB
-    over the hiss in its band, and loses under 3 dB when it's only 10 dB over. Before afftdn was given the level,
-    both lost about 8 dB, as if they were hiss."""
+    over the hiss in its band, and loses under 3 dB when it's only 10 dB over."""
     from scipy.signal import butter, sosfiltfilt
 
     sr, n = 48000, 12 * 48000
@@ -361,8 +352,12 @@ def test_dehiss_keeps_a_quiet_sound_over_the_hiss(tmp_path):
 def test_dehiss_version_cleans_again(monkeypatch):
     stages = clean.plan(clean.CleanSpec(dehiss=8), [])
     before = clean.chain_key(stages, (1.0, 4.0))
-    monkeypatch.setattr(clean, "HISS_VERSION", clean.HISS_VERSION + 1)
+    monkeypatch.setattr(clean.hiss, "VERSION", clean.hiss.VERSION + 1)
     assert clean.chain_key(stages, (1.0, 4.0)) != before
+    fallback = [clean.without_gap(s) for s in stages]                   # afftdn's, with no gap, has its own
+    before = clean.chain_key(fallback, None)
+    monkeypatch.setattr(clean, "AFFTDN_VERSION", clean.AFFTDN_VERSION + 1)
+    assert clean.chain_key(fallback, None) != before
 
 
 def test_loudness_meter(tmp_path):
@@ -571,5 +566,72 @@ def test_loudness_uses_leadertapes_limiter(tmp_path):
 
 
 def test_the_report_names_the_limiter():
-    _, _, chain = clean.plan_chain(None, clean.LoudSpec(), 0.0, [], np.zeros(10), [])
+    _, _, _, chain = clean.plan_chain(None, clean.LoudSpec(), 0.0, [], np.zeros(10), [])
     assert "Leadertape's true-peak limiter" in chain[-1]
+
+
+def test_every_stretch_of_groove_noise_is_found_and_a_side_change_splits_its_gap():
+    """The lead-in, each gap, the run-out; a gap where the needle was off the record gives the run-out before the
+    lift and the lead-in after the drop, and says where the side changes. The longest stretch comes first (the gap
+    `find_gap` gives), and none is longer than GAP_MAX."""
+    fps = audio.FPS
+    db = np.full(200 * fps, -20.0)                       # music
+    db[0:5 * fps] = -62.0                                # lead-in of side A
+    db[60 * fps:64 * fps] = -62.0                        # a gap between two tracks
+    db[110 * fps:116 * fps] = -62.0                      # side A's run-out...
+    db[116 * fps:121 * fps] = -100.0                     # ...the needle off the record...
+    db[121 * fps:124 * fps] = -60.0                      # ...and side B's lead-in
+    db[185 * fps:200 * fps] = -60.0                      # side B's run-out, 15 s
+    seg = lambda a, b: audio.Segment(a, b, a, b, None)
+    found = clean.noise_map([seg(5, 60), seg(64, 110), seg(124, 185)], 2.0, db)
+    assert found.sides == [118.0]                                # (in the needle-up stretch, 116-121 s + 2)
+    # Starting 2 s into the recording: the lead-in from 0.3 s after the needle drop, each gap 0.15 s off the music,
+    # the run-out before the lift and the lead-in after the drop 0.3 s off them, the last run-out cut to 10 s.
+    assert found.stretches == [(187.3, 197.3), (2.3, 6.84), (62.15, 65.85), (112.15, 117.69), (123.3, 125.85)]
+    assert list(found.side(np.array([g[0] for g in found.stretches]))) == [1, 0, 0, 0, 1]
+    assert clean.find_gap([seg(5, 60), seg(64, 110), seg(124, 185)], 2.0, db) == found.stretches[0]
+
+
+def test_dehiss_says_how_far_it_went_and_warns_when_it_took_more_than_the_hiss(tmp_path):
+    """The dehiss pass measures how far it turned the groove noise down (8 dB asked for, within 0.5), and what it took
+    out of the stretch it cleaned against the most it takes out of plain groove noise. Hiss like what was learned
+    gives no warning; broadband sound 3 dB over it, partly taken for hiss, does (as an ambient pad would)."""
+    sr = 48000
+    rng = np.random.default_rng(20)
+    learned = rng.normal(0, 10 ** (-60 / 20), (2, 4 * sr))
+    stage = clean.plan(clean.CleanSpec(dehiss=8), [])[0]
+    checks = {}
+    for over_db in (0, 3):
+        x = np.concatenate([learned, rng.normal(0, 10 ** ((-60 + over_db) / 20), (2, 20 * sr))], axis=1)
+        src, out = tmp_path / f"in-{over_db}.wav", tmp_path / f"out-{over_db}.wav"
+        float_file(src, x, sr)
+        info = audio.probe(src)
+        checks[over_db] = clean.run_hiss_pass(src, out, stage, info, clean.Learned([(src, (0.5, 3.5), (0.5, 3.5))], []))
+        assert checks[over_db].reached_db == pytest.approx(8.0, abs=0.5)
+    assert clean.hiss_warning(checks[0]) is None and clean.hiss_warning(None) is None
+    said = clean.hiss_warning(checks[3])
+    assert said and said.startswith("dehiss took out 2.1 dB more") and "it may be taking some music" in said
+
+
+def test_a_stretch_with_a_click_is_learned_from_and_one_with_a_tail_of_music_isnt(tmp_path):
+    """A stretch of groove noise with a click in it is learned from (the click is left out of what's learned), and
+    comes down the dB asked for; one where a note is still dying away isn't learned from, as it doesn't come down as
+    plain hiss does. The first, the longest, always is."""
+    sr = 48000
+    rng = np.random.default_rng(21)
+    x = rng.normal(0, 10 ** (-60 / 20), (2, 16 * sr))
+    x[:, 6 * sr:6 * sr + 30] += 0.2                                  # a click in the second stretch
+    t = np.arange(4 * sr) / sr
+    x[:, 10 * sr:14 * sr] += 10 ** (-40 / 20) * np.exp(-t / 0.8) * np.sin(2 * np.pi * 3000 * t)  # a tail, in the third
+    src, out = tmp_path / "in.wav", tmp_path / "out.wav"
+    float_file(src, x, sr)
+    info = audio.probe(src)
+    stage = clean.plan(clean.CleanSpec(dehiss=8), [])[0]
+    stretches = [(src, g, g) for g in ((0.5, 4.5), (5.0, 8.0), (10.5, 13.5))]
+    check = clean.run_hiss_pass(src, out, stage, info, clean.Learned(stretches[:2], []))
+    assert check.reached_db == pytest.approx(8.0, abs=0.7)             # the click's stretch learned from, and down 8
+    assert clean.run_hiss_pass(src, out, stage, info, clean.Learned(stretches, [])).reached_db == check.reached_db
+    learned = clean.Learned(stretches[2:], [])
+    clean.run_hiss_pass(src, out, stage, info, learned)
+    p, _, _, hisslike = next(iter(learned.memo.values()))
+    assert not hisslike and clean.hiss.peak_db(p, sr) > clean.hiss.SMOOTH_DB      # the ringing note stands out
