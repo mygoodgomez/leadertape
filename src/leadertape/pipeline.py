@@ -425,8 +425,9 @@ def render(plan: Plan) -> Path:
         if art_files[key] is None:
             report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art")
     cleaner, failed = None, False
-    if stages:
-        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise)
+    marks = plan.marked()
+    if stages or marks:
+        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
     progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
@@ -472,6 +473,7 @@ def render(plan: Plan) -> Path:
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()
+    report.notes += plan.mark_notes()
     if spec.archive:
         log("Writing the cue sheet beside the recording…")
         archive.write(plan, report)

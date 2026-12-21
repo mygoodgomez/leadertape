@@ -113,8 +113,13 @@ def _plan_5(d: dict) -> dict:
     return {**d, "stages": stages, "report": report}
 
 
-PLAN_VERSION = 5
-PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5}   # version n → a function from n to n + 1
+def _plan_6(d: dict) -> dict:
+    """6: a rip keeps the clicks marked by hand on Review (`marks`): none before."""
+    return {**d, "marks": []}
+
+
+PLAN_VERSION = 6
+PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5, 5: _plan_6}   # version n → a function from n to n + 1
 
 
 def _job_6(d: dict) -> dict:

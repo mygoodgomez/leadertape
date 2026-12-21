@@ -570,6 +570,43 @@ def test_the_report_names_the_limiter():
     assert "Leadertape's true-peak limiter" in chain[-1]
 
 
+def test_a_marked_click_is_repaired_in_the_stretches_it_is_in(tmp_path):
+    """A click marked by hand, with no other cleanup: the stretch it's in has it repaired, in its window and nowhere
+    else, and is named for it, so it's made again (and only it) when the marks change; a stretch without it is
+    the recording as it is. The report says how many were cleaned."""
+    from leadertape import clicks
+    from test_clicks import big_pop, tone_and_noise
+    sr = 48000
+    x = 0.3 * tone_and_noise(sr, 12.0, seed=2)
+    pop = big_pop(sr, 2)
+    x[0, 3 * sr:3 * sr + len(pop)] += pop
+    x[1, 3 * sr:3 * sr + len(pop)] += 0.7 * pop
+    src = stereo_file(tmp_path / "rec.wav", x[0], x[1], sr)
+    lo = 3 * sr - sr
+    found = clicks.find_marked(x[:, lo:4 * sr], sr, lo, (int(2.9 * sr), int(3.1 * sr)))
+    assert found and abs(found.peak - 3 * sr) < 0.001 * sr
+    notes: list[str] = []
+    work = tmp_path / "work"
+    work.mkdir()
+    cleaner = clean.Cleaner(src, work, [], None, notes, marks=[found])
+    out, offset = cleaner.span(2.5, 3.5)
+    y = clean.read_segment(out, None, None, audio.probe(out)).astype(np.float64)
+    a = round(offset * sr)
+    was = x[:, a:a + y.shape[1]].astype(np.float32).astype(np.float64)
+    changed = np.flatnonzero(np.any(y != was, axis=0)) + a
+    assert changed.size and changed.min() >= found.start and changed.max() < found.end
+    near = slice(3 * sr - int(0.002 * sr) - a, 3 * sr + int(0.006 * sr) - a)
+    clean_x = (0.3 * tone_and_noise(sr, 12.0, seed=2))[:, a:a + y.shape[1]]
+    assert np.sum((was[:, near] - clean_x[:, near]) ** 2) / np.sum((y[:, near] - clean_x[:, near]) ** 2) > 10 ** 0.9
+    # Without the mark, the same stretch is another file, the recording as it is; and a stretch away from it, too.
+    plain = clean.Cleaner(src, work, [], None, [])
+    other, _ = plain.span(2.5, 3.5)
+    assert other != out and np.array_equal(clean.read_segment(other, None, None, audio.probe(other)), was.astype(np.float32))
+    assert cleaner.span(8.0, 9.0)[0] == plain.span(8.0, 9.0)[0]
+    cleaner.note_clicks()
+    assert cleaner.marked == 1 and notes == ["1 click marked by hand was cleaned."]
+
+
 def test_every_stretch_of_groove_noise_is_found_and_a_side_change_splits_its_gap():
     """The lead-in, each gap, the run-out; a gap where the needle was off the record gives the run-out before the
     lift and the lead-in after the drop, and says where the side changes. The longest stretch comes first (the gap

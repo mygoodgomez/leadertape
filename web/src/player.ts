@@ -202,6 +202,13 @@ class Player {
     return this.state.start + this.at();
   }
 
+  /** How long after it's played a sound reaches the ears, through the Mac's output (much more with wireless
+   * headphones): Safari 18.4 and later say; before, 0. */
+  outputLatency(): number {
+    const ctx = this.ctx as (AudioContext & { outputLatency?: number }) | null;
+    return ctx?.outputLatency && Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0;
+  }
+
   get lastPosition(): number {
     return this.state.start + this.at();
   }

@@ -787,7 +787,8 @@ export type MenuItem = { label: string; run: () => void };
  * `useMenu(label, items)` gives the button's props (`button`, for a `<button>` that says what it's for with an
  * aria-label), `onContextMenu` for what a right-click opens it on, whether it's `open`, and the `element` to put
  * on the page. The first item takes the focus; the arrow keys, Home and End move along them, Enter (or a click)
- * runs one, and Escape, Tab, a click outside, scrolling or resizing the window close it. Closed by the keyboard or
+ * runs one, and Escape, Tab, a click outside, scrolling or resizing the window close it. Space closes it too, and
+ * is the page's (on Review, play and pause), never a click on an item. Closed by the keyboard or
  * by running an item, the focus goes back to what opened it. */
 export function useMenu(label: string, items: MenuItem[]) {
   const [at, setAt] = useState<{ x: number; y: number; under: DOMRect | null; from: HTMLElement | null } | null>(null);
@@ -837,7 +838,9 @@ function MenuList({ label, items, at, onClose }: {
   useEffect(() => {
     const outside = (e: Event) => {
       const t = e.target as Node;
-      if (ref.current?.contains(t) || at.from?.contains(t)) return;   // its button opens and closes it itself
+      if (ref.current?.contains(t)) return;
+      if (at.under && at.from?.contains(t)) return;      // its button opens and closes it itself (a right-click's
+                                                         // `from` is only where the focus was: maybe the whole page)
       shut.current(false);
     };
     const gone = () => shut.current(false);
@@ -857,6 +860,11 @@ function MenuList({ label, items, at, onClose }: {
     const i = all.indexOf(document.activeElement as HTMLElement);
     const to = e.key === "ArrowDown" ? (i + 1) % all.length : e.key === "ArrowUp" ? (i - 1 + all.length) % all.length
       : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+    if (e.key === " ") {          // not a click on the item: Space is the page's (play and pause), so it closes the
+      e.preventDefault();         // menu and goes on to the page
+      onClose(true);
+      return;
+    }
     e.stopPropagation();          // the page's own shortcuts leave the menu's keys alone
     if (to !== null) {
       e.preventDefault();
