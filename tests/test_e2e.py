@@ -5490,3 +5490,19 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.keyboard.up("Meta")
     assert drawn() == before
 
+
+    # A right-click's mark, with playback stopped, plays the click once it's found, and leaves the view where it is
+    # (here 2 s). (This recording has no click to find: the answer is made to say one was found where it was marked.)
+    def found_there(route):
+        answer = route.fetch()
+        body = answer.json()
+        body["marks"] = [{**m, "found": m["at"]} if m["found"] is None else m for m in body["marks"]]
+        route.fulfill(response=answer, json=body)
+    page.route(plan_url, lambda route: found_there(route) if route.request.method == "PATCH" else route.continue_())
+    page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+    with page.expect_response(is_edit, timeout=10_000):
+        page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    expect(seconds).to_have_text("2s")
+    page.keyboard.press("Space")
+    page.unroute(plan_url)

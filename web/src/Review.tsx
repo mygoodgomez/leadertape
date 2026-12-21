@@ -306,10 +306,11 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   };
   const unmarkClick = (m: PlanMark) =>
     edit({ unmark: [m.at] }, { mark: { at: m.at, search: m.search } });
-  /** Hear a marked click: 4 s around it in view, and from 1.5 s before it to 1 s after, cleaned (where it can be). */
-  const listenTo = (m: PlanMark) => {
+  /** Hear a marked click: 4 s around it in view, and from 1.5 s before it to 1 s after, cleaned (where it can be).
+   * `stay`: the view as it is (a right-click's mark, made where the person is looking). */
+  const listenTo = (m: PlanMark, stay = false) => {
     const t = m.found ?? m.at;
-    setView(around(t, 4, plan.duration));
+    if (!stay) setView(around(t, 4, plan.duration));
     const as: Variant = variant === "original" && (cleaning || eq) ? "cleaned" : variant;
     if (as !== variant) {
       lastKey.current = `${as}|${versionOf(as)}`;    // (so switching doesn't play it twice)
@@ -323,7 +324,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
     const m = plan.marks.find((x) => Math.abs(x.at - at) < 5e-4);
     if (!m) return;
     listenAfter.current = null;
-    if (m.found !== null) listenTo(m);
+    if (m.found !== null) listenTo(m, true);
   }, [plan.marks]); // eslint-disable-line react-hooks/exhaustive-deps
   const handMarks: HandMark[] = [...plan.marks, ...marking];
 
