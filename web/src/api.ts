@@ -74,16 +74,40 @@ export const online = {
   },
 };
 
+/** A promise's outcome, handed on in a task of its own. In Safari's engine (the Mac app's window), what comes after
+ * an answer the browser hands over (a fetch's, a decoded image's) can wait until the next script runs, and that can
+ * be in the middle of the next event: a key typed, after the text field has changed and before React has seen it.
+ * A change it makes then to what's shown (a state, a store) is drawn at once, puts the field back to what it was,
+ * and React sees no typing to report: the key is lost (#121). Handed on with a timer, it runs, and is drawn, in a
+ * task of its own, before the event or after it. */
+export function ownTask<T>(p: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    p.then((v) => setTimeout(() => resolve(v), 0), (e) => setTimeout(() => reject(e), 0));
+  });
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let res: Response;
-  try {
-    res = await send(method, path, body);
-  } catch {
+  // Sent and read, then the rest in a task of its own (`ownTask`), whoever is waiting for it included.
+  const answer = await ownTask((async () => {
+    let res: Response;
+    try {
+      res = await send(method, path, body);
+    } catch {
+      return { offline: true } as const;
+    }
+    try {
+      return { value: await handle<T>(res) } as const;
+    } catch (e) {
+      return { error: e } as const;
+    }
+  })());
+  if ("offline" in answer) {
     setOnline(false);
     throw new OfflineError("Leadertape isn't running. Start it again with `leadertape serve`.");
   }
   setOnline(true);
-  return handle<T>(res);
+  if ("error" in answer) throw answer.error;
+  return answer.value;
 }
 
 /** JSON, or a form (files) as it is: the browser sets its content type, with the boundary. */
@@ -112,16 +136,18 @@ async function handle<T>(res: Response): Promise<T> {
 }
 
 /** Peaks as /peaks and a file's /peaks send them: the pairs in the body, the rest in headers. */
-async function readPeaks(url: string, missing: string): Promise<Peaks> {
-  const res = await fetch(url);
-  if (!res.ok) throw new ApiError(missing);
-  return {
-    data: new Int8Array(await res.arrayBuffer()),
-    perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
-    offset: Number(res.headers.get("x-peaks-offset") ?? 0),
-    rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
-    noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
-  };
+function readPeaks(url: string, missing: string): Promise<Peaks> {
+  return ownTask((async () => {
+    const res = await fetch(url);
+    if (!res.ok) throw new ApiError(missing);
+    return {
+      data: new Int8Array(await res.arrayBuffer()),
+      perSecond: Number(res.headers.get("x-peaks-per-second") ?? 100),
+      offset: Number(res.headers.get("x-peaks-offset") ?? 0),
+      rangeDb: Number(res.headers.get("x-peaks-range-db") ?? 96),
+      noiseDb: Number(res.headers.get("x-peaks-noise-db") ?? -60),
+    };
+  })());
 }
 
 /** A made file's levels for its play button's meter, as its /levels sends them: low, mid and high, each in dB
@@ -193,11 +219,11 @@ export const api = {
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
   /** The levels of the file at `url` (a fileUrl or a madeUrl), for its play button's meter. */
-  fileLevels: async (url: string): Promise<Levels> => {
+  fileLevels: (url: string): Promise<Levels> => ownTask((async () => {
     const res = await fetch(`${url}/levels`);
     if (!res.ok) throw new ApiError("No levels for this file.");
     return { data: new Int8Array(await res.arrayBuffer()), perSecond: Number(res.headers.get("x-levels-per-second") ?? 20) };
-  },
+  })()),
   /** Track `index`'s file, once it's made, while the rest are being made. */
   madeUrl: (id: string, index: number) => `/api/jobs/${id}/made/${index}`,
   /** The report from the last time the files were made, as a Markdown file to download. */
@@ -223,8 +249,8 @@ export const api = {
   stopRecording: () => call<RecordStatus>("POST", "/api/record/stop"),
   /** Stop checking the level (New rip's live meter), and never a take being recorded. Sent even as the page
    * closes (`keepalive`), so the interface isn't left listening. */
-  stopCheck: () => fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-leadertape-token": host.token } })
-    .then((res) => handle<RecordStatus>(res)),
+  stopCheck: () => ownTask(fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-leadertape-token": host.token } })
+    .then((res) => handle<RecordStatus>(res))),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),
   resetHold: () => call<RecordStatus>("POST", "/api/record/hold"),
