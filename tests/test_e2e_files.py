@@ -334,15 +334,18 @@ def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page
 
 # Every count of ticks lit, in order, as the page changes it (each change's old value and the new: none missed even
 # if two came together) and as each frame is drawn, with the time (ms) of each; and each report, as the page has it
-# (aria-valuenow, at once), with the width lit then (px).
+# (aria-valuenow, at once), with the width lit then (px). A change is timed by the frame it was made in, where the test
+# has FRAMES_BY_TIMER: it's heard of once all of the frame is drawn, which on a busy Mac can be 20 ms on or more, and
+# the tick after it then looks that much too soon.
 WATCH_TICKS = """(bar) => {
   const lit = bar.firstElementChild.firstElementChild;
   const count = (style) => { const w = parseFloat(/width:\\s*([\\d.]+)px/.exec(style || "")?.[1] ?? "0");
                              return w > 0 ? Math.round((w + 2) / 6) : 0; };
+  const at = () => window.frameAt ?? performance.now();
   const log = window.ticksSeen = { changes: [[count(lit.getAttribute("style")), performance.now()]], frames: [], reports: [] };
   new MutationObserver((records) => {
-    for (const r of records) log.changes.push([count(r.oldValue), performance.now()]);
-    log.changes.push([count(lit.getAttribute("style")), performance.now()]);
+    for (const r of records) log.changes.push([count(r.oldValue), at()]);
+    log.changes.push([count(lit.getAttribute("style")), at()]);
   }).observe(lit, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
   new MutationObserver(() => log.reports.push([bar.getAttribute("aria-valuenow"), lit.getBoundingClientRect().width]))
     .observe(bar, { attributes: true, attributeFilter: ["aria-valuenow"] });
