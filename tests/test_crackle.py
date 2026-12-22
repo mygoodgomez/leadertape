@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.signal import butter, sosfilt
 
-from leadertape import crackle
+from leadertape.sound.cleanup import crackle
 
 SR = 48000
 

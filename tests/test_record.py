@@ -15,10 +15,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import audio, inputs, levels, paths, record_worker, wavfile
+from leadertape import inputs, paths, record_worker
 from leadertape.server import notices
 from leadertape.server.app import create_app
 from leadertape.server.jobs import Settings
+from leadertape.sound import audio, levels, wavfile
 
 import takes as T
 from conftest import offline, recorded, stop_jobs

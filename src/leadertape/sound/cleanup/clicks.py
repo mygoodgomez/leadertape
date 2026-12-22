@@ -52,8 +52,8 @@ from scipy.linalg import cho_factor, cho_solve, solve_toeplitz
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
+from ..sound_types import CLICK_LEVELS, MARK_VERSION, Marked
 from . import crackle
-from .sound_types import CLICK_LEVELS, MARK_VERSION, Marked
 
 VERSION = 3             # what it finds or how it repairs changes with this: cleaned audio made before is made again
 # Sizes are times (s). At 48 kHz: ORDER 32 samples, FRAME 4, HOLE 6, JOIN 16, PRE 16, POST 40, SPREAD 24.

@@ -2,8 +2,9 @@
 
 import numpy as np
 
-from leadertape import audio, recorded, track_edges
+from leadertape import recorded
 from leadertape.recorded import Candidate
+from leadertape.sound import audio, track_edges
 
 SR = audio.ANALYSIS_SR
 

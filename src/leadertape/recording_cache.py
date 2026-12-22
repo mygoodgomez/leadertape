@@ -12,7 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, inputs, levels, paths
+from . import inputs, paths
+from .sound import audio, levels
 
 PEAKS_PER_SECOND = 100
 

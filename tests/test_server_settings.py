@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import folders, paths, wavfile
+from leadertape import folders, paths
 from leadertape.server.app import create_app
+from leadertape.sound import wavfile
 
 from conftest import make_recording, offline, stop_jobs
 from api_client import TOKEN, TRACKLIST, in_folder, rip_of, upload, wait

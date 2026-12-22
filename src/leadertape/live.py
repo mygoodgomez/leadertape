@@ -41,8 +41,9 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, sosfilt
 
-from . import audio, levels, macos, rig, track_edges
+from . import macos, rig
 from .inputs import format_length
+from .sound import audio, levels, track_edges
 from .take import STOP_AFTER_S
 
 METER_S = 0.05              # (s) the meters' frames

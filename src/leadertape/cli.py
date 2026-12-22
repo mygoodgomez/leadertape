@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import LeadertapeError, folders, inputs, links, output, paths
 from .plan import Options
-from .sound_types import DEHISS_DB, DEHISS_DEFAULT, LEVELS, PRESETS, CleanSpec, LoudSpec
+from .sound.sound_types import DEHISS_DB, DEHISS_DEFAULT, LEVELS, PRESETS, CleanSpec, LoudSpec
 
 
 FIXES = ("wow", "speed")      # what --fix corrects
@@ -194,7 +194,7 @@ def serve(argv: list[str]) -> int:
     if args.fake_input == "none":
         fake = {"file": None}
     elif args.fake_input:
-        from .audio import probe
+        from .sound.audio import probe
         file = Path(args.fake_input).expanduser().resolve()
         try:
             probe(file)

@@ -9,7 +9,8 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
-from ... import audio, settings
+from ... import settings
+from ...sound import audio
 from ...take import FAKE_NAME
 from .. import schemas
 from ..shared import Shared

@@ -10,9 +10,11 @@ import subprocess
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, archive, audio, cli, events, pipeline, speed as S
+from leadertape import LeadertapeError, archive, cli, events, pipeline
 from leadertape.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED
-from leadertape.wow import TimeMap
+from leadertape.sound import audio
+from leadertape.sound import speed as S
+from leadertape.sound.wow import TimeMap
 from conftest import offline
 import takes as T
 

@@ -8,8 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, inputs
+from . import inputs
 from .recording_cache import PEAKS_PER_SECOND, one_at_a_time, save_whole, waveform_peaks
+from .sound import audio
 
 
 def made_peaks(src: Path, track: list[Path], kept: Path) -> np.ndarray:

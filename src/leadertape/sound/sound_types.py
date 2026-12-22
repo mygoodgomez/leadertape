@@ -14,7 +14,7 @@ import statistics
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from . import LeadertapeError
+from .. import LeadertapeError
 
 if TYPE_CHECKING:
     import numpy as np

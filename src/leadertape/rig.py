@@ -19,8 +19,8 @@ import numpy as np
 from scipy.signal import welch
 
 from .inputs import format_time
-from .levels import Levels, to_db
-from .sound_types import SPEED_MIN_S, SPEED_TOL, SPEEDS, speed_mismatch  # noqa: F401  (exported from here too)
+from .sound.levels import Levels, to_db
+from .sound.sound_types import SPEED_MIN_S, SPEED_TOL, SPEEDS, speed_mismatch  # noqa: F401  (exported from here too)
 
 ANALYSIS_SR = 8000           # the analysis copy (audio.ANALYSIS_SR)
 
@@ -148,7 +148,7 @@ def channel_correlation(lv: Levels, spans: list[tuple[float, float]]) -> float |
     """How alike the two channels' bass is over `spans`: 1 the same, −1 one upside down."""
     if not len(lv.bass):
         return None
-    from .levels import BASS_BIN
+    from .sound.levels import BASS_BIN
     s = np.zeros(3)
     for a, b in spans:
         s += lv.bass[max(int(a / BASS_BIN), 0):max(int(b / BASS_BIN), 0)].sum(axis=0)

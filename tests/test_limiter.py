@@ -5,7 +5,8 @@ import subprocess
 import numpy as np
 import pytest
 
-from leadertape import audio, limiter
+from leadertape.sound import audio
+from leadertape.sound.cleanup import limiter
 
 SR = 48000
 

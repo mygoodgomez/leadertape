@@ -67,9 +67,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import coreaudio, live, paths, wavfile
+from . import coreaudio, live, paths
 from .folders import refused, shown
 from .inputs import sha256
+from .sound import wavfile
 from .take import FAKE_NAME, free_name, partial
 
 METER_EVERY = 0.1           # (s) meters are sent this often
@@ -202,7 +203,7 @@ class FakeInput:
     BLOCK = 1024
 
     def __init__(self, fake: dict, q: "queue.Queue") -> None:
-        from .audio import probe
+        from .sound.audio import probe
         if not fake.get("file"):
             raise RuntimeError("There's no audio interface (leadertape serve --fake-input none).")
         info = probe(Path(fake["file"]))

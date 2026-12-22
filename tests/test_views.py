@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import track_edges
 from leadertape.plan import Plan
 from leadertape.server import schemas, views
+from leadertape.sound import track_edges
 
 SAVED = Path(__file__).parent / "fixtures" / "plan-v8.json"
 

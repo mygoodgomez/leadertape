@@ -5,7 +5,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 
-from ... import LeadertapeError, audio, inputs
+from ... import LeadertapeError, inputs
+from ...sound import audio
 from .. import schemas
 from ..shared import Shared
 from ..views import listening_spots

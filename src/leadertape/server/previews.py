@@ -8,8 +8,9 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import LeadertapeError, audio, inputs, paths
+from .. import LeadertapeError, inputs, paths
 from ..plan import Plan
+from ..sound import audio
 
 
 class PreviewCache:

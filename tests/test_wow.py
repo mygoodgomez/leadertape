@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from leadertape import audio, checking, cli, events, pipeline, wow as W
+from leadertape import checking, cli, events, pipeline
+from leadertape.sound import audio
+from leadertape.sound import wow as W
 from conftest import offline
 from wowmusic import Wow, side_of_tracks, tone_3150, tone_wow, write_recording
 
@@ -226,7 +228,7 @@ def test_the_cleanup_is_the_same_with_the_wow_corrected_or_not(job, monkeypatch)
     it on and off, the chain (chain_key) is the same, each track's cleaned audio is the same, and in step with the
     recording (alignment_lag). With it on, the report says what it did; off, it says nothing of it."""
     import hashlib
-    from leadertape import clean
+    from leadertape.sound.cleanup import clean
     job.clean = clean.CleanSpec(derumble=True, declick="normal")
     plan = quiet(pipeline.analyse, job, offline())
     plan.wow = [W.WowReading("", "33⅓", W.LAPS["33⅓"], [0.01] + [0.0] * 11, (0.0, plan.info["duration"]),

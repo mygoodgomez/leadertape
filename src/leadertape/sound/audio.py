@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import LeadertapeError, events
+from .. import LeadertapeError, events
 
 if TYPE_CHECKING:
     import numpy as np

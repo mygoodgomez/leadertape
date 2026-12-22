@@ -10,7 +10,7 @@ from urllib.parse import quote
 import numpy as np
 import pytest
 
-from leadertape import audio
+from leadertape.sound import audio
 
 from api_client import TRACKLIST, start, wait
 

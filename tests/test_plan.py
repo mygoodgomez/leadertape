@@ -9,9 +9,10 @@ import time
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, events, paths, pipeline, recording_cache, waveform
-from leadertape.clean import CleanSpec
+from leadertape import LeadertapeError, events, paths, pipeline, recording_cache, waveform
 from leadertape.plan import Plan
+from leadertape.sound import audio
+from leadertape.sound.cleanup.clean import CleanSpec
 
 from conftest import LONGER, longer, make_recording, offline
 
@@ -184,7 +185,7 @@ def test_moving_a_split_drops_a_trim_that_no_longer_fits(job):
 
 
 def test_eq_is_applied_and_reported(job, tmp_path):
-    from leadertape.clean import EqSpec
+    from leadertape.sound.cleanup.clean import EqSpec
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.set_eq(EqSpec(high_shelf_hz=5000, high_shelf_db=-4))
     path = tmp_path / "plan.json"
@@ -198,7 +199,7 @@ def test_eq_is_applied_and_reported(job, tmp_path):
 
 def test_eq_saved_before_the_low_shelf_and_bell_loads_flat_for_them(job, tmp_path):
     """Plans saved when the EQ was only a high shelf."""
-    from leadertape.clean import EqSpec
+    from leadertape.sound.cleanup.clean import EqSpec
     plan, _ = quiet(pipeline.analyse, job, offline())
     path = tmp_path / "plan.json"
     plan.save(path)
@@ -252,7 +253,8 @@ def test_the_hiss_is_learned_from_the_groove_under_a_loud_rumble(job):
 
 
 def test_previews(job, tmp_path):
-    from leadertape import clean, preview
+    from leadertape import preview
+    from leadertape.sound.cleanup import clean
     job.clean = clean.CleanSpec(declick="normal", decrackle="normal", dehiss=6.0)
     plan, _ = quiet(pipeline.analyse, job, offline())
     assert [s.step for s in plan.stages] == ["declick", "decrackle", "dehiss"] and plan.gap
@@ -284,7 +286,8 @@ def test_removed_with_mono_bass_is_only_the_sides_bass(job, tmp_path):
     step. The Removed preview and the removed/ file are the same."""
     import subprocess
     from scipy.signal import welch
-    from leadertape import clean, preview
+    from leadertape import preview
+    from leadertape.sound.cleanup import clean
     info = audio.probe(job.audio)
     m = clean.read_segment(job.audio, None, None, info)[0].astype(np.float64)
     side = 0.3 * np.roll(m, 37)                         # a wide copy: the side has music at every frequency

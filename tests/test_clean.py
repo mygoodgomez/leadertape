@@ -4,7 +4,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, clean, cli, crackle, track_edges
+from leadertape import LeadertapeError, cli
+from leadertape.sound import audio, track_edges
+from leadertape.sound.cleanup import clean, crackle
 
 
 def parse(argv: list[str]):
@@ -378,7 +380,7 @@ def test_loudness_meter(tmp_path):
 
 
 def test_targeted_declick_fixes_clicks_and_leaves_drums(tmp_path):
-    from leadertape import clicks
+    from leadertape.sound.cleanup import clicks
     sr = 48000
     rng = np.random.default_rng(1)
     n = sr * 4
@@ -415,7 +417,7 @@ def test_targeted_pass_keeps_length_and_alignment(tmp_path):
 
 
 def test_kick_attack_is_not_a_click():
-    from leadertape import clicks
+    from leadertape.sound.cleanup import clicks
     sr = 48000
     n = sr * 2
     rng = np.random.default_rng(3)
@@ -449,7 +451,7 @@ def click(x: np.ndarray, sr: int, s: float) -> None:
 def test_a_gritty_synth_is_not_clicks(level, monkeypatch):
     """Spikes that come evenly spaced, as a synth's do, are the music; a click on its own (even 1.5 s from the
     synth) is still a click. Without that test the synth is nearly a hundred clicks."""
-    from leadertape import clicks
+    from leadertape.sound.cleanup import clicks
     sr = 48000
     x = gritty_synth(sr, 8, (3.0, 5.0), np.random.default_rng(4))
     for s in (0.7, 1.5, 6.5, 7.4):
@@ -463,7 +465,7 @@ def test_a_gritty_synth_is_not_clicks(level, monkeypatch):
 def test_clicks_close_together_are_still_clicks():
     """A double click, or a few on a dusty stretch, are all clicks: five within 100 ms too, which the old burst
     rule took for the music."""
-    from leadertape import clicks
+    from leadertape.sound.cleanup import clicks
     sr = 48000
     x = gritty_synth(sr, 4, (0.0, 0.0), np.random.default_rng(5))
     at = (1.0, 1.04, 2.0, 2.017, 2.043, 2.06, 2.09, 3.5)
@@ -474,7 +476,7 @@ def test_clicks_close_together_are_still_clicks():
 
 
 def test_cleaned_audio_is_made_again_when_the_click_detector_changes(monkeypatch):
-    from leadertape import clicks
+    from leadertape.sound.cleanup import clicks
     stages = clean.plan(clean.CleanSpec(declick="normal"), [])
     before = clean.chain_key(stages, None)
     monkeypatch.setattr(clicks, "VERSION", clicks.VERSION + 1)
@@ -584,7 +586,7 @@ def test_a_marked_click_is_repaired_in_the_stretches_it_is_in(tmp_path):
     """A click marked by hand, with no other cleanup: the stretch it's in has it repaired, in its window and nowhere
     else, and is named for it, so it's made again (and only it) when the marks change; a stretch without it is
     the recording as it is. The report says how many were cleaned."""
-    from leadertape import clicks
+    from leadertape.sound.cleanup import clicks
     from test_clicks import big_pop, tone_and_noise
     sr = 48000
     x = 0.3 * tone_and_noise(sr, 12.0, seed=2)

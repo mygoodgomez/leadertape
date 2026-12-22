@@ -4,8 +4,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clean, events, output, tagging, track_edges, wow
+from . import LeadertapeError, events, output, tagging
 from .plan import Item, Options, Report
+from .sound import audio, track_edges, wow
+from .sound.cleanup import clean
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,

@@ -7,7 +7,7 @@ from pathlib import Path
 from .. import folders, output
 from ..inputs import format_time
 from ..plan import NO_WOW, Plan, relative
-from ..sound_types import CLICK_LEVELS, CRACKLE_LEVELS
+from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS
 from .jobs import cover_url
 
 PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF

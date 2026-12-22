@@ -78,7 +78,7 @@ def _part(dest: Path, suffix: str) -> Path:
 
 
 def _ffmpeg(*args: str) -> None:
-    from .audio import run_ffmpeg
+    from .sound.audio import run_ffmpeg
     run_ffmpeg(["-v", "error", "-y", *args])
 
 

@@ -55,7 +55,7 @@ def test_the_wow_switch_in_the_browser(server, page):
     """Wow can't be turned on, and its switch says why, until a side wobbles enough to need it; its name says what it
     does, either way. Then it can, and with it alone on, Cleaned can be heard (the stretch with the wow corrected)."""
     from playwright.sync_api import expect
-    from leadertape.wow import LAPS, WowReading
+    from leadertape.sound.wow import LAPS, WowReading
     plan_url = analysed(page, server)
     switch = page.get_by_role("switch", name="Wow", exact=True)
     cleaned = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Cleaned")
@@ -97,7 +97,7 @@ def test_the_speed_switch_in_the_browser(server, page):
     it does, either way. Given a reading 0.42% fast it can, and says by how much; and the thing to check that the
     reading makes leads to it."""
     from playwright.sync_api import expect
-    from leadertape import speed as S
+    from leadertape.sound import speed as S
     plan_url = analysed(page, server)
     switch = page.get_by_role("switch", name="Turntable speed", exact=True)
     expect(switch).to_be_disabled()

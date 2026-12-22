@@ -9,8 +9,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, clean, limiter, pipeline
+from leadertape import LeadertapeError, pipeline
 from leadertape.output import OutputSpec
+from leadertape.sound import audio
+from leadertape.sound.cleanup import clean, limiter
 
 from conftest import SR, offline
 

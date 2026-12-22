@@ -14,13 +14,15 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (LeadertapeError, archive, art, audio, checking, clean, encoding, events, inputs, output, paths, recorded,
-               recording_cache, release_info, speed, tagging, track_edges, wow)
+from . import (LeadertapeError, archive, art, checking, encoding, events, inputs, output, paths, recorded,
+               recording_cache, release_info, tagging)
 from .events import log
 from .inputs import format_length, format_time
 from .plan import Item, Options, Plan, Report
 from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
+from .sound import audio, speed, track_edges, wow
+from .sound.cleanup import clean
 
 RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
                  "limiting_db", "cap_hit")      # an Item's fields that render fills in

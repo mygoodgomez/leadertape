@@ -674,7 +674,7 @@ class Recorder:
         rip = next((j.id for j in self.jobs.list() if j.status == "recording" and self.jobs.uses(j, take)), None)
         dest, seconds = take, None
         if path.is_file():
-            from .. import wavfile               # (it needs numpy, which nothing else does as the server starts)
+            from ..sound import wavfile               # (it needs numpy, which nothing else does as the server starts)
             try:
                 _, rate, frames = wavfile.repair(path)
             except (ValueError, OSError) as e:   # left as it is, hidden

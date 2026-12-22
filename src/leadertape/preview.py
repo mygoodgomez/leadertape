@@ -12,8 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clean, events, wow
+from . import LeadertapeError, events
 from .plan import Plan
+from .sound import audio, wow
+from .sound.cleanup import clean
 
 MAX_SECONDS = 60.0
 VARIANTS = ("original", "cleaned", "removed")

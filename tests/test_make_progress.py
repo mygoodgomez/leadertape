@@ -4,7 +4,8 @@ far the make has got."""
 import numpy as np
 import pytest
 
-from leadertape import clean, events, pipeline
+from leadertape import events, pipeline
+from leadertape.sound.cleanup import clean
 
 from conftest import longer, offline
 

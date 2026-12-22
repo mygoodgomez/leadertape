@@ -28,8 +28,8 @@ import numpy as np
 from scipy.ndimage import median_filter
 from scipy.signal import butter, sosfilt
 
-from . import LeadertapeError, events
-from .inputs import format_time
+from .. import LeadertapeError, events
+from ..inputs import format_time
 
 FPS = 100                   # peak frames per second (10 ms)
 CHUNK_S = 10                # seconds decoded at a time

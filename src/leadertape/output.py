@@ -11,8 +11,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import LeadertapeError, audio
-from .audio import Format
+from . import LeadertapeError
+from .sound import audio
+from .sound.audio import Format
 from .tagging import safe_filename
 
 FORMATS = {f.key: f for f in (

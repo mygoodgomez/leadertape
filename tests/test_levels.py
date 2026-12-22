@@ -5,8 +5,9 @@ import subprocess
 import numpy as np
 import pytest
 
-from leadertape import audio, events, levels, pipeline
-from leadertape.levels import Levels
+from leadertape import events, pipeline
+from leadertape.sound import audio, levels
+from leadertape.sound.levels import Levels
 
 from conftest import offline
 

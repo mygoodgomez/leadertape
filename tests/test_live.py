@@ -4,7 +4,8 @@ where it must stay quiet."""
 import numpy as np
 import pytest
 
-from leadertape import levels, live, wavfile
+from leadertape import live
+from leadertape.sound import levels, wavfile
 
 import takes as T
 

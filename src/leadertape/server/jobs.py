@@ -34,13 +34,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import LeadertapeError, archive, art, audio, events, folders, inputs, links, metadata, migrate, paths
+from .. import LeadertapeError, archive, art, events, folders, inputs, links, metadata, migrate, paths
 from .. import tracklist as leadertape_tracklist
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..output import OutputSpec
 from ..plan import Options, Plan
 from ..services import Services
-from ..sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
+from ..sound import audio
+from ..sound.sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
 from .notices import Notifier, rip_name
 
 ACTIVE = ("queued", "analysing", "rendering")                     # the worker's

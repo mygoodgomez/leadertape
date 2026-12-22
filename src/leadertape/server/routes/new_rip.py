@@ -7,7 +7,8 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from ... import LeadertapeError, audio, folders, inputs, links, musicbrainz, release_info, search, tracklist
+from ... import LeadertapeError, folders, inputs, links, musicbrainz, release_info, search, tracklist
+from ...sound import audio
 from .. import schemas
 from ..shared import Shared
 

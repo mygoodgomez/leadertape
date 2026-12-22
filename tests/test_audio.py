@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, track_edges
-from leadertape.track_edges import FPS, PAD
+from leadertape import LeadertapeError
+from leadertape.sound import audio, track_edges
+from leadertape.sound.track_edges import FPS, PAD
 
 
 def synth_db(parts: list[tuple[float, float]]) -> np.ndarray:
@@ -96,7 +97,7 @@ def test_format_length():
 
 
 def test_last_track_stops_before_runout_noise():
-    from leadertape import track_edges
+    from leadertape.sound import track_edges
     fps = track_edges.FPS
     db = np.concatenate([np.full(60 * fps, -23.0), np.full(8 * fps, -57.0)])
     db[60 * fps + 3 * fps] = -30.0                      # a click in the run-out
@@ -105,7 +106,7 @@ def test_last_track_stops_before_runout_noise():
 
 
 def test_last_track_keeps_fade_out():
-    from leadertape import track_edges
+    from leadertape.sound import track_edges
     fps = track_edges.FPS
     fade = np.linspace(-23, -70, 10 * fps)
     db = np.concatenate([np.full(60 * fps, -23.0), fade, np.full(5 * fps, -75.0)])
@@ -114,7 +115,7 @@ def test_last_track_keeps_fade_out():
 
 
 def test_first_track_skips_lead_in_groove():
-    from leadertape import track_edges
+    from leadertape.sound import track_edges
     fps = track_edges.FPS
     rng = np.random.default_rng(0)
     db = np.concatenate([np.full(7 * fps, -101.0),                     # interface noise before the needle drop
@@ -127,7 +128,7 @@ def test_first_track_skips_lead_in_groove():
 
 
 def test_quiet_intro_is_kept():
-    from leadertape import track_edges
+    from leadertape.sound import track_edges
     fps = track_edges.FPS
     db = np.concatenate([np.full(2 * fps, -64.0), np.full(10 * fps, -45.0), np.full(60 * fps, -22.0)])
     segs = track_edges.find_segments(db, [None])
@@ -136,7 +137,7 @@ def test_quiet_intro_is_kept():
 
 def test_encode_fades_lead_and_tail(tmp_path):
     import subprocess
-    from leadertape import audio
+    from leadertape.sound import audio
     from leadertape.output import FORMATS
     sr = 48000
     noise = np.random.default_rng(0).normal(0, 0.05, sr).astype(np.float32)       # 1 s of steady noise

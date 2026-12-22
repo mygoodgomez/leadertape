@@ -11,7 +11,7 @@ from pathlib import Path
 from . import output
 from .inputs import format_time
 from .plan import Plan, Report, relative
-from .sound_types import TrackCleanStats, limiter_name
+from .sound.sound_types import TrackCleanStats, limiter_name
 
 ALL_CLEAR = "Every track change had a clear gap, and nothing looks cut off or out of place."
 UNMODIFIED = "The original recording was not modified (checksum verified)."

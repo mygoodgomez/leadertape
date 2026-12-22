@@ -55,7 +55,7 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
 def deep_wow(client, job_id):
     """Give a rip's recording a side whose once-a-turn wow is deep enough to correct, ±1% (the TEST recording's
     tones are steady)."""
-    from leadertape.wow import LAPS, WowReading
+    from leadertape.sound.wow import LAPS, WowReading
     jobs = client.app.state.jobs
     plan = jobs.plan(job_id)
     plan.wow = [WowReading("", "33⅓", LAPS["33⅓"], [0.01] + [0.0] * 11, (0.0, plan.info["duration"]), (0.01, 0.01),
@@ -86,7 +86,7 @@ def test_the_wow_switch_is_only_for_a_side_that_needs_it(client):
 def test_the_wows_thing_to_check_goes_while_wow_is_on(client):
     """A side's wow is a thing to check until Wow is turned on, which deals with it; turned off, it's one again.
     What was measured stays in Notes either way."""
-    from leadertape import wow as W
+    from leadertape.sound import wow as W
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     deep_wow(client, job_id)
@@ -133,7 +133,7 @@ def test_cleaned_has_the_wow_corrected_and_removed_doesnt(client, monkeypatch):
 
 def fast_turntable(client, job_id, speed=1.0042):
     """Give a rip's recording a reading from a locked groove: its turntable ran `speed` (0.42% fast)."""
-    from leadertape.speed import SpeedReading, TURNS
+    from leadertape.sound.speed import SpeedReading, TURNS
     jobs = client.app.state.jobs
     plan = jobs.plan(job_id)
     plan.speed_readings = [SpeedReading("", "33⅓", TURNS["33⅓"] / speed, speed, 12, 0.00001, (56.0, 58.0), "Second",
@@ -144,7 +144,7 @@ def fast_turntable(client, job_id, speed=1.0042):
 def test_the_speeds_thing_to_check_goes_while_turntable_speed_is_on(client):
     """The turntable's speed is a thing to check until Turntable speed is turned on, which deals with it; turned
     off, it's one again. What was measured stays in Notes either way."""
-    from leadertape import speed as S
+    from leadertape.sound import speed as S
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     fast_turntable(client, job_id)

@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 from scipy.signal import butter, sosfiltfilt
 
-from leadertape import audio, clean, clicks
+from leadertape.sound import audio
+from leadertape.sound.cleanup import clean, clicks
 
 from test_crackle import synth
 

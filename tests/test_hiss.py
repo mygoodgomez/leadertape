@@ -6,7 +6,7 @@ import pytest
 from scipy.signal import butter, sosfiltfilt, stft
 from scipy.stats import kurtosis
 
-from leadertape import hiss
+from leadertape.sound.cleanup import hiss
 
 SR = 48000
 

@@ -4,9 +4,9 @@ run-out, needle lift and lead-in, and where a fade-out ends; and what there is t
 
 import numpy as np
 
-from . import LeadertapeError
+from .. import LeadertapeError
+from ..inputs import format_length
 from .audio import ANALYSIS_SR, SILENCE_DB
-from .inputs import format_length
 from .sound_types import Candidate, Segment
 
 FPS = 100                   # level frames per second (10 ms)

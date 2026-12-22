@@ -51,7 +51,7 @@ from scipy.linalg import solve_toeplitz
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
-from .sound_types import CRACKLE_LEVELS
+from ..sound_types import CRACKLE_LEVELS
 
 VERSION = 4             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
 # Sizes are times (s), so it works the same at any rate. At 48 kHz they're whole samples: ORDER 32, EDGES 1 and

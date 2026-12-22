@@ -24,7 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, events
+from .. import LeadertapeError, events
+from . import audio
 from .sound_types import (WOW_STEADY, WOW_THRESHOLD, WOW_WARN, WowReading, cents,  # noqa: F401  (exported from here too)
                           wow_warning as warning)
 

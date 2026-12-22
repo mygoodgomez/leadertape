@@ -10,8 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import LeadertapeError, output
-from ..sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, EQ_DB, HIGH_SHELF_HZ, LOW_SHELF_HZ, CleanSpec, EqSpec,
-                           LoudSpec, check_mono_bass, hz_text)
+from ..sound.sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, EQ_DB, HIGH_SHELF_HZ, LOW_SHELF_HZ, CleanSpec, EqSpec,
+                                 LoudSpec, check_mono_bass, hz_text)
 
 Status = Literal["new", "recording", "recorded", "queued", "analysing", "review", "rendering", "done", "failed",
                  "cancelled", "interrupted"]

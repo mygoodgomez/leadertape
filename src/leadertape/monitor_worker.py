@@ -272,7 +272,7 @@ class Fake:
     same pace and keeps nothing (see the top). Nothing real is opened."""
 
     def __init__(self, fake: dict) -> None:
-        from .audio import probe
+        from .sound.audio import probe
         if not fake.get("file"):
             raise Stop("input_lost")
         if fake.get("microphone"):
