@@ -17,7 +17,7 @@ def what(*files: str) -> str:
 
 @pytest.mark.parametrize("files, runs", [
     (["README.md", "docs/mac-app.md"], "nothing: docs only"),
-    (["web/src/Files.tsx", "tests/test_e2e.py"], "suite without the audio's; types; page"),
+    (["web/src/Files.tsx", "tests/test_e2e_files.py", "tests/e2e.py"], "suite without the audio's; types; page"),
     (["web/src/index.css"], "suite without the audio's; types; page; site"),
     (["src/leadertape/server/app.py"], "suite; types"),
     (["src/leadertape/clean.py", "tests/test_clean.py"], "suite without the browser tests; types"),
@@ -75,7 +75,7 @@ def test_what_is_named_by_hand_is_there():
     script = (ROOT / "checks.sh").read_text()
     tests = re.search(r'^AUDIO_TESTS="(.*)"$', script, re.M)[1].split()
     modules = re.search(r"^AUDIO_ONLY='src/leadertape/\((.*)\)\\.py'$", script, re.M)[1].split("|")
-    looks = [arg.value for node in ast.walk(ast.parse((ROOT / "tests/test_e2e.py").read_text()))
+    looks = [arg.value for file in (ROOT / "tests").glob("test_e2e_*.py") for node in ast.walk(ast.parse(file.read_text()))
              if isinstance(node, ast.Call) and ast.unparse(node.func) == "pytest.mark.looks" for arg in node.args]
     assert tests and modules and looks
     named = [f"tests/test_{t}.py" for t in tests] + [f"src/leadertape/{m}.py" for m in modules] + [f"web/src/{f}" for f in looks]

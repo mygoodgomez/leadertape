@@ -1,6 +1,6 @@
 """Off-centre wow (wow.py): measured from the music on synthetic sides whose wow is known (wowmusic.py), and
 corrected by Leadertape's own resampler. What a rip does with it (the switch, the preview, the report) is in
-test_server.py."""
+test_server_cleanup.py."""
 
 import math
 import re

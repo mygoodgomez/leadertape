@@ -48,13 +48,13 @@ choose() {   # the files changed, one a line: sets everything, suite, browsers, 
   other() { grep -qvE "$1" <<<"$changed" && echo true || echo false; }       # anything but these
   everything=$(touched '^(\.github/|checks\.sh$|pyproject\.toml$|hatch_build\.py$|tests/(conftest|takes)\.py$)')
   either() { [ "$everything" = true ] && echo true || "$@"; }
-  local docs='docs/|site/|[^/]+\.md$|LICENSE$'
+  local docs='docs/|site/|[^/]+\.md$|LICENSE$' browser_tests='tests/(e2e|test_e2e_[a-z0-9_]+)\.py$'
   suite=$(either other "^($docs)")
   types=$suite
   page=$(either touched '^web/')
   browsers=$(either other "^($docs|mac/|$AUDIO_ONLY|tests/test_[a-z_]+\.py$)")
-  [ "$(touched '^tests/test_e2e\.py$')" = false ] || browsers=true
-  audio=$(either other "^($docs|web/|tests/test_e2e\.py$)")
+  [ "$(touched "^$browser_tests")" = false ] || browsers=true
+  audio=$(either other "^($docs|web/|$browser_tests)")
   release=$(either touched '^(mac/|CHANGELOG\.md|LICENSE|tests/test_release\.py)')
   app=$(either touched '^mac/')
   site=$(either touched '^(site/|web/src/moving-paper\.|web/src/index\.css)')   # the site has the page's moving dots
@@ -237,7 +237,7 @@ step() {     # name, command...: beside the rest, unless it passed before
 }
 
 SUITE=(env LEADERTAPE_REQUIRE_E2E=1 LEADERTAPE_CHANGED_SINCE="$BASE" .venv/bin/pytest -q --ignore=tests/test_release.py)
-[ "$browsers" = true ] || SUITE+=(--ignore=tests/test_e2e.py)
+[ "$browsers" = true ] || SUITE+=('--ignore-glob=tests/test_e2e_*.py')
 [ "$audio" = true ] || for t in $AUDIO_TESTS; do SUITE+=("--ignore=tests/test_$t.py"); done
 RELEASE=(.venv/bin/pytest -q -n 2 tests/test_release.py)
 TYPES=(npm --prefix web run typecheck)

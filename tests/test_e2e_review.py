@@ -1,0 +1,428 @@
+"""The review in the browser: the tracks and their starts and ends on the waveform, the keyboard, clicks marked by hand."""
+
+import re
+import shutil
+
+import pytest
+
+from e2e import AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, found, in_review, pick, shoot
+
+
+def canvas_inks(page):
+    """For each canvas, whether it has a pixel in light mode's ink and one in dark mode's."""
+    return page.evaluate(INKS, [LIGHT_INK, DARK_INK])
+
+
+def test_a_rip_in_review_once_the_cache_is_emptied_in_the_browser(server, tmp_path, page):
+    """macOS may empty ~/Library/Caches, and a Mac set up from a backup has none: a rip in review draws its waveform
+    again, and takes a typed start. With its recording gone too, a typed start is refused and said, and the field
+    goes back to what the rip has."""
+    from playwright.sync_api import expect
+    from leadertape import paths
+    job, _ = found(page, server)
+    plan_url = f"{server}api/jobs/{job}/plan"
+    shutil.rmtree(paths.cache())
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    expect(page.get_by_label(re.compile("^Zoomed view"))).to_be_visible()      # drawn again
+
+    before = page.request.get(plan_url).json()["tracks"][1]["starts_at"]
+    page.get_by_role("button", name="Track 2: Second").click()
+    start = page.get_by_label("Start", exact=True)
+    typed = f"{int((before + 0.5) // 60)}:{(before + 0.5) % 60:06.3f}"
+    start.fill(typed)
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url) as answer:
+        start.press("Enter")
+    assert answer.value.ok
+    assert page.request.get(plan_url).json()["tracks"][1]["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
+    row = page.locator("#track-1")
+    expect(row.get_by_text("Set by hand", exact=True)).to_be_visible()
+
+    shutil.rmtree(paths.cache())
+    (tmp_path / "inbox" / RECORDING).unlink()
+    start.fill(f"{int((before + 1) // 60)}:{(before + 1) % 60:06.3f}")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url) as answer:
+        start.press("Enter")
+    assert answer.value.status == 400
+    expect(page.get_by_role("alert")).to_have_text(f"Can't find “{RECORDING}”.")
+    expect(start).to_have_value(typed)                     # what the rip has, not what was typed
+    assert page.request.get(plan_url).json()["tracks"][1]["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
+
+
+def test_review_by_keyboard_in_the_browser(server, page):
+    """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
+    while its save is on its way; J and K go through the in and out points."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    first = lambda: page.request.get(plan_url).json()["tracks"][0]
+    before = first()["starts_at"]
+
+    # The canvases draw in the page's colours, so they redraw when the system goes dark with the page open.
+    # (Opened on a rip already found, the waveform is drawn once its peaks arrive: wait for that first.)
+    page.wait_for_function(f"(inks) => ({INKS})(inks).some((c) => c.light)", arg=[LIGHT_INK, DARK_INK], polling=100,
+                           timeout=10_000)
+    drawn = [c for c in canvas_inks(page) if c["light"]]
+    assert drawn and not any(c["dark"] for c in drawn)
+    page.emulate_media(color_scheme="dark")
+    redrawn = lambda: all(c["dark"] and not c["light"] for c in canvas_inks(page) if c["light"] or c["dark"])
+    page.wait_for_function(f"""(inks) => ({INKS})(inks).filter((c) => c.light || c.dark).every((c) => c.dark && !c.light)""",
+                           arg=[LIGHT_INK, DARK_INK], polling=100, timeout=5_000)
+    assert redrawn()
+    page.emulate_media(color_scheme="light")
+
+    # With no track change to check, it opens on the first track's in point, 20 seconds around it and
+    # selected: play there, nudge it with the keyboard, then undo the nudge.
+    expect(page.locator('[data-tip="Seconds in view"]')).to_have_text("20s")
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    page.keyboard.press("Shift+ArrowLeft")
+    # After ⌘Z, wait for the undo's answer, then for the title bar to show there's nothing left to undo (the
+    # recording's length and rate again, in place of "Saved · Undo with ⌘Z"). (The title bar alone can't say the
+    # undo is done: "Saved · Undo with ⌘Z" goes while a slow save says "Saving", and the page can redraw the bar
+    # with the history empty while the undo is still on its way.)
+    saved = page.get_by_text("Saved · Undo with ⌘Z")
+    idle = page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    answered = 20_000 if ON_A_RUNNER else 5_000          # how long a save or an undo may take to be answered
+
+    def undo(timeout):
+        with page.expect_response(is_edit, timeout=timeout) as answer:
+            page.keyboard.press("Meta+z")
+        answer.value.finished()
+        expect(idle).to_be_visible(timeout=timeout)
+
+    expect(saved).to_be_visible(timeout=10_000)
+    assert first()["starts_at"] == pytest.approx(before - 0.1, abs=0.002) and first()["start_set"]
+    undo(10_000)
+    assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
+
+    # ⌘Z straight after a nudge, before it has been sent to be saved, takes the nudge back: nothing is saved.
+    edits = []
+    sent = lambda r: r.method == "PATCH" and r.url == plan_url
+    page.on("request", lambda r: edits.append(r) if sent(r) else None)
+    page.keyboard.press("Shift+ArrowLeft")
+    page.keyboard.press("Meta+z")
+    page.wait_for_timeout(1_000)                        # a nudge is sent half a second after the last one
+    assert not edits and not first()["start_set"]
+    expect(idle).to_be_visible()
+
+    # And ⌘Z while the save is on its way waits for its answer, then undoes it. Saves are held up here so
+    # that the ⌘Z is sure to come first.
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.unhurried = () => { window.fetch = real; };
+        window.fetch = async (...args) => {
+            const answer = await real(...args);
+            if (args[1]?.method === "PATCH") await new Promise((later) => setTimeout(later, 400));
+            return answer;
+        };
+    }""")
+    with page.expect_response(is_edit, timeout=answered):
+        page.keyboard.press("Shift+ArrowLeft")
+    assert first()["start_set"]                         # the server has it, and the page doesn't know yet
+    undo(answered)
+    assert len(edits) == 2
+    page.evaluate("() => window.unhurried()")
+    assert first()["starts_at"] == pytest.approx(before, abs=0.002) and not first()["start_set"]
+
+    # J and K go through the in and out points in order: track 1's out point, track 2's in point, then back
+    # (and no further back than track 1's in point). Each is nudged, to see it's the one selected, and undone.
+    tracks = lambda: page.request.get(plan_url).json()["tracks"]
+
+    def nudged(key, track, edge):
+        page.keyboard.press(key)
+        page.keyboard.press("Shift+ArrowRight" if edge == "start" else "Shift+ArrowLeft")
+        expect(saved).to_be_visible(timeout=answered)
+        got = tracks()
+        assert got[track][f"{edge}_set"], (key, track, edge)
+        assert sum(t["start_set"] + t["end_set"] for t in got) == 1          # that one only
+        undo(answered)
+        assert not any(t["start_set"] or t["end_set"] for t in tracks())
+
+    nudged("k", 0, "end")
+    nudged("k", 1, "start")
+    nudged("j", 0, "end")
+    page.keyboard.press("j")
+    nudged("j", 0, "start")
+
+
+def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    making = lambda: page.request.get(plan_url).json()["making"]
+    # Output, in the inspector, edited in place: one format, what goes with it, and what the names make.
+    out = page.locator("#output")
+    expect(out.get_by_text("Output", exact=True)).to_be_visible()
+    fmt = out.get_by_role("combobox", name="Format")
+    expect(fmt).to_have_text("MP3")
+    expect(out).to_contain_text("Makes: MP3 (320 kbps)")
+    expect(out).to_contain_text(re.compile(r"First file: .+ › out › TEST Artist - TEST EP › TEST Artist - First\.mp3"))
+    back = out.get_by_role("button", name="Back to the defaults")
+    expect(back).to_have_count(0)                    # at the defaults: nothing to go back to
+    shoot(page, "2e-review-output")
+    # Each choice is saved, and comes back in the plan: what it makes says so once it has.
+    pick(page, fmt, "AIFF")
+    expect(out).to_contain_text("Makes: AIFF (24-bit, the recording's rate)")
+    expect(fmt).to_have_text("AIFF")
+    expect(out).to_contain_text("TEST Artist - First.aiff")
+    expect(back).to_be_visible()
+    expect(out.get_by_role("combobox", name="Bit depth")).to_have_text("24-bit")
+    assert making() == "AIFF (24-bit, the recording's rate)"
+    mp3 = out.get_by_role("combobox", name="MP3 quality")
+    expect(mp3).to_have_count(0)                     # only for MP3s
+    shoot(page, "2f-review-output-open")
+    pick(page, fmt, "MP3")
+    pick(page, mp3, "192 kbps")
+    expect(out).to_contain_text("Makes: MP3 (192 kbps)")
+    expect(mp3).to_have_text("192 kbps")
+    assert making() == "MP3 (192 kbps)"
+    pick(page, mp3, "320 kbps")
+    expect(out).to_contain_text("Makes: MP3 (320 kbps)")
+    expect(mp3).to_have_text("320 kbps")
+    expect(out.get_by_role("combobox", name="Bit depth")).to_have_count(0)
+    expect(back).to_have_count(0)                    # back at the defaults by hand
+    # Away from them again, and back with the button, which goes once it's there.
+    pick(page, mp3, "V0")
+    expect(back).to_be_visible()
+    back.click()
+    expect(mp3).to_have_text("320 kbps")
+    assert making() == "MP3 (320 kbps)"
+    expect(back).to_have_count(0)
+
+    # Correct a title; the MP3 is named after it.
+    page.get_by_role("button", name="Track 2: Second").click()
+    page.get_by_label("Title").fill("Second (Edit)")
+    page.get_by_label("Title").press("Enter")
+    expect(page.get_by_text("edited")).to_be_visible(timeout=10_000)
+    shoot(page, "2b-review-editing")
+
+
+# How much a text stands out from the background behind it (WCAG's contrast ratio, 1 to 21), from their computed
+# colours: [text, background] → ratio.
+CONTRAST = """([text, back]) => {
+    const rgb = (el, prop) => getComputedStyle(el)[prop].match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const [a, b] = [lum(rgb(text, "color")), lum(rgb(back, "backgroundColor"))];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}"""
+
+
+def test_a_release_length_that_differs_reads_on_the_selected_row_in_the_browser(server, page):
+    """A track much longer or shorter than the release says is in orange, in its Release column: on the row the
+    review is on, which is ink (black in light mode, near white in dark), in the orange the page has for text on ink:
+    dark mode's orange for text in light mode, light mode's in dark. As the track's number is when it has something
+    to check. Light mode's reads as text does (4.5:1); dark mode's is the darkest orange the page has."""
+    from playwright.sync_api import expect
+    job, headers = found(page, server)
+    first = page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"][0]
+    r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers,
+                           data={"trims": {"0": {"end": round(first["starts_at"] + 20, 3)}}})     # 15 s short of 0:35
+    assert r.ok, r.text()
+    page.set_viewport_size({"width": 1320, "height": 840})          # wide enough for the Release column
+    page.goto(f"{server}#/rip/{job}")
+    row = page.get_by_role("button", name="Track 1: First")
+    row.click()
+    expect(row).to_have_attribute("aria-expanded", "true")
+    release = row.get_by_text("0:35", exact=True)
+    expect(release).to_be_visible()
+    page.mouse.move(*AWAY)
+    for scheme, colour, least in (("light", "rgb(255, 123, 71)", 4.5), ("dark", "rgb(214, 60, 0)", 3.9)):
+        page.emulate_media(color_scheme=scheme)
+        expect(release).to_have_css("color", colour)
+        assert page.evaluate(CONTRAST, [release.element_handle(), row.element_handle()]) >= least, scheme
+    page.emulate_media(color_scheme="light")
+
+
+def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
+    """The EQ's switch sends no EQ when off, and its bands again when on, even after a reload; a track's start typed
+    in its row is set there, said to be set by hand, and Auto (that edge) or Revert (both) puts it back where
+    Leadertape had it."""
+    from playwright.sync_api import expect
+    bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
+    # Once the inspector's names have their example (asked for a moment after they're shown): the reload below
+    # would cut that off, which WebKit reports as an error in the page.
+    with page.expect_response(lambda r: r.url.endswith("/api/names/example")):
+        plan_url = analysed(page, server, eq=bands)
+    plan = lambda: page.request.get(plan_url).json()
+    on = page.get_by_role("switch", name="EQ", exact=True)
+    expect(on).to_have_attribute("aria-checked", "true")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        on.click()
+    expect(on).to_have_attribute("aria-checked", "false")
+    assert plan()["settings"]["eq"] is None
+    page.reload()
+    expect(in_review(page)).to_be_visible()
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        on.click()
+    expect(on).to_have_attribute("aria-checked", "true")
+    eq = plan()["settings"]["eq"]
+    assert {k: eq[k] for k in bands} == bands
+
+    # A start typed in the track's row; Revert takes it back.
+    before = plan()["tracks"][1]["starts_at"]
+    page.get_by_role("button", name="Track 2: Second").click()
+    start = page.get_by_label("Start", exact=True)
+    expect(start).to_have_value(re.compile(r"^\d+:\d\d\.\d{3}$"))
+    start.fill(f"{int((before + 0.5) // 60)}:{(before + 0.5) % 60:06.3f}")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        start.press("Enter")
+    track = plan()["tracks"][1]
+    assert track["start_set"] and track["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
+    row = page.locator("#track-1")
+    expect(row.get_by_text("Set by hand", exact=True)).to_be_visible()     # the start; the end is auto-detected
+    expect(row.get_by_text("Auto-detected", exact=True)).to_be_visible()
+    shoot(page, "2g-review-a-track-open")
+    # Auto puts the one edge back on its own; Revert puts both back.
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        row.get_by_role("button", name="Start: back to auto-detected").click()
+    expect(row.get_by_text("Set by hand", exact=True)).to_have_count(0)
+    track = plan()["tracks"][1]
+    assert not track["start_set"] and track["starts_at"] == pytest.approx(before, abs=0.002)
+    start.fill(f"{int((before + 0.5) // 60)}:{(before + 0.5) % 60:06.3f}")
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        start.press("Enter")
+    assert plan()["tracks"][1]["start_set"]
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        page.get_by_role("button", name="Revert", exact=True).click()
+    expect(page.get_by_role("button", name="Revert", exact=True)).to_be_hidden()
+    track = plan()["tracks"][1]
+    assert not track["start_set"] and track["starts_at"] == pytest.approx(before, abs=0.002)
+
+
+def test_a_click_marked_by_hand_in_the_browser(server, page):
+    """C marks a click: while playing, in the stretch just heard, and while stopped, at the playhead; ⌘Z takes it off,
+    and so does its ×. It's listed under Clicks, cleaned only while Clicks is on (Only marked too). C outside
+    every track marks nothing."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    plan = lambda: page.request.get(plan_url).json()
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    listed = page.get_by_role("button", name=re.compile(r"^\d+ marked by hand$"))
+    zoomed = page.get_by_label(re.compile(r"^Zoomed view"))
+    box = zoomed.bounding_box()
+
+    # Playing from 12 s or so into the first track (the view opens on its start, 20 s around it, from 0), C marks
+    # the stretch just heard: from 0.6 s before to 0.1 s after.
+    page.mouse.click(box["x"] + box["width"] * 0.6, box["y"] + 60)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    with page.expect_response(is_edit, timeout=10_000):
+        page.keyboard.press("c")
+    expect(listed).to_have_accessible_name("1 marked by hand")
+    [m] = plan()["marks"]
+    assert m["search"][1] - m["search"][0] == pytest.approx(0.7, abs=0.002) and 11 < m["at"] < 16
+    assert m["search"][0] < m["at"] < m["search"][1]
+    page.keyboard.press("Space")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    with page.expect_response(is_edit, timeout=10_000):
+        page.keyboard.press("Meta+z")
+    expect(listed).to_have_count(0)
+    assert plan()["marks"] == []
+
+    # Stopped, C marks 50 ms either side of the playhead. With Clicks off it's kept, to be cleaned once it's on.
+    with page.expect_response(is_edit, timeout=10_000):
+        page.keyboard.press("c")
+    expect(listed).to_have_accessible_name("1 marked by hand")
+    [m] = plan()["marks"]
+    assert m["search"][1] - m["search"][0] == pytest.approx(0.1, abs=0.002)
+    waiting = page.get_by_role("img", name="Cleaned when Clicks is on")      # a hazard sign; the words in its balloon
+    expect(waiting).to_be_visible()
+    listed.click()
+    remove = page.get_by_role("button", name=re.compile(r"^Remove the mark at \d+:\d\d\.\d\d$"))
+    expect(remove).to_be_visible()
+    pick(page, page.get_by_role("combobox", name="Click repair"), "Only marked")
+    expect(waiting).to_have_count(0, timeout=10_000)
+    got = plan()
+    assert got["settings"]["clean"]["declick"] == "marked" and len(got["marks"]) == 1
+    assert got["cleanup"] == ["Click repair (only the clicks marked by hand)"]
+    with page.expect_response(is_edit, timeout=10_000):
+        remove.click()
+    expect(listed).to_have_count(0)
+    assert plan()["marks"] == []
+
+    # Between the tracks: K brings the first track's end to the middle of the view; play from 1.5 s after it.
+    page.keyboard.press("k")
+    end = plan()["tracks"][0]["ends_at"]
+    assert plan()["tracks"][1]["starts_at"] - end > 2
+    page.mouse.click(box["x"] + box["width"] * (0.5 + 1.5 / 20), box["y"] + 60)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    edits = []
+    page.on("request", lambda r: edits.append(r) if r.method == "PATCH" else None)
+    page.keyboard.press("c")
+    page.wait_for_timeout(1_000)
+    assert not edits and plan()["marks"] == [] and listed.count() == 0
+
+    # A right-click in a track offers to clean a click there; a click anywhere else closes the menu, marking
+    # nothing: in the sidebar, or anywhere in the page's main part, which has the focus (and so held it open).
+    for elsewhere in [(5, 5), (box["x"] + box["width"] * 0.8, box["y"] + 60)]:
+        page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+        menu = page.get_by_role("menu", name="Click")
+        expect(menu.get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click at \d+:\d\d\.\d\d$")])
+        page.mouse.click(*elsewhere)
+        expect(page.get_by_role("menu")).to_have_count(0)
+    page.keyboard.press("Space")
+    assert not edits and plan()["marks"] == []
+
+    # Space with the right-click menu open closes it and plays, as Space does on the page: it doesn't mark.
+    page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+    expect(page.get_by_role("menu", name="Click").get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click at \d+:\d\d\.\d\d$")])
+    page.keyboard.press("Space")
+    expect(page.get_by_role("menu")).to_have_count(0)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    assert plan()["marks"] == [] and listed.count() == 0
+
+    # A CLICK flag shows an × beside it while the pointer is on it, which removes the mark. (The view is 20 s around
+    # the first track's end; the flag starts at the click, along the bottom of the zoomed view, 180 px high.)
+    page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+    with page.expect_response(is_edit, timeout=10_000):
+        page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
+    expect(listed).to_have_accessible_name("1 marked by hand")
+    [m] = plan()["marks"]
+    x = box["x"] + box["width"] * ((m["found"] if m["found"] is not None else m["at"]) - (end - 10)) / 20
+    remove = page.get_by_role("button", name="Remove this mark")
+    expect(remove).to_have_count(0)
+    page.mouse.move(x + 20, box["y"] + 172)
+    expect(remove).to_be_visible()
+    with page.expect_response(is_edit, timeout=10_000):
+        remove.click()
+    expect(listed).to_have_count(0)
+    assert plan()["marks"] == []
+
+    # ⌘-scrolling zooms around the pointer; past the closest it goes (2 s), the view stays where it is.
+    seconds = page.locator('[data-tip="Seconds in view"]')
+    drawn = lambda: page.evaluate("document.querySelector('[aria-label^=\"Zoomed view\"] canvas').toDataURL()")
+    page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + 60)
+    page.keyboard.down("Meta")
+    for _ in range(40):
+        page.mouse.wheel(0, -100)
+        if seconds.inner_text() == "2s":
+            break
+    expect(seconds).to_have_text("2s")
+    page.wait_for_timeout(300)
+    before = drawn()
+    for _ in range(5):
+        page.mouse.wheel(0, -100)
+    page.wait_for_timeout(300)
+    page.keyboard.up("Meta")
+    assert drawn() == before
+
+
+    # A right-click's mark, with playback stopped, plays the click once it's found, and leaves the view where it is
+    # (here 2 s). (This recording has no click to find: the answer is made to say one was found where it was marked.)
+    def found_there(route):
+        answer = route.fetch()
+        body = answer.json()
+        body["marks"] = [{**m, "found": m["at"]} if m["found"] is None else m for m in body["marks"]]
+        route.fulfill(response=answer, json=body)
+    page.route(plan_url, lambda route: found_there(route) if route.request.method == "PATCH" else route.continue_())
+    page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
+    with page.expect_response(is_edit, timeout=10_000):
+        page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    expect(seconds).to_have_text("2s")
+    page.keyboard.press("Space")
+    page.unroute(plan_url)

@@ -570,13 +570,13 @@ To run the tests nearest what you changed:
 | `pipeline.py`, `plan.py`, `preview.py`, `events.py` | `test_plan.py`, `test_make_progress.py` |
 | `encoding.py` | `test_output.py`, `test_loud.py`, `test_speed.py`, `test_make_progress.py` |
 | `checking.py` | `test_levels.py`, `test_rig.py`, `test_wow.py`, `test_speed.py` |
-| `recording_cache.py`, `waveform.py` | `test_server.py`, `test_plan.py`, `test_audio.py` |
+| `recording_cache.py`, `waveform.py` | `test_server_review.py`, `test_server_files.py`, `test_plan.py`, `test_audio.py` |
 | `output.py`, `tagging.py`, `archive.py` | `test_output.py`, `test_covers.py` |
 | `art.py` | `test_covers.py` |
 | `reporting.py` | `test_reporting.py` |
 | `migrate.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
 | `clean.py`, `clicks.py` | `test_clean.py`, `test_clicks.py` |
-| `sound_types.py`, `sound_code.py` | `test_sound_code.py`, `test_plan.py`, `test_clean.py`, `test_server.py` |
+| `sound_types.py`, `sound_code.py` | `test_sound_code.py`, `test_plan.py`, `test_clean.py`, `test_server_cleanup.py` |
 | `crackle.py` | `test_crackle.py` |
 | `limiter.py` | `test_limiter.py`, `test_loud.py` |
 | `levels.py` | `test_levels.py` |
@@ -586,14 +586,14 @@ To run the tests nearest what you changed:
 | `audio.py`, `track_edges.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
 | `wavfile.py`, `take.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
 | `coreaudio.py` | `test_coreaudio.py` (macOS only) |
-| `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
-| `server/views.py` | `test_views.py`, `test_server.py` |
+| `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server_*.py`, `test_record.py`, `test_notifications.py` |
+| `server/views.py` | `test_views.py`, `test_server_*.py` |
 | `server/notices.py` | `test_notifications.py` |
-| `server/schemas.py` | `test_openapi.py`, `test_server.py` |
+| `server/schemas.py` | `test_openapi.py`, `test_server_*.py` |
 | `cli.py` (`serve`), `server/shell.py` | `test_serve.py` |
-| `web/` | `test_e2e.py`, and the page's own tests beside its files (`web/src/*.test.ts`): `npm test` in `web/` |
+| `web/` | `test_e2e_*.py`, a file for each screen, and the page's own tests beside its files (`web/src/*.test.ts`): `npm test` in `web/` |
 
-The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install webkit`. The test run builds the page itself, once before any test starts, when `web/` has changed since the last build, so the browser tests never run against an old page. If it can't (no Node, a failed build), the browser tests skip and say why. Set `LEADERTAPE_REQUIRE_E2E=1` when they must run: then a page that can't be built, or Playwright missing, ends the run with an error instead of a quiet skip. It runs in WebKit, the engine of Safari and of the Mac app's window, so the page in a browser is checked in Safari's engine, and not in Chrome. To try it there by hand: `.venv/bin/playwright install chromium` once, then `LEADERTAPE_E2E_BROWSER=chromium .venv/bin/pytest tests/test_e2e.py`. With `LEADERTAPE_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, at 1320 × 840 and 1100 × 700. With `LEADERTAPE_FAILURES=<folder>`, a browser test that fails leaves what it saw in `<folder>/<test name>/`: a screenshot of each page, the console messages and page errors (`console.txt`), and a Playwright trace of every step (`trace-1.zip`, opened with `.venv/bin/playwright show-trace`). With only `LEADERTAPE_SHOTS` set, they go in its `failed/` folder. The trace is recorded only while one of the two is set, as it slows the browser tests by about a third. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token. A test still running after 5 minutes has hung: it's stopped, with a traceback (`pytest-timeout`).
+The browser tests (`tests/test_e2e_*.py`) need the page built and Playwright's browser: `.venv/bin/playwright install webkit`. The test run builds the page itself, once before any test starts, when `web/` has changed since the last build, so the browser tests never run against an old page. If it can't (no Node, a failed build), the browser tests skip and say why. Set `LEADERTAPE_REQUIRE_E2E=1` when they must run: then a page that can't be built, or Playwright missing, ends the run with an error instead of a quiet skip. They run in WebKit, the engine of Safari and of the Mac app's window, so the page in a browser is checked in Safari's engine, and not in Chrome. To try it there by hand: `.venv/bin/playwright install chromium` once, then `LEADERTAPE_E2E_BROWSER=chromium .venv/bin/pytest tests/test_e2e_*.py`. With `LEADERTAPE_SHOTS=<folder>`, they save screenshots of each screen, light and dark, at 1320 × 840 and 1100 × 700. With `LEADERTAPE_FAILURES=<folder>`, a browser test that fails leaves what it saw in `<folder>/<test name>/`: a screenshot of each page, the console messages and page errors (`console.txt`), and a Playwright trace of every step (`trace-1.zip`, opened with `.venv/bin/playwright show-trace`). With only `LEADERTAPE_SHOTS` set, they go in its `failed/` folder. The trace is recorded only while one of the two is set, as it slows the browser tests by about a third. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token. A test still running after 5 minutes has hung: it's stopped, with a traceback (`pytest-timeout`).
 
 ## Sponsors
 

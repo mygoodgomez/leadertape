@@ -1,0 +1,558 @@
+"""What the browser tests share (test_e2e_*.py, a file for each screen): their servers, their pages, and getting a rip
+to where a test starts. The web page in a real (headless) browser, on a synthetic recording, offline (no catalogs).
+
+A pytest plugin, loaded by conftest.py: its fixtures are there for every browser test with nothing imported, and the
+rest is imported from here. What only one file uses is in that file.
+
+Screenshots of each screen, light and dark, at two window sizes, go to $LEADERTAPE_SHOTS if set.
+What a failed test saw (a screenshot of each page, the console, a trace) goes to $LEADERTAPE_FAILURES if set,
+or to failed/ in $LEADERTAPE_SHOTS.
+
+The browser is WebKit, the engine of Safari and of the Mac app's window. $LEADERTAPE_E2E_BROWSER names another, by hand
+(`chromium`, once Playwright has installed it): no check runs in one.
+
+A test marked `looks(FILE, …)` checks how something looks or moves, or that playback never stands still, not what
+Leadertape does. They all run on main and in a plain `pytest`; on a pull request, only those whose files (in web/src)
+it changes, or that it changes themselves (conftest.py, LEADERTAPE_CHANGED_SINCE).
+"""
+
+import os
+import re
+import shutil
+import signal
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import uvicorn
+
+from leadertape.server.app import STATIC, create_app
+from leadertape.server.recorder import READY_S
+
+from conftest import offline, stop_jobs
+
+try:
+    from playwright import sync_api as playwright
+except ImportError:
+    playwright = None
+
+
+def pytest_collection_modifyitems(items):
+    """Skips every browser test, in a file added later too, if there's no Playwright or no page. The page is built, and
+    conftest.py says why it couldn't be (no Node, a failed build), after this module is imported and before the tests
+    are collected. They skip then, rather than run against an older page left in static/."""
+    why = os.environ.get("LEADERTAPE_PAGE_PROBLEM") or (not (STATIC / "index.html").exists() and "the page isn't built")
+    if not playwright:
+        why = "Playwright isn't installed: pip install -e '.[dev]'"
+    for item in items:
+        if why and item.path.match("test_e2e_*.py"):
+            item.add_marker(pytest.mark.skip(reason=why))
+
+
+# How long Record may take to answer, and so to open the rip's page: as long as the app lets the recorder take to
+# start (a process of its own, which on a busy machine can take more than the 5 s an expect waits by default).
+STARTS = READY_S * 1000
+ENGINE = os.environ.get("LEADERTAPE_E2E_BROWSER") or "webkit"        # what the tests run in
+
+# On one of GitHub's runners (checks.yml), where a test can take five times as long as on a Mac: the few limits on how
+# long something may take that a runner can't keep to are longer there (issue #73). On a Mac they're what they were.
+ON_A_RUNNER = os.environ.get("LEADERTAPE_E2E_ON_A_RUNNER") == "1"
+
+# To the next control, and back. In Safari Tab stops only at fields unless a setting is on, and Option-Tab at everything.
+TAB, BACK_TAB = ("Alt+Tab", "Alt+Shift+Tab") if ENGINE == "webkit" else ("Tab", "Shift+Tab")
+
+# Nothing the pages play reaches the speakers. Chromium is started muted; WebKit can't be, so in every page the
+# sound on its way to an audio context's output goes through a gain of 0 first: the recording plays through the
+# page's context (player.ts), and the analysers its meters and spectrum read sit before the output, so they still
+# see every sound. A made file plays on an <audio> element straight out, not through a context (Files.tsx): every
+# element is muted as it's played, underneath, while the page reads and sets its `muted` as its own.
+QUIET = """(() => {
+  const connect = AudioNode.prototype.connect;
+  const silent = new WeakMap();
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (!(to instanceof AudioDestinationNode)) return connect.call(this, to, ...rest);
+    let gain = silent.get(to);
+    if (!gain) {
+      gain = to.context.createGain();
+      gain.gain.value = 0;
+      connect.call(gain, to);
+      silent.set(to, gain);
+    }
+    connect.call(this, gain, ...rest);
+    return to;
+  };
+  const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+  const wanted = new WeakMap();
+  Object.defineProperty(HTMLMediaElement.prototype, "muted", { configurable: true, enumerable: true,
+    get() { return wanted.has(this) ? wanted.get(this) : this.defaultMuted; },
+    set(on) { wanted.set(this, !!on); muted.set.call(this, true); } });
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    muted.set.call(this, true);
+    return play.apply(this, args);
+  };
+})()"""
+
+# Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
+PAGE = """TEST Artist – TEST EP
+Label:
+TEST Label – TEST001
+Style:
+Tech House
+Tracklist
+A1\t\tFirst\t0:35
+Written-By – TEST Person
+A2\t\tLonger One\t2:40
+B1\t\tSecond\t0:20
+"""
+
+
+def failures_folder() -> Path | None:
+    """Where what a failed test saw is kept: $LEADERTAPE_FAILURES, or failed/ in $LEADERTAPE_SHOTS (none if neither)."""
+    if os.environ.get("LEADERTAPE_FAILURES"):
+        return Path(os.environ["LEADERTAPE_FAILURES"])
+    if os.environ.get("LEADERTAPE_SHOTS"):
+        return Path(os.environ["LEADERTAPE_SHOTS"]) / "failed"
+    return None
+
+
+def still_running(thing) -> bool:
+    """Whether Playwright's own loop (a greenlet the sync API switches to while it waits) is still going. If it has
+    died of an error, every Playwright call from then on waits for ever, and nothing stops it: pytest-timeout
+    lets go of a test once it has failed, so its teardown has no time limit."""
+    fiber = getattr(thing, "_dispatcher_fiber", None)
+    return fiber is not None and not fiber.dead
+
+
+@pytest.fixture
+def browser():
+    """A browser for each test, on a Playwright of its own, so nothing of one test's can reach the next. (One
+    shared by a worker's tests was tried. An answer that came late for one test's page, closed by then, arrived
+    during the next test and ended Playwright's loop there.) Started and stopped here, on the thread the tests run
+    on, as Playwright's sync API must be. If the loop has died, they aren't asked to close, which would wait for
+    ever: the driver's process is stopped instead, and the browser goes with it."""
+    pw = playwright.sync_playwright().start()
+    try:
+        yield getattr(pw, ENGINE).launch()
+    finally:
+        if still_running(pw):
+            pw.stop()                              # closes the browser too
+        else:
+            try:
+                os.kill(pw._impl_obj._connection._transport._proc.pid, signal.SIGKILL)
+            except Exception:  # noqa: BLE001  (Playwright's insides, which may change: it goes when the run ends)
+                pass
+
+
+def timeouts_stop_the_test():
+    """pytest-timeout stops a test that hangs with SIGALRM, raising its failure in whatever is running when the signal
+    comes. In a browser test that's nearly always Playwright's own loop, a greenlet the sync API switches to while it
+    waits: raised there, it ends the loop, and every Playwright call after it (new_context's, which keep what the test
+    saw and close its contexts) waits for ever. So while a browser test runs, a failure raised in another greenlet is
+    passed on to the test's own, and Playwright's loop carries on when it's next switched to."""
+    alarm = getattr(signal, "SIGALRM", None)
+    stop = signal.getsignal(alarm) if alarm else None
+    if not callable(stop):                         # no timeout, or pytest-timeout's thread method
+        return
+    from greenlet import getcurrent
+
+    def handler(signum, frame):
+        here = test = getcurrent()
+        while test.parent is not None:
+            test = test.parent
+        if here is test:
+            return stop(signum, frame)
+        try:
+            stop(signum, frame)
+        except BaseException as e:  # noqa: BLE001
+            test.throw(e)
+
+    signal.signal(alarm, handler)
+
+
+@pytest.fixture
+def new_context(browser, request):
+    """Makes the test's browser contexts, each fresh (no storage or cookies from another test), with the options
+    given, and silent (QUIET). Every page in them is watched: when the test is over, none may have thrown an error,
+    whether or not the test remembered to check. (If the test failed, its page errors are shown with that failure.)
+    If it failed, and there's a folder for it (failures_folder), what it saw is kept in <folder>/<test>/: a
+    screenshot of each page, the console, and a trace of each context, which `playwright show-trace` opens. Traces
+    are recorded only when there's a folder to keep them in: recording slows the browser tests by about a third."""
+    timeouts_stop_the_test()
+    folder = failures_folder()
+    contexts, pages, errors, console = [], [], [], []
+
+    def watch(page):
+        pages.append(page)
+        n = len(pages)
+
+        def threw(e):
+            errors.append(str(e))
+            console.append(f"page {n} threw: {e}")
+            request.node.add_report_section("call", "page error", f"page {n}: {e}")   # shown if the test fails
+
+        page.on("pageerror", threw)
+        page.on("console", lambda m: console.append(f"page {n} {m.type}: {m.text}"))
+
+    def make(**options):
+        context = browser.new_context(**options)
+        context.add_init_script(QUIET)
+        context.on("page", watch)
+        if folder:
+            context.tracing.start(screenshots=True, snapshots=True)
+        contexts.append(context)
+        return context
+
+    yield make
+
+    reports = (getattr(request.node, f"report_{when}", None) for when in ("setup", "call"))
+    failed = any(r and r.failed for r in reports)
+    keep = folder / re.sub(r"[^\w.-]+", "_", request.node.name) if folder and failed else None
+    if keep:
+        keep.mkdir(parents=True, exist_ok=True)
+    if not still_running(browser):                 # nothing more can be asked of the pages: see still_running
+        console.append("(Playwright's loop had stopped, so there's no screenshot or trace)")
+        pages, contexts = [], []
+    if keep:
+        for n, page in enumerate(pages, 1):
+            if not page.is_closed():
+                try:
+                    page.screenshot(path=keep / f"screenshot-{n}.png", full_page=True, timeout=10_000)
+                except Exception as e:  # noqa: BLE001  (the test's own failure comes first; say why there's none)
+                    console.append(f"(no screenshot of page {n}: {e})")
+    for n, context in enumerate(contexts, 1):
+        try:
+            if folder:
+                context.tracing.stop(path=keep / f"trace-{n}.zip" if keep else None)
+            context.close()
+        except Exception as e:  # noqa: BLE001
+            console.append(f"(context {n} didn't close cleanly: {e})")
+    if keep:
+        (keep / "console.txt").write_text("".join(line + "\n" for line in console))
+    # A test that failed is reported as it failed, its page errors under it (above): not as a second failure here,
+    # which pytest would list first.
+    if not failed:
+        assert not errors, errors
+
+
+@pytest.fixture
+def page(new_context):
+    """A page of its own for the test, 1200 × 900, in light mode: see new_context."""
+    return new_context(viewport={"width": 1200, "height": 900}).new_page()
+
+
+@pytest.fixture
+def server(offline_rip, tmp_path):
+    rec, _ = offline_rip
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    shutil.copy(rec, inbox / "TEST 1-Audio 0001 [2026-12-03 121950].aif")
+    (tmp_path / "TEST tracklist.txt").write_text(PAGE)
+    # New rip listens to the interface while it's open: a pretend one, playing the recording, never this Mac's.
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 1})
+    yield from serve(app)
+
+
+served = {}        # each server's app, by its address, for a test that puts a rip where no button can
+
+
+def live_jobs(server):
+    """The rips of the server at `server` (an address `serve` gave), as the server has them."""
+    return served[server].state.jobs
+
+
+def serve(app):
+    # Port 0: the system picks a free port as uvicorn binds it, so no other worker can take it in between.
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not srv.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            srv.should_exit = True                   # (should it start after all)
+            pytest.fail("the server didn't start")
+        time.sleep(0.05)
+    port = srv.servers[0].sockets[0].getsockname()[1]
+    url = f"http://127.0.0.1:{port}/"
+    served[url] = app
+    yield url
+    served.pop(url, None)
+    srv.should_exit = True
+    thread.join(5)
+    stop_jobs(app.state.jobs)
+
+
+@pytest.fixture
+def record_server(tmp_path, monkeypatch):
+    """A server whose recorder records a synthetic side (with hum, and a clipped track) a few times faster than
+    real time, instead of an audio interface. (The Trash is macOS's: a take thrown away is deleted.)"""
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
+    import subprocess
+    import takes as T
+    x = T.take(T.up(6, hum=3e-3), T.thump(), T.groove(4, hum=3e-3), T.clipped_music(25, over=1.3), T.groove(4),
+               T.music(120, peak=0.3))
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=x.astype("float32").tobytes(), check=True)
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 6})
+    yield from serve(app)
+
+
+def resize(page, width: int, height: int = 900) -> None:
+    """Make the window `width` wide (and `height` tall) and wait for the page to settle there. Some of it is sized from JavaScript
+    after a resize (the EQ watches its own width, and the Cleanup box beside it is as tall as it), so a fixed
+    wait can be too short when the machine is busy. Settled: the window is that wide, and nothing that has an id,
+    nor any canvas, has moved or changed size for three frames running."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_function("w => window.innerWidth === w", arg=width)
+    page.evaluate("""() => new Promise((done, fail) => {
+        const shape = () => JSON.stringify([...document.querySelectorAll('[id], canvas')].map((el) => {
+          const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+        let last = shape(), still = 0, frames = 0;
+        const tick = () => {
+          const now = shape();
+          still = now === last ? still + 1 : 0; last = now;
+          if (still >= 3) done();
+          else if (++frames > 600) fail(new Error("the page kept moving after the resize"));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    })""")
+
+
+def shoot(page, name):
+    folder = os.environ.get("LEADERTAPE_SHOTS")
+    if not folder:
+        return
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width, height in ((1320, 840), (1100, 700)):        # as it's laid out, and the narrowest
+            resize(page, width, height)
+            page.screenshot(path=f"{folder}/{name}-{width}x{height}-{scheme}.png")
+    page.set_viewport_size({"width": 1200, "height": 900})
+    page.emulate_media(color_scheme="light")
+
+
+LIGHT_INK, DARK_INK = (17, 17, 17), (236, 236, 234)     # --ink, light and dark (index.css)
+
+# For each canvas, whether it has a pixel in light mode's ink and one in dark mode's.
+INKS = """([light, dark]) => [...document.querySelectorAll('canvas')].map((c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const has = ([r, g, b]) => { for (let i = 0; i < d.length; i += 4)
+      if (d[i + 3] === 255 && d[i] === r && d[i + 1] === g && d[i + 2] === b) return true; return false; };
+    return { light: has(light), dark: has(dark) };
+})"""
+
+
+def two_lines(choice, *fields) -> bool:
+    """Loudness's fields, together on one line, under the level choice."""
+    top = choice.bounding_box()
+    ys = {round(f.bounding_box()["y"]) for f in fields}
+    return len(ys) == 1 and ys.pop() >= top["y"] + top["height"]
+
+
+RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s Recordings folder
+WAITING_FOR_RIP = "Waiting for the rip before it to finish…"    # a rip waiting its turn behind another (Files.tsx)
+
+
+def choose(page, path) -> None:
+    """New rip's “Choose a file”, and `path` chosen in the file dialog."""
+    with page.expect_file_chooser() as dialog:
+        page.get_by_role("button", name="Choose a file").click()
+    dialog.value.set_files(path)
+
+
+def until(page, server, job: str, status: str, timeout: float) -> None:
+    """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
+    deadline = time.monotonic() + timeout
+    while (now := page.request.get(f"{server}api/jobs/{job}").json())["status"] != status:
+        assert now["status"] not in ("failed", "cancelled", "interrupted"), now
+        assert time.monotonic() < deadline, f"the rip is still {now['status']}, not {status}"
+        page.wait_for_timeout(100)
+
+
+def found(page, server, token=None, **edit) -> tuple[str, dict]:
+    """A rip of the recording, with PAGE as its tracklist, started and taken as far as review by the API, its plan
+    then changed by `edit` (the body of PATCH /plan) if given. Returns the rip's id and the headers a change needs.
+    The token is the one written into the page, or `token` (the Mac app's, which isn't)."""
+    if token is None:
+        token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    headers = {"x-leadertape-token": token}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    if edit:
+        r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers, data=edit)
+        assert r.ok, r.text()
+    return job, headers
+
+
+def in_review(page):
+    """The review's Tracks box, there once a rip is ready to review (the review has no header, so no chip)."""
+    return page.get_by_role("main").get_by_role("heading", name="Tracks", exact=True)
+
+
+def pick(page, box, option: str) -> None:
+    """Choose `option` from a pop-up list (`Select`), as a person does: open it, click the option."""
+    box.click()
+    page.get_by_role("listbox").get_by_role("option", name=option, exact=True).click()
+
+
+def analysed(page, server, **edit) -> str:
+    """The page open on a rip ready to review, got to by the API (see `found`). Returns its plan's address."""
+    from playwright.sync_api import expect
+    job, _ = found(page, server, **edit)
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    return f"{server}api/jobs/{job}/plan"
+
+
+def made(page, server, token=None, **edit) -> str:
+    """The page open on a rip whose MP3s are made, got to by the API (see `found`). Returns its plan's address."""
+    from playwright.sync_api import expect
+    job, headers = found(page, server, token, **edit)
+    r = page.request.post(f"{server}api/jobs/{job}/render", headers=headers)
+    assert r.ok, r.text()
+    until(page, server, job, "done", timeout=120)
+    page.goto(f"{server}#/rip/{job}")
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2)
+    return f"{server}api/jobs/{job}/plan"
+
+
+def files_box(page):
+    """Done's "Files" box: a row per file."""
+    return page.locator("section", has=page.get_by_role("heading", name="Files", exact=True))
+
+
+def shown_in_finder(page, shown, want):
+    """Wait until the files shown in the Finder (by the stubbed `inputs.reveal`) are `want`."""
+    deadline = time.monotonic() + 10
+    while shown != want:
+        assert time.monotonic() < deadline, shown
+        page.wait_for_timeout(100)
+
+
+AUDIO = "document.querySelector('audio[data-file]')"
+
+
+def cursor(button) -> str:
+    """The pointer's shape over `button`, and over what's drawn in it."""
+    over = button.evaluate("b => [b, ...b.querySelectorAll('*')].map((e) => getComputedStyle(e).cursor)")
+    assert len(set(over)) == 1, over
+    return over[0]
+
+
+# Where the pointer can rest on no help balloon: the hairlines in the title bar, left of the name.
+AWAY = (300, 18)
+
+
+def tail_at(page) -> float:
+    """Where the showing help balloon's tail points, across the window (px): its tip is the tail's left edge."""
+    return page.get_by_role("tooltip").locator("svg").bounding_box()["x"]
+
+
+def analysis_held(monkeypatch) -> threading.Event:
+    """ID tracks held at its start until the event is set (or a minute has gone by, should the test fail first), so
+    that what the page shows while it runs is there to be seen. Not held, on a slow machine the whole ID can be over
+    before the page has shown it under way."""
+    from leadertape import events, pipeline
+    go_on = threading.Event()
+    analyse = pipeline.analyse
+
+    def held(*a, **k):
+        deadline = time.monotonic() + 60
+        while not go_on.wait(0.05) and time.monotonic() < deadline:
+            events.checkpoint()
+        return analyse(*a, **k)
+
+    monkeypatch.setattr(pipeline, "analyse", held)
+    return go_on
+
+
+@pytest.fixture
+def own_folders(page, tmp_path, monkeypatch):
+    """A server that isn't told its folders, as installed: they're the ones chosen in Settings, in a home folder of
+    the test's own. (`page` first: Playwright looks for its browser in the real one.)"""
+    home = tmp_path / "person"
+    (home / "Music").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("leadertape.paths._work", lambda: home / "Music" / "Leadertape")
+    monkeypatch.setattr("leadertape.paths.recordings", lambda: home / "Music/Leadertape/Raw Recordings")
+    monkeypatch.setattr("leadertape.paths.files", lambda: home / "Music/Leadertape/Processed Rips")
+    app = create_app(home=tmp_path / "home", notify=False, services=lambda opts: offline(), fake_input={"file": None})
+    for url in serve(app):
+        yield url, home
+
+
+@pytest.fixture
+def fake_host_server(tmp_path):
+    """`leadertape serve --fake-host`: the page with a pretend Mac app in place of the real one. No interface."""
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
+    yield from serve(app)
+
+
+def record_phase(page, url) -> str:
+    return page.request.get(url + "api/record").json()["phase"]
+
+
+def until_idle(page, url, timeout: float) -> None:
+    """Until the recorder is idle: nothing listening, nothing recording."""
+    deadline = time.monotonic() + timeout
+    while (phase := record_phase(page, url)) != "idle":
+        assert time.monotonic() < deadline, f"the recorder is still {phase}"
+        time.sleep(0.1)
+
+
+@pytest.fixture
+def fake_host_rip_server(offline_rip, tmp_path):
+    """`leadertape serve --fake-host`, with the test recording in its Recordings folder, as `server` has it."""
+    rec, _ = offline_rip
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    shutil.copy(rec, inbox / RECORDING)
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
+    yield from serve(app)
+
+
+@pytest.fixture
+def fake_host_folders_server(tmp_path):
+    """`leadertape serve --fake-host` with no folders given, so Settings › Files & Output has its fields."""
+    app = create_app(home=tmp_path / "home", services=lambda opts: offline(), fake_input={"file": None}, fake_host=True)
+    yield from serve(app)
+
+
+def host_calls(page, *names):
+    """What the page has told the pretend app, in order: the messages named, or every one."""
+    return [c for c in page.evaluate("window.leadertapeHostCalls") if not names or c["name"] in names]
+
+
+def host_told(page, name, args=None):
+    """Wait until the page has told the pretend app `name` (with `args`, if given)."""
+    page.wait_for_function("""([name, args]) => window.leadertapeHostCalls.some((c) => c.name === name
+        && (args === null || JSON.stringify(c.args) === JSON.stringify(args)))""", arg=[name, args], timeout=5_000)
+
+
+def host_send(page, name, **detail):
+    """Send the page one of the app's events, as the app would."""
+    page.evaluate("([name, detail]) => window.leadertapeHost.send(name, detail)", [name, detail])
+
+
+def their_recording(offline_rip, tmp_path, name="TEST side A.aif") -> Path:
+    """The test recording, as a file of the person's own, outside the Recordings folder."""
+    rec, _ = offline_rip
+    folder = tmp_path / "TEST theirs"
+    folder.mkdir(exist_ok=True)
+    return Path(shutil.copy(rec, folder / name))
+
+
+# Each flourish asked for (Paper.tsx's `flourish` events), with when.
+FLOURISHES_ASKED = """window.flourishes = [];
+window.addEventListener("flourish", (e) => window.flourishes.push({ ...e.detail, at: performance.now() }));"""
+ASKED = "() => window.flourishes.filter((f) => f.kind)"

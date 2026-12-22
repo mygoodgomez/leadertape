@@ -1,6 +1,6 @@
 // The progress bar's sums (ticks.ts). The Dock icon's bar does the same ones, so what's checked here is what
 // mac/Tests/LeadertapeTests/DockTests.swift checks there, with the same numbers (there in seconds, here in ms): a
-// change to one is a change to both. tests/test_e2e.py checks what a browser draws by them (its `ticks_lit`).
+// change to one is a change to both. tests/test_e2e_files.py checks what a browser draws by them (its `ticks_lit`).
 
 import { expect, test } from "vitest";
 import { TickPacer, ticksLit } from "./ticks";
