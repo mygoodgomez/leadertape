@@ -60,19 +60,19 @@ need:
   engine's tests or the audio's own modules do; and the browser tests marked `looks` (how something looks or moves, or
   that playback never stands still), unless one of the files they name does, or they do. `./checks.sh --what FILE...`
   says what a change to those files runs. A change to `.github/`, `checks.sh`, `pyproject.toml` or `tests/conftest.py`
-  runs every part, and so does `main`. A new test of how something looks is marked with the files in `web/src` it's
-  of; a new test file of the audio goes in `checks.sh`'s `AUDIO_TESTS`.
+  runs every part. A new test of how something looks is marked with the files in `web/src` it's of; a new test file of
+  the audio goes in `checks.sh`'s `AUDIO_TESTS`.
 - **`mac/check.sh` needs the screen unlocked and no Leadertape open.** `checks.sh` asks first, and stops at once if not.
 - **`checks.sh` signs the app it builds ad hoc,** even where `LEADERTAPE_SIGN_IDENTITY` is set. `mac/build.sh` and
   `mac/check.sh` run by hand use that identity if it's there: unset it first, unless you're the maintainer.
-- **On GitHub, every push to `main` runs the checks too** (`.github/workflows/checks.yml`), on a clean machine with the
-  ffmpeg the app ships, side by side on several runners: the engine with the page's types and `swift test`, the browser
-  tests, the release tests and `site/check.sh`. A failed run shows on `main`'s commit. One whose jobs were only
-  cancelled, "not acquired by Runner", found no Mac free at GitHub: run those jobs again. Not on pull requests: a free
-  repo's macOS runners are few, so runs waited half an hour or more, or were cancelled before they started. To try a
-  pull request that isn't to be run on a Mac (one from a fork), push its commits to a branch here and run the workflow
-  by hand on that branch (Actions, Checks, Run workflow). On a runner two tests are skipped: writing AVIF (the app's
-  ffmpeg has no AV1 encoder), and a made file playing on (the note above it says why).
+- **On GitHub, the checks run by hand only** (`.github/workflows/checks.yml`: Actions, Checks, Run workflow), on a clean
+  machine with the ffmpeg the app ships, side by side on several runners: the engine with the page's types and
+  `swift test`, the browser tests, the release tests and `site/check.sh`. Run them on `main` before a release
+  (docs/releasing.md), and on a pull request that isn't to be run on a Mac (one from a fork), its commits pushed to a
+  branch here. Not on every push: a free repo's macOS runners are few, so runs failed with no test failing. One whose
+  jobs were only cancelled, "not acquired by Runner", found no Mac free at GitHub: run those jobs again. On a runner two
+  tests are skipped: writing AVIF (the app's ffmpeg has no AV1 encoder), and a made file playing on (the note above it
+  says why).
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
   by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
   pull request says which and why.

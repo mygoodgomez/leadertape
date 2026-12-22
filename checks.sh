@@ -9,7 +9,7 @@
 # What runs is chosen from what the pull request changes ("What a change runs", below; AGENTS.md's "Checking a change"
 # is the same in words): the suite, with the browser tests in Safari's engine; the page's types; the release tests; the
 # Swift tests and mac/check.sh; site/check.sh. Not the waiting tests three times: run those by hand when a test that
-# waits on something changes (AGENTS.md says how). Everything runs on main (.github/workflows/checks.yml).
+# waits on something changes (AGENTS.md says how). Everything runs before a release (docs/releasing.md).
 #
 # What doesn't get in another's way runs side by side: all but mac/check.sh, which plays a record in real time in the
 # app's own window, and so runs last, alone, on the app built beside the rest. Before anything, it's asked whether it

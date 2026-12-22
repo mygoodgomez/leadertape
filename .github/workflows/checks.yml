@@ -1,11 +1,13 @@
-# The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, for every push to main, or by hand. A pull
-# request's are run on the developer Mac by checks.sh, which posts "Checks on a Mac", the status the ruleset on main
-# requires: this run is what a clean machine makes of what landed, with the ffmpeg the app ships, and somewhere to try a
-# pull request that isn't to be run on the Mac (pushed to a branch here, Run workflow on it). Not on every pull request:
-# a free repo's few macOS runners kept runs waiting half an hour or more, and cancelled jobs before they started. A
-# failed job fails the run, which shows on main's commit. What no runner can do stays on the developer Mac: what's
+# The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, by hand only: Actions, Checks, Run workflow. A
+# pull request's are run on the developer Mac by checks.sh, which posts "Checks on a Mac", the status the ruleset on main
+# requires: a run here is what a clean machine makes of a branch, with the ffmpeg the app ships. For main before a
+# release (docs/releasing.md), and for a pull request that isn't to be run on the Mac (pushed to a branch here). A
+# failed job fails the run, which shows on the commit it ran on. What no runner can do stays on the developer Mac: what's
 # looked at by eye, a real interface, mac/check.sh until it's reliable here, and everything to do with signing and
 # releasing. No secrets: nothing here signs, releases or asks Discogs.
+#
+# Not on every push to main: a free repo's few macOS runners often had no Mac to give, and a run failed though no test
+# did, so a failure said nothing.
 #
 # Side by side: the engine, the browser tests in Safari's engine (split over two runners), and the release tests, each
 # on a runner of its own. The browser tests run one at a time on each: side by side on a runner's three cores, they
@@ -13,12 +15,9 @@
 #
 # Four macOS jobs, and no more than needed: GitHub runs five at once on a free public repo, and when it has no Mac to
 # give, a job waits 15 minutes and ends as cancelled ("The job was not acquired by Runner of type hosted"), and the run
-# as failed, though no test did. Ten of forty runs ended so in December 2026. Nothing here can make such a run say
-# otherwise: look at its jobs, and "Re-run failed jobs".
+# as failed. Nothing here can make such a run say otherwise: look at its jobs, and "Re-run failed jobs".
 name: Checks
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       what:
@@ -28,13 +27,13 @@ on:
         default: checks
 permissions:
   contents: read
-concurrency:                  # one run of a branch at a time; of several pushes waiting, the newest
+concurrency:                  # one run of a branch at a time; of several waiting, the newest
   group: checks-${{ github.ref }}
 
 jobs:
   engine:
     name: Engine
-    if: github.event_name == 'push' || inputs.what == 'checks'
+    if: inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -53,7 +52,7 @@ jobs:
 
   browsers:
     name: Browser tests, ${{ matrix.shard }}
-    if: github.event_name == 'push' || inputs.what == 'checks'
+    if: inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     strategy:
@@ -86,7 +85,7 @@ jobs:
 
   release:
     name: Release tests
-    if: github.event_name == 'push' || inputs.what == 'checks'
+    if: inputs.what == 'checks'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -102,7 +101,7 @@ jobs:
 
   site:
     name: Site
-    if: github.event_name == 'push' || inputs.what == 'checks'
+    if: inputs.what == 'checks'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -114,12 +113,12 @@ jobs:
           cache-dependency-path: site/package-lock.json
       - run: site/check.sh
 
-  # By hand only, and not required: mac/check.sh drives the real app in a window, on the pretend interface, which a
+  # Not part of the checks, each run by itself: mac/check.sh drives the real app in a window, on the pretend interface, which a
   # runner's logged-in session may or may not allow; and the tests that wait on something, three times over (AGENTS.md,
   # "After changing a test that waits on something").
   mac-check:
     name: mac/check.sh
-    if: github.event_name == 'workflow_dispatch' && inputs.what == 'mac-check'
+    if: inputs.what == 'mac-check'
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -130,7 +129,7 @@ jobs:
 
   waiting-tests:
     name: The waiting tests, three times
-    if: github.event_name == 'workflow_dispatch' && inputs.what == 'waiting-tests'
+    if: inputs.what == 'waiting-tests'
     runs-on: macos-26
     timeout-minutes: 60
     steps:
