@@ -508,7 +508,9 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
 - `live.py`: what a rip's page says while it records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
 - `wavfile.py`: the recording's 24-bit WAV, with its header kept up to date as it grows, RF64 past 4 GB, and the repair of one left unfinished.
+- `take.py`: what the server and the recording process both go by for a take: its hidden file's name, and auto-stop's wait.
 - `record_worker.py`: the recording process: PortAudio (or a file, for tests), the WAV and `live.py`, talking to the server in JSON lines.
+- `sound_types.py`: what's asked of the cleanup, the EQ and the loudness, and what's found in a recording, as plain types that need neither numpy nor scipy; the modules that work on the sound export them too. `sound_code.py`: the way in to those modules for what's loaded without them (a plan, the server, the command line), which import them from it inside the functions that work on the sound. So a rip is read, shown and converted without loading them, and the server starts without them: `serve` loads them in the background once it has answered.
 - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
 - `output.py`: what's made: the formats, bit depth, rate and level (`OutputSpec`), and the file and folder name templates.
 - `tagging.py`: the tags, written by one function per kind of file (ID3 in MP3, AIFF and WAV; Vorbis comments in FLAC; MP4 atoms in ALAC).
@@ -574,6 +576,7 @@ To run the tests nearest what you changed:
 | `reporting.py` | `test_reporting.py` |
 | `migrate.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
 | `clean.py`, `clicks.py` | `test_clean.py`, `test_clicks.py` |
+| `sound_types.py`, `sound_code.py` | `test_sound_code.py`, `test_plan.py`, `test_clean.py`, `test_server.py` |
 | `crackle.py` | `test_crackle.py` |
 | `limiter.py` | `test_limiter.py`, `test_loud.py` |
 | `levels.py` | `test_levels.py` |
@@ -581,7 +584,7 @@ To run the tests nearest what you changed:
 | `live.py` | `test_live.py` |
 | `recorded.py` | `test_recorded.py` |
 | `audio.py`, `track_edges.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
-| `wavfile.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
+| `wavfile.py`, `take.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
 | `coreaudio.py` | `test_coreaudio.py` (macOS only) |
 | `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
 | `server/views.py` | `test_views.py`, `test_server.py` |
