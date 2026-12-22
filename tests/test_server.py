@@ -495,8 +495,8 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     """A make stopped half-way leaves files of its own: the track it finished, and the one it was on, part-written.
     Trying it again replaces those without asking, but asks about any other file of those names: one it hadn't
     got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written anew."""
-    from leadertape import events, pipeline
-    real, hold = pipeline.encode_track, threading.Event()
+    from leadertape import encoding, events
+    real, hold = encoding.encode_track, threading.Event()
     hold.set()
 
     held_at = ["First"]
@@ -509,7 +509,7 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
                 events.checkpoint()
                 time.sleep(0.02)
         return real(it, *a, **k)
-    monkeypatch.setattr(pipeline, "encode_track", held)
+    monkeypatch.setattr(encoding, "encode_track", held)
     jobs = client.app.state.jobs
     job_id = start(client, tracklist_text=TRACKLIST)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"

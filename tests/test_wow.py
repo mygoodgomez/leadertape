@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from leadertape import audio, cli, events, pipeline, wow as W
+from leadertape import audio, checking, cli, events, pipeline, wow as W
 from conftest import offline
 from wowmusic import Wow, side_of_tracks, tone_3150, tone_wow, write_recording
 
@@ -258,13 +258,13 @@ def test_a_recordings_sides_are_its_positions_letters_or_where_the_music_stops()
     item = lambda pos, a, b, rel="r": SimpleNamespace(track=SimpleNamespace(position=pos) if pos is not None else None,
                                                      release_id=rel, segment=SimpleNamespace(
                                                          cut_start=a - 1, cut_end=b + 1, music_start=a, music_end=b))
-    by_letter = pipeline.sides([item("A1", 0, 100), item("A2", 102, 200), item("B1", 203, 300)], 5.0)
+    by_letter = checking.sides([item("A1", 0, 100), item("A2", 102, 200), item("B1", 203, 300)], 5.0)
     assert [(s.name, s.span, len(its)) for s, its in by_letter] == [("A", (4.0, 206.0), 2), ("B", (207.0, 306.0), 1)]
     assert by_letter[0][0].tracks == [(5.0, 105.0), (107.0, 205.0)]
-    by_gap = pipeline.sides([item("", 0, 100), item(None, 102, 200), item("", 220, 300)], 0.0)
+    by_gap = checking.sides([item("", 0, 100), item(None, 102, 200), item("", 220, 300)], 0.0)
     assert [(s.name, len(its)) for s, its in by_gap] == [("1", 2), ("2", 1)]
-    assert [s.name for s, _ in pipeline.sides([item("", 0, 100), item("", 102, 200)], 0.0)] == [""]
-    assert [pipeline.position_side(p) for p in ("B2", "a", "AA1", "1", "", "C 3")] == ["B", "A", "AA", "", "", ""]
+    assert [s.name for s, _ in checking.sides([item("", 0, 100), item("", 102, 200)], 0.0)] == [""]
+    assert [checking.position_side(p) for p in ("B2", "a", "AA1", "1", "", "C 3")] == ["B", "A", "AA", "", "", ""]
 
 
 # --- the time map and the resampler ---------------------------------------------------------------------------

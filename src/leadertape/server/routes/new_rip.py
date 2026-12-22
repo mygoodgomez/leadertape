@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from ... import LeadertapeError, audio, folders, inputs, links, musicbrainz, pipeline, search, tracklist
+from ... import LeadertapeError, audio, folders, inputs, links, musicbrainz, release_info, search, tracklist
 from .. import schemas
 from ..shared import Shared
 
@@ -177,7 +177,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         """For a typed list, the release ID tracks will look up, as it will find it (and then use, without asking
         again: `lookups`), and what to search for the others."""
         try:
-            rel, line = pipeline.lookup(body.text, rip_services(None))
+            rel, line = release_info.lookup(body.text, rip_services(None))
         except LeadertapeError as e:
             return {"found": None, "line": "", "problem": str(e)}
         if rel is None:

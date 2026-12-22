@@ -15,13 +15,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clicks, events, migrate, output, paths, speed, wow
-from .audio import Segment
+from . import LeadertapeError, clicks, events, migrate, output, paths, speed, track_edges, wow
 from .clean import CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
 from .speed import SpeedReading
+from .track_edges import Segment
 from .wow import TimeMap, WowReading
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
@@ -291,21 +291,21 @@ class Plan:
         return self._cached(peaks_only=True)[2]
 
     def _cached(self, peaks_only: bool):
-        from . import pipeline
+        from . import recording_cache             # (only when it's asked for: reading a plan doesn't need it)
         wanted = self.peaks_file if peaks_only else self.analysis_file
         if not (wanted and wanted.exists()) and not self.recording.is_file():
             raise LeadertapeError(f"Can't find “{self.recording.name}”.")
         self.cache.mkdir(parents=True, exist_ok=True)
-        return pipeline.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
+        return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
 
     def level_db(self) -> np.ndarray:
-        return audio.level_db(self.analysis())
+        return track_edges.level_db(self.analysis())
 
     def sound_db(self) -> tuple[np.ndarray, np.ndarray]:
-        """The levels for finding where tracks start and end (see `audio.sound_db`): all of it, and above
+        """The levels for finding where tracks start and end (see `track_edges.sound_db`): all of it, and above
         the groove's rumble, for where fade-outs end."""
         x = self.analysis()
-        return audio.sound_db(x), audio.sound_db(x, cutoff=audio.FADE_HZ)
+        return track_edges.sound_db(x), track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)
 
     # --- edits -------------------------------------------------------------------------------------
 
@@ -343,7 +343,7 @@ class Plan:
         lo, hi = self.track_bounds(index)
         # Splits sit on the 10 ms level frames, so an edge put where a split was just moved to can be a few ms
         # past it: within a frame, it goes to the split.
-        slack = 1 / audio.FPS + 0.001
+        slack = 1 / track_edges.FPS + 0.001
         for edge, t in edges.items():
             if edge not in ("start", "end"):
                 raise LeadertapeError(f"Unknown edge {edge!r}.")
@@ -388,8 +388,8 @@ class Plan:
 
     def resegment(self) -> None:
         sound, upper = self.sound_db()
-        segments = audio.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides, upper=upper,
-                                       offset=self.offset)
+        segments = track_edges.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides,
+                                             upper=upper, offset=self.offset)
         for it, seg in zip(self.items, segments):
             it.segment = seg
         for i, it in enumerate(self.items):
@@ -401,7 +401,7 @@ class Plan:
             # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off; nor is one
             # whose warning was dealt with.
             trimmed = it.trim_in is not None or it.trim_out is not None
-            warning = None if trimmed or ("cut_off", i) in self.report.settled else audio.cut_off_warning(seg)
+            warning = None if trimmed or ("cut_off", i) in self.report.settled else track_edges.cut_off_warning(seg)
             if warning:
                 text = f"“{it.out_title}” {warning}."
                 self.report.cut_off[i] = text
@@ -567,7 +567,7 @@ class Plan:
         self.options.clean = spec if spec and spec.any else None
         self.options.loud = loud
         self.report.cleanup_notes = []
-        sound = audio.sound_db(self.analysis()) if spec and spec.dehiss else None      # (about 0.4 s for 30 minutes)
+        sound = track_edges.sound_db(self.analysis()) if spec and spec.dehiss else None   # (about 0.4 s for 30 minutes)
         self.stages, self.gap, self.noise, self.report.chain = plan_chain(
             self.options.clean, loud, self.offset, [it.segment for it in self.items], sound,
             self.report.cleanup_notes)
@@ -738,8 +738,8 @@ class Plan:
             if ref:
                 it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
         # The cache as it is now, not as it was when the plan was saved: the saved paths aren't read
-        plan.cache = cache_folder(plan.checksum)
-        plan.analysis_file, plan.peaks_file = analysis_files(plan.cache, plan.offset)
+        plan.cache = paths.cache_folder(plan.checksum)
+        plan.analysis_file, plan.peaks_file = paths.analysis_files(plan.cache, plan.offset)
         return plan
 
     def save(self, path: Path) -> None:
@@ -750,17 +750,6 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
-
-
-def cache_folder(checksum: str) -> Path:
-    """The folder in the cache of the recording with this checksum."""
-    return paths.cache() / checksum[:16]
-
-
-def analysis_files(cache: Path, start: float) -> tuple[Path, Path]:
-    """A recording's analysis copy from `start`, and its waveform's peaks, in its `cache` folder (see
-    `pipeline.analysis_copy`)."""
-    return cache / f"analysis-{start:.3f}.npy", cache / f"peaks-{start:.3f}.npy"
 
 
 def mark_time(t: float) -> str:

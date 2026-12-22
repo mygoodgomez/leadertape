@@ -110,7 +110,7 @@ def catalogs() -> list[Catalog]:
 @dataclass
 class Services:
     catalogs: list[Catalog] = field(default_factory=list)
-    # The releases ID tracks' lookups found (pipeline.looked_up), kept a while, shared by every rip a server runs:
+    # The releases ID tracks' lookups found (release_info.looked_up), kept a while, shared by every rip a server runs:
     # the release the page says ID tracks will use is the one it uses, without asking again. None: not kept.
     lookups: dict | None = None
 

@@ -80,6 +80,10 @@ def emit(kind: str, text: str, *, step: str | None = None, fraction: float | Non
     _sink.get()(Event(kind, text, step, fraction, track, overall, lufs=lufs, clicks=clicks))
 
 
+def log(text: str, step: str | None = None, fraction: float | None = None, track: int | None = None) -> None:
+    emit("step" if step else "log", text, step=step, fraction=fraction, track=track)
+
+
 # --- how far the work in hand has got ------------------------------------------------------------------
 
 @contextmanager

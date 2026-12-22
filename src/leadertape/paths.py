@@ -52,6 +52,17 @@ def previews() -> Path:
     return cache() / "previews"
 
 
+def cache_folder(checksum: str) -> Path:
+    """The folder in the cache of the recording with this checksum."""
+    return cache() / checksum[:16]
+
+
+def analysis_files(cache: Path, start: float) -> tuple[Path, Path]:
+    """A recording's analysis copy from `start`, and its waveform's peaks, in its `cache` folder (see
+    `recording_cache.analysis_copy`)."""
+    return cache / f"analysis-{start:.3f}.npy", cache / f"peaks-{start:.3f}.npy"
+
+
 def env_file() -> Path:
     """Secrets, as NAME=value lines: DISCOGS_TOKEN."""
     return _env("LEADERTAPE_ENV", CHECKOUT / ".env" if in_checkout() else _support() / ".env")

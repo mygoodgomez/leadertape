@@ -51,6 +51,18 @@ def reveal(path: Path | str, *more: Path | str) -> None:
     subprocess.run(["open", "-R", str(path)], check=False)
 
 
+NOTIFY = ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Leadertape"', "-e", "end run"]
+
+
+def notify(text: str) -> None:
+    """Show a macOS notification. The text goes to osascript as an argument, never into the script, so any
+    character comes through as it is (AppleScript can't read the \\u escapes JSON gives an en dash or an accent).
+    Raises OSError if it can't be shown: no osascript (not a Mac), or osascript failed."""
+    done = subprocess.run(["osascript", *NOTIFY, "--", text], capture_output=True, text=True)
+    if done.returncode:
+        raise OSError(done.stderr.strip() or f"osascript stopped with {done.returncode}")
+
+
 def recording_date(path: Path) -> str:
     """The date in a name like '1-Audio 0001 [2026-12-03 105035].aif', else the file's modified date."""
     m = re.search(r"\[(\d{4}-\d{2}-\d{2})[ \]]", path.name)

@@ -435,7 +435,7 @@ Processed Rips (`folders.py`). The environment variables still move everything, 
   path that isn't whole, a file that isn't WAV, AIFF, FLAC or MP3 by its name, one that isn't there, one `audio.probe`
   can't read, and one a rip uses already ("“side-a.wav” is a rip already: “Artist – Album”."). It takes the release
   info in New rip's box, as an upload does. `ripWhereItIs` in `Home.tsx` calls it.
-- **The checksum.** `Job.checksum` is read in a thread of its own as the rip is made (`pipeline.recording_checksum`,
+- **The checksum.** `Job.checksum` is read in a thread of its own as the rip is made (`recording_cache.recording_checksum`,
   which ID'ing tracks then waits for rather than reading the file again); the plan keeps it too.
 - **A recording missing** (`JobManager.missing`: the rip has a recording, isn't recording, and the file isn't there),
   looked at each time the page asks, so a recording moved away or put back shows while the page is open. "ID tracks",

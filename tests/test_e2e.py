@@ -1666,10 +1666,10 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
     import threading
     from playwright.sync_api import expect
-    from leadertape import events, pipeline
+    from leadertape import encoding, events
     # The second track waits to be made until the make is stopped (or a while has gone by), so it's stopped there.
     go_on = threading.Event()
-    encode = pipeline.encode_track
+    encode = encoding.encode_track
 
     def held(it, *a, **k):
         if it.out_title == "Second":
@@ -1678,7 +1678,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
                 events.checkpoint()
         return encode(it, *a, **k)
 
-    monkeypatch.setattr(pipeline, "encode_track", held)
+    monkeypatch.setattr(encoding, "encode_track", held)
     plan_url = analysed(page, server, cleanup={"declick": "normal"})
     job = plan_url.split("/")[-2]
     page.get_by_role("button", name="Make MP3s").click()
@@ -3152,7 +3152,7 @@ def test_settings_and_offline(server, page):
 def notifying_server(offline_rip, tmp_path, monkeypatch):
     """A server that sends notifications, into `.sent` instead of macOS."""
     sent: list[str] = []
-    monkeypatch.setattr("leadertape.pipeline.notify", sent.append)
+    monkeypatch.setattr("leadertape.inputs.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
     app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
                      fake_input={"file": None})        # (no interface: see `server`)
@@ -4942,7 +4942,7 @@ def test_system_settings_in_the_words_of_the_macs_macos_in_the_browser(fake_host
     from playwright.sync_api import expect
     from leadertape import macos
     from leadertape.folders import shown
-    monkeypatch.setattr("leadertape.pipeline.notify", lambda text: None)     # (the test notification)
+    monkeypatch.setattr("leadertape.inputs.notify", lambda text: None)     # (the test notification)
     server = fake_host_folders_server
     vinyl = tmp_path / "Vinyl"
     vinyl.mkdir()

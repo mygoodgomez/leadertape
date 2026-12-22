@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import LeadertapeError, audio
+from . import LeadertapeError, track_edges
 
-FPS = audio.FPS
+FPS = track_edges.FPS
 NEVER = 1e6                 # a cost no choice can afford
 SPEEDS = (45 / (100 / 3), (100 / 3) / 45)   # a 45 played at 33⅓ runs 1.35 times as long; a 33⅓ played at 45, 0.74
 INNER_GAP = 4.0             # a clear gap left inside a track
@@ -48,7 +48,7 @@ class _Nodes:
 
 
 def choose(cands: list[Candidate], db: np.ndarray) -> Choice:
-    """The candidates on the recording whose level is `db` (frames at audio.FPS)."""
+    """The candidates on the recording whose level is `db` (frames at track_edges.FPS)."""
     m = len(cands)
     every = list(range(m))
     if m < 2 or not any(c.length for c in cands):
@@ -226,21 +226,21 @@ def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
 def quiet_points(db: np.ndarray, m: int) -> _Nodes:
     """The music's start, the quiet points that could be gaps between tracks, and the music's end."""
     n = len(db)
-    floor = audio.noise_floor(db)
-    half = audio.smooth_db(db, FPS // 2)
-    first = audio.onset_after(audio.smooth_db(db, 5), 0, max(floor + 20, -55.0))
+    floor = track_edges.noise_floor(db)
+    half = track_edges.smooth_db(db, FPS // 2)
+    first = track_edges.onset_after(track_edges.smooth_db(db, 5), 0, max(floor + 20, -55.0))
     if first is None:
         raise LeadertapeError("The recording is silent after the start point.")
-    first = audio.skip_lead_in(db, first, n)
-    last = audio.last_track_end(db, first, n, floor)
+    first = track_edges.skip_lead_in(db, first, n)
+    last = track_edges.last_track_end(db, first, n, floor)
     starts, stops, costs, clear = [first / FPS], [first / FPS], [0.0], [False]
     lo, hi = first + 10 * FPS, last - 10 * FPS
     if hi > lo:
-        for f in sorted(lo + j for j in audio.local_minima(half[lo:hi], 2 * FPS, count=max(60, 8 * m))):
+        for f in sorted(lo + j for j in track_edges.local_minima(half[lo:hi], 2 * FPS, count=max(60, 8 * m))):
             level = float(half[f])
-            thr = audio.split_threshold(level, audio.noise_ceiling(db, f))
-            stop = audio.track_end(db, max(first, f - 60 * FPS), f, thr, quiet=level)
-            start = audio.track_start(db, f, thr, min(last, f + 60 * FPS), quiet=level)
+            thr = track_edges.split_threshold(level, track_edges.noise_ceiling(db, f))
+            stop = track_edges.track_end(db, max(first, f - 60 * FPS), f, thr, quiet=level)
+            start = track_edges.track_start(db, f, thr, min(last, f + 60 * FPS), quiet=level)
             start = start if start is not None else f
             depth = level - floor
             starts.append(start / FPS)

@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 
-from ... import LeadertapeError, audio, clean, inputs, pipeline
+from ... import LeadertapeError, audio, clean, inputs, recording_cache, waveform
 from .. import schemas
 from ..shared import Shared
 from ..views import listening_spots
@@ -60,9 +60,9 @@ def add(app: FastAPI, shared: Shared) -> None:
 
     @app.get("/api/jobs/{job_id}/peaks")
     def peaks(job_id: str):
-        """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
+        """The waveform: int8 (min, max) pairs, each a level in dB (see waveform.waveform_for_page),
         PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level. Before the
-        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks).
+        tracks are found, the whole recording's, once it's in: made on the first ask (recording_cache.recording_peaks).
         After, the rip's, made again if the cache was emptied (Plan.peaks)."""
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
@@ -72,15 +72,15 @@ def add(app: FastAPI, shared: Shared) -> None:
             if job.status in ("new", "recording") or src is None or jobs.cant_read(job) or not src.is_file():
                 raise HTTPException(404, "No waveform yet.")
             offset = inputs.parse_time(job.settings.start)
-            peaks_file, gaps = pipeline.recording_peaks(src, offset), []
+            peaks_file, gaps = recording_cache.recording_peaks(src, offset), []
         else:
             segs = [it.segment for it in plan.items]
             gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
             peaks_file, offset = plan.peaks(), plan.offset     # (made again if the cache was emptied)
-        data, noise = pipeline.waveform_for_page(np.load(peaks_file), gaps)
+        data, noise = waveform.waveform_for_page(np.load(peaks_file), gaps)
         return Response(data, media_type="application/octet-stream", headers={
-            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(offset),
-            "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
+            "X-Peaks-Per-Second": str(recording_cache.PEAKS_PER_SECOND), "X-Peaks-Offset": str(offset),
+            "X-Peaks-Range-Db": str(waveform.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
             "Cache-Control": "no-cache"})
 
     @app.get("/api/jobs/{job_id}/audio")
