@@ -12,19 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import LeadertapeError, audio
+from .audio import Format
 from .tagging import safe_filename
-
-
-@dataclass(frozen=True)
-class Format:
-    key: str             # as the settings and --format name it
-    name: str            # for people: "AIFF"
-    plural: str          # "Make AIFFs"
-    ext: str
-    codec: str           # ffmpeg's encoder; a lossless one at {bits}
-    mime: str
-    lossless: bool = True
-
 
 FORMATS = {f.key: f for f in (
     Format("mp3", "MP3", "MP3s", ".mp3", "libmp3lame", "audio/mpeg", lossless=False),

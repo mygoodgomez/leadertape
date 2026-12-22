@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,12 +14,22 @@ from . import LeadertapeError, events
 if TYPE_CHECKING:
     import numpy as np
 
-    from .output import Format
-
 ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
 PEAK_TARGET_DB = -1.0       # loudest sample in each file, at the level "peak"
 AS_RECORDED_MAX_DB = -0.1   # at the level "as recorded", a track the EQ or cleanup takes louder than this is turned down to it
 SILENCE_DB = -180.0
+
+
+@dataclass(frozen=True)
+class Format:
+    """A kind of file `encode` makes (output.FORMATS has them all)."""
+    key: str             # as the settings and --format name it
+    name: str            # for people: "AIFF"
+    plural: str          # "Make AIFFs"
+    ext: str
+    codec: str           # ffmpeg's encoder; a lossless one at {bits}
+    mime: str
+    lossless: bool = True
 
 
 @functools.cache
@@ -146,7 +157,7 @@ def mp3_rate(sample_rate: int) -> int:
     return 44100 if sample_rate % 11025 == 0 else 48000
 
 
-def encode(src: Path, dest: Path, fmt: "Format", *, sample_rate: int, start: float | None = None,
+def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float | None = None,
            end: float | None = None, bits: int = 24, mp3: str = "320", gain_db: float = 0.0, fade_in: float = 0.0,
            fade_out: float = 0.0, duration: float | None = None, metadata: dict[str, str] | None = None) -> None:
     """Encode `src` (or its `start`..`end`, in seconds) to `dest` as `fmt` at `sample_rate`, turned up or down
