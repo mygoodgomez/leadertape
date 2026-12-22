@@ -459,8 +459,11 @@ export function ProgressBar({ fraction, label, stopped = false, className }: {
       timer = window.setTimeout(() => {
         frame = requestAnimationFrame(() => {
           pacer.step(performance.now());
-          flushSync(() => setLit(pacer.lit));
+          // The next step first, then the drawing: a report waiting to be drawn is drawn with this tick, and that
+          // starts the steps afresh (this effect again), ending the one set here. Set after, it would go on beside
+          // them, two ticks a frame.
           next();
+          flushSync(() => setLit(pacer.lit));
         });
       }, Math.max(0, due - performance.now()));
     };

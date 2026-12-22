@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from e2e import (ASKED, FLOURISHES_ASKED, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found, in_review,
-                 live_jobs, made, resize, shoot, shown_in_finder, until, until_idle)
+from e2e import (ASKED, FLOURISHES_ASKED, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
+                 in_review, live_jobs, made, resize, shoot, shown_in_finder, until, until_idle)
 
 
 def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
@@ -332,16 +332,19 @@ def test_a_progress_bar_fills_a_whole_tick_at_a_time_in_the_browser(server, page
 
 
 # Every count of ticks lit, in order, as the page changes it (each change's old value and the new: none missed even
-# if two came together) and as each frame is drawn, with the time (ms) of each.
+# if two came together) and as each frame is drawn, with the time (ms) of each; and each report, as the page has it
+# (aria-valuenow, at once), with the width lit then (px).
 WATCH_TICKS = """(bar) => {
   const lit = bar.firstElementChild.firstElementChild;
   const count = (style) => { const w = parseFloat(/width:\\s*([\\d.]+)px/.exec(style || "")?.[1] ?? "0");
                              return w > 0 ? Math.round((w + 2) / 6) : 0; };
-  const log = window.ticksSeen = { changes: [[count(lit.getAttribute("style")), performance.now()]], frames: [] };
+  const log = window.ticksSeen = { changes: [[count(lit.getAttribute("style")), performance.now()]], frames: [], reports: [] };
   new MutationObserver((records) => {
     for (const r of records) log.changes.push([count(r.oldValue), performance.now()]);
     log.changes.push([count(lit.getAttribute("style")), performance.now()]);
   }).observe(lit, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+  new MutationObserver(() => log.reports.push([bar.getAttribute("aria-valuenow"), lit.getBoundingClientRect().width]))
+    .observe(bar, { attributes: true, attributeFilter: ["aria-valuenow"] });
   const frame = (t) => { log.frames.push([Math.round((lit.getBoundingClientRect().width + 2) / 6), t]);
                          requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
@@ -373,13 +376,12 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
             assert time.monotonic() < deadline, (f, ticks_lit(f, n), lit())
             page.wait_for_timeout(20)
 
-    def report(f: float):
-        """`f` reported, and as soon as the page has it (aria-valuenow, at once), the ticks it shows."""
+    def report(f: float) -> float:
+        """`f` (another whole per cent) reported, and the ticks the page showed as it had it, by its own account: by
+        the time it's asked, a busy machine may have lit more."""
         jobs.update(job, overall=f)
-        return page.wait_for_function(
-            f"""(bar) => bar.getAttribute("aria-valuenow") === "{round(f * 100)}" &&
-                         {{ lit: bar.firstElementChild.firstElementChild.getBoundingClientRect().width }}""",
-            arg=bar.element_handle()).json_value()["lit"]
+        return page.wait_for_function("(now) => window.ticksSeen.reports.find(([was]) => was === now)",
+                                      arg=str(round(f * 100))).json_value()[1]
 
     shows(0.1)                                      # a bar that comes shows how far it has got
     bar.evaluate(WATCH_TICKS)
@@ -387,7 +389,7 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
     # once.
     for f in (0.105, 0.11):
         page.wait_for_timeout(1000)
-        report(f)
+        jobs.update(job, overall=f)
         shows(f)
     page.wait_for_timeout(1000)
     small = (ticks_lit(0.11, n) + 4.5) / n
@@ -425,6 +427,32 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
     times = [t for (k, t), (j, _) in zip(seen["changes"][1:], seen["changes"]) if k != j]
     assert all(b - a >= 25 for a, b in zip(times, times[1:])), min(b - a for a, b in zip(times, times[1:]))
     assert bar.evaluate(TICKS)["now"] == 2
+
+
+@pytest.mark.looks("ui.tsx")
+def test_a_report_drawn_with_a_tick_leaves_the_bar_a_tick_at_a_time_in_the_browser(server, page):
+    """A report that has come but isn't drawn yet as a tick is lit is drawn with that tick (React draws the two
+    together): the bar still goes on a tick at a time. (Two runs of steps went on side by side then, two ticks a
+    frame, until it had caught up.) On a busy Mac a report can wait like that: here every one does, React's own
+    messages to itself (how it puts off drawing) held 60 ms."""
+    page.add_init_script("""{ const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (...a) { setTimeout(() => post.apply(this, a), 60); }; }""")
+    jobs = live_jobs(server)
+    job, _ = found(page, server)
+    jobs.update(job, status="rendering", stage="render", overall=0.1)
+    resize(page, 1320)
+    page.goto(f"{server}#/rip/{job}")
+    bar = page.get_by_role("progressbar", name="Files made")
+    bar.evaluate(WATCH_TICKS)
+    for f in (0.3, 0.4, 0.5, 0.6):                  # each while the bar catches up on the one before
+        jobs.update(job, overall=f)
+        page.wait_for_timeout(300)
+    page.wait_for_function("(bar) => bar.getAttribute('aria-valuenow') === '60'", arg=bar.element_handle())
+    n = round((bar.evaluate("b => b.firstElementChild.getBoundingClientRect().width") + 2) / 6)
+    page.wait_for_function("n => window.ticksSeen.changes.at(-1)[0] === n", arg=ticks_lit(0.6, n))
+    frames = [k for k, _ in page.evaluate("window.ticksSeen.frames")]
+    rises = [(a, b) for a, b in zip(frames, frames[1:]) if a != b]
+    assert len(rises) > 50 and all(b == a + 1 for a, b in rises), [r for r in rises if r[1] != r[0] + 1]
 
 
 def test_a_make_waiting_its_turn_in_the_browser(server, page):
