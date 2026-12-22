@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="save what the cleanup took out of each track, in a removed/ folder, to listen to")
     cl.add_argument("--fix", action="append", choices=FIXES, default=[], metavar="WHAT",
                     help="wow: correct the once-a-turn wow of an off-centre record, on the sides where it's deep "
-                         "enough to hear; speed: correct the turntable's speed, as measured from the locked groove, "
+                         "enough to correct; speed: correct the turntable's speed, as measured from the locked groove, "
                          "when it's 0.1%% off or more (--dry-run says what each side measures)")
     cl.add_argument("--speed", type=speed_ratio, metavar="RATIO",
                     help="correct the turntable's speed by this ratio for every track, for a recording with no locked "

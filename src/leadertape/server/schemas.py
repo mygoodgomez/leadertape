@@ -775,7 +775,7 @@ class EqSettings(Out):
 
 class WowSettings(Out):
     """Correcting the off-centre wow (wow.py): whether it's on, and the sides it corrects: those whose wow was
-    measured, trusted and deep enough to hear ("" for a recording of one side). With none, it can't be turned on,
+    measured, trusted and deep enough to correct ("" for a recording of one side). With none, it can't be turned on,
     and `why` says so."""
     on: bool
     sides: list[str]
