@@ -16,8 +16,8 @@ private let hidden = "/private/var/folders/8x/abc123/T/AppTranslocation/5E2B4C1A
 @Test func whereItCanBeUpdatedNothingIsAsked() {
     #expect(placed("/Applications/Leadertape.app") == .fine)
     #expect(placed("/Users/kim/Applications/Leadertape.app") == .fine)
-    #expect(placed("/Users/kim/dev/vinylrip/dist/Leadertape.app") == .fine)              // a build in dist/
-    #expect(placed("/Users/kim/dev/vinylrip/worktrees/x/dist/Leadertape.app") == .fine)
+    #expect(placed("/Users/kim/dev/leadertape/dist/Leadertape.app") == .fine)              // a build in dist/
+    #expect(placed("/Users/kim/dev/leadertape/worktrees/x/dist/Leadertape.app") == .fine)
     #expect(placed("/Users/kim/Downloads/Leadertape.app") == .fine)     // not hidden by macOS: it can be updated there
     #expect(placed("/Volumes/Records/Leadertape.app") == .fine)          // a disk of the person's own, written to
     #expect(Placement.fine.words == nil)

@@ -70,10 +70,10 @@ def test_the_markdown_of_everything_at_once():
 def test_a_rip_made_with_a_limiter_no_longer_used_still_has_its_report(job):
     """A plan can name a limiter Leadertape no longer has: its report names it as saved, rather than failing."""
     plan = pipeline.analyse(job, offline())
-    for it, limiter in zip(plan.items, ("an-old-limiter", "vinylrip")):
+    for it, limiter in zip(plan.items, ("an-old-limiter", "leadertape")):
         it.limiter, it.limiting_db = limiter, 1.5
     r = reporting.gather(plan, dry_run=False)
-    assert [t.limiter for t in r.tracks] == ["an-old-limiter", "Leadertape's true-peak limiter"]     # (its old name)
+    assert [t.limiter for t in r.tracks] == ["an-old-limiter", "Leadertape's true-peak limiter"]
     assert clean.limiter_name("something else") == "something else"
     assert reporting.markdown(r).startswith("# Leadertape: ")      # and it writes out
 

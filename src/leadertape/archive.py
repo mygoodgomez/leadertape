@@ -18,7 +18,6 @@ from .plan import Plan, Report, relative
 CUE_FPS = 75             # a cue sheet's frames per second
 CUE_TYPES = {".aif": "AIFF", ".aiff": "AIFF", ".mp3": "MP3"}      # WAVE for the rest, FLAC among them, as is the custom
 MARK = 'REM COMMENT "Leadertape '
-OLD_NAME = "vinylrip"    # the app's name until December 2026: what it wrote then is its own too
 
 
 def names(recording: Path) -> tuple[Path, Path]:
@@ -33,13 +32,13 @@ def written(recording: Path) -> list[Path]:
     out = []
     try:
         text = cue.read_text()
-        if (MARK in text or f'REM COMMENT "{OLD_NAME} ' in text) and f"FILE {_quote(recording.name)} " in text:
+        if MARK in text and f"FILE {_quote(recording.name)} " in text:
             out.append(cue)
     except (OSError, ValueError):
         pass
     try:
         doc = json.loads(splits.read_text())
-        if ("leadertape" in doc or OLD_NAME in doc) and doc.get("recording") == recording.name:
+        if "leadertape" in doc and doc.get("recording") == recording.name:
             out.append(splits)
     except (OSError, ValueError, TypeError, AttributeError):
         pass
