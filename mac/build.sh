@@ -151,6 +151,10 @@ rm -rf "$P"/bin/{idle3*,pip*,pydoc3*,python3*-config} "$P"/include "$P"/share "$
        "$P"/lib/{tcl,tk,itcl,thread,libtcl}* "$P"/lib/libpython3*.dylib \
        "$P"/lib/python3.13/{config-3.13-darwin,ensurepip,idlelib,tkinter,turtledemo,turtle.py} \
        "$P"/lib/python3.13/lib-dynload/_tkinter.*
+# The packages' command line programs (uvicorn, f2py and so on, and Leadertape's own), which only start where they were
+# installed, and pip's note of the wheel Leadertape came from: the app runs python3 alone, and each names this folder.
+find "$P/bin" -type f -not -name python3.13 -delete
+rm -f "$SITE"/leadertape-*.dist-info/direct_url.json
 find "$SITE" -type d -name tests -prune -exec rm -rf {} +
 # GCC's runtime libraries, which scipy's wheel carries in scipy/.dylibs (libgfortran, libquadmath, libgcc_s), and
 # scipy.odr, the only part of scipy that links them (issue #22). Leadertape never imports scipy.odr, so they're never
@@ -210,6 +214,7 @@ if [ -n "$CHECK_HOOKS" ]; then
 fi
 swift build "${SWIFT[@]}" 2>&1 | grep -v "search path .* not found" | tail -1
 cp "$(swift build "${SWIFT[@]}" --show-bin-path)/Leadertape" "$APP/Contents/MacOS/Leadertape"
+strip -S "$APP/Contents/MacOS/Leadertape"        # where each file was built, for a debugger; a crash report's names stay
 sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" -e "s/@MACOS@/$MACOS/" -e "s|@SPARKLE_KEY@|$SPARKLE_KEY|" \
     Info.plist.in > "$APP/Contents/Info.plist"
 [ -z "$CHECK_HOOKS" ] || /usr/libexec/PlistBuddy -c "Add :LeadertapeCheckHooks bool true" "$APP/Contents/Info.plist"
@@ -300,6 +305,13 @@ It's made with these, each under its own licence, in the folder named:
 - Sparkle-LICENSE.txt: Sparkle, which updates the app, under the MIT License (with the licences of what it's made
   with, in the same file).
 EOF
+
+# Where it was built is nobody else's business.
+if named=$(grep -rlF -- "$ROOT" "$APP"); then
+  echo "The app names the folder it was built in, $ROOT, in:" >&2
+  echo "$named" >&2
+  exit 1
+fi
 
 say "Signed, inside out, with the hardened runtime"
 IDENTITY=${LEADERTAPE_SIGN_IDENTITY:--}

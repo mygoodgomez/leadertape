@@ -622,7 +622,8 @@ ffmpeg and ffprobe 47, the rest of Python and its packages about 47.
 - **Python** from python-build-standalone, pinned and checked against the checksum in the script. The dependencies come
   from `mac/requirements.lock`, which pins each to the very file by its hash; `mac/build.sh lock` writes it, for Apple
   silicon and the oldest macOS, at the versions in `.venv` (the ones the tests run with): run it after changing a
-  dependency, and commit the lock. Taken out: pip, Tk and its libraries, IDLE, the headers, the dependencies' tests,
+  dependency, and commit the lock. Taken out: pip, Tk and its libraries, IDLE, the headers, the dependencies' tests and
+  command line programs (which name the folder the app was built in: `mac/build.sh` refuses if anything in it does),
   sounddevice's PortAudio for Windows, and scipy.odr with the GCC runtime libraries scipy's wheel carries for it
   (libgfortran, libquadmath, libgcc_s), which nothing else links and Leadertape never loads: so no source of GCC's is
   owed beside a release. `mac/build.sh` refuses if anything else in scipy, or another package, comes to link them.
