@@ -40,7 +40,7 @@ def _plan_3(d: dict) -> dict:
     """3: decrackle is Leadertape's own (crackle.py), not a plugin or ffmpeg's stand-in for it, and there's no
     backend to choose. A plan set to decrackle gets its stages planned again, which can also leave its dehiss
     as asked (the stand-in was folded into it) and no gap to learn from (when the stand-in needed one alone)."""
-    from . import clean
+    from . import sound_types
 
     options = {**d.get("options", {})}
     spec = options.get("clean")
@@ -51,9 +51,9 @@ def _plan_3(d: dict) -> dict:
     d = {**d, "options": options}
     if not spec.get("decrackle"):
         return d
-    fields = {k: v for k, v in spec.items() if k in clean.CleanSpec.__dataclass_fields__}
+    fields = {k: v for k, v in spec.items() if k in sound_types.CleanSpec.__dataclass_fields__}
     fields["tracks"] = set(fields["tracks"]) if fields.get("tracks") else None
-    stages = clean.plan(clean.CleanSpec(**fields), [])
+    stages = sound_types.plan_stages(sound_types.CleanSpec(**fields), [])
     dehiss = any(s.step == "dehiss" for s in stages)
     report = {**d.get("report", {})}
     rest = [line for line in report.get("chain", []) if not line.startswith(STEP_LINES)
@@ -72,7 +72,7 @@ def _plan_4(d: dict) -> dict:
     """4: declick finds clicks by what the music can't explain, and its levels are how far above that (`k`), not
     dB over the level around a spike (`threshold_db`). A plan set to declick keeps its level by name: its stage
     and its report's chain line follow."""
-    from . import clicks
+    from . import sound_types
 
     stages, lines = [], {}
     for st in d.get("stages", []):
@@ -81,8 +81,8 @@ def _plan_4(d: dict) -> dict:
             db = float(params["threshold_db"])
             name = DECLICK_LEVELS.get(db) or min(DECLICK_LEVELS.items(), key=lambda kv: abs(kv[0] - db))[1]
             old = f"declick (Leadertape: threshold_db {params['threshold_db']})"
-            st = {**st, "params": {"k": clicks.LEVELS[name]}}
-            lines[old] = f"declick (Leadertape: k {clicks.LEVELS[name]})"
+            st = {**st, "params": {"k": sound_types.CLICK_LEVELS[name]}}
+            lines[old] = f"declick (Leadertape: k {sound_types.CLICK_LEVELS[name]})"
         stages.append(st)
     if not lines:
         return d
@@ -93,16 +93,16 @@ def _plan_4(d: dict) -> dict:
 
 def _plan_5(d: dict) -> dict:
     """5: dehiss is Leadertape's own (hiss.py), learned from the plan's stretch of groove noise. A plan with no such
-    stretch keeps ffmpeg's afftdn with its built-in profile (`clean.without_gap`). Its report's chain line follows."""
-    from . import clean
+    stretch keeps ffmpeg's afftdn with its built-in profile (`sound_types.without_gap`). Its report's chain line follows."""
+    from . import sound_types
 
     stages, lines = [], {}
     for st in d.get("stages", []):
         if st.get("step") == "dehiss":
-            old = clean.Stage(**st)
-            new = clean.Stage("dehiss", "hiss", {"nr": float(st.get("params", {}).get("nr", 8.0))})
+            old = sound_types.Stage(**st)
+            new = sound_types.Stage("dehiss", "hiss", {"nr": float(st.get("params", {}).get("nr", 8.0))})
             if not d.get("gap"):
-                new = clean.without_gap(new)
+                new = sound_types.without_gap(new)
             lines[old.describe()] = new.describe()
             st = dataclasses.asdict(new)
         stages.append(st)

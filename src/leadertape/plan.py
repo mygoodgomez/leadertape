@@ -2,6 +2,10 @@
 
 Between the two it can be saved as JSON, looked at, and edited (a split moved, a tag corrected), so a
 person can review the work before anything is encoded. The CLI runs both halves back to back.
+
+A plan is read, shown, changed and saved without the code that works on the sound (numpy, scipy and what's built on them:
+see sound_code.py). Only the methods that look at the recording itself, as an edge or a mark is set, or a cleanup planned,
+load it, so they import it themselves.
 """
 
 import dataclasses
@@ -13,16 +17,18 @@ import typing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import numpy as np
-
-from . import LeadertapeError, clicks, events, migrate, output, paths, speed, track_edges, wow
-from .clean import CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats
+from . import LeadertapeError, events, migrate, output, paths
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
-from .speed import SpeedReading
-from .track_edges import Segment
-from .wow import TimeMap, WowReading
+from .sound_types import (MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, LoudSpec, Marked, NoiseMap, Segment,
+                          SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, signed_speed, speed_mismatch,
+                          turntable_warning, wow_warning)
+
+if typing.TYPE_CHECKING:
+    import numpy as np
+
+    from .wow import TimeMap
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
 # ("preview" is only in rips made before previews were removed: "No preview audio for …".)
@@ -113,8 +119,8 @@ class Mark:
     found there (None: nothing stood out). A better search later can look again in the same stretch."""
     at: float
     search: tuple[float, float]
-    found: clicks.Marked | None = None
-    version: int = clicks.MARK_VERSION
+    found: Marked | None = None
+    version: int = MARK_VERSION
 
 
 @dataclass
@@ -281,7 +287,7 @@ class Plan:
 
     # --- the recording's cached files ---------------------------------------------------------------
 
-    def analysis(self) -> np.ndarray:
+    def analysis(self) -> "np.ndarray":
         """The recording's analysis copy, made again from the recording if it's gone from the cache (macOS may
         empty it, and a Mac restored from a backup has none). That takes a while for a long recording."""
         return self._cached(peaks_only=False)[0]
@@ -291,19 +297,21 @@ class Plan:
         return self._cached(peaks_only=True)[2]
 
     def _cached(self, peaks_only: bool):
-        from . import recording_cache             # (only when it's asked for: reading a plan doesn't need it)
+        from .sound_code import recording_cache
         wanted = self.peaks_file if peaks_only else self.analysis_file
         if not (wanted and wanted.exists()) and not self.recording.is_file():
             raise LeadertapeError(f"Can't find “{self.recording.name}”.")
         self.cache.mkdir(parents=True, exist_ok=True)
         return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
 
-    def level_db(self) -> np.ndarray:
+    def level_db(self) -> "np.ndarray":
+        from .sound_code import track_edges
         return track_edges.level_db(self.analysis())
 
-    def sound_db(self) -> tuple[np.ndarray, np.ndarray]:
+    def sound_db(self) -> "tuple[np.ndarray, np.ndarray]":
         """The levels for finding where tracks start and end (see `track_edges.sound_db`): all of it, and above
         the groove's rumble, for where fade-outs end."""
+        from .sound_code import track_edges
         x = self.analysis()
         return track_edges.sound_db(x), track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)
 
@@ -338,6 +346,7 @@ class Plan:
         recording file, or None to go back to the automatic point (the music ± a little silence)."""
         if not 0 <= index < len(self.items):
             raise LeadertapeError(f"There's no track {index}.")
+        from .sound_code import track_edges
         it = self.items[index]
         before = (it.trim_in, it.trim_out)
         lo, hi = self.track_bounds(index)
@@ -387,6 +396,7 @@ class Plan:
         seg.music_end = min(max(seg.music_end, seg.music_start), seg.cut_end)
 
     def resegment(self) -> None:
+        from .sound_code import track_edges
         sound, upper = self.sound_db()
         segments = track_edges.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides,
                                              upper=upper, offset=self.offset)
@@ -433,7 +443,6 @@ class Plan:
         LENGTH_NOTE_S: a sign the turntable's speed is off, or the release's times are. Lengths are the
         files', from each track's in point to its out point (with the speed corrected, if it is), so it follows them
         as they're set. A reading from the locked groove says which it is."""
-        from .rig import speed_mismatch
         if speed_mismatch(self.items):
             return None                     # the wrong speed altogether, which is a thing to check
         diffs = [self.made_diff(i) for i, it in enumerate(self.items) if it.segment.reference]
@@ -445,12 +454,12 @@ class Plan:
         said = (f"Every track is {span} {'longer' if longer else 'shorter'} than the release says, from its start "
                 "to its end.")
         readings = self.speed_readings
-        agreed = speed.agree(readings)
+        agreed = agreed_speed(readings)
         if not readings and not self.options.speed:
             return (f"{said} The release's times may be off, or the turntable may run a little "
                     f"{'slow' if longer else 'fast'}: check the pitch if it matters. Let the needle ride the locked "
                     "groove for 15 seconds at the end of a side, and Leadertape measures the speed itself.")
-        if not self.options.speed and agreed is not None and abs(agreed - 1) < speed.THRESHOLD:
+        if not self.options.speed and agreed is not None and abs(agreed - 1) < SPEED_THRESHOLD:
             return (f"{said} The turntable's speed was right (measured from the locked groove), so the release's "
                     "times are off.")
         if any(self.speed_fix(i) for i in range(len(self.items))):
@@ -468,9 +477,9 @@ class Plan:
         """The things to check that a correction turned on deals with: a side's wow, with Wow on, and the
         turntable's speed, with Turntable speed on. They're no longer to check while it's on (Notes still says what
         was measured), and are again if it's turned off."""
-        done = {t for r in self.wow_sides() if (t := wow.warning(r))} if self.options.fix_wow else set()
+        done = {t for r in self.wow_sides() if (t := wow_warning(r))} if self.options.fix_wow else set()
         if self.options.fix_speed:
-            done |= {t for r in self.speed_readings if (t := speed.warning(r))}
+            done |= {t for r in self.speed_readings if (t := turntable_warning(r))}
         return done
 
     def to_check(self) -> list[tuple[str, Check]]:
@@ -498,6 +507,7 @@ class Plan:
         added."""
         if self.track_at(at) is None:
             raise LeadertapeError("A click is cleaned inside a track: mark one between a track's start and end.")
+        from .sound_code import clean, clicks
         sr, duration = self.info["sample_rate"], self.info["duration"]
         s0, s1 = max(0.0, min(search)), min(duration, max(search))
         if not 0 < s1 - s0 <= MARK_SEARCH:
@@ -505,8 +515,7 @@ class Plan:
         a, b = round(s0 * sr), round(s1 * sr)
         ctx = round(clicks.CONTEXT * sr)
         lo, hi = max(0, a - ctx), min(round(duration * sr), b + ctx)
-        from .clean import read_segment
-        found = clicks.find_marked(read_segment(self.recording, lo / sr, hi / sr, self.info), sr, lo, (a, b))
+        found = clicks.find_marked(clean.read_segment(self.recording, lo / sr, hi / sr, self.info), sr, lo, (a, b))
         if found:
             same = next((m for m in self.marks if m.found and m.found.start < found.end and found.start < m.found.end),
                         None)
@@ -524,7 +533,7 @@ class Plan:
         """Whether marked clicks are cleaned: while Clicks is on, at any level, Only marked too."""
         return bool(self.options.clean and self.options.clean.declick)
 
-    def marked(self) -> list[clicks.Marked]:
+    def marked(self) -> list[Marked]:
         """The marked clicks to clean: found, in a track (where they are now: a start or end moved since can leave
         one outside), and a track that's cleaned, while Clicks is on."""
         if not self.cleans_marks():
@@ -563,12 +572,12 @@ class Plan:
 
     def set_cleanup(self, spec: CleanSpec | None, loud: LoudSpec | None) -> None:
         """Change the cleanup and loudness settings; the stages are planned again."""
-        from .clean import plan_chain
+        from .sound_code import clean, track_edges
         self.options.clean = spec if spec and spec.any else None
         self.options.loud = loud
         self.report.cleanup_notes = []
         sound = track_edges.sound_db(self.analysis()) if spec and spec.dehiss else None   # (about 0.4 s for 30 minutes)
-        self.stages, self.gap, self.noise, self.report.chain = plan_chain(
+        self.stages, self.gap, self.noise, self.report.chain = clean.plan_chain(
             self.options.clean, loud, self.offset, [it.segment for it in self.items], sound,
             self.report.cleanup_notes)
 
@@ -589,25 +598,27 @@ class Plan:
         mid = self.offset + (seg.cut_start + seg.cut_end) / 2
         return next((r for r in self.wow if r.span[0] <= mid <= r.span[1]), None)
 
-    def time_map(self, index: int) -> TimeMap | None:
+    def time_map(self, index: int) -> "TimeMap | None":
         """How track `index` is resampled as it's made: by the turntable's speed when that's being corrected, and
         through its side's wow when that is, else not at all (None). One map, so a side with both is resampled once."""
         r = self.wow_of(index) if self.options.fix_wow else None
         r = r if r is not None and r.fixable else None
         s = self.speed_fix(index) or 1.0
-        return TimeMap(speed=s, wow=r) if r is not None or s != 1.0 else None
+        if r is None and s == 1.0:
+            return None
+        from .sound_code import wow
+        return wow.TimeMap(speed=s, wow=r)
 
     def speed_of(self, index: int) -> float | None:
         """The turntable's speed for track `index`, as given or measured, whether it's corrected or not: when every
         reading agrees, theirs, for every track; when they don't (the pitch was moved between sides), the reading
         after the track on its side; None when there's none, or the record was played at the wrong speed
-        altogether (`rig.speed_mismatch`), which no correction puts right."""
+        altogether (`speed_mismatch`), which no correction puts right."""
         if self.options.speed:
             return self.options.speed
-        from .rig import speed_mismatch
         if not self.speed_readings or speed_mismatch(self.items):
             return None
-        agreed = speed.agree(self.speed_readings)
+        agreed = agreed_speed(self.speed_readings)
         if agreed is not None:
             return agreed
         seg = self.items[index].segment
@@ -618,7 +629,7 @@ class Plan:
         """The speed track `index` is corrected by, as it's made: when the correction is on, and it's off by enough
         (or was given)."""
         s = self.speed_of(index) if self.options.fix_speed or self.options.speed else None
-        if s is None or s == 1.0 or (not self.options.speed and abs(s - 1) < speed.THRESHOLD):
+        if s is None or s == 1.0 or (not self.options.speed and abs(s - 1) < SPEED_THRESHOLD):
             return None
         return s
 
@@ -626,7 +637,6 @@ class Plan:
         """Why the speed can't be corrected, or None when it can: there's a reading off by enough."""
         if self.options.speed:
             return None
-        from .rig import speed_mismatch
         if not self.speed_readings:
             return NO_SPEED_READING
         if speed_mismatch(self.items):
@@ -641,11 +651,11 @@ class Plan:
         if self.speed_why():
             return None
         if self.options.speed:
-            return speed.signed(self.options.speed)
-        agreed = speed.agree(self.speed_readings)
+            return signed_speed(self.options.speed)
+        agreed = agreed_speed(self.speed_readings)
         if agreed is not None:
-            return speed.signed(agreed)
-        return ", ".join(speed.signed(r.speed) + (f" on side {r.side}" if r.side else "")
+            return signed_speed(agreed)
+        return ", ".join(signed_speed(r.speed) + (f" on side {r.side}" if r.side else "")
                          for r in self.speed_readings if r.fixable)
 
     def set_speed(self, on: bool) -> None:
@@ -775,10 +785,9 @@ def _dump(v):
         return sorted(_dump(x) for x in v)
     if isinstance(v, (list, tuple)):
         return [_dump(x) for x in v]
-    if isinstance(v, np.ndarray):
-        return None
-    if isinstance(v, np.generic):
-        return v.item()
+    if hasattr(v, "dtype"):         # numpy's, so it's loaded: an array isn't saved, and a number is as Python's own
+        import numpy as np
+        return None if isinstance(v, np.ndarray) else v.item()
     return v
 
 
@@ -800,8 +809,6 @@ def _load(tp, v):
         return {(int(k) if kt is int else float(k) if kt is float else k): _load(vt, x) for k, x in v.items()}
     if tp is Path:
         return Path(v)
-    if tp is np.ndarray:
-        return None
     if dataclasses.is_dataclass(tp):
         hints = typing.get_type_hints(tp)
         return tp(**{f.name: _load(hints[f.name], v[f.name])
