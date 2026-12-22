@@ -11,15 +11,6 @@
       // src/theme.ts's, which keeps it right after this (same key; System is no key).
       (function () {
         var choice = null;
-        // What this browser kept (the theme, the sidebar, a rip's EQ) under the app's name until December 2026.
-        try {
-          Object.keys(localStorage).forEach(function (old) {
-            if (!/^vinylrip[-.]/.test(old)) return;
-            var key = old.replace("vinylrip", "leadertape");
-            if (localStorage.getItem(key) === null) localStorage.setItem(key, localStorage.getItem(old));
-            localStorage.removeItem(old);
-          });
-        } catch (e) {}
         try { choice = localStorage.getItem("leadertape-theme"); } catch (e) {}
         var scheme = choice === "light" || choice === "dark" ? choice
           : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
