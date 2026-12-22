@@ -127,6 +127,16 @@ def test_system_settings_in_the_words_of_the_macs_macos_in_the_browser(fake_host
     page.goto(server + "#/settings/notifications")
     page.get_by_role("button", name="Send a test notification").click()
     expect(page.get_by_text("Sent. If nothing appeared, look in System Settings › Notifications › Leadertape.")).to_be_visible()
+    # Sent before the page has heard which macOS it is: where to look is added once it has.
+    system = []
+    page.route("**/api/system", lambda route: system.append(route))
+    page.reload()
+    page.get_by_role("button", name="Send a test notification").click()
+    expect(page.get_by_role("main").get_by_text("Sent.", exact=True)).to_be_visible()
+    for route in system:
+        route.continue_()
+    page.unroute("**/api/system")
+    expect(page.get_by_text("Sent. If nothing appeared, look in System Settings › Notifications › Leadertape.")).to_be_visible()
     page.goto(server + "#/")
     page.evaluate("window.leadertapeHost.refuseMicrophone()")
     expect(page.get_by_role("button", name="Ask for permission again")).to_have_attribute(

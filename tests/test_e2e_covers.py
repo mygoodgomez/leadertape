@@ -292,8 +292,12 @@ def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path,
         f"Artist: TEST Artist\nAlbum: TEST EP\nArt: {art}\n\nA1  First   0:35\nA2  Second  0:20\n"})
     assert r.ok, r.text()
     until(page, server, r.json()["id"], "review", timeout=60)
-    for where in (f"#/rip/{r.json()['id']}", "#/rips"):
+    # (Each page once it's come: the rip's shows its name and cover first, then its review; and its covers are there
+    # still for a moment on the way to Rips.)
+    for where, there in ((f"#/rip/{r.json()['id']}", in_review(page)),
+                         ("#/rips", page.get_by_role("heading", name="Rips", exact=True))):
         page.goto(server + where)
+        expect(there).to_be_visible()
         covers = page.locator(".cover")
         expect(page.get_by_role("main").locator(".cover[data-dither=done]").first).to_be_visible()
         expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)

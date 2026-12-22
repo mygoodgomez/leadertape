@@ -94,6 +94,31 @@ QUIET = """(() => {
   };
 })()"""
 
+# The page's frames, by a timer, for a test of how something moves: page.add_init_script(FRAMES_BY_TIMER). What the page
+# moves, it moves as the browser gives it a frame, and with the Mac busy WebKit can give it none for 0.2 to 0.4 s, while
+# its timers run on time and any sound, and the sound's clock, go on. A playhead stands still then, and jumps to where
+# the sound is, whatever the page does. By a timer, it stands still only if the page doesn't draw it, or what it's drawn
+# from stands still. As in a real frame, everything asked for by then is called together.
+FRAMES_BY_TIMER = """(() => {
+  const asked = new Map();
+  let last = 0, due = false;
+  const frame = () => {
+    due = false;
+    const now = performance.now();
+    for (const id of [...asked.keys()]) {
+      const draw = asked.get(id);
+      if (!asked.delete(id)) continue;          // (cancelled by one before it)
+      try { draw(now); } catch (e) { reportError(e); }
+    }
+  };
+  window.requestAnimationFrame = (draw) => {
+    if (!due) { due = true; setTimeout(frame, 16); }
+    asked.set(++last, draw);
+    return last;
+  };
+  window.cancelAnimationFrame = (id) => { asked.delete(id); };
+})()"""
+
 # Copied from a Discogs page: the whole release, of which the recording has A1 and B1.
 PAGE = """TEST Artist – TEST EP
 Label:
@@ -422,6 +447,15 @@ def made(page, server, token=None, **edit) -> str:
     page.goto(f"{server}#/rip/{job}")
     expect(files_box(page).get_by_role("listitem")).to_have_count(2)
     return f"{server}api/jobs/{job}/plan"
+
+
+def made_seen(page, server, job):
+    """Wait until the server has heard that the success screen of `job`, on the page, has been seen: the rip opens to
+    its review after that, and to the success screen again before it."""
+    deadline = time.monotonic() + 10
+    while not live_jobs(server).get(job).made_seen:
+        assert time.monotonic() < deadline, "the success screen wasn't said to be seen"
+        page.wait_for_timeout(50)
 
 
 def files_box(page):

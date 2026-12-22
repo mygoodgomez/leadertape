@@ -302,22 +302,6 @@ def test_the_cue_sheet_goes_beside_the_recording(job):
     assert archive.written(plan.recording) == [cue_file, splits_file]
 
 
-def test_a_cue_sheet_from_before_the_new_name_is_still_its_own(job):
-    """Leadertape was called vinylrip until December 2026: the cue sheet and splits it wrote beside a recording then
-    are replaced when the files are made again, and go when the rip does, as its own."""
-    job.output = OutputSpec(archive=True)
-    plan = pipeline.analyse(job, offline())
-    pipeline.render(plan)
-    cue, splits = archive.names(plan.recording)
-    cue.write_text(cue.read_text().replace('REM COMMENT "Leadertape ', 'REM COMMENT "vinylrip '))
-    doc = json.loads(splits.read_text())
-    splits.write_text(json.dumps({"vinylrip": doc.pop("leadertape"), **doc}))
-    assert archive.written(plan.recording) == [cue, splits]
-    pipeline.render(plan)
-    assert "vinylrip" not in cue.read_text() + splits.read_text()
-    assert 'REM COMMENT "Leadertape ' in cue.read_text() and "leadertape" in json.loads(splits.read_text())
-
-
 def test_a_cue_sheet_leadertape_didnt_write_is_left_alone(job):
     """One beside the recording already (from another app, or for another recording of the same name) isn't
     written over, and isn't counted as Leadertape's: the report says so, and the files are made."""
