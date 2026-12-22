@@ -34,14 +34,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import (LeadertapeError, archive, art, audio, clean, events, fitting, folders, inputs, links, metadata, migrate,
-               paths, pipeline, recording_cache)
+from .. import LeadertapeError, archive, art, audio, events, folders, inputs, links, metadata, migrate, paths
 from .. import tracklist as leadertape_tracklist
-from ..clean import CleanSpec, LoudSpec
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..output import OutputSpec
 from ..plan import Options, Plan
 from ..services import Services
+from ..sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
 from .notices import Notifier, rip_name
 
 ACTIVE = ("queued", "analysing", "rendering")                     # the worker's
@@ -79,13 +78,13 @@ class Settings:
     loud_max_gr_db: float = 4.0      # at most this much limiting
     output: OutputSpec = field(default_factory=OutputSpec)     # the formats, level and names
 
-    def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:   # (`clean` here would be the field)
-        if self.clean != "none" and self.clean not in clean.PRESETS:
+    def specs(self) -> tuple[CleanSpec | None, LoudSpec | None]:
+        if self.clean != "none" and self.clean not in PRESETS:
             raise LeadertapeError(f"Unknown cleanup preset {self.clean!r}.")
-        spec = clean.CleanSpec(**clean.PRESETS.get(self.clean, {}))
+        spec = CleanSpec(**PRESETS.get(self.clean, {}))
         if self.derumble is not None:            # the rumble filter and mono bass, laid over the preset
             spec.derumble = self.derumble
-        clean.check_mono_bass(self.mono_bass)
+        check_mono_bass(self.mono_bass)
         spec.mono_bass = self.mono_bass
         loud = None
         if self.loud:
@@ -93,7 +92,7 @@ class Settings:
                 raise LeadertapeError("The loudness target must be between -20 and -5 LUFS.")
             if not 0 <= self.loud_max_gr_db <= 12:
                 raise LeadertapeError("The most limiting must be between 0 and 12 dB.")
-            loud = clean.LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
+            loud = LoudSpec(target_lufs=self.loud_target, max_gr_db=self.loud_max_gr_db)
         return spec if spec.any else None, loud
 
 
@@ -555,6 +554,7 @@ class JobManager:
         rip, if it still has that recording by then. ID'ing tracks needs it too, and waits for this read rather than
         reading the file again (`recording_cache.recording_checksum`)."""
         def read() -> None:
+            from ..sound_code import recording_cache
             try:
                 checksum = recording_cache.recording_checksum(recording)
             except OSError:                 # gone already: the rip says so (`missing`)
@@ -678,6 +678,7 @@ class JobManager:
                                          "speed": False})
 
         def run() -> None:
+            from ..sound_code import fitting
             try:
                 job = self.get(job_id)
                 opts = self.options(job)
@@ -823,6 +824,7 @@ class JobManager:
         with allowed(found.parent, self.files.app):
             if not found.is_file():
                 raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
+            from ..sound_code import recording_cache
             checksum = recording_cache.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
         if known and checksum != known:
             # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
@@ -934,6 +936,9 @@ class JobManager:
     def edit(self, job_id: str, change) -> Plan:
         """Apply `change(plan)` to a rip that isn't running, and save it. A finished rip stays finished: the
         files made are the person's, and the next make makes them anew."""
+        # Most changes look at the recording. What that needs is loaded before the lock is taken: a recording that's
+        # starting takes the lock too, and mustn't wait for it.
+        from .. import sound_code  # noqa: F401
         with self.lock:
             job = self.get(job_id)
             if job.status in ACTIVE:
@@ -1033,6 +1038,7 @@ class JobManager:
         try:
             with events.listening(sink, cancel):
                 self.recording_there(job)        # (it may have gone while the rip waited its turn)
+                from ..sound_code import pipeline
                 if job.stage == "analyse":
                     opts = self.options(job)
                     plan = pipeline.analyse(opts, self.services(opts))

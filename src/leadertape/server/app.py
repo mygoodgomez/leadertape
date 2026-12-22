@@ -13,6 +13,7 @@ by the shell (`window.leadertapeHost.token`), and it's left out of the HTML.
 
 import os
 import secrets
+import threading
 from collections.abc import Callable
 from html import escape as html_escape
 from pathlib import Path
@@ -21,7 +22,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import LeadertapeError, folders, paths, pipeline
+from .. import LeadertapeError, folders, paths
+from ..plan import Options
 from ..services import Services
 from .notices import Show
 from .routes import AREAS
@@ -39,7 +41,7 @@ APP_REFUSED = "Leadertape's engine answers only the Leadertape app.\n"
 
 def create_app(recordings: Path | None = None, files: Path | None = None, *, home: Path | None = None, notify: bool = True,
                token: str | None = None, port: int | None = None,
-               services: Callable[[pipeline.Options], Services] | None = None,
+               services: Callable[[Options], Services] | None = None,
                fake_input: dict | None = None, show_notification: Show | None = None,
                fake_host: bool = False, app_shell: bool = False,
                show_in_finder: Callable[..., None] | None = None) -> FastAPI:
@@ -120,6 +122,30 @@ def say_what_went_wrong(app: FastAPI, shared: Shared) -> None:
             if where is None or where.is_relative_to(folder.path):
                 return folder.not_allowed()
         return folders.NotAllowed(where.parent, native)
+
+
+LOAD_SOUND_AFTER_S = 1.0       # (s) long enough for the page to have what it asks for as it opens
+
+
+class LoadsSoundLater:
+    """The app as `leadertape serve` runs it: once it has answered its first request, and the page has had a moment to
+    open, the code that works on the sound (sound_code.py) is loaded in a thread of its own. So the server starts
+    without it, and the first waveform, stretch to play or ID seldom waits for it either."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self.app, self.answered = app, False
+
+    async def __call__(self, scope, receive, send) -> None:
+        await self.app(scope, receive, send)
+        if scope["type"] == "http" and not self.answered:
+            self.answered = True
+            later = threading.Timer(LOAD_SOUND_AFTER_S, load_sound)
+            later.daemon, later.name = True, "load-sound"
+            later.start()
+
+
+def load_sound() -> None:
+    from .. import sound_code  # noqa: F401
 
 
 def serve_page(app: FastAPI, token: str, fake_host: bool, app_shell: bool) -> None:

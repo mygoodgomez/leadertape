@@ -51,6 +51,8 @@ from scipy.linalg import solve_toeplitz
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
+from .sound_types import CRACKLE_LEVELS
+
 VERSION = 4             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
 # Sizes are times (s), so it works the same at any rate. At 48 kHz they're whole samples: ORDER 32, EDGES 1 and
 # 2, MERGE and FRAME 4, AROUND 48.
@@ -63,7 +65,7 @@ EDGES = (1 / 48000, 2 / 48000)   # added before and after each run of flagged sa
 MERGE = 4 / 48000       # runs of flagged samples closer than this are one impulse
 AROUND = 1e-3           # a repair louder than 1.5x the audio this far either side of it is left out: no fit
 PASSES = 2
-LEVELS = {"gentle": 7.0, "normal": 5.5, "strong": 4.5}   # how many times the residual's level (k)
+LEVELS = CRACKLE_LEVELS   # how many times the residual's level (k)
 ONSET_DB = 10.0         # a band rising this much and staying up starts a sound: left alone
 ONSET_KEEP = 10e-3      # how much of that rise is left alone: about 5 ms either side of the start
 EVEN = (1e-3, 25e-3)    # evenly spaced spikes are a synth's edges, at a spacing in this range (s)...

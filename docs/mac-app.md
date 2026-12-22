@@ -147,6 +147,9 @@ in `cli.py`, with `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE=1` a
 - **Ready, as a line.** One JSON line on stdout once it's listening: `{"t": "ready", "port": 8766, "version": "0.1.0",
   "settings": …}`, `settings` being where System Settings' panes are on this Mac's macOS
   ([what macOS has to allow](#what-macos-has-to-allow)). `--port 0` picks a free port.
+- **Answering first, the sound code after.** The engine starts without numpy, scipy and what's built on them
+  (`sound_code.py`), most of what it would load, and loads them in a thread of its own a second after its first answer
+  (`LoadsSoundLater` in `server/app.py`). A waveform or an ID asked for sooner loads them itself.
 - **Only the shell's lines go to stdout.** The engine points its own stdout at stderr as it starts, for every child it
   starts too (a stray `print`, a library, ffmpeg); only the shell's lines are written to the real one. stderr goes to
   `~/Library/Logs/Leadertape/engine.log`, started afresh at 5 MB; the shell's own log is `shell.log` beside it.

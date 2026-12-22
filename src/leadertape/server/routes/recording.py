@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
 from ... import audio, settings
-from ...record_worker import FAKE_NAME
+from ...take import FAKE_NAME
 from .. import schemas
 from ..shared import Shared
 

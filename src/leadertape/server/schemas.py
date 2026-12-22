@@ -9,7 +9,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import LeadertapeError, clean, output
+from .. import LeadertapeError, output
+from ..sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, EQ_DB, HIGH_SHELF_HZ, LOW_SHELF_HZ, CleanSpec, EqSpec,
+                           LoudSpec, check_mono_bass, hz_text)
 
 Status = Literal["new", "recording", "recorded", "queued", "analysing", "review", "rendering", "done", "failed",
                  "cancelled", "interrupted"]
@@ -39,16 +41,16 @@ class CleanupEdit(BaseModel):
     derumble: bool = False
     declick: ClickLevel | None = None
     decrackle: Level | None = None
-    dehiss: float | None = None                 # dB, clean.DEHISS_DB
+    dehiss: float | None = None                 # dB, DEHISS_DB
     mono_bass: float | None = None              # Hz, 40–300
     tracks: list[int] | None = None             # positions to clean (1 = first); None = all
 
-    def spec(self) -> clean.CleanSpec | None:
-        lo, hi = clean.DEHISS_DB
+    def spec(self) -> CleanSpec | None:
+        lo, hi = DEHISS_DB
         if self.dehiss is not None and not lo <= self.dehiss <= hi:
             raise LeadertapeError(f"Hiss reduction takes {lo:g} to {hi:g} dB.")
-        clean.check_mono_bass(self.mono_bass)
-        spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
+        check_mono_bass(self.mono_bass)
+        spec = CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
                                dehiss=self.dehiss, mono_bass=self.mono_bass,
                                tracks=set(self.tracks) if self.tracks else None)
         return spec if spec.any else None
@@ -58,12 +60,12 @@ class LoudEdit(BaseModel):
     target_lufs: float = -9.5
     max_gr_db: float = 4.0
 
-    def spec(self) -> clean.LoudSpec:
+    def spec(self) -> LoudSpec:
         if not -20 <= self.target_lufs <= -5:
             raise LeadertapeError("The loudness target must be between -20 and -5 LUFS.")
         if not 0 <= self.max_gr_db <= 12:
             raise LeadertapeError("Limiting can be at most 12 dB.")
-        return clean.LoudSpec(target_lufs=self.target_lufs, max_gr_db=self.max_gr_db)
+        return LoudSpec(target_lufs=self.target_lufs, max_gr_db=self.max_gr_db)
 
 
 class EqEdit(BaseModel):
@@ -76,19 +78,18 @@ class EqEdit(BaseModel):
     high_shelf_hz: float = 6000.0
     high_shelf_db: float = 0.0
 
-    def spec(self) -> clean.EqSpec:
+    def spec(self) -> EqSpec:
         def check(value: float, bounds: tuple[float, float], what: str) -> None:
             if not bounds[0] <= value <= bounds[1]:
                 raise LeadertapeError(what.format(lo=bounds[0], hi=bounds[1], cut=-bounds[0]))
-        check(self.low_shelf_hz, clean.LOW_SHELF_HZ, "The low shelf can be between {lo:g} and {hi:g} Hz.")
-        check(self.bell_hz, clean.BELL_HZ, f"The bell can be between {clean.hz_text(clean.BELL_HZ[0])} and "
-                                          f"{clean.hz_text(clean.BELL_HZ[1])}.")
-        check(self.bell_q, clean.BELL_Q, "The bell's Q can be between {lo:g} and {hi:g}.")
-        check(self.high_shelf_hz, clean.HIGH_SHELF_HZ, f"The high shelf can be between {clean.hz_text(clean.HIGH_SHELF_HZ[0])} "
-                                                      f"and {clean.hz_text(clean.HIGH_SHELF_HZ[1])}.")
+        check(self.low_shelf_hz, LOW_SHELF_HZ, "The low shelf can be between {lo:g} and {hi:g} Hz.")
+        check(self.bell_hz, BELL_HZ, f"The bell can be between {hz_text(BELL_HZ[0])} and {hz_text(BELL_HZ[1])}.")
+        check(self.bell_q, BELL_Q, "The bell's Q can be between {lo:g} and {hi:g}.")
+        check(self.high_shelf_hz, HIGH_SHELF_HZ, f"The high shelf can be between {hz_text(HIGH_SHELF_HZ[0])} "
+                                                 f"and {hz_text(HIGH_SHELF_HZ[1])}.")
         for name, db in (("low shelf", self.low_shelf_db), ("bell", self.bell_db), ("high shelf", self.high_shelf_db)):
-            check(db, clean.EQ_DB, f"The {name} can cut {{cut:g}} dB or boost {{hi:g}} dB at most.")
-        return clean.EqSpec(**self.model_dump())
+            check(db, EQ_DB, f"The {name} can cut {{cut:g}} dB or boost {{hi:g}} dB at most.")
+        return EqSpec(**self.model_dump())
 
 
 class OutputEdit(BaseModel):
