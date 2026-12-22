@@ -2,7 +2,7 @@
 
 **Leadertape: rip vinyl into tagged tracks.**
 
-![Leadertape's window: a rip's review, with the recording's waveform split into its five tracks, the track list below it, and the cleanup, EQ and output settings at the right](docs/readme-window.png)
+![Leadertape's window: a rip's review, with the recording's waveform split into its four tracks on two sides, the track list below it, and the cleanup, EQ and output settings at the right](docs/readme-window.png)
 
 Record a side of a record (or drop a recording you already have), give Leadertape its release (search for it, or give a Bandcamp, Discogs or MusicBrainz link, or the tracklist) and it finds where each track starts and ends, checks the recording, and makes tagged files: 320 kbps MP3s unless you ask for AIFF, WAV, FLAC or ALAC, or several at once. Everything is measured or looked up on your Mac: there's no AI model in the loop, and nothing to sign in to.
 
