@@ -5,6 +5,30 @@ into the update feed. An entry is a `## <version>` heading, then a few plain lin
 under `### New` (what they can do now), `### Improved` (what works better) and `### Fixed` (what went wrong and
 doesn't now), leaving out a group with nothing in it. No dates or commit names: the feed has the date.
 
+## 1.2.0
+
+Improvements to every aspect of audio restoration, and new fixes for turntable speed and record wow.
+
+### New
+
+- Mark a specific click: press C as you hear it, or right-click it on the waveform, and Leadertape finds and cleans it. "Only marked", under Clicks, cleans those and nothing else.
+- Turntable speed: if you let the needle ride the locked groove for 15 seconds or so at the end of a side, Leadertape measures how fast the turntable ran. If it was off by 0.1% or more, it can be corrected.
+- Wow: when a record's hole is off-centre, held notes rise and fall once a turn. Leadertape measures it from the music, and can correct it when it's deep enough.
+
+### Improved
+
+- Clicks are separated from the music much better, so more are found under loud music, and only the click is taken out.
+- Crackle repair leaves kicks and buzzy synths alone, fixes ticks that are close together, and works as well at 96 kHz as at 48.
+- Hiss reduction is Leadertape's own now. It learns each side's hiss from the lead-in, the gaps and the run-out, and takes out what you ask for however loud the recording is.
+- Mono bass no longer smears the stereo image above the bass.
+
+### Fixed
+
+- The last track ends with the music, not where the needle was lifted from the locked groove.
+- A rip in review can still be changed after macOS empties Leadertape's cache.
+- Release info typed just as the box opens is no longer lost.
+- Leadertape stays hidden when it's opened hidden, such as at login.
+
 ## 1.1.0
 
 Search for your record. 
