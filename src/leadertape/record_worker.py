@@ -295,7 +295,7 @@ def partial(folder: Path, name: str) -> Path:
 
 
 def save_scan(path: Path, take: live.Take) -> None:
-    """The take's scan, kept as the recording's in the cache (as pipeline.recording_checks does), so Find tracks
+    """The take's scan, kept as the recording's in the cache (as recording_cache.recording_scan does), so Find tracks
     doesn't read the whole file again for it. Only a saving: if it can't be kept, Find tracks reads the file."""
     try:
         cache = paths.cache() / sha256(path)[:16]

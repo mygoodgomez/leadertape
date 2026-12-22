@@ -352,15 +352,18 @@ def test_a_recording_where_nothing_can_be_written_still_makes_its_files(job, tmp
 
 
 def test_a_plan_from_before_still_makes_mp3s(job):
+    """A plan as the first release saved it (version 3), with none of what later ones added, still makes its files."""
+    job.output = OutputSpec(folder="Vinyl Rips {date}")
     plan = pipeline.analyse(job, offline())
     d = plan.to_dict()
-    d["version"] = 1
-    del d["options"]["output"]
-    for row in d["items"]:
-        del row["files"]
-    d["items"][0]["file"] = str(job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3")
+    d["version"] = 3
+    for added in ("marks", "wow", "speed_readings"):
+        del d[added]
+    for added in ("fix_wow", "fix_speed", "speed"):
+        del d["options"][added]
+    d["items"][0]["files"] = {"mp3": str(job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3")}
     old = Plan.from_dict(d)
-    assert old.options.output == OutputSpec(**migrate.MP3_OUTPUT) == OutputSpec(folder="Vinyl Rips {date}")
+    assert old.version == migrate.PLAN_VERSION and old.options.output == OutputSpec(folder="Vinyl Rips {date}")
     assert old.items[0].files == {"mp3": job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3"}
     out = pipeline.render(old)
     assert sorted(p.name for p in out.glob("*.mp3")) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]

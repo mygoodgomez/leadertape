@@ -9,7 +9,7 @@ import time
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, events, paths, pipeline
+from leadertape import LeadertapeError, audio, events, paths, pipeline, recording_cache, waveform
 from leadertape.clean import CleanSpec
 from leadertape.plan import Plan
 
@@ -396,7 +396,7 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
     assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
     # The page lists it under its release, as a row that wasn't recorded; the heading has the catalogue number.
-    from leadertape.server.app import summarise
+    from leadertape.server.views import summarise
     page_rel = summarise(plan, "TEST", plan.options.out_root)["releases"][0]
     assert page_rel["missing"] == [{"position": "", "number": 0, "title": "Longer One", "length": 160.0}]
     assert page_rel["catno"] == "TEST001"
@@ -519,17 +519,17 @@ def test_recordings_at_rates_an_mp3_cant_have(job, tmp_path, rate, mp3):
 def test_the_waveform_keeps_a_fade():
     """The page gets peak levels in dB, so a fade to −60 dB is still there to draw, and the noise level
     comes from the gaps between tracks."""
-    t = np.arange(10 * pipeline.PEAKS_PER_SECOND) / pipeline.PEAKS_PER_SECOND
+    t = np.arange(10 * recording_cache.PEAKS_PER_SECOND) / recording_cache.PEAKS_PER_SECOND
     level = 10 ** (-6 * t / 20)                                  # 0 dB falling 6 dB a second, to −60 dB
     peaks = np.stack([-level, level], axis=1)
     peaks[300:400] = [-0.001, 0.001]                             # a −60 dB "gap" from 3 s to 4 s
-    data, noise = pipeline.waveform_for_page(peaks, [(3.0, 4.0)])
+    data, noise = waveform.waveform_for_page(peaks, [(3.0, 4.0)])
     codes = np.frombuffer(data, dtype=np.int8).reshape(-1, 2)
-    db = codes[:, 1] / 127 * pipeline.PEAK_DB_RANGE - pipeline.PEAK_DB_RANGE
+    db = codes[:, 1] / 127 * waveform.PEAK_DB_RANGE - waveform.PEAK_DB_RANGE
     fade = np.r_[0:300, 400:1000]
     assert np.abs(db[fade] - 20 * np.log10(level[fade])).max() < 0.5
     assert (codes[:, 0] == -codes[:, 1]).all() and noise == pytest.approx(-60, abs=0.1)
-    _, noise = pipeline.waveform_for_page(peaks, [])              # no gaps: the quietest half-second
+    _, noise = waveform.waveform_for_page(peaks, [])              # no gaps: the quietest half-second
     assert noise == pytest.approx(-60, abs=1)
 
 

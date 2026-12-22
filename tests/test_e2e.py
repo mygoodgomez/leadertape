@@ -1666,10 +1666,10 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
     import threading
     from playwright.sync_api import expect
-    from leadertape import events, pipeline
+    from leadertape import encoding, events
     # The second track waits to be made until the make is stopped (or a while has gone by), so it's stopped there.
     go_on = threading.Event()
-    encode = pipeline.encode_track
+    encode = encoding.encode_track
 
     def held(it, *a, **k):
         if it.out_title == "Second":
@@ -1678,7 +1678,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
                 events.checkpoint()
         return encode(it, *a, **k)
 
-    monkeypatch.setattr(pipeline, "encode_track", held)
+    monkeypatch.setattr(encoding, "encode_track", held)
     plan_url = analysed(page, server, cleanup={"declick": "normal"})
     job = plan_url.split("/")[-2]
     page.get_by_role("button", name="Make MP3s").click()
@@ -3152,7 +3152,7 @@ def test_settings_and_offline(server, page):
 def notifying_server(offline_rip, tmp_path, monkeypatch):
     """A server that sends notifications, into `.sent` instead of macOS."""
     sent: list[str] = []
-    monkeypatch.setattr("leadertape.pipeline.notify", sent.append)
+    monkeypatch.setattr("leadertape.inputs.notify", sent.append)
     here = tmp_path / "notifying"                  # (beside `server`'s, which a test may want too)
     app = create_app(here / "inbox", here / "out", home=here / "home", services=lambda opts: offline(),
                      fake_input={"file": None})        # (no interface: see `server`)
@@ -4760,6 +4760,26 @@ def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):
     assert (home / "settings (unreadable).json").read_text() == '{"clean": "lig'
 
 
+def test_a_rip_from_before_the_first_release_in_the_browser(server, tmp_path, page):
+    """A rip from before the first release is said under the title bar, and one opened by its address says why it can't
+    be, as does one whose plan alone is that old. (See test_migrate.py.)"""
+    from playwright.sync_api import expect
+    from test_migrate import TOO_OLD, fixture, older, put_rip
+    home = tmp_path / "home"
+    put_rip(home, "OLDER-1", older(fixture("job-v7.json"), 6))
+    recording = next((tmp_path / "inbox").iterdir())
+    put_rip(home, "NOW-1", {**fixture("job-v7.json"), "recording": str(recording), "title": "TEST Older Plan"},
+            older(fixture("plan-v3.json"), 2))
+    page.goto(server)
+    expect(page.get_by_role("status").filter(has_text="Leadertape 0.5.0")).to_contain_text(
+        "A rip was saved before Leadertape 0.5.0, the first release, so this version leaves it out. Leadertape 1.2.0 can "
+        "still open it.")
+    shoot(page, "older-rip")
+    for rip in ("OLDER-1", "NOW-1"):
+        page.goto(f"{server}#/rip/{rip}")
+        expect(page.get_by_role("main").get_by_text(TOO_OLD)).to_be_visible()
+
+
 def test_a_rip_that_cant_be_read_in_the_browser(server, tmp_path, page):
     """A rip whose job.json can't be read is said under the title bar, with where its recording is, rather than
     passed over; opened by its address, it says why it can't be. One whose tracks can't be read is listed, and its
@@ -4922,7 +4942,7 @@ def test_system_settings_in_the_words_of_the_macs_macos_in_the_browser(fake_host
     from playwright.sync_api import expect
     from leadertape import macos
     from leadertape.folders import shown
-    monkeypatch.setattr("leadertape.pipeline.notify", lambda text: None)     # (the test notification)
+    monkeypatch.setattr("leadertape.inputs.notify", lambda text: None)     # (the test notification)
     server = fake_host_folders_server
     vinyl = tmp_path / "Vinyl"
     vinyl.mkdir()

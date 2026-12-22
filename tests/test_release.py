@@ -209,6 +209,10 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         found = run(check, copy, check=False)
         assert found.returncode == 1 and not found.stdout and says in found.stderr, (how, said(found))
 
+    # Nothing in it names the folder it was built in: of Python's programs, only Python is there.
+    assert sorted(p.name for p in (built_app / python).parents[1].joinpath("bin").iterdir()) == ["python", "python3", "python3.13"]
+    assert run("grep", "-rlF", checkout, built_app, check=False).stdout == ""
+
     # Released before: the tag here, then only on origin. Refused before anything is built or made.
     run("git", "-C", checkout, "tag", "-a", f"v{VERSION}", "-m", f"Leadertape {VERSION}")
     again = run(checkout / "mac" / "release.sh", env=env, check=False)

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from . import LeadertapeError, clean, folders, inputs, links, output, paths
-from .pipeline import Options, notify, run
+from .pipeline import Options, run
 
 
 FIXES = ("wow", "speed")      # what --fix corrects
@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"leadertape: {e}", file=sys.stderr)
         if not args.no_notify and not args.dry_run:
             with contextlib.suppress(OSError):
-                notify(f"Failed: {e}"[:200])
+                inputs.notify(f"Failed: {e}"[:200])
         return 1
     except KeyboardInterrupt:
         return 130

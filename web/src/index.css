@@ -3,6 +3,9 @@
 /* The moving dots (moving-paper.js), as leadertape.app has them too. */
 @import "./moving-paper.css";
 
+/* The page's tests (*.test.ts) aren't part of it: a word in one that reads as a class makes no CSS. */
+@source not "./**/*.test.*";
+
 /* Tailwind's dark: follows the Theme setting, not only the OS. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
