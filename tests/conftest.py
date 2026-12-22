@@ -20,6 +20,14 @@ SR = 48000
 # Two 1×1 WebPs, as browsers use to see whether they can show them: this ffmpeg reads WebP but can't write it.
 WEBP_LOSSY = base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
 WEBP_LOSSLESS = base64.b64decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+# And a 16×16 AVIF, for the app's ffmpeg, which reads AVIF but can't write it (test_release.py).
+AVIF = base64.b64decode(
+    "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1"
+    "cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAACcAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAA"
+    "AQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAAQAAAAEAAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAAT"
+    "Y29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAACkbWRhdAoKAgAABUz/xq+QBDKNARAAvYBJIggJ95CLcP6mcpXwRSHS"
+    "gWM4MQmWHozoaIpjPET6IeYLq/JKRro/nNDja5VkFyZGxxUYY1ZynuHHBvvdwWQ/te7R2CDs0q6Aoqy/HXzO60FXJdlcLXpGJgKXdhRDjR8e"
+    "816CJ6HjStWZaTBclT6TGasOzsnag2eeVI2YodubdhZrAkYcqi6uwA==")
 
 
 # The synthetic recording's pieces: tracks of 0:35 and 0:20, as short as they can usefully be, since most of a

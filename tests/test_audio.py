@@ -232,6 +232,22 @@ def side(rng, parts) -> tuple[np.ndarray, list[float]]:
     return x.astype(np.float32), marks
 
 
+def test_a_recording_is_measured_whatever_picture_is_in_it(tmp_path):
+    """Loudness and peak are of the sound alone: a cover or a video that ffmpeg can't decode (JPEG XL here; in the app,
+    whose ffmpeg has no decoders of video, a film's too) mustn't stop them."""
+    from mutagen.id3 import APIC, ID3
+    path = tmp_path / "TEST recording.mp3"
+    x = 0.5 * np.sin(2 * np.pi * 440 * np.arange(2 * 48000) / 48000).astype(np.float32)
+    audio.run_ffmpeg(["-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "pipe:0", "-c:a", "libmp3lame",
+                      "-b:a", "320k", str(path)], input=x.tobytes())
+    plain = audio.loudness(path), audio.peak_db(path)
+    tags = ID3()
+    tags.add(APIC(encoding=3, mime="image/jxl", type=3, desc="Cover", data=b"\xff\x0a" + bytes(64)))
+    tags.save(path, v2_version=3)
+    assert (audio.loudness(path), audio.peak_db(path)) == plain
+    assert plain[1] == pytest.approx(-6, abs=0.1)
+
+
 def test_sound_level_leaves_out_rumble_and_clicks():
     rng = np.random.default_rng(1)
     noisy = groove(10, rng)
