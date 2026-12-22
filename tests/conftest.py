@@ -1,11 +1,17 @@
 import ast
 import base64
+import os
 import re
 import shutil
 import signal
 import subprocess
 import time
 from pathlib import Path
+
+# One thread for numpy's maths in each of the test workers, set before numpy is first imported. On Linux its library
+# (OpenBLAS) starts one a core in every worker, and they get in each other's way: a clicks test took 57 s in a whole
+# run, and 6 s so. A Mac's numpy uses Accelerate, which this doesn't change. A value that's already set is kept.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import numpy as np
 import pytest

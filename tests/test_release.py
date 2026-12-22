@@ -160,6 +160,20 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         assert ("Info.plist's LeadertapeCheckHooks" if how == "marked" else "LEADERTAPE_SHELL_INFO in its binary") \
             in found.stdout
 
+    # Its Python is compiled only, but for Leadertape's own source, and every module the engine imports loads (issue
+    # #153). One that's missing is found, though Leadertape imports it only inside a function.
+    python = Path("Contents", "Resources", "python", "lib", "python3.13")
+    shipped = {p.relative_to(built_app / python).parts[:2] for p in (built_app / python).rglob("*.py")}
+    assert shipped == {("site-packages", "leadertape")}
+    copy = tmp_path / "missing" / "Leadertape.app"
+    run("ditto", built_app, copy)
+    check = checkout / "mac" / "check-modules.sh"
+    assert "a traceback shows Leadertape's lines" in run(check, copy).stdout
+    (copy / python / "site-packages" / "uvicorn" / "config.pyc").unlink()
+    missing = run(check, copy, check=False)
+    assert missing.returncode == 1
+    assert "ModuleNotFoundError: No module named 'uvicorn.config' (uvicorn doesn't load: leadertape/cli.py, " in missing.stderr
+
     # Released before: the tag here, then only on origin. Refused before anything is built or made.
     run("git", "-C", checkout, "tag", "-a", f"v{VERSION}", "-m", f"Leadertape {VERSION}")
     again = run(checkout / "mac" / "release.sh", env=env, check=False)
