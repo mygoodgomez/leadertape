@@ -9,7 +9,7 @@ from leadertape.server.app import create_app
 
 from conftest import offline
 from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, analysed, cursor, files_box, made,
-                 resize, serve, shoot, tail_at, until)
+                 made_seen, resize, serve, shoot, tail_at, until)
 
 
 @pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "Record.tsx", "Shell.tsx")
@@ -220,7 +220,8 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
 
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     from playwright.sync_api import expect
-    made(page, server)
+    plan_url = made(page, server)
+    made_seen(page, server, plan_url.split("/")[-2])              # (or Recent, below, would open its success screen again)
     # The rip is under Recent, with its chip, and counted; it's done, so it doesn't wait on you.
     sidebar = page.get_by_role("navigation", name="Sidebar")
     recent = sidebar.get_by_role("list", name="Recent").get_by_role("link",

@@ -449,6 +449,15 @@ def made(page, server, token=None, **edit) -> str:
     return f"{server}api/jobs/{job}/plan"
 
 
+def made_seen(page, server, job):
+    """Wait until the server has heard that the success screen of `job`, on the page, has been seen: the rip opens to
+    its review after that, and to the success screen again before it."""
+    deadline = time.monotonic() + 10
+    while not live_jobs(server).get(job).made_seen:
+        assert time.monotonic() < deadline, "the success screen wasn't said to be seen"
+        page.wait_for_timeout(50)
+
+
 def files_box(page):
     """Done's "Files" box: a row per file."""
     return page.locator("section", has=page.get_by_role("heading", name="Files", exact=True))

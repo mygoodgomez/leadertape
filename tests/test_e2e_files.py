@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from e2e import (ASKED, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
-                 in_review, live_jobs, made, resize, shoot, shown_in_finder, until, until_idle)
+                 in_review, live_jobs, made, made_seen, resize, shoot, shown_in_finder, until, until_idle)
 
 
 def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
@@ -508,10 +508,7 @@ def test_a_made_rip_stays_made_in_the_browser(server, page):
     job = plan_url.split("/")[-2]
     # Seen once (once the page has said so: leaving before then, it'd be shown again), away and back, it's the
     # review, with the quiet line and the report.
-    until_seen = time.monotonic() + 10
-    while not live_jobs(server).get(job).made_seen:
-        assert time.monotonic() < until_seen, "the success screen wasn't said to be seen"
-        page.wait_for_timeout(50)
+    made_seen(page, server, job)
     # Away for real before coming back: a goto that only changes the hash returns before the page has heard of
     # it, and on a busy machine both hashchanges can be handled after the second, each reading the rip's hash.
     # Then the page never leaves, and rightly keeps the success screen it's showing.

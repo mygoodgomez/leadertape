@@ -428,7 +428,10 @@ def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(se
 def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page):
     """The box's corner dragged up as far as it goes, empty or with three lines in it: it stays a line tall at least,
     as it is empty, and dragged down again it grows."""
+    from playwright.sync_api import expect
     page.goto(server)
+    # (The interface, once it's listed, makes the box above taller, and moves this one down.)
+    expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     box = page.get_by_label("Release info")
     one = box.bounding_box()["height"]
     line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
