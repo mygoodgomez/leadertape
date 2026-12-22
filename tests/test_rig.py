@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from leadertape import rig
+from leadertape.capture import rig
 from leadertape.sound.track_edges import Segment
 
 from test_levels import SR, checks, music, noise, rip, scan, write

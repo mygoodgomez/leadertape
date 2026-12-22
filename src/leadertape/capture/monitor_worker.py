@@ -1,5 +1,5 @@
 """Play the input through the Mac's output while it comes in (the Monitor button), in a process of its own:
-`python -m leadertape.monitor_worker`.
+`python -m leadertape.capture.monitor_worker`.
 
 The take is made by `record_worker`, a process of its own so that nothing can keep PortAudio's callback waiting for
 Python's GIL; monitoring must add nothing there. So this opens the same input separately: Core Audio lets several
@@ -272,7 +272,7 @@ class Fake:
     same pace and keeps nothing (see the top). Nothing real is opened."""
 
     def __init__(self, fake: dict) -> None:
-        from .sound.audio import probe
+        from ..sound.audio import probe
         if not fake.get("file"):
             raise Stop("input_lost")
         if fake.get("microphone"):

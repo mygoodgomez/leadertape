@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import events, rig
+from . import events
+from .capture import rig
 from .catalogs import metadata
 from .events import log
 from .plan import Item, Options, Report

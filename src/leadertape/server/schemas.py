@@ -26,7 +26,7 @@ Mp3Quality = Literal["320", "256", "192", "v0"]
 SampleRate = Literal["source", "44100", "48000", "max48"]
 OutputLevel = Literal["peak", "as-recorded"]
 RecordPhase = Literal["idle", "starting", "checking", "recording", "stopping", "saving"]
-LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see leadertape.live
+LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see leadertape.capture.live
 AdviceLevel = Literal["restart", "fix", "info"]
 
 

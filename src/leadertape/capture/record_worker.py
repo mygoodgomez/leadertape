@@ -1,10 +1,10 @@
-"""Record from the audio interface, in a process of its own: `python -m leadertape.record_worker`.
+"""Record from the audio interface, in a process of its own: `python -m leadertape.capture.record_worker`.
 
 PortAudio hands over the input in a callback that needs Python's GIL; in the server's own process, a rip being
 analysed could hold it long enough to lose audio. So the recording happens here. The callback only queues what it's given; everything else happens on the main thread: writing
 the file (`wavfile`), and making sense of it (`live.Take`).
 
-    python -m leadertape.record_worker --devices      # the inputs, as JSON
+    python -m leadertape.capture.record_worker --devices      # the inputs, as JSON
 
 Otherwise the first line on stdin is the job, as JSON:
 
@@ -67,10 +67,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import coreaudio, live, paths
-from .folders import refused, shown
-from .inputs import sha256
-from .sound import wavfile
+from .. import paths
+from ..folders import refused, shown
+from ..inputs import sha256
+from ..sound import wavfile
+from . import coreaudio, live
 from .take import FAKE_NAME, free_name, partial
 
 METER_EVERY = 0.1           # (s) meters are sent this often
@@ -203,7 +204,7 @@ class FakeInput:
     BLOCK = 1024
 
     def __init__(self, fake: dict, q: "queue.Queue") -> None:
-        from .sound.audio import probe
+        from ..sound.audio import probe
         if not fake.get("file"):
             raise RuntimeError("There's no audio interface (leadertape serve --fake-input none).")
         info = probe(Path(fake["file"]))

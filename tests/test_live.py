@@ -1,10 +1,10 @@
-"""The recorder's advice while it records (leadertape.live): a synthetic take for each message, and for each case
-where it must stay quiet."""
+"""The recorder's advice while it records (leadertape.capture.live): a synthetic take for each message, and for each
+case where it must stay quiet."""
 
 import numpy as np
 import pytest
 
-from leadertape import live
+from leadertape.capture import live
 from leadertape.sound import levels, wavfile
 
 import takes as T

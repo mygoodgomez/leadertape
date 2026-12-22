@@ -6,13 +6,14 @@ import sys
 
 import pytest
 
-from leadertape import coreaudio
+from leadertape.capture import coreaudio
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Core Audio is macOS's")
 
 
 def test_portaudio_inputs_are_found_by_name():
-    r = subprocess.run([sys.executable, "-m", "leadertape.record_worker", "--devices"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "leadertape.capture.record_worker", "--devices"], capture_output=True,
+                       text=True)
     inputs = json.loads(r.stdout)
     if not isinstance(inputs, list) or not inputs:
         pytest.skip("no audio inputs on this Mac")
@@ -29,7 +30,8 @@ def test_a_device_thats_gone_isnt_present():
 
 
 def test_an_inputs_rate_is_one_it_can_record_at():
-    r = subprocess.run([sys.executable, "-m", "leadertape.record_worker", "--devices"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "leadertape.capture.record_worker", "--devices"], capture_output=True,
+                       text=True)
     inputs = json.loads(r.stdout)
     if not isinstance(inputs, list) or not inputs:
         pytest.skip("no audio inputs on this Mac")

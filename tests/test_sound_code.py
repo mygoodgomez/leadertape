@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import plan, rig
+from leadertape import plan
+from leadertape.capture import rig
 from leadertape.sound import sound_types, speed, track_edges, wow
 from leadertape.sound.cleanup import clean, clicks
 

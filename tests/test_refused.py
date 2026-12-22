@@ -176,8 +176,8 @@ def test_the_record_worker_says_it_was_refused(tmp_path, offline_rip):
     folder = tmp_path / "Recordings"
     folder.mkdir()
     with refusing(folder, 0o500):
-        proc = subprocess.run([sys.executable, "-m", "leadertape.record_worker"], capture_output=True, text=True,
-                              timeout=60, input=json.dumps({"mode": "record", "folder": str(folder), "name": "TEST.wav",
+        proc = subprocess.run([sys.executable, "-m", "leadertape.capture.record_worker"], capture_output=True,
+                              text=True, timeout=60, input=json.dumps({"mode": "record", "folder": str(folder), "name": "TEST.wav",
                                                             "fake": {"file": str(offline_rip[0]), "speed": 64}}) + "\n")
     said = json.loads(proc.stdout.splitlines()[-1])
     assert said["t"] == "error" and said["refused"] is True and proc.returncode == 1

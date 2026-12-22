@@ -41,7 +41,7 @@ unset LEADERTAPE_SIGN_IDENTITY LEADERTAPE_NOTARY_PROFILE
 # The engine's tests of the audio itself, which nothing in web/ can change.
 AUDIO_TESTS="audio clean clicks coreaudio crackle hiss levels limiter live loud make_progress rig speed wow"
 # The engine's modules that the page never sees: what they do to the sound, not what's said or shown of it.
-AUDIO_ONLY='src/leadertape/(sound/cleanup/clean|sound/cleanup/clicks|coreaudio|sound/cleanup/crackle|sound/cleanup/hiss|sound/cleanup/limiter|rig)\.py'
+AUDIO_ONLY='src/leadertape/(sound/cleanup/clean|sound/cleanup/clicks|capture/coreaudio|sound/cleanup/crackle|sound/cleanup/hiss|sound/cleanup/limiter|capture/rig)\.py'
 choose() {   # the files changed, one a line: sets everything, suite, browsers, audio, types, page, release, app and site
   local changed=$1
   touched() { grep -qE "$1" <<<"$changed" && echo true || echo false; }      # any of these
