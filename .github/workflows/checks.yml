@@ -45,7 +45,7 @@ jobs:
         working-directory: web
         run: npm run typecheck
       - name: The whole suite but the browser tests and the release tests (each has its own jobs)
-        run: .venv/bin/pytest -rs --durations=10 --ignore=tests/test_e2e.py --ignore=tests/test_release.py
+        run: .venv/bin/pytest -rs --durations=10 --ignore-glob='tests/test_e2e_*.py' --ignore=tests/test_release.py
       - name: The Swift tests
         if: success() || failure()
         run: mac/sparkle.sh && cd mac && swift test
@@ -66,7 +66,7 @@ jobs:
           browsers: webkit
       # LEADERTAPE_E2E_ON_A_RUNNER skips one test, a made file playing on: its timing can't be met on these runners.
       # And it gives two others longer (how fast a cover is revealed, how soon a save is answered): issue #73.
-      # It runs on a Mac; the note above it in tests/test_e2e.py says why.
+      # It runs on a Mac; the note above it in tests/test_e2e_playing.py says why.
       # Re-run with "Enable debug logging" ticked, a failed test's trace, screenshots and console are kept (recording
       # them slows the tests by a third, so not every time), for `npx playwright show-trace`.
       - name: The browser tests, one at a time
@@ -75,7 +75,7 @@ jobs:
           LEADERTAPE_E2E_ON_A_RUNNER: "1"
           LEADERTAPE_REQUIRE_E2E: "1"
           LEADERTAPE_FAILURES: ${{ runner.debug == '1' && format('{0}/failed', runner.temp) || '' }}
-        run: .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e.py
+        run: .venv/bin/pytest -rs --durations=10 -n 1 tests/test_e2e_*.py
       - if: failure() && runner.debug == '1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -139,7 +139,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             echo "::group::Run $i"
-            LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q tests/test_e2e.py tests/test_record.py tests/test_notifications.py \
-              tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py
+            LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py \
+              tests/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
             echo "::endgroup::"
           done

@@ -15,6 +15,9 @@ import urllib.request
 from leadertape import discogs, events, paths, pipeline
 from leadertape.services import Services
 
+# What the browser tests share, and what the tests of the web app's API do: fixtures, found by name, with nothing imported.
+pytest_plugins = ["e2e", "api_client"]
+
 SR = 48000
 
 # Two 1×1 WebPs, as browsers use to see whether they can show them: this ffmpeg reads WebP but can't write it.
@@ -120,7 +123,7 @@ def nothing_reaches_macos(monkeypatch):
 
 
 # How each part of a test went (report_setup, report_call, report_teardown, on the test's item), so that a fixture
-# can tell, when it ends, whether its test failed: test_e2e.py's new_context keeps what the page showed if it did.
+# can tell, when it ends, whether its test failed: e2e.py's new_context keeps what the page showed if it did.
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item, call):
     report = yield
@@ -288,8 +291,10 @@ QUICK_WITH_THEM = {
                               "test_the_test_notification_is_sent_with_every_switch_off"},
     "test_plan.py": {"test_cancel_stops_the_run", "test_a_tracklist_that_cant_be_read_says_what_to_add"},
     "test_record.py": {"test_a_tracklist_that_cant_be_read_is_said_before_recording"},
-    "test_server.py": {"test_settings", "test_guards", "test_upload", "test_upload_of_a_file_already_there",
-                       "test_tracklist_check", "test_interrupted_jobs_are_marked"},
+    "test_server_mac_app.py": {"test_guards"},
+    "test_server_new_rip.py": {"test_upload", "test_upload_of_a_file_already_there", "test_tracklist_check"},
+    "test_server_rips.py": {"test_interrupted_jobs_are_marked"},
+    "test_server_settings.py": {"test_settings"},
 }
 
 
@@ -308,7 +313,7 @@ def pytest_collection_modifyitems(config, items):
 
 # What every page is made with or tested by: changed, every `looks` test runs.
 ALL_LOOKS = re.compile(r"web/src/(ui|main)\.tsx|web/src/index\.css|web/[^/]+"
-                       r"|tests/conftest\.py|pyproject\.toml|checks\.sh|\.github/.*")
+                       r"|tests/(conftest|e2e)\.py|pyproject\.toml|checks\.sh|\.github/.*")
 
 
 def leave_out_looks(config, items):

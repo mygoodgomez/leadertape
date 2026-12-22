@@ -119,7 +119,7 @@ Decisions that shape the rest:
   After changing a test that waits on something, run this three times too:
 
   ```
-  .venv/bin/pytest -q -n 12 tests/test_e2e.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py
+  .venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
   ```
 
 - **After changing `server/schemas.py`**, run `.venv/bin/python -m leadertape.server.openapi` and commit

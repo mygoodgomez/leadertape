@@ -73,11 +73,14 @@ need:
   jobs were only cancelled, "not acquired by Runner", found no Mac free at GitHub: run those jobs again. On a runner two
   tests are skipped: writing AVIF (the app's ffmpeg has no AV1 encoder), and a made file playing on (the note above it
   says why).
+- **A test of the page or its API goes in its screen's file,** `tests/test_e2e_<screen>.py` or
+  `tests/test_server_<screen>.py`. A new file is found by its name, and needs listing nowhere. What two of them
+  share, fixtures too, is in `tests/e2e.py` or `tests/api_client.py`.
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
   by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
   pull request says which and why.
 - **After changing a test that waits on something**, run this three times:
-  `.venv/bin/pytest -q -n 12 tests/test_e2e.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py`
+  `.venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py`
 - **What no script sees** (the menu bar, the Dock, notifications, macOS's questions, light and dark): the pull request
   lists what was looked at by eye, and what wasn't. docs/mac-app.md, "Checking it", says what each check covers.
 - `mac/build.sh` alone makes `dist/Leadertape.app` (about a minute from its cache; ffmpeg's first build adds one or two). `mac/install.sh` puts a signed build in
