@@ -285,7 +285,7 @@ How it works:
 - **Mono bass doesn't shift the side in time.** It takes the low end out of the side channel (left minus right) with the same kind of filter as the rumble filter: zero-phase, a second long, −6 dB at the cutoff and 24 dB/octave below. The mid (left plus right) comes through exactly as it was. An ordinary high-pass on the side, which it used to be, shifts the side's phase against the mid well above the cutoff (by 87° at twice it), which smears where the bass and low mids sit between the speakers. Its one cost is the rumble filter's, at a higher frequency: a little ringing in the side just before a sudden off-centre sound, around and below the cutoff, for about 10 ms at 100 Hz and 3 ms at 300 Hz.
 - **Off-centre wow is measured from the music and undone by resampling.** A record whose hole isn't at the centre of its grooves speeds up for half of each turn and slows down for the other, so held notes rise and fall in pitch once a turn (0.56 times a second at 33⅓, 0.75 at 45), more towards the label. Each side's wow is measured from the pitch drift of the music's partials: each held partial is followed for a quarter of a second, a turn-locked curve (once and twice a turn, its depth and phase allowed to change slowly along the side) is fitted to that drift by least squares, and the lap rate is the one near 33⅓ or 45 that the drift fits best, which also tells which speed the side was played at. It's then measured again on the side as corrected, and what's left is added. It's trusted only when the fit at the lap rate stands well above the rates around it, each track on the side agrees with the side's curve (music can't line up across a track change; a record does), and the depth doesn't fall towards the label or leap. To be corrected, the fit also has to be 2.5 times the best at any rate around the lap's that no turntable turns at: some music's own pitch moves at every rate, and so at the lap's too. A side whose tracks' beats all repeat once a turn (a bar of 4/4 at 133⅓ BPM is one turn at 33⅓) can't be told from wow, and isn't trusted. Drums alone give no reading. Corrected, each track of the side is resampled through the curve (a 64-tap windowed sinc, each sample's place worked out from the curve), after the cleanup and before the EQ, so the cleanup and the split points stay in the recording's time. Each track still starts where it was split. The report says how much wow was left, measured again on the tracks as made. Measuring takes about 0.2 s a minute of the recording, and correcting about 1 s a minute of 48 kHz stereo.
 - **The turntable's speed is measured from the locked groove.** At the end of a side the needle goes round the same closed circle once a turn, so what it hears there repeats once a turn, and the time between repeats is the platter's lap: 1.8 s at 33⅓, 1.3333 s at 45. The stretch after each side's last track, up to the needle lift, is read at the recording's own rate and high-passed at 1 kHz (mains hum fits a turn exactly, and would otherwise be timed instead). A real groove's noise doesn't repeat from turn to turn, but its clicks do: the lap is found roughly from the clicks' envelope (not when it also repeats a half, third or quarter of a turn on: that's a beat), then each sharp click is matched with the same click one and more turns later, to a fraction of a sample, and the lap is the median the pairs agree on, a pair over k turns counting k times. A click that rings on, like a drum hit, isn't timed. Where there are no clicks, 50 ms stretches of the noise are matched instead, if the noise repeats over most of the turn. It takes 8 s of locked groove, at least 4 pairs agreeing within 0.05%, and the same answer when the search starts 7 ms either side; otherwise there's no reading, rather than a wrong one. The speed is the lap it should be over the lap it was (1.004 is 0.4% fast). A 45 played at 33⅓ has a 1.8 s lap too: that's the wrong-speed check's to say. Corrected, each track is slowed or sped up by the reading as it's made, with the same resampler as the wow (both at once, when both are on), so pitch and length change together, as they did on the turntable; the fades and lengths shown change with it, and `splits.json` says by how much. When the sides' readings agree within 0.05%, every track takes their median, a side with no locked groove too; when they don't, each side takes its own. Review plays the recording as it is.
-- **The settings are starting points**, from documentation, synthetic tests and one clean record, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/leadertape/clean.py`.
+- **The settings are starting points**, from documentation, synthetic tests and one clean record, not from listening. Before trusting a preset, run it on a genuinely dirty record with `--keep-removed` and listen to the `removed/` files: you should hear clicks and noise, not drums. The values are at the top of `src/leadertape/sound/cleanup/clean.py`.
 
 ## How it works
 
@@ -316,7 +316,7 @@ How it works:
    - **each track that's clipped**, with how many times and where it first happens. A converter driven too hard cuts the waveform's peaks flat at its highest value, so samples pile up there; a peak that isn't clipped thins out towards its top instead (there are always more samples just under it than at it). So the recording's highest value counts as a ceiling only when at least as many samples sit at it as in the band 0.01 dB under it. That finds clipping down to 0.01 dB over, at any sample rate and bit depth, and also in a clipped recording turned down afterwards, but not in loud bass that nearly reaches the top, a recording normalised to 0 dBFS, or one loud click. Clipping outside the tracks (a needle drop, say) isn't counted. Clipping can't be undone: listen, and record the side again with the level lower if you hear it;
    - **a recording that's too quiet**: when even the loudest track's music peaks under −30 dBFS (−18 dBFS for a 16-bit or lossy file). Every track is turned up to peak at −1 dBFS, which turns up the audio interface's own noise (and a 16-bit file's) too; at these levels it comes within about 10 dB of a record's surface noise, so there's audibly more hiss. How loud the music gets is measured on 10 ms peaks, each the median of the 50 ms around it, so clicks don't count however many there are. Under −40 dBFS it also says the turntable may be plugged in without a phono preamp.
 
-   The thresholds are at the top of `src/leadertape/levels.py`.
+   The thresholds are at the top of `src/leadertape/sound/levels.py`.
 
    The same read, and the gaps between tracks, show problems with the turntable and what recorded it, to put right before ripping more. They're flagged too:
    - **mains hum**, most often a turntable's ground wire left unconnected: a 50 or 60 Hz tone and its harmonics between the tracks. It's found as narrow peaks at least 10 dB above the groove's noise either side of them, at two or more of the harmonics, and only said when it's at least a quarter of what's heard in the gaps and within 75 dB of the music's peaks. The cleanup doesn't take hum out;
@@ -326,8 +326,8 @@ How it works:
    - **an off-centre record**: each side's once-a-turn wow (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)), in the notes whenever it's measured, and to check when it's ±0.5% (about ±8.6 cents) or deeper. From ±0.25% the notes say it can be corrected. A side is the tracks with the same letter (A1, A2), or, without positions, the tracks between gaps of 8 s or more;
    - **a turntable a little fast or slow**: its speed, from the locked groove after each side (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)), in the notes whenever it's measured, and to check when it's 0.1% or more off (1.7 cents; a 128 BPM track reads 128.13). Let the needle ride the locked groove for 15 seconds or so before lifting it. With no reading, when every track comes out longer (or shorter) than the release says, the note says so.
 
-   Those thresholds are at the top of `src/leadertape/rig.py`.
-6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/genres.py` that maps a release's Discogs styles and genres, MusicBrainz tags or Bandcamp tags (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. A `Genre:` line wins outright. Edit the table to change how styles map.
+   Those thresholds are at the top of `src/leadertape/capture/rig.py`.
+6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/catalogs/genres.py` that maps a release's Discogs styles and genres, MusicBrainz tags or Bandcamp tags (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. A `Genre:` line wins outright. Edit the table to change how styles map.
 7. **Cleanup and volume (only when asked for).** See [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl).
 8. **Encode and tag.** Each track gets a gain that brings its peak to −1 dBFS (or none: see [Level](#level)), worked out once, and is encoded to each format asked for with it. (The EQ, the cleanup and a limiter are applied once too, in floating point, and each format is encoded from that.) An MP3 is encoded at 320 kbps (or V0) at the recording's sample rate, or, as an MP3 can't go above 48 kHz, at 44.1 kHz from 88.2 or 176.4 kHz and at 48 kHz from 96 or 192 kHz (and at 44.1 or 48 kHz from a rate under 32 kHz, which an MP3 can only have at up to 160 kbps). The MP3's true peak (including peaks between samples, measured by EBU R128) is checked, and the MP3 is encoded again quieter if it's at or above −0.1 dBTP; the lossless files are left as rendered, since encoding them makes no new peaks. Tags written, in each format's own kind of tag: title, artist, album artist, album, track n/total (the release's own numbering), year, genre and cover. A catalog's cover is cropped to its middle square and brought down to 1400×1400 if it's bigger; a smaller one keeps its size, as scaling it up adds bytes to every file and no detail. A cover you choose (see [A rip, step by step](#a-rip-step-by-step)) or name with an `Art:` file is tagged as it is: not cropped, resized or encoded again.
 9. **Report.** It lists:
@@ -482,59 +482,75 @@ The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing ident
 
 ## Code layout
 
-The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
+The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`rip/plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
 - `mac/`: the Mac app (see [Building the Mac app](#building-the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
-- `pipeline.py`: running an ID (`analyse`) and a make (`render`): the order of the steps, what each is told, and how far a make has got. The steps themselves:
-  - `release_info.py`: the release for a tracklist (`find_releases`): read from its link, or looked up in the catalogs, or made from the tracklist itself. It needs nothing of the recording.
-  - `recording_cache.py`: what's worked out from a recording once and kept: its checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
-  - `track_edges.py`: where each track starts and ends, from the recording's level.
-  - `checking.py`: the checks of the recording (with `levels.py` and `rig.py`), and each side's wow and speed measured (with `wow.py` and `speed.py`).
-  - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
-- `audio.py`: what ffmpeg does for them all: reading a recording, measuring a file's peak and loudness, and encoding.
-- `waveform.py`: the waveform as the page draws it, and a made file's peaks and its play button's meter.
-- `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
-- `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load. An upgrade has its own copy of the values and words it writes, and nothing of the engine's, so a change to the cleanup can't change it. One from a newer version (`migrate.Newer`), or a rip from before 0.5.0, the first release (`migrate.Older`), is refused and left as it is.
-- `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
-- `services.py`: what the analysis asks the outside world: the catalogs that know releases (Discogs with Leadertape's key or a token, then MusicBrainz, searched in order; Bandcamp only reads links), and the same pressing in another catalog, for a release missing lengths. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
-- `discogs.py`, `musicbrainz.py`: the two catalogs' APIs. `musicbrainz.py` keeps to MusicBrainz's once a second, and keeps its answers in the cache. A search from the release info box asks each once, for 5 or 8 s at most, and doesn't wait for a limit: Discogs at its limit is let be for a minute, and a MusicBrainz search that can't have its turn within 1.5 s (ID tracks on another rip shares it) goes without.
-- `search.py`: the search from the release info box: both catalogs asked at once, their pressings merged into albums and rows, and the small pictures of the pressings fetched for the page. `fitting.py`: the release picked, checked against the recording (`recorded.fit`) before ID tracks.
-- `links.py`: which site a release link is for, and what Leadertape says about it.
-- `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg). How far a long piece of work has got goes the same way to a caller that follows it: the work says how far it is, 0–1 (ffmpeg's `-progress`, or the chunks of Leadertape's own cleanup steps), and each layer around it says what share of its own work that is (`portion`, `Parts`).
-- `tracklist.py`: reads the tracklist text (Leadertape's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.
-- `recorded.py`: which of a release's tracks are on the recording, from their lengths.
-- `genres.py`: the table of styles to broad genres.
-- `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
-- `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
-- `live.py`: what a rip's page says while it records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
-- `wavfile.py`: the recording's 24-bit WAV, with its header kept up to date as it grows, RF64 past 4 GB, and the repair of one left unfinished.
-- `take.py`: what the server and the recording process both go by for a take: its hidden file's name, and auto-stop's wait.
-- `record_worker.py`: the recording process: PortAudio (or a file, for tests), the WAV and `live.py`, talking to the server in JSON lines.
-- `sound_types.py`: what's asked of the cleanup, the EQ and the loudness, and what's found in a recording, as plain types that need neither numpy nor scipy; the modules that work on the sound export them too. `sound_code.py`: the way in to those modules for what's loaded without them (a plan, the server, the command line), which import them from it inside the functions that work on the sound. So a rip is read, shown and converted without loading them, and the server starts without them: `serve` loads them in the background once it has answered.
-- `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
-- `output.py`: what's made: the formats, bit depth, rate and level (`OutputSpec`), and the file and folder name templates.
-- `tagging.py`: the tags, written by one function per kind of file (ID3 in MP3, AIFF and WAV; Vorbis comments in FLAC; MP4 atoms in ALAC).
-- `archive.py`: `--archive`: the cue sheet and splits beside the recording.
-- `folders.py`: the two folders of the person's: which they are, and whether they can be written to.
-- `art.py`: covers: which image a release is tagged with, a catalog's made square, and any other image made into a JPEG or PNG.
-- `reporting.py`: the report, gathered once as data (`gather`) and written out as Markdown (`render_report`) for the file and the CLI, or sent as it is to the page, so the two can't say different things.
-- `limiter.py`: the true-peak limiter `--loud` uses.
-- `wow.py`: off-centre wow: each side's measured from the music, the time map it's corrected through, and Leadertape's resampler.
-- `speed.py`: the turntable's speed, measured from the locked groove after each side.
-- `crackle.py`: decrackle's targeted crackle repair.
-- `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
-- `server/`: the web app.
-  - `app.py`: `create_app`, which puts the server together: who it answers, what it says when something goes wrong, the API and the page.
-  - `routes/`: the API's endpoints, a module for each area: `new_rip.py`, `rip.py` (a rip and its plan), `listening.py`, `files.py` (with the report), `recording.py`, `settings.py`, and `activity.py` (what the title bar, the sidebar and the Mac app ask).
-  - `shared.py`: what those share, one of each: the job manager, the recorder, the two folders, the settings and their lock.
-  - `views.py`: what the page is told about a plan, as plain functions that need no server.
-  - `previews.py`: the cache of the stretches of a recording the page plays.
-  - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m leadertape.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
-  - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records.
-  - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
-  - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
-  - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line, the notifications and what's running as JSON on stdout, the app's own token, and stopping when stdin closes; and what the app asks before quitting.
-  - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
+- `src/leadertape/`: the engine, in packages, with what they all share beside them.
+  - `rip/`: a rip, from its recording to its files.
+    - `pipeline.py`: running an ID (`analyse`) and a make (`render`): the order of the steps, what each is told, and how far a make has got. The steps themselves:
+      - `release_info.py`: the release for a tracklist (`find_releases`): read from its link, or looked up in the catalogs, or made from the tracklist itself. It needs nothing of the recording.
+      - `recording_cache.py`: what's worked out from a recording once and kept: its checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
+      - `checking.py`: the checks of the recording (with `sound/levels.py` and `capture/rig.py`), and each side's wow and speed measured (with `sound/wow.py` and `sound/speed.py`).
+      - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
+    - `waveform.py`: the waveform as the page draws it, and a made file's peaks and its play button's meter.
+    - `fitting.py`: the release picked, checked against the recording (`recorded.fit`) before ID tracks.
+    - `recorded.py`: which of a release's tracks are on the recording, from their lengths.
+    - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
+    - `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load. An upgrade has its own copy of the values and words it writes, and nothing of the engine's, so a change to the cleanup can't change it. One from a newer version (`migrate.Newer`), or a rip from before 0.5.0, the first release (`migrate.Older`), is refused and left as it is.
+    - `output.py`: what's made: the formats, bit depth, rate and level (`OutputSpec`), and the file and folder name templates.
+    - `tagging.py`: the tags, written by one function per kind of file (ID3 in MP3, AIFF and WAV; Vorbis comments in FLAC; MP4 atoms in ALAC).
+    - `art.py`: covers: which image a release is tagged with, a catalog's made square, and any other image made into a JPEG or PNG.
+    - `archive.py`: `--archive`: the cue sheet and splits beside the recording.
+    - `reporting.py`: the report, gathered once as data (`gather`) and written out as Markdown (`render_report`) for the file and the CLI, or sent as it is to the page, so the two can't say different things.
+    - `sound_code.py`: the way in to the modules that work on the sound (`sound/`, `capture/rig.py` and the rip's own) for what's loaded without them (a plan, the server, the command line), which import them from it inside the functions that work on the sound. So a rip is read, shown and converted without loading them, and the server starts without them: `serve` loads them in the background once it has answered.
+  - `sound/`: the sound itself. It imports nothing from the other packages, and `tests/test_packages.py` holds it to that.
+    - `audio.py`: what ffmpeg does: reading a recording, measuring a file's peak and loudness, and encoding.
+    - `sound_types.py`: what's asked of the cleanup, the EQ and the loudness, and what's found in a recording, as plain types that need neither numpy nor scipy; the modules that work on the sound export them too.
+    - `track_edges.py`: where each track starts and ends, from the recording's level.
+    - `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
+    - `wow.py`: off-centre wow: each side's measured from the music, the time map it's corrected through, and Leadertape's resampler.
+    - `speed.py`: the turntable's speed, measured from the locked groove after each side.
+    - `wavfile.py`: the recording's 24-bit WAV, with its header kept up to date as it grows, RF64 past 4 GB, and the repair of one left unfinished.
+    - `cleanup/`: what the cleanup and the loudness do to the sound, none of which the page sees.
+      - `clean.py`: the cleanup steps. `plan_chain` turns the settings into stages; the analysis and a plan's `set_cleanup` both use it.
+      - `clicks.py`: declick's own click repair, and the clicks marked by hand.
+      - `crackle.py`: decrackle's targeted crackle repair.
+      - `hiss.py`: dehiss, learned from a stretch of plain groove noise.
+      - `limiter.py`: the true-peak limiter `--loud` uses.
+  - `catalogs/`: finding what a record is.
+    - `tracklist.py`: reads the tracklist text (Leadertape's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.
+    - `links.py`: which site a release link is for, and what Leadertape says about it.
+    - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Discogs with Leadertape's key or a token, then MusicBrainz, searched in order; Bandcamp only reads links), and the same pressing in another catalog, for a release missing lengths. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
+    - `discogs.py`, `musicbrainz.py`: the two catalogs' APIs. `musicbrainz.py` keeps to MusicBrainz's once a second, and keeps its answers in the cache. A search from the release info box asks each once, for 5 or 8 s at most, and doesn't wait for a limit: Discogs at its limit is let be for a minute, and a MusicBrainz search that can't have its turn within 1.5 s (ID tracks on another rip shares it) goes without.
+    - `search.py`: the search from the release info box: both catalogs asked at once, their pressings merged into albums and rows, and the small pictures of the pressings fetched for the page.
+    - `metadata.py`: what a release and its tracks are, matching titles, downloads, and reading Bandcamp's pages.
+    - `genres.py`: the table of styles to broad genres.
+  - `capture/`: recording from the audio interface.
+    - `record_worker.py`: the recording process: PortAudio (or a file, for tests), the WAV and `live.py`, talking to the server in JSON lines.
+    - `live.py`: what a rip's page says while it records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
+    - `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
+    - `take.py`: what the server and the recording process both go by for a take: its hidden file's name, and auto-stop's wait.
+    - `monitor_worker.py`: the Monitor button's process: the input played through the Mac's output while it comes in.
+    - `coreaudio.py`: whether an interface is still there, and at what rate, asked of Core Audio directly.
+  - Beside the packages, `cli.py`, the command line, and what they all share:
+    - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
+    - `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
+    - `events.py`: progress goes through `emit()`, printed by default. A caller can collect the events instead, and cancel a run, which also stops the child process it's waiting on (ffmpeg). How far a long piece of work has got goes the same way to a caller that follows it: the work says how far it is, 0–1 (ffmpeg's `-progress`, or the chunks of Leadertape's own cleanup steps), and each layer around it says what share of its own work that is (`portion`, `Parts`).
+    - `folders.py`: the two folders of the person's: which they are, and whether they can be written to.
+    - `inputs.py`: the input files and facts about them (a checksum, a length in words), and the Trash, the Finder and notifications.
+    - `macos.py`: where in System Settings Leadertape sends the person, for the macOS it runs on, from `system_settings.json`.
+  - `server/`: the web app.
+    - `app.py`: `create_app`, which puts the server together: who it answers, what it says when something goes wrong, the API and the page.
+    - `routes/`: the API's endpoints, a module for each area: `new_rip.py`, `rip.py` (a rip and its plan), `listening.py`, `files.py` (with the report), `recording.py`, `settings.py`, and `activity.py` (what the title bar, the sidebar and the Mac app ask).
+    - `shared.py`: what those share, one of each: the job manager, the recorder, the two folders, the settings and their lock.
+    - `views.py`: what the page is told about a plan, as plain functions that need no server.
+    - `previews.py`: the cache of the stretches of a recording the page plays.
+    - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m leadertape.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
+    - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records.
+    - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
+    - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
+    - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line, the notifications and what's running as JSON on stdout, the app's own token, and stopping when stdin closes; and what the app asks before quitting.
+    - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
 - `site/`: leadertape.app, on Cloudflare: the home page and the update feed, which counts the checks by version (`site/README.md`).
 - `web/`: the page, in React, TypeScript and Tailwind, built by Vite into `src/leadertape/server/static/` (git-ignored).
   - `JobPage.tsx`: a rip's page: its stage before the tracks are ID'd (`RipStages.tsx`: Record, the recording being made, its release info), its progress (while the files are made, the tracks as a checklist), the files once made (shown once: `made_seen`), then the review (which stays after the files are made, and asks before Make files replaces files of the same names).
@@ -561,31 +577,31 @@ While you work, run the quick tests, the ones that don't rip, serve or record:
 
 That's 434 of the 739 tests, in about 20 seconds on a Mac, where the whole suite takes under 2 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
 
-To run the tests nearest what you changed:
+To run the tests nearest what you changed (the engine's modules are in `src/leadertape/`, the tests in `tests/`, those of the audio itself in `tests/sound/`):
 
 | What changed | Tests |
 |---|---|
-| `tracklist.py`, `links.py` | `test_tracklist.py` |
-| `release_info.py`, `services.py`, `discogs.py`, `musicbrainz.py`, `genres.py`, `metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
-| `pipeline.py`, `plan.py`, `preview.py`, `events.py` | `test_plan.py`, `test_make_progress.py` |
-| `encoding.py` | `test_output.py`, `test_loud.py`, `test_speed.py`, `test_make_progress.py` |
-| `checking.py` | `test_levels.py`, `test_rig.py`, `test_wow.py`, `test_speed.py` |
-| `recording_cache.py`, `waveform.py` | `test_server_review.py`, `test_server_files.py`, `test_plan.py`, `test_audio.py` |
-| `output.py`, `tagging.py`, `archive.py` | `test_output.py`, `test_covers.py` |
-| `art.py` | `test_covers.py` |
-| `reporting.py` | `test_reporting.py` |
-| `migrate.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
-| `clean.py`, `clicks.py` | `test_clean.py`, `test_clicks.py` |
-| `sound_types.py`, `sound_code.py` | `test_sound_code.py`, `test_plan.py`, `test_clean.py`, `test_server_cleanup.py` |
-| `crackle.py` | `test_crackle.py` |
-| `limiter.py` | `test_limiter.py`, `test_loud.py` |
-| `levels.py` | `test_levels.py` |
-| `rig.py` | `test_rig.py` |
-| `live.py` | `test_live.py` |
-| `recorded.py` | `test_recorded.py` |
-| `audio.py`, `track_edges.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
-| `wavfile.py`, `take.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
-| `coreaudio.py` | `test_coreaudio.py` (macOS only) |
+| `catalogs/tracklist.py`, `catalogs/links.py` | `test_tracklist.py` |
+| `rip/release_info.py`, `catalogs/services.py`, `catalogs/discogs.py`, `catalogs/musicbrainz.py`, `catalogs/genres.py`, `catalogs/metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
+| `rip/pipeline.py`, `rip/plan.py`, `rip/preview.py`, `events.py` | `test_plan.py`, `sound/test_make_progress.py` |
+| `rip/encoding.py` | `test_output.py`, `sound/test_loud.py`, `sound/test_speed.py`, `sound/test_make_progress.py` |
+| `rip/checking.py` | `sound/test_levels.py`, `sound/test_rig.py`, `sound/test_wow.py`, `sound/test_speed.py` |
+| `rip/recording_cache.py`, `rip/waveform.py` | `test_server_review.py`, `test_server_files.py`, `test_plan.py`, `sound/test_audio.py` |
+| `rip/output.py`, `rip/tagging.py`, `rip/archive.py` | `test_output.py`, `test_covers.py` |
+| `rip/art.py` | `test_covers.py` |
+| `rip/reporting.py` | `test_reporting.py` |
+| `rip/migrate.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
+| `sound/cleanup/clean.py`, `sound/cleanup/clicks.py` | `sound/test_clean.py`, `sound/test_clicks.py` |
+| `sound/sound_types.py`, `rip/sound_code.py` | `test_sound_code.py`, `test_plan.py`, `sound/test_clean.py`, `test_server_cleanup.py` |
+| `sound/cleanup/crackle.py` | `sound/test_crackle.py` |
+| `sound/cleanup/limiter.py` | `sound/test_limiter.py`, `sound/test_loud.py` |
+| `sound/levels.py` | `sound/test_levels.py` |
+| `capture/rig.py` | `sound/test_rig.py` |
+| `capture/live.py` | `sound/test_live.py` |
+| `rip/recorded.py` | `test_recorded.py` |
+| `sound/audio.py`, `sound/track_edges.py`, `inputs.py` | `sound/test_audio.py`, `test_misc.py` |
+| `sound/wavfile.py`, `capture/take.py`, `capture/record_worker.py`, `server/recorder.py` | `test_record.py` |
+| `capture/coreaudio.py` | `sound/test_coreaudio.py` (macOS only) |
 | `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server_*.py`, `test_record.py`, `test_notifications.py` |
 | `server/views.py` | `test_views.py`, `test_server_*.py` |
 | `server/notices.py` | `test_notifications.py` |
