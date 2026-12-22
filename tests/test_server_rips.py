@@ -174,16 +174,17 @@ def test_cancel_while_waiting_to_id(client):
 def test_retry_after_a_failure(client, monkeypatch):
     """ID'ing that failed is tried again by Retry, and gets to review once what failed doesn't; a make stopped
     is made again by Retry."""
-    from leadertape import LeadertapeError, pipeline
+    from leadertape import LeadertapeError
+    from leadertape.rip import pipeline
     real = pipeline.analyse
 
     def broken(*a, **k):
         raise LeadertapeError("TEST broken")
-    monkeypatch.setattr("leadertape.pipeline.analyse", broken)
+    monkeypatch.setattr("leadertape.rip.pipeline.analyse", broken)
     job_id = start(client)
     job = wait(client, job_id, ("failed", "review"))
     assert (job["status"], job["stage"], job["error"]) == ("failed", "analyse", "TEST broken")
-    monkeypatch.setattr("leadertape.pipeline.analyse", real)
+    monkeypatch.setattr("leadertape.rip.pipeline.analyse", real)
     assert client.post(f"/api/jobs/{job_id}/retry").json()["status"] == "queued"
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     assert client.post(f"/api/jobs/{job_id}/retry").status_code == 400          # only a rip that stopped

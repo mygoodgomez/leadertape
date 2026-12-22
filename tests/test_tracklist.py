@@ -2,8 +2,8 @@
 
 import pytest
 
-from leadertape import tracklist
-from leadertape.tracklist import Unreadable
+from leadertape.catalogs import tracklist
+from leadertape.catalogs.tracklist import Unreadable
 
 
 def rows(text, block=None):
@@ -248,5 +248,5 @@ def test_describe():
     ("https://bandcamp.com@example.net/x", None),
 ])
 def test_a_link_is_bandcamps_by_its_host(url, kind):
-    from leadertape import links
+    from leadertape.catalogs import links
     assert links.kind(url) == kind

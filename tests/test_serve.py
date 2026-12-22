@@ -17,7 +17,8 @@ from http.client import HTTPConnection
 
 import numpy as np
 
-from leadertape import audio, macos
+from leadertape import macos
+from leadertape.sound import audio
 
 import takes as T
 from conftest import MACOS

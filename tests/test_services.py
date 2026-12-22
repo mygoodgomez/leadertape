@@ -1,13 +1,19 @@
 """Finding a release through the services it's given: catalogs searched in order, and release links read by
 the catalog that knows their site. No patching of the pipeline: each test hands over its own catalogs."""
 
+import tomllib
+from pathlib import Path
+
 import pytest
 
-from leadertape import LeadertapeError, discogs, events, genres, metadata, release_info, services, tracklist
-from leadertape.plan import Report
+from leadertape import LeadertapeError, events
+from leadertape.catalogs import discogs, genres, metadata, services, tracklist
+from leadertape.rip import release_info
+from leadertape.rip.plan import Report
 
 from conftest import offline
 
+ROOT = Path(__file__).parents[1]
 TITLES = ["First", "Second"]
 
 
@@ -197,6 +203,15 @@ def discogs_app(tmp_path, monkeypatch):
     return path
 
 
+def test_the_apps_key_is_looked_for_where_git_and_the_wheel_leave_it_out():
+    """The one place it's kept in a checkout. Anywhere else, it could be committed, or go in a wheel."""
+    kept = discogs.KEY_FILE.relative_to(ROOT).as_posix()
+    builds = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["hatch"]["build"]["targets"]
+    assert kept in (ROOT / ".gitignore").read_text().splitlines()
+    assert kept in builds["wheel"]["exclude"] and kept in builds["sdist"]["exclude"]
+    assert f"/{kept}}}" in (ROOT / "mac" / "build.sh").read_text(), "mac/build.sh takes it from there"
+
+
 def test_discogs_is_asked_with_a_token_else_the_apps_key(monkeypatch, discogs_app):
     """A saved token wins; without one, the app's key and secret sign each call (issue vinylrip#83)."""
     import urllib.request
@@ -222,7 +237,7 @@ def test_without_a_key_or_a_token_discogs_isnt_asked_or_suggested(monkeypatch, t
     """Run from source with no app key and no token: nothing is sent to Discogs, the messages that suggest a link
     leave Discogs out, and it isn't searched. With the key, or a token, Discogs is back in each."""
     import urllib.request
-    from leadertape import links
+    from leadertape.catalogs import links
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("Discogs was asked"))
     assert not discogs.usable() and not services.Discogs().searchable
@@ -255,7 +270,7 @@ def test_a_key_discogs_turns_away_asks_for_a_token(monkeypatch, discogs_app):
     with it, its links aren't suggested, and a token is asked for; a token saved meanwhile is used."""
     import urllib.error
     import urllib.request
-    from leadertape import links
+    from leadertape.catalogs import links
     asked = []
 
     def refuse(req, **kw):

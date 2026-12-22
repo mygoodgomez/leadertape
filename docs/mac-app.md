@@ -38,8 +38,8 @@ Three kinds of process:
 ```
 Leadertape (the shell)
    └── python -m leadertape serve --app           the engine, started and stopped by the shell
-          ├── python -m leadertape.record_worker    while recording
-          └── ffmpeg, ffprobe                       as needed
+          ├── python -m leadertape.capture.record_worker   while recording
+          └── ffmpeg, ffprobe                              as needed
 ```
 
 How they talk:
@@ -63,8 +63,8 @@ macOS slows down a web view that's hidden, and the menu bar item has to work wit
   whole Chromium, and its menus can't easily hold the menu bar item's live meters. The Swift is kept small (about
   3,500 lines with their comments) and knows nothing about rips: it shows, starts, stops and relays.
 - **A real Python, not a frozen one.** The recorder starts its worker with `sys.executable -m
-  leadertape.record_worker` (`server/recorder.py`). A PyInstaller-style bundle has no such interpreter. A relocatable
-  Python from python-build-standalone does, so the engine runs in the app exactly as it runs from a checkout.
+  leadertape.capture.record_worker` (`server/recorder.py`). A PyInstaller-style bundle has no such interpreter. A
+  relocatable Python from python-build-standalone does, so the engine runs in the app exactly as it runs from a checkout.
 - **HTTP on a port, not a custom URL scheme.** A `leadertape://` scheme handler would give the page a fixed address,
   but audio elements and long-lived event streams through a scheme handler are a known source of trouble in
   WKWebView. The server was there already.
@@ -120,7 +120,7 @@ Decisions that shape the rest:
   After changing a test that waits on something, run this three times too:
 
   ```
-  .venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
+  .venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/sound/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
   ```
 
 - **After changing `server/schemas.py`**, run `.venv/bin/python -m leadertape.server.openapi` and commit
@@ -148,8 +148,8 @@ in `cli.py`, with `Resources/bin` first on `PATH`, `PYTHONDONTWRITEBYTECODE=1` a
   "settings": …}`, `settings` being where System Settings' panes are on this Mac's macOS
   ([what macOS has to allow](#what-macos-has-to-allow)). `--port 0` picks a free port.
 - **Answering first, the sound code after.** The engine starts without numpy, scipy and what's built on them
-  (`sound_code.py`), most of what it would load, and loads them in a thread of its own a second after its first answer
-  (`LoadsSoundLater` in `server/app.py`). A waveform or an ID asked for sooner loads them itself.
+  (`rip/sound_code.py`), most of what it would load, and loads them in a thread of its own a second after its first
+  answer (`LoadsSoundLater` in `server/app.py`). A waveform or an ID asked for sooner loads them itself.
 - **Only the shell's lines go to stdout.** The engine points its own stdout at stderr as it starts, for every child it
   starts too (a stray `print`, a library, ffmpeg); only the shell's lines are written to the real one. stderr goes to
   `~/Library/Logs/Leadertape/engine.log`, started afresh at 5 MB; the shell's own log is `shell.log` beside it.
@@ -580,7 +580,7 @@ number), the copyright, then "Rip vinyl into tagged tracks." and "Acknowledgemen
 ## Rips and settings across versions
 
 A newer Leadertape opens an older one's rips and settings; an older one that meets a newer one's says so and leaves
-them as they are, instead of guessing. `migrate.py` does both, for a rip's `job.json` and `plan.json` and for
+them as they are, instead of guessing. `rip/migrate.py` does both, for a rip's `job.json` and `plan.json` and for
 `settings.json`, each with a version, and `tests/test_migrate.py` holds it to that each way, on a fixture of every
 version since the first release's (`tests/fixtures/`). Change a format, and add its version and fixture. An upgrade has
 its own copy of the values and words it writes: it takes none from the engine, which changes.

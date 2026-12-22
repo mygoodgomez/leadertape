@@ -9,9 +9,11 @@ import time
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, events, paths, pipeline, recording_cache, waveform
-from leadertape.clean import CleanSpec
-from leadertape.plan import Plan
+from leadertape import LeadertapeError, events, paths
+from leadertape.rip import pipeline, recording_cache, waveform
+from leadertape.rip.plan import Plan
+from leadertape.sound import audio
+from leadertape.sound.cleanup.clean import CleanSpec
 
 from conftest import LONGER, longer, make_recording, offline
 
@@ -184,7 +186,7 @@ def test_moving_a_split_drops_a_trim_that_no_longer_fits(job):
 
 
 def test_eq_is_applied_and_reported(job, tmp_path):
-    from leadertape.clean import EqSpec
+    from leadertape.sound.cleanup.clean import EqSpec
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.set_eq(EqSpec(high_shelf_hz=5000, high_shelf_db=-4))
     path = tmp_path / "plan.json"
@@ -198,7 +200,7 @@ def test_eq_is_applied_and_reported(job, tmp_path):
 
 def test_eq_saved_before_the_low_shelf_and_bell_loads_flat_for_them(job, tmp_path):
     """Plans saved when the EQ was only a high shelf."""
-    from leadertape.clean import EqSpec
+    from leadertape.sound.cleanup.clean import EqSpec
     plan, _ = quiet(pipeline.analyse, job, offline())
     path = tmp_path / "plan.json"
     plan.save(path)
@@ -252,7 +254,8 @@ def test_the_hiss_is_learned_from_the_groove_under_a_loud_rumble(job):
 
 
 def test_previews(job, tmp_path):
-    from leadertape import clean, preview
+    from leadertape.rip import preview
+    from leadertape.sound.cleanup import clean
     job.clean = clean.CleanSpec(declick="normal", decrackle="normal", dehiss=6.0)
     plan, _ = quiet(pipeline.analyse, job, offline())
     assert [s.step for s in plan.stages] == ["declick", "decrackle", "dehiss"] and plan.gap
@@ -284,7 +287,8 @@ def test_removed_with_mono_bass_is_only_the_sides_bass(job, tmp_path):
     step. The Removed preview and the removed/ file are the same."""
     import subprocess
     from scipy.signal import welch
-    from leadertape import clean, preview
+    from leadertape.rip import preview
+    from leadertape.sound.cleanup import clean
     info = audio.probe(job.audio)
     m = clean.read_segment(job.audio, None, None, info)[0].astype(np.float64)
     side = 0.3 * np.roll(m, 37)                         # a wide copy: the side has music at every frequency
@@ -341,7 +345,7 @@ def test_cancel_kills_a_child_that_isnt_reading_its_input():
 
 
 def test_checks_follow_their_tracks(job, tmp_path):
-    from leadertape.plan import Report
+    from leadertape.rip.plan import Report
     r = Report()
     r.warn("about the first", "preview", 0)
     r.warn("about the second", "not_found", 1)
@@ -444,7 +448,7 @@ def test_a_typed_list_is_what_was_recorded(job, tmp_path):
 def test_a_link_is_narrowed_to_what_was_recorded_by_lengths(job):
     """A link is the whole release: the tracks recorded, and where, are worked out from the release's lengths alone,
     in its order. (A MusicBrainz link, read by a catalog standing in for MusicBrainz.)"""
-    from leadertape import metadata
+    from leadertape.catalogs import metadata
     tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=p)
               for i, (p, t, d) in enumerate((("A1", "First", 35.0), ("A2", "Longer One", 160.0), ("B1", "Second", 20.0)))]
     rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="", total=3, tracks=tracks,

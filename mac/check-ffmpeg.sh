@@ -88,9 +88,13 @@ import tempfile
 import wave
 from pathlib import Path
 
-from leadertape import LeadertapeError, art, audio, clean, output
+import leadertape
+from leadertape import LeadertapeError
+from leadertape.rip import art, output
+from leadertape.sound import audio
+from leadertape.sound.cleanup import clean
 
-OWN = Path(output.__file__).resolve().parent
+OWN = Path(leadertape.__file__).resolve().parent            # the engine, every package of it
 CODEC, FILTER = ("-c", "-codec", "-acodec", "-vcodec"), ("-af", "-vf", "-filter", "-filter_complex", "-lavfi")
 asks = {}              # (kind, name): where the engine first asks for it
 trees = {path: ast.parse(path.read_text("utf-8")) for path in sorted(OWN.rglob("*.py"))}

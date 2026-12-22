@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import LeadertapeError, folders, migrate, paths
-from leadertape.plan import Plan
+from leadertape import LeadertapeError, folders, paths
+from leadertape.rip import migrate
+from leadertape.rip.plan import Plan
 from leadertape.server.app import create_app
 from leadertape.server.jobs import Job
 
@@ -173,7 +174,7 @@ def test_the_upgrades_take_nothing_from_the_engine():
             ours |= {a.name for a in node.names if a.name.split(".")[0] == "leadertape"}
         elif isinstance(node, ast.ImportFrom) and (node.level or node.module.split(".")[0] == "leadertape"):
             ours |= {f"{'.' * node.level}{node.module or ''}:{a.name}" for a in node.names}
-    assert ours == {".:LeadertapeError"}
+    assert ours == {"..:LeadertapeError"}
 
 
 def test_the_current_plan_fixture_loads_as_saved():
@@ -432,7 +433,7 @@ def test_the_plan_files_were_made_from_before_the_first_release_is_left_as_it_is
     """A rip from before the first release, edited since, has a plan of now and the one its files were made from as it
     was. Its review opens; its report says why it can't be had; finding its moved recording leaves that plan alone;
     and making the files again keeps it beside the new one."""
-    monkeypatch.setattr("leadertape.recording_cache.recording_checksum", lambda p: "TEST checksum")
+    monkeypatch.setattr("leadertape.rip.recording_cache.recording_checksum", lambda p: "TEST checksum")
     job = {**fixture("job-v7.json"), "status": "done", "recording": str(tmp_path / "gone.wav"),
            "checksum": "TEST checksum"}
     folder = put_rip(tmp_path / "home", "NOW-1", job, fixture("plan-v8.json"))

@@ -495,7 +495,8 @@ def analysis_held(monkeypatch) -> threading.Event:
     """ID tracks held at its start until the event is set (or a minute has gone by, should the test fail first), so
     that what the page shows while it runs is there to be seen. Not held, on a slow machine the whole ID can be over
     before the page has shown it under way."""
-    from leadertape import events, pipeline
+    from leadertape import events
+    from leadertape.rip import pipeline
     go_on = threading.Event()
     analyse = pipeline.analyse
 

@@ -9,8 +9,9 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
-from ... import audio, settings
-from ...take import FAKE_NAME
+from ... import settings
+from ...capture.take import FAKE_NAME
+from ...sound import audio
 from .. import schemas
 from ..shared import Shared
 
@@ -38,8 +39,8 @@ def add(app: FastAPI, shared: Shared) -> None:
         if listed and recorder.busy and recorder.mode == "record":
             return listed[-1]
         try:
-            r = subprocess.run([sys.executable, "-m", "leadertape.record_worker", "--devices"], capture_output=True,
-                               text=True, timeout=20)
+            r = subprocess.run([sys.executable, "-m", "leadertape.capture.record_worker", "--devices"],
+                               capture_output=True, text=True, timeout=20)
             found = json.loads(r.stdout)
         except subprocess.TimeoutExpired:
             return {"devices": [], "problem": "The audio interfaces didn't answer."}

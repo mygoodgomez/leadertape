@@ -61,7 +61,7 @@ def counting(monkeypatch, what, pause=0.0):
 def test_a_recordings_waveform_before_its_tracks_are_found_is_the_reviews(client, monkeypatch):
     """A recording dropped in has its waveform before it's told what it is: the one the review shows once the
     tracks are found, made once."""
-    decoded = counting(monkeypatch, "leadertape.audio.decode_mono")
+    decoded = counting(monkeypatch, "leadertape.sound.audio.decode_mono")
     job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"]
     before = client.get(f"/api/jobs/{job_id}/peaks")
     assert before.status_code == 200 and len(before.content) == 2 * 6100
@@ -197,7 +197,7 @@ def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
 def test_two_asks_for_a_waveform_at_once_make_it_once(client, monkeypatch):
     """A long recording's waveform takes a while to make: asked for again meanwhile, by its rip or another rip of
     the same file, it's made once, and the file is read once for its checksum."""
-    decoded = counting(monkeypatch, "leadertape.audio.decode_mono", pause=0.5)
+    decoded = counting(monkeypatch, "leadertape.sound.audio.decode_mono", pause=0.5)
     read = counting(monkeypatch, "leadertape.inputs.sha256")
     rips = [client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"] for _ in range(2)]
     with ThreadPoolExecutor(4) as pool:

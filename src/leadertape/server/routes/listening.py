@@ -5,7 +5,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 
-from ... import LeadertapeError, audio, inputs
+from ... import LeadertapeError, inputs
+from ...sound import audio
 from .. import schemas
 from ..shared import Shared
 from ..views import listening_spots
@@ -24,7 +25,7 @@ def add(app: FastAPI, shared: Shared) -> None:
             return {"times": []}
         if not 0 < end - start <= 120:
             raise LeadertapeError("Look for clicks in at most 2 minutes at a time.")
-        from ...sound_code import clean
+        from ...rip.sound_code import clean
         margin = clean.clicks.CONTEXT                       # what declick needs to see either side
         lo = max(0.0, start - margin)
         x = clean.read_segment(plan.recording, lo, end + margin, plan.info)
@@ -67,7 +68,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         After, the rip's, made again if the cache was emptied (Plan.peaks)."""
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
-        from ...sound_code import recording_cache, waveform      # (first: it loads numpy, one thread at a time)
+        from ...rip.sound_code import recording_cache, waveform      # (first: it loads numpy, one thread at a time)
         import numpy as np
         if plan is None:
             src = Path(job.recording) if job.recording else None

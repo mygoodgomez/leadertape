@@ -5,7 +5,7 @@ import subprocess
 import mutagen
 import pytest
 
-from leadertape import art
+from leadertape.rip import art
 
 from api_client import start, wait
 

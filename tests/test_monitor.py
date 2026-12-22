@@ -15,7 +15,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import monitor_worker, settings
+from leadertape import settings
+from leadertape.capture import monitor_worker
 from leadertape.server import recorder as recorder_module
 from leadertape.server.app import create_app
 
@@ -71,7 +72,7 @@ def samples(path) -> np.ndarray:
 def worker(job: dict, timeout: float, asked=lambda said: False) -> list[dict]:
     """The monitor worker's lines, run until it stops by itself, or until what it has said is `asked` for, when it's
     asked to stop. Not for a time of its own: how far it gets in one depends on how busy the machine is."""
-    proc = subprocess.Popen([sys.executable, "-m", "leadertape.monitor_worker"], stdin=subprocess.PIPE,
+    proc = subprocess.Popen([sys.executable, "-m", "leadertape.capture.monitor_worker"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True)
     late = threading.Timer(timeout, proc.kill)
     late.start()

@@ -20,8 +20,8 @@ def what(*files: str) -> str:
     (["web/src/Files.tsx", "tests/test_e2e_files.py", "tests/e2e.py"], "suite without the audio's; types; page"),
     (["web/src/index.css"], "suite without the audio's; types; page; site"),
     (["src/leadertape/server/app.py"], "suite; types"),
-    (["src/leadertape/clean.py", "tests/test_clean.py"], "suite without the browser tests; types"),
-    (["src/leadertape/clean.py", "web/src/Eq.tsx"], "suite; types; page"),
+    (["src/leadertape/sound/cleanup/clean.py", "tests/sound/test_clean.py"], "suite without the browser tests; types"),
+    (["src/leadertape/sound/cleanup/clean.py", "web/src/Eq.tsx"], "suite; types; page"),
     (["src/leadertape/something_new.py"], "suite; types"),
     (["mac/build.sh"], "suite without the browser tests; types; release; app and swift; mac/check.sh"),
     (["mac/build.sh", "web/src/ui.tsx"], "suite; types; page; release; app and swift; mac/check.sh"),
@@ -31,6 +31,7 @@ def what(*files: str) -> str:
     (["tests/conftest.py"], ALL),
     ([".github/workflows/checks.yml"], ALL),
     (["pyproject.toml"], ALL),
+    (["src/leadertape/sound/levels.py", "tests/sound/test_levels.py"], "suite; types"),      # the page shows what it finds
 ])
 def test_what_a_change_runs(files, runs):
     assert what(*files) == runs
@@ -73,10 +74,8 @@ def test_what_a_step_says(tmp_path, log, counts, names):
 def test_what_is_named_by_hand_is_there():
     """A file renamed, and not here too, would quietly be left out, or never be."""
     script = (ROOT / "checks.sh").read_text()
-    tests = re.search(r'^AUDIO_TESTS="(.*)"$', script, re.M)[1].split()
-    modules = re.search(r"^AUDIO_ONLY='src/leadertape/\((.*)\)\\.py'$", script, re.M)[1].split("|")
+    folders = {"src/leadertape/sound/cleanup": "*.py", "tests/sound": "test_*.py"}
     looks = [arg.value for file in (ROOT / "tests").glob("test_e2e_*.py") for node in ast.walk(ast.parse(file.read_text()))
              if isinstance(node, ast.Call) and ast.unparse(node.func) == "pytest.mark.looks" for arg in node.args]
-    assert tests and modules and looks
-    named = [f"tests/test_{t}.py" for t in tests] + [f"src/leadertape/{m}.py" for m in modules] + [f"web/src/{f}" for f in looks]
-    assert [f for f in named if not (ROOT / f).is_file()] == []
+    assert [f for f, files in folders.items() if f not in script or not list((ROOT / f).glob(files))] == []
+    assert looks and [f for f in looks if not (ROOT / "web/src" / f).is_file()] == []

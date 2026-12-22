@@ -7,8 +7,9 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from ... import LeadertapeError, inputs, output, reporting
-from ...plan import Plan
+from ... import LeadertapeError, inputs
+from ...rip import output, reporting
+from ...rip.plan import Plan
 from .. import schemas
 from ..jobs import FilesThere, cover_url
 from ..shared import Shared
@@ -76,7 +77,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
         track = [f for f in plan.items[i].files.values() if f.exists()]
-        from ...sound_code import recording_cache, waveform
+        from ...rip.sound_code import recording_cache, waveform
         peaks = waveform.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
         data, noise = waveform.waveform_for_page(peaks, [])
         return Response(data, media_type="application/octet-stream", headers={
@@ -87,7 +88,7 @@ def add(app: FastAPI, shared: Shared) -> None:
     def levels_of(job_id: str, plan: Plan, i: int, p: Path, track: list[Path]) -> Response:
         """A made file's levels for its play button's meter (waveform.meter_levels): int8 dB, low, mid and high,
         X-Levels-Per-Second frames a second from the file's start. Kept as its peaks are, one for a track's formats."""
-        from ...sound_code import waveform
+        from ...rip.sound_code import waveform
         levels = waveform.made_levels(p, track, plan.cache / f"made-levels-{job_id}-{i:03d}.npz")
         return Response(levels.tobytes(), media_type="application/octet-stream", headers={
             "X-Levels-Per-Second": str(waveform.METER_PER_SECOND), "Cache-Control": "no-cache"})

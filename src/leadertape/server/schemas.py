@@ -9,9 +9,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import LeadertapeError, output
-from ..sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, EQ_DB, HIGH_SHELF_HZ, LOW_SHELF_HZ, CleanSpec, EqSpec,
-                           LoudSpec, check_mono_bass, hz_text)
+from .. import LeadertapeError
+from ..rip import output
+from ..sound.sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, EQ_DB, HIGH_SHELF_HZ, LOW_SHELF_HZ, CleanSpec, EqSpec,
+                                 LoudSpec, check_mono_bass, hz_text)
 
 Status = Literal["new", "recording", "recorded", "queued", "analysing", "review", "rendering", "done", "failed",
                  "cancelled", "interrupted"]
@@ -26,7 +27,7 @@ Mp3Quality = Literal["320", "256", "192", "v0"]
 SampleRate = Literal["source", "44100", "48000", "max48"]
 OutputLevel = Literal["peak", "as-recorded"]
 RecordPhase = Literal["idle", "starting", "checking", "recording", "stopping", "saving"]
-LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see leadertape.live
+LiveState = Literal["waiting", "lead_in", "playing", "between", "run_out", "needle_up"]   # see leadertape.capture.live
 AdviceLevel = Literal["restart", "fix", "info"]
 
 
@@ -93,7 +94,7 @@ class EqEdit(BaseModel):
 
 
 class OutputEdit(BaseModel):
-    """What a rip makes (see leadertape.output): left out, it's 320 kbps MP3s at −1 dBFS, as always."""
+    """What a rip makes (see leadertape.rip.output): left out, it's 320 kbps MP3s at −1 dBFS, as always."""
     formats: list[Format] = ["mp3"]
     mp3: Mp3Quality = "320"
     bits: Literal[16, 24] = 24                  # the lossless files'
@@ -266,7 +267,7 @@ class InputDevices(Out):
 
 
 class RecordMessage(Out):
-    """Advice while recording (see leadertape.live): restart (start the side again), fix (before the next record)
+    """Advice while recording (see leadertape.capture.live): restart (start the side again), fix (before the next record)
     or info (nothing wrong)."""
     id: str
     level: AdviceLevel
@@ -880,7 +881,7 @@ class ReportCleanup(Out):
 
 
 class Report(Out):
-    """The report from the last time the files were made, as the Markdown file says it (see leadertape.reporting)."""
+    """The report from the last time the files were made, as the Markdown file says it (see leadertape.rip.reporting)."""
     name: str                        # the Markdown file's name
     recording: str
     dry_run: bool

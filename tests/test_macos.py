@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import folders, live, macos
+from leadertape import folders, macos
+from leadertape.capture import live
 from leadertape.server import shell
 from leadertape.server.app import create_app
 

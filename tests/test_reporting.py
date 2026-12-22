@@ -1,8 +1,9 @@
 """The report: gathered as data, and written out from it as the Markdown beside the files."""
 
-from leadertape import clean, pipeline, reporting
-from leadertape.clean import TrackCleanStats
-from leadertape.reporting import ReportCleanup, ReportData, ReportRelease, ReportTrack
+from leadertape.rip import pipeline, reporting
+from leadertape.rip.reporting import ReportCleanup, ReportData, ReportRelease, ReportTrack
+from leadertape.sound.cleanup import clean
+from leadertape.sound.cleanup.clean import TrackCleanStats
 
 from conftest import offline
 

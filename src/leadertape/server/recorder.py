@@ -39,10 +39,11 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import LeadertapeError, inputs, paths, tracklist
+from .. import LeadertapeError, inputs, paths
+from ..capture.take import STOP_AFTER_S, free_name, partial
+from ..catalogs import tracklist
 from ..folders import Folder, NotAllowed, free_bytes, refused, shown
 from ..inputs import format_length
-from ..take import STOP_AFTER_S, free_name, partial
 from .jobs import JobManager, Settings, given_text
 
 LOG = 4000                 # events kept for pages to catch up with; one further behind gets the whole take again
@@ -247,8 +248,9 @@ class Recorder:
                      "folder": str(folder), "name": name, "stop_at_end": stop_at_end, "stop_after_s": stop_after_s,
                      "fake": self.fake}
             self.order = order                    # (the last one given: the tests look)
-            self.proc = subprocess.Popen([sys.executable, "-m", "leadertape.record_worker"], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+            self.proc = subprocess.Popen([sys.executable, "-m", "leadertape.capture.record_worker"],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                         bufsize=1)
             self.proc.stdin.write(json.dumps(order) + "\n")
             self.proc.stdin.flush()
             threading.Thread(target=self._listen, args=(self.proc, mode, folder, name), daemon=True,
@@ -436,7 +438,7 @@ class Recorder:
         fake = None if self.fake is None else {**self.fake, "start_at": self.seconds}
         job = {"device": self.device, "hostapi": order.get("hostapi"), "first": order.get("first", 1),
                "channels": self.channels or 2, "fake": fake}
-        proc = subprocess.Popen([sys.executable, "-m", "leadertape.monitor_worker"], stdin=subprocess.PIPE,
+        proc = subprocess.Popen([sys.executable, "-m", "leadertape.capture.monitor_worker"], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
         try:
             proc.stdin.write(json.dumps(job) + "\n")
@@ -674,7 +676,7 @@ class Recorder:
         rip = next((j.id for j in self.jobs.list() if j.status == "recording" and self.jobs.uses(j, take)), None)
         dest, seconds = take, None
         if path.is_file():
-            from .. import wavfile               # (it needs numpy, which nothing else does as the server starts)
+            from ..sound import wavfile               # (it needs numpy, which nothing else does as the server starts)
             try:
                 _, rate, frames = wavfile.repair(path)
             except (ValueError, OSError) as e:   # left as it is, hidden

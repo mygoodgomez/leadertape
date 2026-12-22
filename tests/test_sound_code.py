@@ -11,7 +11,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import clean, clicks, plan, rig, sound_types, speed, track_edges, wow
+from leadertape.capture import rig
+from leadertape.rip import plan
+from leadertape.sound import sound_types, speed, track_edges, wow
+from leadertape.sound.cleanup import clean, clicks
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -20,7 +23,7 @@ LOADED = """
 def loaded():
     import sys
     return sorted({m.split(".")[0] for m in sys.modules} & {"numpy", "scipy"}) + \\
-        sorted(m for m in ("leadertape.clean", "leadertape.sound_code") if m in sys.modules)
+        sorted(m for m in ("leadertape.sound.cleanup.clean", "leadertape.rip.sound_code") if m in sys.modules)
 """
 
 
@@ -33,7 +36,7 @@ def run(tmp_path, script: str, *args) -> str:
     return done.stdout
 
 
-@pytest.mark.parametrize("module", ["leadertape.sound_types", "leadertape.plan", "leadertape.migrate",
+@pytest.mark.parametrize("module", ["leadertape.sound.sound_types", "leadertape.rip.plan", "leadertape.rip.migrate",
                                     "leadertape.server.schemas", "leadertape.server.app", "leadertape.cli"])
 def test_a_module_that_needs_no_sound_loads_none(tmp_path, module):
     assert run(tmp_path, f"import {module}\nprint(loaded())") == "[]\n"
@@ -45,8 +48,8 @@ def test_a_rip_is_read_converted_and_shown_without_the_sound_code(tmp_path, vers
     assert run(tmp_path, """
 import json, sys
 from pathlib import Path
-from leadertape import reporting
-from leadertape.plan import Plan
+from leadertape.rip import reporting
+from leadertape.rip.plan import Plan
 from leadertape.server import views
 plan = Plan.load(Path(sys.argv[1]))
 views.summarise(plan, "TEST", Path("/TEST"))
@@ -86,8 +89,10 @@ def ask():
     status = conn.getresponse().status
     after = loaded()
     deadline = time.monotonic() + float(sys.argv[2])
-    while "leadertape.sound_code" not in loaded() and time.monotonic() < deadline:
+    while "leadertape.rip.sound_code" not in loaded() and time.monotonic() < deadline:
         time.sleep(0.05)
+    if "leadertape.rip.sound_code" in sys.modules:       # (there from when its loading starts: this waits for the end)
+        import leadertape.rip.sound_code
     print(before, status, after, loaded(), file=real, flush=True)
     import os; os._exit(0)
 threading.Thread(target=ask, daemon=True).start()
@@ -103,7 +108,7 @@ def test_the_server_loads_the_sound_code_once_it_has_answered(tmp_path):
     """So the first waveform or ID of the day doesn't wait for it."""
     out = run(tmp_path, SERVE, 0, 60, tmp_path / "in", tmp_path / "out")
     assert out.startswith("[] 200 ")
-    assert out.endswith("['numpy', 'scipy', 'leadertape.clean', 'leadertape.sound_code']\n")
+    assert out.endswith("['numpy', 'scipy', 'leadertape.rip.sound_code', 'leadertape.sound.cleanup.clean']\n")
 
 
 def test_two_who_need_the_sound_code_at_once_both_get_it_whole(tmp_path):
@@ -112,11 +117,11 @@ def test_two_who_need_the_sound_code_at_once_both_get_it_whole(tmp_path):
     parts = ["track_edges", "waveform", "pipeline", "clean", "recording_cache", "preview", "fitting", "limiter"]
     assert run(tmp_path, """
 import importlib, sys, threading
-from leadertape import plan
+from leadertape.rip import plan
 start, got = threading.Barrier(len(sys.argv) - 1), []
 def need(part):
     start.wait()
-    code = importlib.import_module("leadertape.sound_code")
+    code = importlib.import_module("leadertape.rip.sound_code")
     module = getattr(code, part)
     got.append((module, set(vars(module))))
 threads = [threading.Thread(target=need, args=[p]) for p in sys.argv[1:]]

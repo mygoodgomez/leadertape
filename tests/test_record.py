@@ -15,10 +15,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import audio, inputs, levels, paths, record_worker, wavfile
+from leadertape import inputs, paths
+from leadertape.capture import record_worker
 from leadertape.server import notices
 from leadertape.server.app import create_app
 from leadertape.server.jobs import Settings
+from leadertape.sound import audio, levels, wavfile
 
 import takes as T
 from conftest import offline, recorded, stop_jobs
@@ -634,7 +636,7 @@ def test_the_take_is_saved_when_the_server_goes_away(tmp_path):
     take = write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))
     folder = tmp_path / "inbox"
     folder.mkdir()
-    proc = subprocess.Popen([sys.executable, "-m", "leadertape.record_worker"], stdin=subprocess.PIPE,
+    proc = subprocess.Popen([sys.executable, "-m", "leadertape.capture.record_worker"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     proc.stdin.write(json.dumps({"mode": "record", "folder": str(folder), "name": "take [TEST].wav",
                                  "fake": {"file": str(take), "speed": 4}}) + "\n")

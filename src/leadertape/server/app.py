@@ -23,8 +23,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from .. import LeadertapeError, folders, paths
-from ..plan import Options
-from ..services import Services
+from ..catalogs.services import Services
+from ..rip.plan import Options
 from .notices import Show
 from .routes import AREAS
 from .shared import Shared
@@ -145,7 +145,7 @@ class LoadsSoundLater:
 
 
 def load_sound() -> None:
-    from .. import sound_code  # noqa: F401
+    from ..rip import sound_code  # noqa: F401
 
 
 def serve_page(app: FastAPI, token: str, fake_host: bool, app_shell: bool) -> None:

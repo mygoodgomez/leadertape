@@ -326,7 +326,7 @@ class Brainz:
         return None
 
     def search(self, line, turn):
-        from leadertape.search import Hit
+        from leadertape.catalogs.search import Hit
         self.asked.append(line)
         if "delmar" in line:
             return []

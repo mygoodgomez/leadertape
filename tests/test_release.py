@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from leadertape import art
+from leadertape.rip import art
 from conftest import AVIF
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,12 +217,12 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     # And what the engine comes to ask for that this ffmpeg hasn't, or that can't be read out of its source, is found.
     copy = tmp_path / "asks" / "Leadertape.app"
     run("ditto", built_app, copy)
-    preview = copy / python / "site-packages" / "leadertape" / "preview.py"
+    preview = copy / python / "site-packages" / "leadertape" / "rip" / "preview.py"
     source = preview.read_text()
     line = 1 + source[:source.index('"-c:a", "pcm_s16le"')].count("\n")
     for asked, says in (('"-c:a", "libopus"', f"this ffmpeg has no encoder libopus, which the engine asks for: "
-                                              f"leadertape/preview.py, line {line}\n"),
-                        ('"-c:a", os.environ["CODEC"]', f"leadertape/preview.py, line {line}: what -c:a is given can't be "
+                                              f"leadertape/rip/preview.py, line {line}\n"),
+                        ('"-c:a", os.environ["CODEC"]', f"leadertape/rip/preview.py, line {line}: what -c:a is given can't be "
                                                         "read from the source (os.environ['CODEC'])")):
         preview.write_text(source.replace('"-c:a", "pcm_s16le"', asked, 1))
         found = run(check, copy, check=False)
@@ -234,7 +234,7 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     path = f"{built_app / 'Contents' / 'Resources' / 'bin'}:{os.environ['PATH']}"
     own = {**{k: v for k, v in env.items() if not k.startswith("PYTEST_")}, "PATH": path}
     opened = run(sys.executable, "-m", "pytest", "-q", "-rs", "-n", "2", "-p", "no:cacheprovider",
-                 "tests/test_covers.py", "tests/test_output.py", "tests/test_audio.py",
+                 "tests/test_covers.py", "tests/test_output.py", "tests/sound/test_audio.py",
                  "tests/test_plan.py::test_other_recording_formats", cwd=ROOT, env=own, check=False)
     assert opened.returncode == 0, said(opened)[-3000:]
     assert re.findall(r"^SKIPPED .*: (.*)$", opened.stdout, re.M) == ["AVIF is made with ffmpeg's SVT-AV1"], opened.stdout

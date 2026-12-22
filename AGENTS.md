@@ -10,11 +10,16 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 
 | Where | What |
 |---|---|
-| `src/leadertape/` | The engine, in Python: the command line (`cli.py`), the server the page talks to (`server/`), finding the tracks, cleanup, making the files |
+| `src/leadertape/` | The engine, in Python: the command line (`cli.py`), and a package for each part of the rest. What they all share is beside them |
+| `src/leadertape/rip/` | A rip, from its recording to its files: the plan, ID'ing tracks, making files, what's saved |
+| `src/leadertape/sound/` | The sound itself: measuring it, finding tracks in it, correcting its speed, ffmpeg; and in `cleanup/`, the cleanup and the limiter. It imports nothing from the other packages (`tests/test_packages.py`) |
+| `src/leadertape/catalogs/` | Finding what a record is: the catalogs, links, and the tracklist |
+| `src/leadertape/capture/` | Recording from the audio interface |
+| `src/leadertape/server/` | The server the page talks to |
 | `web/` | The page: React, TypeScript, Vite, Tailwind. Built into `src/leadertape/server/static/` (git-ignored) |
 | `mac/` | The Mac app: a Swift shell (`mac/Sources/Leadertape/`) around the engine and the page, and the scripts that build, check, install and release it |
 | `site/` | leadertape.app: a Cloudflare Worker serving the home page and the update feed |
-| `tests/` | The engine's tests, and the page's browser tests (Playwright), in pytest. The page's own are beside its files, `web/src/*.test.ts` |
+| `tests/` | The engine's tests, and the page's browser tests (Playwright), in pytest. The engine's tests of the audio itself are in `tests/sound/`. The page's own are beside its files, `web/src/*.test.ts` |
 | `docs/` | How the Mac app and its releases are set up |
 
 
@@ -56,12 +61,14 @@ need:
   status, or first what failed, by name. Run it again after every push: a status belongs to one commit. Run again on
   the same commit, it repeats only what didn't pass (`--all`: everything).
 - **What it leaves out, for a change that can't matter to it:** the release tests, unless something a release is made
-  from changes; the page's own tests, unless `web/` does; the engine's tests of the audio, when only the page does; the
-  browser tests, when only `mac/`, the engine's tests or the audio's own modules do; and the browser tests marked
-  `looks` (how something looks or moves, or that playback never stands still), unless one of the files they name does,
-  or they do. `./checks.sh --what FILE...` says what a change to those files runs. A change to `.github/`, `checks.sh`,
-  `pyproject.toml` or `tests/conftest.py` runs every part. A new test of how something looks is marked with the files in
-  `web/src` it's of; a new test file of the audio goes in `checks.sh`'s `AUDIO_TESTS`.
+  from changes; the page's own tests, unless `web/` does; the engine's tests of the audio (`tests/sound/`), when only
+  the page does; the browser tests, when only `mac/`, the engine's tests or `src/leadertape/sound/cleanup/` do; and the
+  browser tests marked `looks` (how something looks or moves, or that playback never stands still), unless one of the
+  files they name does, or they do. `./checks.sh --what FILE...` says what a change to those files runs. A change to
+  `.github/`, `checks.sh`, `pyproject.toml` or `tests/conftest.py` runs every part. A new test of how something looks is
+  marked with the files in `web/src` it's of; a new test file of the audio goes in `tests/sound/`, under a name no other
+  test file has, and is listed nowhere (it has `tests/conftest.py`, and no other). What the page shows or says goes
+  outside `sound/cleanup/`.
 - **`mac/check.sh` needs the screen unlocked and no Leadertape open.** `checks.sh` asks first, and stops at once if not.
 - **`checks.sh` signs the app it builds ad hoc,** even where `LEADERTAPE_SIGN_IDENTITY` is set. `mac/build.sh` and
   `mac/check.sh` run by hand use that identity if it's there: unset it first, unless you're the maintainer.
@@ -80,7 +87,7 @@ need:
   by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
   pull request says which and why.
 - **After changing a test that waits on something**, run this three times:
-  `.venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py`
+  `.venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/sound/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py`
 - **A new rule on the page is a function with a test beside it, where it can be:** what a value reads as, what may go
   where, what follows from an edit. A plain function in `web/src`, tested in the `.test.ts` file beside its own
   (`ticks.ts`, `ticks.test.ts`) in milliseconds, so the browser tests are for what needs a browser.
