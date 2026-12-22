@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, events, inputs, levels, metadata, output, paths, recorded,
-               recording_cache, release_info, rig, speed, tagging, tracklist, wow)
+               recording_cache, release_info, rig, speed, tagging, wow)
 from .events import log
 from .inputs import format_length, format_time
 from .plan import Item, Options, Plan, Report
@@ -54,20 +54,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     # 1. Tracklist and releases, first, so a link that can't be read stops the rip at once
     log("Reading the tracklist…", step="tracklist")
-    tl = tracklist.parse(tracklist_text(opts))
-    for line in tracklist.describe(tl) + tl.notes:
-        log(f"  {line}")
-    report.notes += tl.notes
-    groups = [g for block in tl.blocks for g in release_info.groups_of(block, tl.source, report, services)]
+    groups, releases = release_info.find_releases(tracklist_text(opts), report, services)
     items = [it for g in groups for it in g.items]
-    releases: dict[str, metadata.Release] = {}
-    for g in groups:
-        key = f"{g.release.artist} — {g.release.album}"
-        while key in releases and releases[key] is not g.release:
-            key += " ·"
-        releases[key] = g.release
-        for it in g.items:
-            it.release_id = key
     info = audio.probe(src)
     date = inputs.recording_date(src)
     # (Under the checksum's step, so the release's step keeps saying where the release was found.)

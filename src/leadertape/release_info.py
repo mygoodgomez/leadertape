@@ -23,6 +23,27 @@ class Group:
     warnings: list[tuple[Item, str, str]] = field(default_factory=list)   # (item, text, kind), raised once it's settled
 
 
+def find_releases(text: str, report: Report, services: Services
+                  ) -> tuple[list[Group], dict[str, metadata.Release]]:
+    """The tracks a tracklist (`text`) names, a group for each release, in its order; and the releases, by the key their
+    tracks have as `release_id`. What's to say about it goes in the `report`; a tracklist or a link that can't be read
+    raises. It takes nothing of the recording's: which of the tracks are on it is for `pipeline.analyse`, after."""
+    tl = tracklist.parse(text)
+    for line in tracklist.describe(tl) + tl.notes:
+        log(f"  {line}")
+    report.notes += tl.notes
+    groups = [g for block in tl.blocks for g in groups_of(block, tl.source, report, services)]
+    releases: dict[str, metadata.Release] = {}
+    for g in groups:
+        key = f"{g.release.artist} — {g.release.album}"
+        while key in releases and releases[key] is not g.release:
+            key += " ·"
+        releases[key] = g.release
+        for it in g.items:
+            it.release_id = key
+    return groups, releases
+
+
 def groups_of(block: tracklist.Block, source: str, report: Report, services: Services) -> list[Group]:
     """The tracks of one release in the tracklist, with the release found for them: read from its link,
     or looked up in the catalogs. A block with no release artist (a compilation typed out) is looked up
