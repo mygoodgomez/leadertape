@@ -1,7 +1,8 @@
 # Working on Leadertape
 
-For coding agents, and anyone else changing Leadertape. What Leadertape does, and running it from source, are in the
-[README](README.md); how the Mac app is put together is in [docs/mac-app.md](docs/mac-app.md); releases and updates
+For coding agents, and anyone else changing Leadertape. What Leadertape does is in the
+[README](README.md), in detail in [docs/guide.md](docs/guide.md); running it from source is in
+[docs/from-source.md](docs/from-source.md); how the Mac app is put together is in [docs/mac-app.md](docs/mac-app.md); releases and updates
 are in [docs/releasing.md](docs/releasing.md); the website and update feed are in [site/README.md](site/README.md).
 This file is the rest: setting up, checking a change, how work reaches `main`, and the rules the app keeps to.
 
@@ -34,7 +35,7 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 - **The Mac app's build cache** is `mac/.cache` (Python, ffmpeg, Sparkle and the build tools, several hundred MB,
   git-ignored). In a new worktree, clone it from the main checkout first, so the first build doesn't start from
   nothing: `cp -cR <main checkout>/mac/.cache mac/.cache` (an APFS clone: instant, no extra space).
-- **Discogs.** Run from source, Leadertape has no Discogs key, so Discogs links need a personal token (README,
+- **Discogs.** Run from source, Leadertape has no Discogs key, so Discogs links need a personal token (docs/from-source.md,
   "Discogs token"); nothing else does, and the tests never ask Discogs. The Mac app's key is
   `src/leadertape/discogs-app.json`, git-ignored and never committed; only a build that's handed out needs it.
 - **Never use real Leadertape data for a check.** Anything a script or an agent starts gets `LEADERTAPE_HOME`,
@@ -157,4 +158,4 @@ Rules a change keeps to, beyond what the docs say about the Mac app:
   GitHub release, `site/publish-feed.sh`), and deploying `site/` (`npx wrangler deploy` changes leadertape.app for
   everyone). Never read, export or change anything in the keychain.
 - **An outside service**, or a new way of counting or sending anything: Leadertape sends nothing about its users but
-  the update check (README, "Updates").
+  the update check (docs/guide.md, "Updates").
