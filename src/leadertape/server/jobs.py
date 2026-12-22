@@ -34,12 +34,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import LeadertapeError, archive, art, events, folders, inputs, links, metadata, migrate, paths
-from .. import tracklist as leadertape_tracklist
+from .. import LeadertapeError, archive, art, events, folders, inputs, migrate, paths
+from ..catalogs import links, metadata
+from ..catalogs import tracklist as leadertape_tracklist
+from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..output import OutputSpec
 from ..plan import Options, Plan
-from ..services import Services
 from ..sound import audio
 from ..sound.sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
 from .notices import Notifier, rip_name
@@ -103,7 +104,7 @@ class Job:
     created: str
     recording: str | None            # its whole path (None: no take yet, or it was started again)
     screenshot: str | None = None    # rips from before: a screenshot, in the job's tracklist/ folder
-    tracklist: str | None = None     # the tracklist (see leadertape.tracklist), as a text file
+    tracklist: str | None = None     # the tracklist (see leadertape.catalogs.tracklist), as a text file
     settings: Settings = field(default_factory=Settings)
     status: str = "queued"           # new | recording | recorded | queued | analysing | review | rendering | done |
                                      # failed | cancelled | interrupted (ID'ing stopped goes back to recorded:

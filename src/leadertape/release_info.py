@@ -7,10 +7,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import LeadertapeError, art, discogs, genres, inputs, links, metadata, tracklist
+from . import LeadertapeError, art, inputs
+from .catalogs import discogs, genres, links, metadata, tracklist
+from .catalogs.services import Services
 from .events import log
 from .plan import NO_GENRE, Item, Report
-from .services import Services
 
 
 @dataclass

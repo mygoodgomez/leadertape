@@ -18,8 +18,9 @@ import pytest
 
 import urllib.request
 
-from leadertape import discogs, events, paths, pipeline
-from leadertape.services import Services
+from leadertape import events, paths, pipeline
+from leadertape.catalogs import discogs
+from leadertape.catalogs.services import Services
 
 # What the browser tests share, and what the tests of the web app's API do: fixtures, found by name, with nothing imported.
 pytest_plugins = ["e2e", "api_client"]

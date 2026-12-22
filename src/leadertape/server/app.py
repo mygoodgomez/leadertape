@@ -23,8 +23,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from .. import LeadertapeError, folders, paths
+from ..catalogs.services import Services
 from ..plan import Options
-from ..services import Services
 from .notices import Show
 from .routes import AREAS
 from .shared import Shared

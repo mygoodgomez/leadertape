@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import LeadertapeError, paths
+from .. import LeadertapeError, paths
 from . import search as search_
 from .metadata import Release, Track, best_title_match, client, norm
 

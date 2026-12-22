@@ -6,7 +6,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from ... import discogs, folders, macos
+from ... import folders, macos
+from ...catalogs import discogs
 from .. import schemas
 from ..jobs import STEPS, YOUR_TURN
 from ..notices import rip_name

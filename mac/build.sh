@@ -166,7 +166,7 @@ if [ -n "$gcc_runtime" ]; then
 fi
 rm -rf "$SITE"/scipy/.dylibs "$SITE"/scipy/odr
 
-# Leadertape's own Discogs key and secret (issue vinylrip#83), beside discogs.py, which reads them: never in the repo or the
+# Leadertape's own Discogs key and secret (issue vinylrip#83), for catalogs/discogs.py: never in the repo or the
 # wheel, but from src/leadertape/discogs-app.json, which git ignores (or the file LEADERTAPE_DISCOGS_APP names). An app
 # built without them works, with Discogs needing a token; mac/release.sh refuses to make a release without them.
 DISCOGS_APP=${LEADERTAPE_DISCOGS_APP:-$ROOT/src/leadertape/discogs-app.json}

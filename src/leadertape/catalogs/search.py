@@ -26,7 +26,8 @@ from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from . import LeadertapeError, metadata, paths
+from .. import LeadertapeError, paths
+from . import metadata
 from .metadata import album_base, norm
 
 SHOWN = 5                       # pressings shown of each album, before "N more pressings"

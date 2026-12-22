@@ -12,8 +12,8 @@ from typing import Literal
 from fastapi import HTTPException
 
 from .. import LeadertapeError, coreaudio, folders, migrate, settings
+from ..catalogs.services import Services
 from ..plan import Options
-from ..services import Services
 from . import schemas
 from .jobs import JobManager, Settings
 from .notices import Notifier, Show

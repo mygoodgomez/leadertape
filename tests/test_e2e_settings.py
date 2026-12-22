@@ -297,7 +297,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     key away: then it's back, asking for a token. The notice Discogs asks for is in the pane (issue vinylrip#83)."""
     from playwright.sync_api import expect
 
-    from leadertape import discogs
+    from leadertape.catalogs import discogs
     hint = lambda: page.get_by_text(re.compile(r"^Bandcamp.*: brings the tracks"))          # noqa: E731
     page.goto(server)
     expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")

@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from leadertape import LeadertapeError, events, genres, links, musicbrainz, release_info, services, tracklist
-from leadertape.metadata import Release, Track
+from leadertape import LeadertapeError, events, release_info
+from leadertape.catalogs import genres, links, musicbrainz, services, tracklist
+from leadertape.catalogs.metadata import Release, Track
 from leadertape.plan import Report
 
 FIXTURES = Path(__file__).parent / "fixtures" / "musicbrainz"

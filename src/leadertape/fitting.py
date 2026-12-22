@@ -10,10 +10,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError, links, musicbrainz, paths, recorded, recording_cache, release_info, search
+from . import LeadertapeError, paths, recorded, recording_cache, release_info
+from .catalogs import links, musicbrainz, search
+from .catalogs.metadata import Release
+from .catalogs.services import Services
 from .events import log
-from .metadata import Release
-from .services import Services
 from .sound import track_edges
 
 OTHERS = 2                  # other pressings read, at most, for one that fits

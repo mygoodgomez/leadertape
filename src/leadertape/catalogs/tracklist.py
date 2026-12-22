@@ -39,7 +39,7 @@ import difflib
 import re
 from dataclasses import dataclass, field
 
-from . import LeadertapeError
+from .. import LeadertapeError
 
 
 @dataclass

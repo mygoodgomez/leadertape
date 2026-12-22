@@ -7,7 +7,8 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from ... import LeadertapeError, folders, inputs, links, musicbrainz, release_info, search, tracklist
+from ... import LeadertapeError, folders, inputs, release_info
+from ...catalogs import links, musicbrainz, search, tracklist
 from ...sound import audio
 from .. import schemas
 from ..shared import Shared
@@ -103,8 +104,8 @@ def add(app: FastAPI, shared: Shared) -> None:
 
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
-        """What Leadertape makes of a tracklist (see leadertape.tracklist), or what it needs to be added. When an
-        answer would settle it, the question, each answer that gets past it as the text it makes, and the tracks
+        """What Leadertape makes of a tracklist (see leadertape.catalogs.tracklist), or what it needs to be added. When
+        an answer would settle it, the question, each answer that gets past it as the text it makes, and the tracks
         as read so far."""
         try:
             t = tracklist.parse(body.text)

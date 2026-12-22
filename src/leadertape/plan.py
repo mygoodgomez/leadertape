@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import LeadertapeError, events, migrate, output, paths
+from .catalogs.metadata import Release, Track
 from .inputs import format_time
-from .metadata import Release, Track
 from .output import OutputSpec
 from .sound.sound_types import (MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, LoudSpec, Marked, NoiseMap, Segment,
                                 SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, signed_speed,
@@ -52,7 +52,7 @@ WRONG_SPEED = "The record was played at the wrong speed: record it again at the 
 @dataclass
 class Options:
     audio: Path
-    tracklist_file: Path | None = None     # the tracklist (see leadertape.tracklist), as a file
+    tracklist_file: Path | None = None     # the tracklist (see leadertape.catalogs.tracklist), as a file
     tracklist_text: str | None = None      # or as text (or a link)
     start: float = 0.0
     out_root: Path = Path("output")

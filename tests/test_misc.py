@@ -1,6 +1,7 @@
 import pytest
 
-from leadertape import LeadertapeError, discogs, inputs, metadata, tagging
+from leadertape import LeadertapeError, inputs, tagging
+from leadertape.catalogs import discogs, metadata
 
 
 @pytest.mark.parametrize("text,seconds", [

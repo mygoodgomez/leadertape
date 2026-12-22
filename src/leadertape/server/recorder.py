@@ -39,7 +39,8 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import LeadertapeError, inputs, paths, tracklist
+from .. import LeadertapeError, inputs, paths
+from ..catalogs import tracklist
 from ..folders import Folder, NotAllowed, free_bytes, refused, shown
 from ..inputs import format_length
 from ..take import STOP_AFTER_S, free_name, partial

@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import LeadertapeError, discogs, fitting, musicbrainz, recorded, search
-from leadertape.metadata import Release, Track
-from leadertape.search import Hit
+from leadertape import LeadertapeError, fitting, recorded
+from leadertape.catalogs import discogs, musicbrainz, search
+from leadertape.catalogs.metadata import Release, Track
+from leadertape.catalogs.search import Hit
 from leadertape.server.app import create_app
 
 from conftest import offline, stop_jobs
@@ -284,7 +285,8 @@ def test_a_search_answers_with_albums_of_pressings(client):
 
 def test_only_a_catalogs_pictures_are_fetched_for_the_page(client, monkeypatch):
     fetched = []
-    monkeypatch.setattr("leadertape.metadata.fetch", lambda url, **kw: fetched.append(url) or b"\xff\xd8\xff TEST")
+    monkeypatch.setattr("leadertape.catalogs.metadata.fetch",
+                        lambda url, **kw: fetched.append(url) or b"\xff\xd8\xff TEST")
     assert client.get("/api/search/cover", params={"of": "http://127.0.0.1:1/x.jpeg"}).status_code == 404
     assert client.get("/api/search/cover", params={"of": "https://i.discogs.com.example/x.jpeg"}).status_code == 404
     assert client.get("/api/search/cover", params={"of": "file:///etc/hosts"}).status_code == 404
@@ -293,7 +295,7 @@ def test_only_a_catalogs_pictures_are_fetched_for_the_page(client, monkeypatch):
     assert r.status_code == 200 and r.content == b"\xff\xd8\xff TEST"
     client.get("/api/search/cover", params={"of": "https://i.discogs.com/TEST/x.jpeg"})
     group = "00000000-0000-0000-0000-00000000000b"
-    monkeypatch.setattr("leadertape.metadata.fetch",
+    monkeypatch.setattr("leadertape.catalogs.metadata.fetch",
                         lambda url, **kw: fetched.append(url) or (b"\xff\xd8\xff" if "group" in url
                                                                   else (_ for _ in ()).throw(LeadertapeError("404"))))
     r = client.get("/api/search/cover", params={"of": f"mb:00000000-0000-0000-0000-00000000000a:{group}"})

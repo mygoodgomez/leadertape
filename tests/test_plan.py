@@ -447,7 +447,7 @@ def test_a_typed_list_is_what_was_recorded(job, tmp_path):
 def test_a_link_is_narrowed_to_what_was_recorded_by_lengths(job):
     """A link is the whole release: the tracks recorded, and where, are worked out from the release's lengths alone,
     in its order. (A MusicBrainz link, read by a catalog standing in for MusicBrainz.)"""
-    from leadertape import metadata
+    from leadertape.catalogs import metadata
     tracks = [metadata.Track(number=i + 1, title=t, artist="TEST Artist", duration=d, position=p)
               for i, (p, t, d) in enumerate((("A1", "First", 35.0), ("A2", "Longer One", 160.0), ("B1", "Second", 20.0)))]
     rel = metadata.Release(artist="TEST Artist", album="TEST EP", year="2026", genre="", total=3, tracks=tracks,

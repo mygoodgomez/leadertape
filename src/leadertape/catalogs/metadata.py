@@ -12,7 +12,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import LeadertapeError
+from .. import LeadertapeError
 
 # Bandcamp's pages and the covers are downloaded as a browser asks for them (`fetch`). The catalogs' APIs are asked
 # as Leadertape, by name (`client`).

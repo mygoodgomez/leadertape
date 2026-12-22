@@ -10,7 +10,8 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 
-from ... import LeadertapeError, art, inputs, metadata
+from ... import LeadertapeError, art, inputs
+from ...catalogs import metadata
 from ...plan import Plan
 from .. import schemas
 from ..jobs import ACTIVE

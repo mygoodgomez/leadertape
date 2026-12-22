@@ -3,7 +3,8 @@ import contextlib
 import sys
 from pathlib import Path
 
-from . import LeadertapeError, folders, inputs, links, output, paths
+from . import LeadertapeError, folders, inputs, output, paths
+from .catalogs import links
 from .plan import Options
 from .sound.sound_types import DEHISS_DB, DEHISS_DEFAULT, LEVELS, PRESETS, CleanSpec, LoudSpec
 

@@ -16,11 +16,11 @@ import numpy as np
 
 from . import (LeadertapeError, archive, art, checking, encoding, events, inputs, output, paths, recorded,
                recording_cache, release_info, tagging)
+from .catalogs.services import Services  # noqa: F401  (Options is part of this module's API)
 from .events import log
 from .inputs import format_length, format_time
 from .plan import Item, Options, Plan, Report
 from .reporting import render_report
-from .services import Services  # noqa: F401  (Options is part of this module's API)
 from .sound import audio, speed, track_edges, wow
 from .sound.cleanup import clean
 
