@@ -36,7 +36,7 @@ class Shared:
         self.files_folder = folders.files(files, lambda: self.defaults().files_folder, app=native)
         with contextlib.suppress(LeadertapeError):      # there to be found; if it can't be, Record and the upload say why
             self.recordings_folder.ready()
-        self.lookups: dict = {}      # ID tracks' lookups, kept a while (pipeline.looked_up): the page's is the one used
+        self.lookups: dict = {}      # ID tracks' lookups, kept a while (release_info.looked_up): the page's is the one used
         self.given_services = services or Services.default
         self.jobs = JobManager(home / "jobs", self.files_folder, notify=self.notifier, services=self.rip_services)
         self.previews = PreviewCache()

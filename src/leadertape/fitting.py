@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError, audio, links, musicbrainz, paths, pipeline, recorded, recording_cache, search
+from . import LeadertapeError, audio, links, musicbrainz, paths, recorded, recording_cache, release_info, search
 from .events import log
 from .metadata import Release
 from .services import Services
@@ -30,7 +30,7 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
     """Whether the release at `link` fits the recording (read from `start`, in seconds)."""
     try:
         unreached: list[str] = []
-        rel = pipeline.read_link(link, services, unreached)
+        rel = release_info.read_link(link, services, unreached)
     except LeadertapeError as e:
         return Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
     lengths = [t.duration for t in rel.tracks]
@@ -137,7 +137,7 @@ def others(rel: Release, link: str, services: Services):
             continue
         tried += 1
         try:
-            other = pipeline.read_link(h.link, services)
+            other = release_info.read_link(h.link, services)
         except LeadertapeError:
             continue
         if any(t.duration for t in other.tracks):

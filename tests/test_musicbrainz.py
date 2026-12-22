@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from leadertape import LeadertapeError, events, genres, links, musicbrainz, pipeline, services, tracklist
+from leadertape import LeadertapeError, events, genres, links, musicbrainz, release_info, services, tracklist
 from leadertape.metadata import Release, Track
 from leadertape.plan import Report
 
@@ -186,7 +186,7 @@ def test_the_lookup_comes_after_discogs_and_asks_nothing_of_apple(mb):
     t = tracklist.parse("TEST Artist – TEST EP\nA1 First\nB1 Second")
     report = Report()
     with events.listening(lambda e: None):
-        (g,) = pipeline.groups_of(t.blocks[0], t.source, report, services.Services.default())
+        (g,) = release_info.groups_of(t.blocks[0], t.source, report, services.Services.default())
     assert g.release.source == "musicbrainz" and [it.track.duration for it in g.items] == [35, 20]
     assert {urllib.parse.urlsplit(url).hostname for url, _, _ in mb.asked} == {"musicbrainz.org"}
     assert not report.warnings
