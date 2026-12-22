@@ -45,6 +45,8 @@ PASSES = 2                   # measured, then measured again on the side as corr
 SCAN = 0.015                 # the lap rate is looked for this far either side of each speed's...
 SCAN_STEP = 0.0001           # ...in steps this fine
 CLEAR = 3.0                  # the fit at the lap rate this many times the scan's median: it's there
+STANDS = 2.5                 # and, before it can be corrected, this many times the best fit at any rate that isn't a turn's...
+AROUND = (0.025, 0.2)        # ...between these shares of the lap rate away from it
 AGREE = 0.77                 # a track's wow this close to the side's, as a share of it: within about ±45°
 FALLS = 0.8                  # the depth in the side's last third under this share of its first third's: it falls
 GROWS = 3.0                  # over this many times its first third's (and a cent): it leaps
@@ -74,7 +76,8 @@ class WowReading:
     peak_cents: float           # the deepest it gets on the side, in cents
     clear: float                # the fit at the lap rate over the scan's median: how sure
     tracks_agree: bool          # each track's own fit agrees with the side's in phase
-    trusted: bool = False       # clear enough, the tracks agree and it doesn't fall towards the label
+    trusted: bool = False       # clear enough, the tracks agree, it doesn't fall towards the label, and if it's deep
+    #                             enough to correct, nothing else the music does near the lap rate comes close to it
     covered: tuple[float, float] = (0.0, 1.0)    # the part of the side (u) with music to measure
 
     @property
@@ -357,19 +360,32 @@ def measure(x: np.ndarray, sr: int, side: Side, start: float = 0.0, rpm: str | N
     # Nor can it grow more than its grooves narrow from the edge to the label: music in step with the turns on one
     # track and not on another can.
     leaps = cents(late) > GROWS * cents(early) + STEADY
+    trusted = bool(clear >= CLEAR and agree and not falls and not leaps)
+    if trusted and peak >= THRESHOLD:           # it could be corrected: it has to stand out from the music's own moves
+        trusted = fit >= STANDS * rival(t, y, rw, side.span, lap_hz)
     return WowReading(side=side.name, rpm=best, lap_hz=float(lap_hz), coef=[float(c) for c in coef],
                       span=side.span, depth=depth, peak_cents=cents(peak), clear=float(clear),
-                      tracks_agree=agree, trusted=bool(clear >= CLEAR and agree and not falls and not leaps), covered=covered)
+                      tracks_agree=agree, trusted=trusted, covered=covered)
+
+
+def rival(t: np.ndarray, y: np.ndarray, w: np.ndarray, span: tuple[float, float], lap_hz: float) -> float:
+    """The best fit to the drift at the rates around the lap's that no turntable turns at (AROUND), as `scan` fits
+    it: what the music's own pitch moves can look like. Some music moves at every rate, and so at the lap's too."""
+    step = 0.27 / max(t[-1] - t[0], 1.0) / lap_hz           # a quarter of the width a steady rate's fit has
+    off = np.arange(AROUND[0], AROUND[1], step)
+    rates = lap_hz * (1 + np.concatenate([-off, off]))
+    return max(wls(drift_basis(t, span, r)[:, CONSTANT], y, w)[1] for r in rates)
 
 
 def tracks_agree(t, y, w, side: Side, lap_hz: float, coef: np.ndarray, a_mat: np.ndarray, x: np.ndarray, sr: int,
                  start: float) -> bool:
     """Whether each track's own wow agrees with the side's: a record keeps its phase across a track change, a bar
     of music doesn't. Each track's fit (a constant wow, at the side's lap rate) has to be near the side's curve at
-    its middle. A track too short or too bare to tell is left out; with fewer than two to go by, the music mustn't
-    be in step with the turns (`in_step`), since a bar as long as a turn can't be told from wow then."""
+    its middle. A track too short or too bare to tell is left out. A bar as long as a turn can't be told from wow, so
+    of the tracks to go by, one at least mustn't be in step with the turns (`in_step`): tracks at one tempo agree
+    whatever the record does. With fewer than two to go by, no track on the side may be."""
     t0, t1 = side.span
-    told = []
+    told, by = [], []
     for m0, m1 in side.tracks or [side.span]:
         here = (t >= m0) & (t + LAG * HOP <= m1)
         if here.sum() * HOP < 20:
@@ -387,10 +403,11 @@ def tracks_agree(t, y, w, side: Side, lap_hz: float, coef: np.ndarray, a_mat: np
         if expected <= 0 or 2 * sigma >= 0.5 * expected:
             continue                                  # too noisy to say
         told.append(math.hypot(own[0] - sa, own[1] - sb) <= AGREE * expected + 2 * sigma)
+        by.append((m0, m1))
     if not all(told):
         return False
     if len(told) >= 2:
-        return True
+        return not all(in_step(x, sr, start, m0, m1, lap_hz) for m0, m1 in by)
     spans = [(m0, m1) for m0, m1 in side.tracks or [side.span]]
     return not any(in_step(x, sr, start, m0, m1, lap_hz) for m0, m1 in spans if m1 - m0 >= 20)
 

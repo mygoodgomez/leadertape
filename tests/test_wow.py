@@ -75,6 +75,25 @@ def test_music_in_step_with_the_turns_isnt_taken_for_wow(tracks):
     assert r is None or not r.fixable and W.warning(r) is None
 
 
+@pytest.mark.parametrize("bpm", [131.7, 135.0])
+def test_tracks_at_one_tempo_in_step_with_the_turns_arent_taken_for_wow(bpm):
+    """The bar trap again, with two tracks at the same tempo: they agree with each other whatever the record does, so
+    neither can vouch for the other."""
+    _, _, r = measured(Wow(), tracks=((180, bpm), (180, bpm)), lfo=8.0)
+    assert r is None or not r.trusted, W.describe(r)
+
+
+@pytest.mark.parametrize("seed", [3, 4])
+def test_music_that_moves_as_much_at_other_rates_isnt_taken_for_wow(seed):
+    """Pads that wobble strongly once a bar, at tempos whose bars are a little longer and shorter than a turn: some of
+    it falls at the lap rate, by enough to correct, and the tracks agree. But the drift fits rates that no turntable
+    turns at far better, so it's the music's."""
+    x, length, r = measured(Wow(), tracks=((180, 130), (180, 137)), lfo=20.0, seed=seed)
+    assert r is not None and r.peak >= W.THRESHOLD and r.clear >= W.CLEAR and r.tracks_agree, W.describe(r)
+    assert not r.trusted and not r.fixable and W.warning(r) is None
+    assert W.note(r).startswith("Leadertape couldn't tell whether side A wobbles once a turn")
+
+
 def test_one_track_not_in_step_with_the_turns_is_measured():
     """One track on a side, at a tempo whose bars don't line up with the turns: its wow is measured all the same."""
     _, _, r = measured(Wow(offset=0.3), tracks=((360, 128),))
