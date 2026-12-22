@@ -39,7 +39,7 @@ def test_a_module_that_needs_no_sound_loads_none(tmp_path, module):
     assert run(tmp_path, f"import {module}\nprint(loaded())") == "[]\n"
 
 
-@pytest.mark.parametrize("version", range(1, plan.migrate.PLAN_VERSION + 1))
+@pytest.mark.parametrize("version", range(plan.migrate.PLAN_OLDEST, plan.migrate.PLAN_VERSION + 1))
 def test_a_rip_is_read_converted_and_shown_without_the_sound_code(tmp_path, version):
     """What the page is told of it, its report and saving it, too."""
     assert run(tmp_path, """

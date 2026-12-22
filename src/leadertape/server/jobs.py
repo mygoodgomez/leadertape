@@ -143,8 +143,8 @@ class Job:
 
     @staticmethod
     def from_dict(d: dict) -> "Job":
-        d = migrate.upgrade(d, migrate.JOB_VERSION, migrate.JOB, "rip")
-        settings = dict(d.get("settings", {}))               # (version 2 dropped the Claude settings)
+        d = migrate.upgrade(d, migrate.JOB_VERSION, migrate.JOB, "rip", migrate.JOB_OLDEST)
+        settings = dict(d.get("settings", {}))
         settings["output"] = OutputSpec(**settings.get("output", {}))
         d["settings"] = Settings(**settings)
         names = {f.name for f in dataclasses.fields(Job)}
@@ -168,12 +168,19 @@ def newer_rips(n: int) -> str:
             "Leadertape to open them.")
 
 
+def older_rips(n: int) -> str:
+    """The same, of the rips from before the first release."""
+    return ("A rip was saved before Leadertape 0.5.0, the first release, so this version leaves it out. Leadertape "
+            "1.2.0 can still open it." if n == 1 else f"{n} rips were saved before Leadertape 0.5.0, the first "
+            "release, so this version leaves them out. Leadertape 1.2.0 can still open them.")
+
+
 class Unreadable(LeadertapeError):
     """A rip's job.json, or its plan, that's there but can't be read: empty, cut short, not JSON, or not a rip's.
     It's left as it is, and said to be (`unreadable_rip`, `unreadable_tracks`)."""
 
 
-# What can go wrong reading a saved rip or plan that isn't one (not migrate.Newer: that's said otherwise).
+# What can go wrong reading a saved rip or plan that isn't one (not migrate.OtherVersion: that's said otherwise).
 NOT_ONE = (ValueError, TypeError, AttributeError, KeyError, IndexError, LeadertapeError)
 RECORDING_LINE = re.compile(r'"recording":\s*("(?:[^"\\]|\\.)*")')     # in job.json: the recording, a JSON string
 
@@ -221,13 +228,16 @@ class Scan(NamedTuple):
     """The rips (`JobManager.scan`): those this Leadertape reads, newest first, and those it leaves as they are."""
     jobs: "list[Job]"
     newer: int                               # saved by a newer Leadertape
+    older: "list[Path]"                      # the folders of rips from before the first release
     unreadable: "list[Path]"                 # the folders of rips whose job.json can't be read
     tracks_unreadable: "list[tuple[str, Path]]"   # rips listed whose plan.json can't be read: name, plan.json
 
     def said(self) -> "list[str]":
         """Each, as the page says it under its title bar (`Activity.left_alone`)."""
-        return ([newer_rips(self.newer)] if self.newer else []) + [unreadable_rip(f) for f in self.unreadable] + [
-            unreadable_tracks(path, name) for name, path in self.tracks_unreadable]
+        return [*([newer_rips(self.newer)] if self.newer else []),
+                *([older_rips(len(self.older))] if self.older else []),
+                *(unreadable_rip(f) for f in self.unreadable),
+                *(unreadable_tracks(path, name) for name, path in self.tracks_unreadable)]
 
 
 def given_text(text: str | None) -> str | None:
@@ -344,14 +354,21 @@ class JobManager:
     @staticmethod
     def read(path: Path) -> Job:
         """The rip saved at `path`, a job.json. FileNotFoundError (or NotADirectoryError) when there's none: not a
-        rip's folder, or one just put in the Trash. migrate.Newer for a newer Leadertape's; Unreadable for one that's
-        there but can't be read (it's left as it is: nothing writes a rip it hasn't read)."""
+        rip's folder, or one just put in the Trash. migrate.Newer for a newer Leadertape's, migrate.Older for one from
+        before the first release; Unreadable for one that's there but can't be read (it's left as it is: nothing
+        writes a rip it hasn't read)."""
         try:
-            job = Job.from_dict(json.loads(path.read_text()))
+            d = json.loads(path.read_text())
+            try:
+                job = Job.from_dict(d)
+            except migrate.Older:           # (no version counts as an old one: only if the rest is a rip's)
+                if not all(isinstance(d.get(k), str) for k in ("id", "created", "status")):
+                    raise TypeError("Not a rip's job.json.") from None
+                raise
             if not all(isinstance(v, str) for v in (job.id, job.created, job.status)):
                 raise TypeError("Not a rip's job.json.")
             return job
-        except (FileNotFoundError, NotADirectoryError, migrate.Newer):
+        except (FileNotFoundError, NotADirectoryError, migrate.OtherVersion):
             raise
         except (OSError, *NOT_ONE) as e:
             raise Unreadable(unreadable_rip(path.parent, this=True)) from e
@@ -377,10 +394,11 @@ class JobManager:
         return self.scan(plans=False).jobs
 
     def scan(self, plans: bool = True) -> Scan:
-        """The rips, newest first, and those left out, and left as they are: saved by a newer Leadertape (this one
-        can't read them), or whose job.json can't be read. With `plans`, the rips listed whose plan can't be read
-        too. A folder with no job.json isn't a rip's (or is one just put in the Trash): nothing's said of it."""
-        found, newer, unreadable = [], 0, []
+        """The rips, newest first, and those left out, and left as they are: saved by a newer Leadertape, or before
+        the first release (this one can't read them), or whose job.json can't be read. With `plans`, the rips listed
+        whose plan can't be read too. A folder with no job.json isn't a rip's (or is one just put in the Trash):
+        nothing's said of it."""
+        found, newer, older, unreadable = [], 0, [], []
         for d in sorted(self.root.iterdir()) if self.root.exists() else []:
             try:
                 found.append((self.read(d / "job.json"), d))
@@ -388,12 +406,14 @@ class JobManager:
                 continue
             except migrate.Newer:
                 newer += 1
+            except migrate.Older:
+                older.append(d)
             except Unreadable:
                 unreadable.append(d)
         found.sort(key=lambda jd: jd[0].created, reverse=True)
         tracks = [(rip_name(j.title, j.recorded or j.created), d / "plan.json") for j, d in found
                   if plans and self._tracks_unreadable(d / "plan.json")]
-        return Scan([j for j, _ in found], newer, unreadable, tracks)
+        return Scan([j for j, _ in found], newer, older, unreadable, tracks)
 
     def _tracks_unreadable(self, path: Path) -> bool:
         """Whether there's a plan at `path` that can't be read. (Asked of every rip each time the page asks how things
@@ -410,7 +430,7 @@ class JobManager:
             bad = False
         except Unreadable:
             bad = True
-        except migrate.Newer:                # (said on the rip's page)
+        except migrate.OtherVersion:         # (said on the rip's page)
             bad = False
         self.plans_read[path] = (key, bad)
         return bad
@@ -418,24 +438,31 @@ class JobManager:
     @staticmethod
     def load_plan(path: Path) -> Plan | None:
         """The plan saved at `path` (plan.json, or MADE), or None if there's none. migrate.Newer for a newer
-        Leadertape's; Unreadable for one that's there but can't be read."""
+        Leadertape's, migrate.Older for one from before the first release; Unreadable for one that's there but can't be
+        read."""
         try:
-            return Plan.from_dict(json.loads(path.read_text()))
+            d = json.loads(path.read_text())
+            try:
+                return Plan.from_dict(d)
+            except migrate.Older:           # (no version counts as an old one: only if the rest is a plan's)
+                if not isinstance(d.get("items"), list):
+                    raise TypeError("Not a plan.") from None
+                raise
         except FileNotFoundError:
             return None
-        except migrate.Newer:
+        except migrate.OtherVersion:
             raise
         except (OSError, *NOT_ONE) as e:
             raise Unreadable(unreadable_tracks(path)) from e
 
     def write_plan(self, plan: Plan, path: Path) -> None:
-        """Save `plan` at `path`, all at once (Plan.save). A plan there that can't be read isn't written over: it's
-        kept beside it first, as “plan (unreadable).json” (migrate.keep_aside)."""
-        with contextlib.suppress(migrate.Newer):
-            try:
-                self.load_plan(path)
-            except Unreadable:
-                migrate.keep_aside(path)
+        """Save `plan` at `path`, all at once (Plan.save). A plan there that this Leadertape can't read (another
+        version's too) isn't written over: it's kept beside it first, as “plan (unreadable).json”
+        (migrate.keep_aside)."""
+        try:
+            self.load_plan(path)
+        except (Unreadable, migrate.OtherVersion):
+            migrate.keep_aside(path)
         plan.save(path)
 
     def plan(self, job_id: str) -> Plan | None:
@@ -479,10 +506,12 @@ class JobManager:
             return
         rips = self.scan(plans=False)
         # A rip a newer Leadertape saved could use it too: this one can't tell, so it's left where it is. So could one
-        # whose job.json can't be read, unless what's left of it says it uses another.
+        # whose job.json can't be read, unless what's left of it says it uses another; or one from before the first
+        # release, unless its recording is of another name (some kept only the name).
         if rips.newer or any(j.id != job.id and self.uses(j, job.recording) for j in rips.jobs) or any(
                 (r := recording_of(d)) is None or r.resolve() == Path(job.recording).resolve()
-                for d in rips.unreadable):
+                for d in rips.unreadable) or any(
+                (r := recording_of(d)) is None or r.name == Path(job.recording).name for d in rips.older):
             return
         recording = Path(job.recording)
         for f in (*archive.written(recording), recording):
@@ -659,7 +688,7 @@ class JobManager:
             with self.lock:
                 try:
                     job = self.get(job_id)
-                except (KeyError, Unreadable, migrate.Newer):     # deleted meanwhile
+                except (KeyError, Unreadable, migrate.OtherVersion):     # deleted meanwhile
                     return
                 if not job.fit or job.fit["link"] != link or job.fit["state"] != "checking":
                     return                                     # another picked, or ID tracks started, meanwhile
@@ -805,7 +834,7 @@ class JobManager:
             job = self.update(job_id, recording=str(found), checksum=checksum)
             for name in ("plan.json", MADE):        # (the plan made from reads it too: the report names it)
                 path = self.folder(job_id) / name
-                with contextlib.suppress(Unreadable):          # (one that can't be read is left as it is)
+                with contextlib.suppress(Unreadable, migrate.OtherVersion):      # (one it can't read is left as is)
                     if p := self.load_plan(path):
                         p.recording = found
                         p.save(path)
@@ -970,7 +999,7 @@ class JobManager:
                 if not self.hold():
                     try:
                         job = self.get(job_id)
-                    except (KeyError, Unreadable, migrate.Newer):     # (it's left as it is)
+                    except (KeyError, Unreadable, migrate.OtherVersion):     # (it's left as it is)
                         return None
                     if job.status != "queued":
                         return None

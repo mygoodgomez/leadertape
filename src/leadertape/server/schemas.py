@@ -641,8 +641,8 @@ class Activity(Out):
                                      # shows it as a bar; null while no rip is running
     quit: QuitQuestion | None        # what the app asks before quitting now; null: it quits without asking
     # What's saved that this Leadertape leaves as it is, a sentence each, said under the title bar: settings or rips
-    # a newer Leadertape saved, or settings, a rip or a rip's tracks that can't be read (settings.py,
-    # JobManager.scan). Empty: none.
+    # a newer Leadertape saved, rips from before the first release, or settings, a rip or a rip's tracks that can't
+    # be read (settings.py, JobManager.scan). Empty: none.
     left_alone: list[str]
 
 
