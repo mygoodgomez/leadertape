@@ -1,5 +1,5 @@
 """The web app's macOS notifications (server/notices.py): which are sent, as Settings › Notifications says, and
-none under --no-notify. `pipeline.notify` (osascript) is swapped for a list of what would have been shown."""
+none under --no-notify. `inputs.notify` (osascript) is swapped for a list of what would have been shown."""
 
 import json
 import shutil
@@ -23,7 +23,7 @@ TITLE = "TEST Artist – TEST EP"
 @pytest.fixture
 def sent(monkeypatch):
     shown: list[str] = []
-    monkeypatch.setattr("leadertape.pipeline.notify", shown.append)
+    monkeypatch.setattr("leadertape.inputs.notify", shown.append)
     return shown
 
 
@@ -145,7 +145,7 @@ def test_a_notification_that_cant_be_sent_doesnt_fail_the_rip(client, monkeypatc
     """Not a Mac (no osascript): the rip goes on as if it had been sent; the test button says why."""
     def no_osascript(text):
         raise FileNotFoundError("osascript")
-    monkeypatch.setattr("leadertape.pipeline.notify", no_osascript)
+    monkeypatch.setattr("leadertape.inputs.notify", no_osascript)
     assert wait(client, start(client), ("review", "failed"))["status"] == "review"
     r = client.post("/api/notify/test")
     assert r.status_code == 400 and "couldn't be sent" in r.json()["detail"]
@@ -340,28 +340,26 @@ def test_a_rip_with_no_release_is_named_after_when_it_was_recorded():
 def test_any_text_reaches_osascript_as_it_is(monkeypatch):
     """The text is osascript's argument, not part of its script: an en dash, curly quotes or an accent once made
     the script unreadable, and the notification silently didn't show."""
-    from leadertape import pipeline
     ran = []
 
     class Done:
         returncode, stderr = 0, ""
 
     monkeypatch.setattr("subprocess.run", lambda args, **kw: ran.append(args) or Done())
-    monkeypatch.setattr("leadertape.pipeline.notify", REAL_MACOS["notify"])     # past the backstop: osascript isn't run
+    monkeypatch.setattr("leadertape.inputs.notify", REAL_MACOS["notify"])     # past the backstop: osascript isn't run
     text = f"Ready to review: {TITLE} “é” \"q\" \\ -x"
-    pipeline.notify(text)
+    inputs.notify(text)
     assert ran[0][0] == "osascript" and ran[0][-2:] == ["--", text]
     assert not any(text in a for a in ran[0][:-1])
 
     Done.returncode, Done.stderr = 1, "syntax error"
     with pytest.raises(OSError, match="syntax error"):                  # so Send a test notification can say so
-        pipeline.notify(text)
+        inputs.notify(text)
 
 
 @pytest.mark.skipif(not shutil.which("osascript"), reason="osascript is macOS's")
 def test_the_notification_script_is_good_applescript():
     """The script osascript is given compiles, as it is (osacompile, so nothing's shown)."""
     import subprocess
-    from leadertape import pipeline
-    done = subprocess.run(["osacompile", "-o", "/dev/null", *pipeline.NOTIFY], capture_output=True, text=True)
+    done = subprocess.run(["osacompile", "-o", "/dev/null", *inputs.NOTIFY], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

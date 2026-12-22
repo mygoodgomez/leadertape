@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clicks, crackle, events, hiss
+from . import LeadertapeError, audio, clicks, crackle, events, hiss, track_edges
 
 LEVELS = ("gentle", "normal", "strong")
 
@@ -374,12 +374,12 @@ def noise_map(segments: list, offset: float, sound: np.ndarray) -> NoiseMap | No
     between tracks, the run-out after the last. A gap where the needle was off the record (a side change) gives the
     run-out before the lift and the lead-in after the drop, each on its own side. None if there's none.
 
-    `sound` is the level of what's heard (`audio.sound_db`), without rumble: a lead-in's or a run-out's is often far
-    louder than its hiss, and comes and goes with the record's warps, so by the plain level the groove's noise seemed
+    `sound` is the level of what's heard (`track_edges.sound_db`), without rumble: a lead-in's or a run-out's is often
+    far louder than its hiss, and comes and goes with the record's warps, so by the plain level the groove's noise seemed
     to end within a second, or wasn't found at all."""
     from scipy.ndimage import median_filter
 
-    fps = audio.FPS
+    fps = track_edges.FPS
     med = median_filter(sound, size=fps // 4, mode="nearest")
 
     def stretch(edge: int, step: int) -> int:
@@ -401,7 +401,7 @@ def noise_map(segments: list, offset: float, sound: np.ndarray) -> NoiseMap | No
         if g1 - g0 > fps and out < back:               # the walks don't meet: the needle may have been up between
             lifted = med[out + 1:back]
             noise = min(np.median(med[g0:out + 1]), np.median(med[back:g1 + 1]))
-            if len(lifted) and lifted.min() <= noise - audio.NEEDLE_UP_DB:
+            if len(lifted) and lifted.min() <= noise - track_edges.NEEDLE_UP_DB:
                 spans += [(g0 / fps, out / fps - 0.3), (back / fps + 0.3, g1 / fps)]   # (off the lift and drop)
                 low = out + 1 + int(np.argmin(lifted))
                 sides.append(round(low / fps + offset, 3))
@@ -979,7 +979,7 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
                notes: list[str]) -> tuple[list[Stage], tuple[float, float] | None, NoiseMap | None, list[str]]:
     """The cleanup stages, the noise-profile stretch and every stretch of groove noise (if a stage needs them) and
     the report's description of the cleanup and loudness settings. `offset` is the start point (s), and `sound` the
-    level of what's heard (`audio.sound_db`), which only dehiss needs."""
+    level of what's heard (`track_edges.sound_db`), which only dehiss needs."""
     from .inputs import format_time
 
     stages: list[Stage] = []

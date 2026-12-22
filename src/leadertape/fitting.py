@@ -10,11 +10,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError, audio, links, musicbrainz, pipeline, recorded, search
+from . import LeadertapeError, links, musicbrainz, paths, recorded, recording_cache, release_info, search, track_edges
+from .events import log
 from .metadata import Release
-from .plan import cache_folder
 from .services import Services
-from .pipeline import log
 
 OTHERS = 2                  # other pressings read, at most, for one that fits
 
@@ -31,7 +30,7 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
     """Whether the release at `link` fits the recording (read from `start`, in seconds)."""
     try:
         unreached: list[str] = []
-        rel = pipeline.read_link(link, services, unreached)
+        rel = release_info.read_link(link, services, unreached)
     except LeadertapeError as e:
         return Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
     lengths = [t.duration for t in rel.tracks]
@@ -57,10 +56,10 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
 
 def sound(recording: Path, start: float):
     """The recording's level, as ID tracks reads it (its analysis copy, kept in the cache for ID tracks too)."""
-    cache = cache_folder(pipeline.recording_checksum(recording))
+    cache = paths.cache_folder(recording_cache.recording_checksum(recording))
     cache.mkdir(parents=True, exist_ok=True)
-    x, _, _ = pipeline.analysis_copy(recording.resolve(), cache, start)
-    return audio.sound_db(x)
+    x, _, _ = recording_cache.analysis_copy(recording.resolve(), cache, start)
+    return track_edges.sound_db(x)
 
 
 def side(position: str) -> str:
@@ -138,7 +137,7 @@ def others(rel: Release, link: str, services: Services):
             continue
         tried += 1
         try:
-            other = pipeline.read_link(h.link, services)
+            other = release_info.read_link(h.link, services)
         except LeadertapeError:
             continue
         if any(t.duration for t in other.tracks):

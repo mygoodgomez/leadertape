@@ -495,8 +495,8 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     """A make stopped half-way leaves files of its own: the track it finished, and the one it was on, part-written.
     Trying it again replaces those without asking, but asks about any other file of those names: one it hadn't
     got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written anew."""
-    from leadertape import events, pipeline
-    real, hold = pipeline.encode_track, threading.Event()
+    from leadertape import encoding, events
+    real, hold = encoding.encode_track, threading.Event()
     hold.set()
 
     held_at = ["First"]
@@ -509,7 +509,7 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
                 events.checkpoint()
                 time.sleep(0.02)
         return real(it, *a, **k)
-    monkeypatch.setattr(pipeline, "encode_track", held)
+    monkeypatch.setattr(encoding, "encode_track", held)
     jobs = client.app.state.jobs
     job_id = start(client, tracklist_text=TRACKLIST)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
@@ -577,7 +577,8 @@ def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
     home = tmp_path / "home"
     (home / "jobs" / "20260101-000000-abcdef").mkdir(parents=True)
     (home / "jobs" / "20260101-000000-abcdef" / "job.json").write_text(json.dumps(
-        {"id": "20260101-000000-abcdef", "created": "2026-01-01T00:00:00", "recording": "x.aif", "status": "analysing"}))
+        {"id": "20260101-000000-abcdef", "created": "2026-01-01T00:00:00", "recording": "x.aif", "status": "analysing",
+         "version": 7}))
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=home, notify=False, token=TOKEN)
     assert app.state.jobs.get("20260101-000000-abcdef").status == "interrupted"
     app.state.jobs.stop()
@@ -1658,7 +1659,7 @@ def test_what_isnt_taken_as_a_cover(client, tmp_path):
 
 
 def test_an_upload_over_100_mb_isnt_kept(client, monkeypatch):
-    monkeypatch.setattr("leadertape.server.app.MAX_COVER_UPLOAD", 1000)
+    monkeypatch.setattr("leadertape.server.routes.rip.MAX_COVER_UPLOAD", 1000)
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     r = keep_cover(client, job_id, "TEST scan.tiff", bytes(2000))
@@ -1708,9 +1709,9 @@ def test_each_release_has_its_own_cover(client, tmp_path):
 
 def test_a_recording_can_be_bigger_than_a_cover(client):
     """The two uploads have limits of their own: a recording isn't held to a cover's 100 MB."""
-    from leadertape.server import app
-    assert app.MAX_UPLOAD == 8 * 1024 ** 3 and app.MAX_COVER_UPLOAD == 100 * 1024 ** 2
-    r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(app.MAX_COVER_UPLOAD + 1), "audio/wav"))])
+    from leadertape.server.routes import new_rip, rip
+    assert new_rip.MAX_UPLOAD == 8 * 1024 ** 3 and rip.MAX_COVER_UPLOAD == 100 * 1024 ** 2
+    r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(rip.MAX_COVER_UPLOAD + 1), "audio/wav"))])
     assert r.status_code == 200, r.text
 
 
@@ -2060,8 +2061,8 @@ def test_a_folder_whose_disk_is_gone_isnt_made_again(tmp_path, monkeypatch):
 
 
 def test_a_rip_from_before_the_folders_still_plays_and_makes_its_files(tmp_path, offline_rip, monkeypatch):
-    """A rip saved by version 5 read its recording, by name, from the to-process folder: it still does, from there,
-    and "Make files" and the rest go on as they were."""
+    """A rip from before the folders could be chosen has its recording in the to-process folder: it still reads it
+    there, and "Make files" and the rest go on as they were."""
     monkeypatch.setattr("leadertape.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     old = paths.to_process()
     old.mkdir(parents=True)
@@ -2074,9 +2075,7 @@ def test_a_rip_from_before_the_folders_still_plays_and_makes_its_files(tmp_path,
         assert wait(c, rip, ("review", "failed"))["status"] == "review"
     stop_jobs(app.state.jobs)
     file = tmp_path / "home" / "jobs" / rip / "job.json"
-    saved = {**json.loads(file.read_text()), "version": 5, "recording": "TEST recording.aif"}
-    del saved["ours"]
-    file.write_text(json.dumps(saved))
+    file.write_text(json.dumps({**json.loads(file.read_text()), "ours": True}))      # (a take, or a copy made there)
 
     app = make()
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:

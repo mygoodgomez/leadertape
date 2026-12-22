@@ -436,7 +436,7 @@ Processed Rips (`folders.py`). The environment variables still move everything, 
   path that isn't whole, a file that isn't WAV, AIFF, FLAC or MP3 by its name, one that isn't there, one `audio.probe`
   can't read, and one a rip uses already ("“side-a.wav” is a rip already: “Artist – Album”."). It takes the release
   info in New rip's box, as an upload does. `ripWhereItIs` in `Home.tsx` calls it.
-- **The checksum.** `Job.checksum` is read in a thread of its own as the rip is made (`pipeline.recording_checksum`,
+- **The checksum.** `Job.checksum` is read in a thread of its own as the rip is made (`recording_cache.recording_checksum`,
   which ID'ing tracks then waits for rather than reading the file again); the plan keeps it too.
 - **A recording missing** (`JobManager.missing`: the rip has a recording, isn't recording, and the file isn't there),
   looked at each time the page asks, so a recording moved away or put back shows while the page is open. "ID tracks",
@@ -579,12 +579,17 @@ number), the copyright, then "Rip vinyl into tagged tracks." and "Acknowledgemen
 A newer Leadertape opens an older one's rips and settings; an older one that meets a newer one's says so and leaves
 them as they are, instead of guessing. `migrate.py` does both, for a rip's `job.json` and `plan.json` and for
 `settings.json`, each with a version, and `tests/test_migrate.py` holds it to that each way, on a fixture of every
-version (`tests/fixtures/`). Change a format, and add its version and fixture.
+version since the first release's (`tests/fixtures/`). Change a format, and add its version and fixture. An upgrade has
+its own copy of the values and words it writes: it takes none from the engine, which changes.
 
 - **A rip a newer Leadertape saved** isn't listed. Under the title bar: "A rip was saved by a newer version of
   Leadertape, so this one leaves it out. Update Leadertape to open it." Opened by its address, or a rip whose plan
   alone is newer, every action on it is refused with those words, and nothing in its folder changes. Deleting another
   rip of the same recording leaves the recording.
+- **A rip from before 0.5.0**, the first release, isn't listed either, and is refused and left as it is in the same way.
+  Under the title bar: "A rip was saved before Leadertape 0.5.0, the first release, so this version leaves it out.
+  Leadertape 1.2.0 can still open it." (1.2.0 was the last with the upgrades for it. Opening a rip there doesn't save
+  it as the new version: changing something on its Review does, and for its report, making its files again.)
 - **Newer settings** aren't used, nor changed: the defaults are, with a line under the title bar, and a change in
   Settings is refused. The Discogs token, kept apart in `.env`, can still be changed. Settings are written all at once.
 - **Settings that can't be read** are kept as they are, and the defaults used, with a line under the title bar.
@@ -596,9 +601,10 @@ version (`tests/fixtures/`). Change a format, and add its version and fixture.
 - **The command line** reads only the two folders from Settings: from newer settings, or ones it can't read, it uses
   the default folders and says so on a "Note:" line.
 
-What lasts beyond any version: **Old rips open in new versions, always.** What's made is ordinary tagged files with
-nothing only Leadertape can read, and nothing Leadertape keeps watch over once they're made. And no version changes
-the data in a way an older one can't recognise and refuse, so there's a way back from a bad release.
+What lasts beyond any version: **Old rips open in new versions, always**, back to the first release's. What's made is
+ordinary tagged files with nothing only Leadertape can read, and nothing Leadertape keeps watch over once they're made.
+And no version changes the data in a way an older one can't recognise and refuse, so there's a way back from a bad
+release.
 
 
 ## The bundle
@@ -614,7 +620,8 @@ ffmpeg and ffprobe 17, the rest of Python and its packages about 47.
 - **Python** from python-build-standalone, pinned and checked against the checksum in the script. The dependencies come
   from `mac/requirements.lock`, which pins each to the very file by its hash; `mac/build.sh lock` writes it, for Apple
   silicon and the oldest macOS, at the versions in `.venv` (the ones the tests run with): run it after changing a
-  dependency, and commit the lock. Taken out: pip, Tk and its libraries, IDLE, the headers, the dependencies' tests,
+  dependency, and commit the lock. Taken out: pip, Tk and its libraries, IDLE, the headers, the dependencies' tests and
+  command line programs (which name the folder the app was built in: `mac/build.sh` refuses if anything in it does),
   sounddevice's PortAudio for Windows, and scipy.odr with the GCC runtime libraries scipy's wheel carries for it
   (libgfortran, libquadmath, libgcc_s), which nothing else links and Leadertape never loads: so no source of GCC's is
   owed beside a release. `mac/build.sh` refuses if anything else in scipy, or another package, comes to link them.

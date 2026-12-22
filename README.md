@@ -485,8 +485,16 @@ The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing ident
 The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
 - `mac/`: the Mac app (see [Building the Mac app](#building-the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe, and the libraries they share; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
+- `pipeline.py`: running an ID (`analyse`) and a make (`render`): the order of the steps, what each is told, and how far a make has got. The steps themselves:
+  - `release_info.py`: the release for a tracklist (`find_releases`): read from its link, or looked up in the catalogs, or made from the tracklist itself. It needs nothing of the recording.
+  - `recording_cache.py`: what's worked out from a recording once and kept: its checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
+  - `track_edges.py`: where each track starts and ends, from the recording's level.
+  - `checking.py`: the checks of the recording (with `levels.py` and `rig.py`), and each side's wow and speed measured (with `wow.py` and `speed.py`).
+  - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
+- `audio.py`: what ffmpeg does for them all: reading a recording, measuring a file's peak and loudness, and encoding.
+- `waveform.py`: the waveform as the page draws it, and a made file's peaks and its play button's meter.
 - `paths.py`: every place Leadertape keeps things (rips, cache, Discogs token, default folders), each movable by an environment variable.
-- `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load; one from a newer version is refused (`migrate.Newer`) and left as it is.
+- `migrate.py`: upgrades for what's saved: a rip's `plan.json` and `job.json`, and `settings.json`. Each carries a format version. Changing a format means bumping its version, adding an upgrade function, and adding an example of the new format to `tests/fixtures/`, which the tests load. An upgrade has its own copy of the values and words it writes, and nothing of the engine's, so a change to the cleanup can't change it. One from a newer version (`migrate.Newer`), or a rip from before 0.5.0, the first release (`migrate.Older`), is refused and left as it is.
 - `settings.py`: reading and writing `settings.json` (what's in it is `server/schemas.Defaults`): newer settings or ones that can't be read are left as they are, and said to be.
 - `services.py`: what the analysis asks the outside world: the catalogs that know releases (Discogs with Leadertape's key or a token, then MusicBrainz, searched in order; Bandcamp only reads links), and the same pressing in another catalog, for a release missing lengths. `analyse` is given these rather than calling them itself, so adding a catalog is one class.
 - `discogs.py`, `musicbrainz.py`: the two catalogs' APIs. `musicbrainz.py` keeps to MusicBrainz's once a second, and keeps its answers in the cache. A search from the release info box asks each once, for 5 or 8 s at most, and doesn't wait for a limit: Discogs at its limit is let be for a minute, and a MusicBrainz search that can't have its turn within 1.5 s (ID tracks on another rip shares it) goes without.
@@ -514,7 +522,11 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `crackle.py`: decrackle's targeted crackle repair.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
-  - `app.py`: the API.
+  - `app.py`: `create_app`, which puts the server together: who it answers, what it says when something goes wrong, the API and the page.
+  - `routes/`: the API's endpoints, a module for each area: `new_rip.py`, `rip.py` (a rip and its plan), `listening.py`, `files.py` (with the report), `recording.py`, `settings.py`, and `activity.py` (what the title bar, the sidebar and the Mac app ask).
+  - `shared.py`: what those share, one of each: the job manager, the recorder, the two folders, the settings and their lock.
+  - `views.py`: what the page is told about a plan, as plain functions that need no server.
+  - `previews.py`: the cache of the stretches of a recording the page plays.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m leadertape.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
   - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records.
   - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
@@ -552,8 +564,11 @@ To run the tests nearest what you changed:
 | What changed | Tests |
 |---|---|
 | `tracklist.py`, `links.py` | `test_tracklist.py` |
-| `services.py`, `discogs.py`, `musicbrainz.py`, `genres.py`, `metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
+| `release_info.py`, `services.py`, `discogs.py`, `musicbrainz.py`, `genres.py`, `metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
 | `pipeline.py`, `plan.py`, `preview.py`, `events.py` | `test_plan.py`, `test_make_progress.py` |
+| `encoding.py` | `test_output.py`, `test_loud.py`, `test_speed.py`, `test_make_progress.py` |
+| `checking.py` | `test_levels.py`, `test_rig.py`, `test_wow.py`, `test_speed.py` |
+| `recording_cache.py`, `waveform.py` | `test_server.py`, `test_plan.py`, `test_audio.py` |
 | `output.py`, `tagging.py`, `archive.py` | `test_output.py`, `test_covers.py` |
 | `art.py` | `test_covers.py` |
 | `reporting.py` | `test_reporting.py` |
@@ -565,14 +580,15 @@ To run the tests nearest what you changed:
 | `rig.py` | `test_rig.py` |
 | `live.py` | `test_live.py` |
 | `recorded.py` | `test_recorded.py` |
-| `audio.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
+| `audio.py`, `track_edges.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
 | `wavfile.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
 | `coreaudio.py` | `test_coreaudio.py` (macOS only) |
-| `server/app.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
+| `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
+| `server/views.py` | `test_views.py`, `test_server.py` |
 | `server/notices.py` | `test_notifications.py` |
 | `server/schemas.py` | `test_openapi.py`, `test_server.py` |
 | `cli.py` (`serve`), `server/shell.py` | `test_serve.py` |
-| `web/` | `test_e2e.py` |
+| `web/` | `test_e2e.py`, and the page's own tests beside its files (`web/src/*.test.ts`): `npm test` in `web/` |
 
 The browser test (`tests/test_e2e.py`) needs the page built and Playwright's browser: `.venv/bin/playwright install webkit`. The test run builds the page itself, once before any test starts, when `web/` has changed since the last build, so the browser tests never run against an old page. If it can't (no Node, a failed build), the browser tests skip and say why. Set `LEADERTAPE_REQUIRE_E2E=1` when they must run: then a page that can't be built, or Playwright missing, ends the run with an error instead of a quiet skip. It runs in WebKit, the engine of Safari and of the Mac app's window, so the page in a browser is checked in Safari's engine, and not in Chrome. To try it there by hand: `.venv/bin/playwright install chromium` once, then `LEADERTAPE_E2E_BROWSER=chromium .venv/bin/pytest tests/test_e2e.py`. With `LEADERTAPE_SHOTS=<folder>`, it saves screenshots of each screen, light and dark, at 1320 × 840 and 1100 × 700. With `LEADERTAPE_FAILURES=<folder>`, a browser test that fails leaves what it saw in `<folder>/<test name>/`: a screenshot of each page, the console messages and page errors (`console.txt`), and a Playwright trace of every step (`trace-1.zip`, opened with `.venv/bin/playwright show-trace`). With only `LEADERTAPE_SHOTS` set, they go in its `failed/` folder. The trace is recorded only while one of the two is set, as it slows the browser tests by about a third. No test looks anything up online. Each passes its own services (its own catalogs), and a guard fails any test that tries to. Every location in `paths.py` is a fresh temporary folder in every test, so tests can't touch your rips, cache or token. A test still running after 5 minutes has hung: it's stopped, with a traceback (`pytest-timeout`).
 

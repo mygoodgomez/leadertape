@@ -7,9 +7,10 @@
 #   ./checks.sh --what FILE...             only says what a change to these files runs
 #
 # What runs is chosen from what the pull request changes ("What a change runs", below; AGENTS.md's "Checking a change"
-# is the same in words): the suite, with the browser tests in Safari's engine; the page's types; the release tests; the
-# Swift tests and mac/check.sh; site/check.sh. Not the waiting tests three times: run those by hand when a test that
-# waits on something changes (AGENTS.md says how). Everything runs before a release (docs/releasing.md).
+# is the same in words): the suite, with the browser tests in Safari's engine; the page's types and its own
+# tests; the release tests; the Swift tests and mac/check.sh; site/check.sh. Not the waiting tests three times: run
+# those by hand when a test that waits on something changes (AGENTS.md says how). Everything runs before a release
+# (docs/releasing.md).
 #
 # What doesn't get in another's way runs side by side: all but mac/check.sh, which plays a record in real time in the
 # app's own window, and so runs last, alone, on the app built beside the rest. Before anything, it's asked whether it
@@ -41,7 +42,7 @@ unset LEADERTAPE_SIGN_IDENTITY LEADERTAPE_NOTARY_PROFILE
 AUDIO_TESTS="audio clean clicks coreaudio crackle hiss levels limiter live loud make_progress rig speed wow"
 # The engine's modules that the page never sees: what they do to the sound, not what's said or shown of it.
 AUDIO_ONLY='src/leadertape/(clean|clicks|coreaudio|crackle|hiss|limiter|rig)\.py'
-choose() {   # the files changed, one a line: sets everything, suite, browsers, audio, types, release, app and site
+choose() {   # the files changed, one a line: sets everything, suite, browsers, audio, types, page, release, app and site
   local changed=$1
   touched() { grep -qE "$1" <<<"$changed" && echo true || echo false; }      # any of these
   other() { grep -qvE "$1" <<<"$changed" && echo true || echo false; }       # anything but these
@@ -50,6 +51,7 @@ choose() {   # the files changed, one a line: sets everything, suite, browsers, 
   local docs='docs/|site/|[^/]+\.md$|LICENSE$'
   suite=$(either other "^($docs)")
   types=$suite
+  page=$(either touched '^web/')
   browsers=$(either other "^($docs|mac/|$AUDIO_ONLY|tests/test_[a-z_]+\.py$)")
   [ "$(touched '^tests/test_e2e\.py$')" = false ] || browsers=true
   audio=$(either other "^($docs|web/|tests/test_e2e\.py$)")
@@ -65,6 +67,7 @@ what() {     # what `choose` chose, in words
     [ "$audio" = true ] || w="$w without the audio's"
   fi
   [ "$types" = false ] || w="$w; types"
+  [ "$page" = false ] || w="$w; page"
   [ "$release" = false ] || w="$w; release"
   [ "$app" = false ] || w="$w; app and swift; mac/check.sh"
   [ "$site" = false ] || w="$w; site"
@@ -182,12 +185,16 @@ before() {   # name, command...: what it said when it passed before, if it did
     '$1 == n && $2 == c { said = $3; found = 1 } END { if (found) print said; exit !found }' "$PASSED"
 }
 needed() { ! before "$@" > /dev/null; }
-counts() {   # what pytest said on its last line, such as "747 passed, 2 skipped"; nothing if it isn't pytest's
-  grep -E '^[0-9].* in [0-9.]+s' "$1" | tail -1 | grep -Eo '[0-9]+ (passed|failed|skipped|errors?|xfailed|xpassed)' |
+counts() {   # what pytest said on its last line, such as "747 passed, 2 skipped", or Vitest on its "Tests" line;
+             # nothing if it's neither's
+  grep -E '^[0-9].* in [0-9.]+s|^ +Tests  .*\([0-9]+\)$' "$1" | tail -1 |
+    grep -Eo '[0-9]+ (passed|failed|skipped|errors?|xfailed|xpassed)' |
     paste -sd, - | sed 's/,/, /g' || true
 }
-names() {    # what failed, by name, from a log: pytest's, mac/check.sh's and site/check.sh's ways of saying it
+names() {    # what failed, by name, from a log: pytest's, Vitest's (a test, or a file that couldn't be run),
+             # mac/check.sh's and site/check.sh's ways of saying it
   sed -nE -e 's/^(FAILED|ERROR) tests\/[^:]*::(test_)?([^ ]*).*/\3/p' -e 's/^(FAILED|FAIL:) +(.*)/\2/p' \
+          -e 's/^ FAIL  [^ ]+ > (.*)/\1/p' -e 's/^ FAIL  ([^ ]+) \[.*/\1/p' \
           -e 's/^✘ Test ([^ ]*) .*failed.*/\1/p' "$1" | awk '!seen[$0]++' | head -5 | paste -sd, - | sed 's/,/, /g' || true
 }
 started_at=$(date +%s)
@@ -234,6 +241,7 @@ SUITE=(env LEADERTAPE_REQUIRE_E2E=1 LEADERTAPE_CHANGED_SINCE="$BASE" .venv/bin/p
 [ "$audio" = true ] || for t in $AUDIO_TESTS; do SUITE+=("--ignore=tests/test_$t.py"); done
 RELEASE=(.venv/bin/pytest -q -n 2 tests/test_release.py)
 TYPES=(npm --prefix web run typecheck)
+PAGE=(npm --prefix web test)
 APP=(bash -c 'mac/build.sh --check-hooks && cd mac && swift test')     # one after the other: they share a build folder
 CHECK=(mac/check.sh --no-build)
 SITE=(site/check.sh)
@@ -260,8 +268,10 @@ if [ "$check_app" = true ]; then
   beside "app and swift" "${APP[@]}"                  # (never "before": the app is made anew for each run)
   cd "$TREE"
 fi
-# The venv, the page and its tools: for the suite, the types and the release tests, if any of them is to run.
+# The venv, the page and its tools: for the suite, the types, the page's own tests and the release tests, if any
+# of them is to run.
 if { [ "$suite" = true ] && needed suite "${SUITE[@]}"; } || { [ "$types" = true ] && needed types "${TYPES[@]}"; } ||
+   { [ "$page" = true ] && needed page "${PAGE[@]}"; } ||
    { [ "$release" = true ] && needed release "${RELEASE[@]}"; }; then
   "$(brew --prefix)/bin/python3.13" -m venv .venv
   .venv/bin/pip install -q --upgrade pip
@@ -273,6 +283,7 @@ echo "   $(took)  set up"
 
 [ "$suite" = false ] || step "suite" "${SUITE[@]}"
 [ "$types" = false ] || step "types" "${TYPES[@]}"
+[ "$page" = false ] || step "page" "${PAGE[@]}"
 [ "$release" = false ] || step "release" "${RELEASE[@]}"
 [ "$site" = false ] || step "site" "${SITE[@]}"
 gather

@@ -3,7 +3,7 @@ the catalog that knows their site. No patching of the pipeline: each test hands 
 
 import pytest
 
-from leadertape import LeadertapeError, discogs, events, genres, metadata, pipeline, services, tracklist
+from leadertape import LeadertapeError, discogs, events, genres, metadata, release_info, services, tracklist
 from leadertape.plan import Report
 
 from conftest import offline
@@ -41,7 +41,7 @@ def groups(text, svc):
     t = tracklist.parse(text)
     report = Report()
     with events.listening(lambda e: None):
-        got = [g for b in t.blocks for g in pipeline.groups_of(b, t.source, report, svc)]
+        got = [g for b in t.blocks for g in release_info.groups_of(b, t.source, report, svc)]
     return got, report
 
 
@@ -299,7 +299,7 @@ def logged(text, svc):
     said = []
     t = tracklist.parse(text)
     with events.listening(lambda e: said.append(e.text)):
-        got = [g for b in t.blocks for g in pipeline.groups_of(b, t.source, Report(), svc)]
+        got = [g for b in t.blocks for g in release_info.groups_of(b, t.source, Report(), svc)]
     return got, said
 
 

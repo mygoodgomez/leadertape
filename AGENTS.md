@@ -14,7 +14,7 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 | `web/` | The page: React, TypeScript, Vite, Tailwind. Built into `src/leadertape/server/static/` (git-ignored) |
 | `mac/` | The Mac app: a Swift shell (`mac/Sources/Leadertape/`) around the engine and the page, and the scripts that build, check, install and release it |
 | `site/` | leadertape.app: a Cloudflare Worker serving the home page and the update feed |
-| `tests/` | The engine's tests, and the page's browser tests (Playwright), in pytest |
+| `tests/` | The engine's tests, and the page's browser tests (Playwright), in pytest. The page's own are beside its files, `web/src/*.test.ts` |
 | `docs/` | How the Mac app and its releases are set up |
 
 
@@ -45,7 +45,7 @@ need:
 | A change to | Run | Takes about |
 |---|---|---|
 | anything | `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest` (the browser tests, in Safari's engine, can't be skipped) | 2 minutes; 1¼ with `--ignore=tests/test_release.py`, for what no release is made from |
-| the page (`web/`) | `npm run typecheck` in `web/` | seconds |
+| the page (`web/`) | `npm run typecheck` and `npm test` in `web/` (its types, and its own tests, in Vitest) | seconds |
 | `server/schemas.py` | `.venv/bin/python -m leadertape.server.openapi`, and commit `web/src/api.gen.ts` | |
 | the Mac app (`mac/`), or what it shows of the engine | `swift test` in `mac/` (run `mac/sparkle.sh` once first), then `mac/check.sh`, which builds the app for checks and runs it on a pretend interface | seconds, then 3 minutes |
 | `site/` | `site/check.sh` (the Worker on this Mac, nothing online) | 10 seconds |
@@ -56,18 +56,18 @@ need:
   status, or first what failed, by name. Run it again after every push: a status belongs to one commit. Run again on
   the same commit, it repeats only what didn't pass (`--all`: everything).
 - **What it leaves out, for a change that can't matter to it:** the release tests, unless something a release is made
-  from changes; the engine's tests of the audio, when only the page does; the browser tests, when only `mac/`, the
-  engine's tests or the audio's own modules do; and the browser tests marked `looks` (how something looks or moves, or
-  that playback never stands still), unless one of the files they name does, or they do. `./checks.sh --what FILE...`
-  says what a change to those files runs. A change to `.github/`, `checks.sh`, `pyproject.toml` or `tests/conftest.py`
-  runs every part. A new test of how something looks is marked with the files in `web/src` it's of; a new test file of
-  the audio goes in `checks.sh`'s `AUDIO_TESTS`.
+  from changes; the page's own tests, unless `web/` does; the engine's tests of the audio, when only the page does; the
+  browser tests, when only `mac/`, the engine's tests or the audio's own modules do; and the browser tests marked
+  `looks` (how something looks or moves, or that playback never stands still), unless one of the files they name does,
+  or they do. `./checks.sh --what FILE...` says what a change to those files runs. A change to `.github/`, `checks.sh`,
+  `pyproject.toml` or `tests/conftest.py` runs every part. A new test of how something looks is marked with the files in
+  `web/src` it's of; a new test file of the audio goes in `checks.sh`'s `AUDIO_TESTS`.
 - **`mac/check.sh` needs the screen unlocked and no Leadertape open.** `checks.sh` asks first, and stops at once if not.
 - **`checks.sh` signs the app it builds ad hoc,** even where `LEADERTAPE_SIGN_IDENTITY` is set. `mac/build.sh` and
   `mac/check.sh` run by hand use that identity if it's there: unset it first, unless you're the maintainer.
 - **On GitHub, the checks run by hand only** (`.github/workflows/checks.yml`: Actions, Checks, Run workflow), on a clean
-  machine with the ffmpeg the app ships, side by side on several runners: the engine with the page's types and
-  `swift test`, the browser tests, the release tests and `site/check.sh`. Run them on `main` before a release
+  machine with the ffmpeg the app ships, side by side on several runners: the engine with the page's types, its own
+  tests and `swift test`, the browser tests, the release tests and `site/check.sh`. Run them on `main` before a release
   (docs/releasing.md), and on a pull request that isn't to be run on a Mac (one from a fork), its commits pushed to a
   branch here. Not on every push: a free repo's macOS runners are few, so runs failed with no test failing. One whose
   jobs were only cancelled, "not acquired by Runner", found no Mac free at GitHub: run those jobs again. On a runner two
@@ -78,6 +78,9 @@ need:
   pull request says which and why.
 - **After changing a test that waits on something**, run this three times:
   `.venv/bin/pytest -q -n 12 tests/test_e2e.py tests/test_record.py tests/test_notifications.py tests/test_live.py tests/test_server.py tests/test_serve.py tests/test_plan.py`
+- **A new rule on the page is a function with a test beside it, where it can be:** what a value reads as, what may go
+  where, what follows from an edit. A plain function in `web/src`, tested in the `.test.ts` file beside its own
+  (`ticks.ts`, `ticks.test.ts`) in milliseconds, so the browser tests are for what needs a browser.
 - **What no script sees** (the menu bar, the Dock, notifications, macOS's questions, light and dark): the pull request
   lists what was looked at by eye, and what wasn't. docs/mac-app.md, "Checking it", says what each check covers.
 - `mac/build.sh` alone makes `dist/Leadertape.app` (about a minute from its cache; ffmpeg's first build adds one or two). `mac/install.sh` puts a signed build in

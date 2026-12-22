@@ -1,6 +1,8 @@
-"""Saved rips and settings keep opening: each saved format version has a frozen example in tests/fixtures/. And
-an older Leadertape that meets what a newer one saved says so, and leaves it as it is."""
+"""Saved rips and settings keep opening: each saved format version since the first release's has a frozen example in
+tests/fixtures/. And a Leadertape that meets what a newer one saved, or a rip from before the first release, says so,
+and leaves it as it is."""
 
+import ast
 import contextlib
 import dataclasses
 import json
@@ -26,43 +28,14 @@ def fixture(name):
     return json.loads((FIXTURES / name).read_text())
 
 
-def test_every_plan_version_loads():
-    plan = Plan.from_dict(fixture("plan-v1.json"))
+def test_the_first_releases_plan_loads():
+    plan = Plan.from_dict(fixture("plan-v3.json"))
     assert [it.title for it in plan.items] == ["First", "Second"]
     assert plan.items[1].track is not None and plan.version == migrate.PLAN_VERSION
+    assert plan.options.output.formats == ["aiff", "mp3"] and plan.options.output.archive
     # Saved again, it's the current format and loads the same.
     again = Plan.from_dict(json.loads(json.dumps(plan.to_dict())))
     assert again.to_dict() == plan.to_dict()
-
-
-def test_every_job_version_loads():
-    d = fixture("job-v1.json")
-    assert "version" not in d and "claude" in d["settings"]     # saved before versions existed, with Claude
-    job = Job.from_dict(d)
-    assert job.status == "review" and job.version == migrate.JOB_VERSION and not hasattr(job.settings, "claude")
-    job = Job.from_dict(fixture("job-v2.json"))
-    assert job.version == migrate.JOB_VERSION and job.settings.clean
-
-
-def test_a_rip_edited_after_its_files_were_made_is_done():
-    """Up to version 4, an edit put a made rip back to review; now it stays made, so those go back to done (and
-    open to their review). One whose files were never made still waits on the person."""
-    d = {**fixture("job-v4.json"), "status": "review", "stage": "render", "out_dir": "/TEST/Vinyl Rips 2026-12-06"}
-    job = Job.from_dict(d)
-    assert job.status == "done" and job.made_seen
-    assert Job.from_dict({**d, "stage": "analyse", "out_dir": None}).status == "review"
-    assert Job.from_dict({**d, "status": "cancelled"}).status == "cancelled"
-    assert Job.from_dict(fixture("job-v5.json")).status == "done"
-
-
-def test_a_job_from_before_the_folders_has_its_recordings_whole_path():
-    """Up to version 5 a recording was a name in the to-process folder, where Leadertape had put it."""
-    d = fixture("job-v5.json")
-    job = Job.from_dict(d)
-    assert job.recording == str(paths.to_process() / d["recording"]) and job.ours
-    assert Job.from_dict({**d, "recording": None}).recording is None               # waiting for its take
-    d = fixture("job-v6.json")
-    assert Job.from_dict(d).recording == d["recording"] and Job.from_dict({**d, "ours": False}).ours is False
 
 
 def test_upgrades_run_in_order(monkeypatch):
@@ -75,6 +48,9 @@ def test_newer_and_broken_formats_are_refused():
     with pytest.raises(migrate.Newer, match="^This plan was saved by a newer version of Leadertape. Update Leadertape "
                                             "to open it.$"):
         migrate.upgrade({"version": 99}, 1, {}, "plan")
+    with pytest.raises(migrate.Older, match="^This rip was saved before Leadertape 0.5.0, the first release, so this "
+                                            "version can't open it. Leadertape 1.2.0 still can.$"):
+        migrate.upgrade({"version": 2}, 8, migrate.PLAN, "rip", 3)
     with pytest.raises(LeadertapeError, match="No upgrade"):
         migrate.upgrade({"version": 1}, 2, {}, "plan")
     with pytest.raises(LeadertapeError, match="unknown version"):
@@ -86,9 +62,16 @@ def test_the_current_version_has_a_fixture():
     assert (FIXTURES / f"plan-v{migrate.PLAN_VERSION}.json").exists()
     assert (FIXTURES / f"job-v{migrate.JOB_VERSION}.json").exists()
     assert (FIXTURES / f"settings-v{migrate.SETTINGS_VERSION}.json").exists()
-    assert set(migrate.PLAN) == set(range(1, migrate.PLAN_VERSION))
-    assert set(migrate.JOB) == set(range(1, migrate.JOB_VERSION))
+    assert set(migrate.PLAN) == set(range(migrate.PLAN_OLDEST, migrate.PLAN_VERSION))
+    assert set(migrate.JOB) == set(range(migrate.JOB_OLDEST, migrate.JOB_VERSION))
     assert set(migrate.SETTINGS) == set(range(1, migrate.SETTINGS_VERSION))
+
+
+def test_the_oldest_formats_read_are_the_first_releases():
+    """0.5.0 wrote plan 3 and job 7: there's a fixture of every version since, and none from before."""
+    assert (migrate.PLAN_OLDEST, migrate.JOB_OLDEST) == (3, 7)
+    assert [f.name for f in fixtures("plan")] == [f"plan-v{n}.json" for n in range(3, migrate.PLAN_VERSION + 1)]
+    assert [f.name for f in fixtures("job")] == [f"job-v{n}.json" for n in range(7, migrate.JOB_VERSION + 1)]
 
 
 def test_places_are_moved_for_tests(tmp_path):
@@ -96,76 +79,101 @@ def test_places_are_moved_for_tests(tmp_path):
         assert paths.CHECKOUT not in place.parents and "Library" not in place.parts, place
 
 
-def test_a_plan_from_before_formats_makes_mp3s():
-    d = fixture("plan-v1.json")
-    assert "output" not in d["options"]
-    d["items"][0]["file"] = "/somewhere/TEST Artist - First.mp3"
-    plan = Plan.from_dict(d)
-    assert plan.options.output.formats == ["mp3"] and plan.options.output.level == "peak"
-    assert plan.items[0].files == {"mp3": Path("/somewhere/TEST Artist - First.mp3")}
-    assert plan.items[0].file == Path("/somewhere/TEST Artist - First.mp3") and plan.items[1].files == {}
-    v2 = Plan.from_dict(fixture("plan-v2.json"))
-    assert v2.options.output.formats == ["aiff", "mp3"] and v2.options.output.archive
-
-
-def test_a_job_from_before_formats_makes_mp3s():
-    job = Job.from_dict(fixture("job-v2.json"))
-    assert job.settings.output.formats == ["mp3"] and job.files_word == "MP3s"
-    job = Job.from_dict(fixture("job-v3.json"))
+def test_a_rip_waiting_for_its_release_info_loads_as_saved():
+    d = {**fixture("job-v7.json"), "status": "recorded", "recorded_here": True}
+    d["settings"]["output"] = {**d["settings"]["output"], "formats": ["flac"], "level": "as-recorded"}
+    job = Job.from_dict(d)
+    assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5
     assert job.settings.output.formats == ["flac"] and job.settings.output.level == "as-recorded"
 
 
-def test_a_rip_from_before_takes_were_its_own_was_not_recorded_here():
-    job = Job.from_dict(fixture("job-v3.json"))
-    assert not job.recorded_here and job.length is None and job.take_problem is None
-    job = Job.from_dict(fixture("job-v4.json"))
-    assert job.status == "recorded" and job.tracklist is None and job.recorded_here and job.length == 1234.5
+# --- the upgrades keep their own values --------------------------------------------------------------------------
+#
+# What an old plan becomes is written out here, value for value and word for word, not worked out from the cleanup as
+# it is now: retuning a level, or wording a stage another way, must leave these as they are. If one fails after such
+# a change, it's the upgrade that has to be put right, not the test.
+
+def same(a, b) -> bool:
+    """The same as JSON: 8 isn't 8.0, and the order of a document's keys doesn't matter."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
-def test_a_plan_set_to_a_plugins_decrackle_uses_leadertapes_own():
-    """Before 3, decrackle was a plugin (or ffmpeg's stand-in, folded into dehiss), with a backend to choose."""
-    d = fixture("plan-v2.json")
-    d["options"]["clean"] = {"derumble": False, "declick": None, "decrackle": "strong", "dehiss": 6.0,
-                             "mono_bass": None, "backend": "auto", "tracks": [2]}
-    d["stages"] = [{"step": "decrackle", "engine": "plugin",
-                    "params": {"vst3": "/Library/Audio/Plug-Ins/VST3/Decrackler.vst3", "quality": "High",
-                               "strength": 5.0}},
-                   {"step": "dehiss", "engine": "ffmpeg", "params": {"nr": 6.0, "gs": 8}}]
-    d["gap"] = [1.0, 3.0]
-    d["report"]["chain"] = ["decrackle (Decrackler: quality High, strength 5.0)", "dehiss (ffmpeg: nr 6.0, gs 8)",
-                            "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
-    plan = Plan.from_dict(d)
-    assert [(s.step, s.engine) for s in plan.stages] == [("decrackle", "crackle"), ("dehiss", "hiss")]
-    assert plan.options.clean.decrackle == "strong" and plan.options.clean.tracks == {2}
-    assert plan.gap == (1.0, 3.0)
-    assert plan.report.chain[0].startswith("decrackle (Leadertape") and plan.report.chain[2:] == [
-        "noise profile learned from 0:01–0:03", "cleaned tracks: 2"]
-
-    # The stand-in alone needed a noise profile; Leadertape's decrackle doesn't.
-    d["options"]["clean"] = {"decrackle": "gentle", "backend": "ffmpeg"}
-    d["stages"] = [{"step": "decrackle", "engine": "ffmpeg", "params": {"nr": 4, "gs": 8}}]
-    d["report"]["chain"] = ["decrackle (ffmpeg: nr 4, gs 8)", "noise profile learned from 0:01–0:03"]
-    d["report"]["cleanup_notes"] = ["ffmpeg has no real decrackler, so gentle surface-noise reduction (afftdn) "
-                                    "stood in for one."]
-    plan = Plan.from_dict(d)
-    assert [s.engine for s in plan.stages] == ["crackle"] and plan.gap is None
-    assert len(plan.report.chain) == 1 and plan.report.cleanup_notes == []
+def upgraded(d: dict) -> dict:
+    return migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "rip", migrate.PLAN_OLDEST)
 
 
-@pytest.mark.parametrize("db, level", [(24.0, "gentle"), (20.0, "normal"), (16.0, "strong")])
-def test_a_plan_from_before_the_new_declick_keeps_its_level(db, level):
-    """Version 4's declick has levels of another kind (`k`): a plan set to declick keeps its level by name, and its
-    report's chain line follows."""
-    from leadertape import clicks
+@pytest.mark.parametrize("name", ["plan-v3.json", "plan-v4.json"])
+def test_a_plan_from_before_the_cleanup_changed_becomes_exactly_this(name, monkeypatch):
+    """The whole plan: its stages and its report's chain are these, what later versions added is empty or off, and
+    everything else is as it was."""
+    monkeypatch.setattr(migrate, "PLAN_VERSION", 8)            # (a later version's upgrade has its own test)
+    d = fixture(name)
+    stages = [{"step": "declick", "engine": "targeted", "params": {"k": 20.0}},
+              {"step": "decrackle", "engine": "crackle", "params": {"k": 7.0}},
+              {"step": "derumble", "engine": "fir", "params": {"cutoff_hz": 20, "order": 8}},
+              {"step": "dehiss", "engine": "hiss", "params": {"nr": 8.0}}]
+    chain = ["declick (Leadertape: k 20.0)", "decrackle (Leadertape: k 7.0)",
+             "derumble (Leadertape: cutoff_hz 20, order 8)", "dehiss (Leadertape: nr 8.0)",
+             "noise profile learned from 0:01–0:03"]
+    assert same(upgraded(fixture(name)), {
+        **d, "version": 8, "stages": stages, "report": {**d["report"], "chain": chain}, "marks": [], "wow": [],
+        "speed_readings": [], "options": {**d["options"], "fix_wow": False, "fix_speed": False, "speed": None}})
+
+
+@pytest.mark.parametrize("db, k", [(24.0, 28.0), (20.0, 20.0), (16.0, 14.0),       # gentle, normal, strong
+                                   (30.0, 28.0), (22.1, 28.0), (22.0, 28.0), (21.9, 20.0), (18.0, 20.0), (17.9, 14.0),
+                                   (10.0, 14.0), (24, 28.0)])
+def test_a_plan_from_before_the_new_declick_keeps_its_level(db, k):
+    """Version 4's declick has levels of another kind (`k`): a plan set to declick keeps its level by name (the nearest,
+    for a threshold that was none of them), and its report's chain line follows."""
     d = fixture("plan-v3.json")
-    d["stages"] = [{**s, "params": {"threshold_db": db}} if s["step"] == "declick" else s for s in d["stages"]]
-    d["report"]["chain"] = [f"declick (Leadertape: threshold_db {db})" if line.startswith("declick (") else line
-                            for line in d["report"]["chain"]]
+    d["stages"][0]["params"] = {"threshold_db": db}
+    d["report"]["chain"][0] = f"declick (Leadertape: threshold_db {db})"
+    new = upgraded(d)
+    assert same(new["stages"][0], {"step": "declick", "engine": "targeted", "params": {"k": k}})
+    assert new["report"]["chain"][0] == f"declick (Leadertape: k {k})"
     plan = Plan.from_dict(d)
-    stage = next(s for s in plan.stages if s.step == "declick")
-    assert stage.params == {"k": clicks.LEVELS[level]}
-    assert f"declick (Leadertape: k {clicks.LEVELS[level]})" in plan.report.chain
-    assert not any("threshold_db" in line for line in plan.report.chain)
+    assert plan.stages[0].params == {"k": k} and plan.report.chain == new["report"]["chain"]
+
+
+@pytest.mark.parametrize("name", ["plan-v3.json", "plan-v4.json"])
+@pytest.mark.parametrize("params, was, nr", [({"nr": 3.0, "gs": 8}, "nr 3.0, gs 8", 3.0),
+                                             ({"nr": 6.0, "gs": 8}, "nr 6.0, gs 8", 6.0),
+                                             ({"nr": 10, "gs": 8}, "nr 10, gs 8", 10.0),
+                                             ({"nr": 12.0, "gs": 8}, "nr 12.0, gs 8", 12.0), ({"gs": 8}, "gs 8", 8.0)])
+@pytest.mark.parametrize("gap", [True, False])
+def test_a_plan_from_before_leadertapes_own_dehiss_keeps_its_db(name, params, was, nr, gap):
+    """Version 5's dehiss is Leadertape's own with a stretch of groove noise to learn from, and ffmpeg's without, at
+    the dB it had either way."""
+    d = fixture(name)
+    d["stages"][3]["params"] = params
+    d["report"]["chain"][3] = f"dehiss (ffmpeg: {was})"
+    if not gap:
+        d["gap"] = None
+    new = upgraded(d)
+    assert same(new["stages"][3], {"step": "dehiss", "engine": "hiss", "params": {"nr": nr}} if gap else
+                {"step": "dehiss", "engine": "ffmpeg", "params": {"nr": nr, "gs": 8}})
+    assert new["report"]["chain"][3] == (f"dehiss (Leadertape: nr {nr})" if gap else f"dehiss (ffmpeg: nr {nr}, gs 8)")
+
+
+def test_a_plan_with_no_cleanup_only_gets_what_was_added():
+    d = {**fixture("plan-v3.json"), "stages": [], "gap": None}
+    d["options"]["clean"], d["report"]["chain"] = None, []
+    new = upgraded(d)
+    assert new["stages"] == [] and new["report"] == d["report"]
+
+
+def test_the_upgrades_take_nothing_from_the_engine():
+    """migrate.py has its own copy of every value and word it writes: an import of clean, clicks or any other of
+    Leadertape's modules, at its top or in one of its functions, would let a change there alter what an old rip
+    becomes. (Its one import is the error every message to the person is raised as.)"""
+    ours = set()
+    for node in ast.walk(ast.parse(Path(migrate.__file__).read_text())):
+        if isinstance(node, ast.Import):
+            ours |= {a.name for a in node.names if a.name.split(".")[0] == "leadertape"}
+        elif isinstance(node, ast.ImportFrom) and (node.level or node.module.split(".")[0] == "leadertape"):
+            ours |= {f"{'.' * node.level}{node.module or ''}:{a.name}" for a in node.names}
+    assert ours == {".:LeadertapeError"}
 
 
 def test_the_current_plan_fixture_loads_as_saved():
@@ -213,11 +221,7 @@ def test_a_plan_from_before_the_speed_was_measured_has_no_readings_and_doesnt_co
     assert now.to_dict()["speed_readings"] == fixture("plan-v8.json")["speed_readings"]
 
 
-def test_a_rip_from_before_its_checksum_was_kept_has_none():
-    """Version 7 keeps the recording's checksum on the rip, for "Locate…". An older rip has none (its plan's is
-    used, once its tracks are ID'd); a current one loads as saved."""
-    job = Job.from_dict(fixture("job-v6.json"))
-    assert job.checksum is None and job.version == migrate.JOB_VERSION
+def test_a_rip_loads_as_saved():
     d = fixture("job-v7.json")
     job = Job.from_dict(dict(d))
     assert job.checksum == d["checksum"] and job.recording == d["recording"] and not job.ours
@@ -227,7 +231,8 @@ def test_a_rip_from_before_its_checksum_was_kept_has_none():
 #
 # A newer Leadertape opens what any older one saved; an older one that meets what a newer one saved says so and
 # leaves it as it is, rather than guessing at it (docs/mac-app.md, “Rips and settings across versions”: "Old rips open
-# in new versions, always"). The words the person reads are written out here, so changing them is seen to.
+# in new versions, always", back to the first release's). The words the person reads are written out here, so changing
+# them is seen to.
 
 def fixtures(kind: str) -> list[Path]:
     """Every saved example of `kind` (job, plan, settings), oldest first."""
@@ -269,7 +274,7 @@ def test_a_plan_that_matched_previews_still_opens(tmp_path):
     assert [(t, c.kind, c.track) for t, c in plan.to_check()] == [(no_match, "not_found", 1)]
     assert d["report"]["warnings"][1] in plan.notes()
     # The page gets them as they were, for "No match" and "No preview".
-    from leadertape.server.app import summarise
+    from leadertape.server.views import summarise
     page = summarise(plan, "OLD", tmp_path)
     assert [(c["text"], c["kind"]) for c in page["checks"]] == [(no_match, "not_found")]
     assert d["report"]["warnings"][1] in page["notes"]
@@ -277,10 +282,10 @@ def test_a_plan_that_matched_previews_still_opens(tmp_path):
 
 # A rip's folder of each version, as that version left it: its job.json, and its plan once its tracks were ID'd
 # (with the plan its files were made from, once they were).
-OLD_RIPS = {"OLD-1": ("job-v1.json", "plan-v1.json"), "OLD-2": ("job-v2.json", "plan-v2.json"),
-            "OLD-3": ("job-v3.json", "plan-v2.json"), "OLD-4": ("job-v4.json", None),
-            "OLD-5": ("job-v5.json", "plan-v2.json"), "OLD-6": ("job-v6.json", "plan-v3.json"),
-            "OLD-7": ("job-v7.json", "plan-v3.json")}
+OLD_RIPS = {"OLD-0": ("job-v7.json", None, "recorded"), "OLD-3": ("job-v7.json", "plan-v3.json", "review"),
+            "OLD-33": ("job-v7.json", "plan-v3.json", "done"), "OLD-4": ("job-v7.json", "plan-v4.json", "review"),
+            "OLD-5": ("job-v7.json", "plan-v5.json", "review"), "OLD-6": ("job-v7.json", "plan-v6.json", "done"),
+            "OLD-7": ("job-v7.json", "plan-v7.json", "review"), "OLD-8": ("job-v7.json", "plan-v8.json", "review")}
 SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape to open it."
 
 
@@ -317,14 +322,16 @@ def server(tmp_path: Path, chosen: bool = False):
 
 
 def test_a_rip_of_every_version_opens(tmp_path):
-    assert sorted(job for job, _ in OLD_RIPS.values()) == [f.name for f in fixtures("job")]   # (a new one goes here)
-    for rip, (job, plan) in OLD_RIPS.items():
-        put_rip(tmp_path / "home", rip, fixture(job), plan and fixture(plan), made=fixture(job)["status"] == "done")
+    assert {job for job, _, _ in OLD_RIPS.values()} == {f.name for f in fixtures("job")}         # (a new one goes here)
+    assert {plan for _, plan, _ in OLD_RIPS.values() if plan} == {f.name for f in fixtures("plan")}
+    for rip, (job, plan, status) in OLD_RIPS.items():
+        put_rip(tmp_path / "home", rip, {**fixture(job), "status": status}, plan and fixture(plan),
+                made=status == "done")
     with server(tmp_path) as c:
         now = c.get("/api/activity").json()
         assert now["rips"] == len(OLD_RIPS) and now["left_alone"] == []
         assert {r["id"] for r in now["recent"]} | {r["id"] for r in c.get("/api/jobs").json()} == set(OLD_RIPS)
-        for rip, (job, plan) in OLD_RIPS.items():
+        for rip, (_, plan, _) in OLD_RIPS.items():
             r = c.get(f"/api/jobs/{rip}")
             assert r.status_code == 200 and r.json()["version"] == migrate.JOB_VERSION, (rip, r.text)
             r = c.get(f"/api/jobs/{rip}/plan")
@@ -360,6 +367,109 @@ def test_an_older_leadertape_leaves_a_newer_rip_as_it_is(tmp_path):
             "2 rips were saved by a newer version of Leadertape, so this one leaves them out. Update Leadertape to "
             "open them."]
     assert contents(folder) == before
+
+
+TOO_OLD = ("This rip was saved before Leadertape 0.5.0, the first release, so this version can't open it. Leadertape "
+           "1.2.0 still can.")
+
+
+def older(d: dict, version: int | None) -> dict:
+    """`d` as a Leadertape from before the first release saved it: an earlier version, or (None) none written."""
+    return {k: v for k, v in {**d, "version": version}.items() if v is not None or k != "version"}
+
+
+@pytest.mark.parametrize("version", [None, 1, 5, 6])
+def test_a_rip_from_before_the_first_release_is_left_as_it_is(tmp_path, version):
+    """A rip from before 0.5.0 (its job.json): Leadertape starts all the same, lists the others, says under the title
+    bar that it leaves it out, and why, and won't open it or change it. Nothing in its folder changes, even for one
+    left running."""
+    home = tmp_path / "home"
+    put_rip(home, "NOW-1", fixture("job-v7.json"), fixture("plan-v8.json"))
+    folder = put_rip(home, "OLDER-1", older({**fixture("job-v7.json"), "status": "analysing"}, version),
+                     older(fixture("plan-v3.json"), 2), made=True)
+    before = contents(folder)
+    with server(tmp_path) as c:
+        now = c.get("/api/activity?rip=OLDER-1").json()
+        assert now["rips"] == 1 and [r["id"] for r in now["recent"]] == ["NOW-1"] and now["open"] is None
+        assert now["left_alone"] == ["A rip was saved before Leadertape 0.5.0, the first release, so this version "
+                                     "leaves it out. Leadertape 1.2.0 can still open it."]
+        assert [j["id"] for j in c.get("/api/jobs").json()] == ["NOW-1"]
+        for method, url, body in (("GET", "", None), ("GET", "/plan", None), ("GET", "/report", None),
+                                  ("GET", "/events", None), ("GET", "/tracklist", None), ("DELETE", "", None),
+                                  ("POST", "/render", None), ("POST", "/retry", None), ("POST", "/cancel", None),
+                                  ("POST", "/seen", None), ("POST", "/find", None), ("POST", "/again", None),
+                                  ("PUT", "/tracklist", {"text": "TEST"}), ("PATCH", "/plan", {"dismiss": ["TEST"]})):
+            r = c.request(method, f"/api/jobs/OLDER-1{url}", json=body)
+            assert (r.status_code, r.json()["detail"]) == (400, TOO_OLD), (method, url)
+        put_rip(home, "OLDER-2", older(fixture("job-v7.json"), version))
+        assert c.get("/api/activity").json()["left_alone"] == [
+            "2 rips were saved before Leadertape 0.5.0, the first release, so this version leaves them out. Leadertape "
+            "1.2.0 can still open them."]
+    assert contents(folder) == before
+
+
+@pytest.mark.parametrize("version", [None, 1, 2])
+def test_a_rips_plan_from_before_the_first_release_is_left_as_it_is(tmp_path, version):
+    """A rip whose job.json was saved since, but not its plan: it's listed; its plan, and so its review, its edits and
+    its make, say why they can't be had, and change nothing."""
+    recording = tmp_path / "TEST side A.wav"
+    recording.write_bytes(b"TEST")
+    job = {**fixture("job-v7.json"), "status": "review", "recording": str(recording)}
+    folder = put_rip(tmp_path / "home", "NOW-1", job, older(fixture("plan-v3.json"), version), made=True)
+    before = contents(folder)
+    with server(tmp_path) as c:
+        now = c.get("/api/activity").json()
+        assert now["rips"] == 1 and now["left_alone"] == []
+        assert c.get("/api/jobs/NOW-1").json()["status"] == "review"
+        for method, url, body in (("GET", "/plan", None), ("GET", "/report", None), ("POST", "/render", None),
+                                  ("PATCH", "/plan", {"dismiss": ["TEST"]})):
+            r = c.request(method, f"/api/jobs/NOW-1{url}", json=body)
+            assert (r.status_code, r.json()["detail"]) == (400, TOO_OLD), (method, url)
+    assert contents(folder) == before
+
+
+def test_the_plan_files_were_made_from_before_the_first_release_is_left_as_it_is(tmp_path, monkeypatch):
+    """A rip from before the first release, edited since, has a plan of now and the one its files were made from as it
+    was. Its review opens; its report says why it can't be had; finding its moved recording leaves that plan alone;
+    and making the files again keeps it beside the new one."""
+    monkeypatch.setattr("leadertape.server.jobs.pipeline.recording_checksum", lambda p: "TEST checksum")
+    job = {**fixture("job-v7.json"), "status": "done", "recording": str(tmp_path / "gone.wav"),
+           "checksum": "TEST checksum"}
+    folder = put_rip(tmp_path / "home", "NOW-1", job, fixture("plan-v8.json"))
+    made = folder / "plan-made.json"
+    made.write_text(json.dumps(older(fixture("plan-v3.json"), 2), indent=1))
+    before = made.read_bytes()
+    with server(tmp_path) as c:
+        assert c.get("/api/jobs/NOW-1/plan").status_code == 200
+        r = c.get("/api/jobs/NOW-1/report/data")
+        assert (r.status_code, r.json()["detail"]) == (400, TOO_OLD)
+        jobs, moved = c.app.state.jobs, recording_in(tmp_path)
+        jobs.locate("NOW-1", moved)
+        assert jobs.get("NOW-1").recording == str(moved) and jobs.plan("NOW-1").recording == moved
+        assert made.read_bytes() == before
+        jobs.write_plan(jobs.plan("NOW-1"), made)
+        assert jobs.made_plan("NOW-1").recording == moved
+    assert (folder / "plan-made (unreadable).json").read_bytes() == before
+
+
+def test_a_recording_a_rip_from_before_the_first_release_uses_stays_when_another_is_deleted(tmp_path, monkeypatch):
+    """Deleting a rip puts the recording Leadertape wrote for it in the Trash, unless another rip uses it. One from
+    before the first release may name its recording by its name alone: one of that name stays."""
+    trashed = []
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: trashed.append(p) or (
+        shutil.rmtree(p) if p.is_dir() else p.unlink()))
+    first = recording_in(tmp_path)
+    second = first.with_name("TEST side B.wav")
+    second.write_bytes(b"TEST")
+    home = tmp_path / "home"
+    for rip, recording in (("NOW-1", first), ("NOW-2", second)):
+        put_rip(home, rip, {**fixture("job-v7.json"), "recording": str(recording), "ours": True})
+    put_rip(home, "OLDER-1", older({**fixture("job-v7.json"), "recording": first.name}, 5))
+    with server(tmp_path) as c:
+        assert c.delete("/api/jobs/NOW-1").status_code == 200
+        assert first.is_file() and trashed == [home / "jobs" / "NOW-1"]
+        assert c.delete("/api/jobs/NOW-2").status_code == 200
+        assert first.is_file() and trashed[1:] == [second, home / "jobs" / "NOW-2"]
 
 
 def test_an_older_leadertape_leaves_a_rips_newer_plan_as_it_is(tmp_path):
