@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import subprocess
 import threading
 import time
 
@@ -227,6 +228,27 @@ def test_cancel_kills_a_child_process():
     threading.Timer(0.3, cancel.set).start()
     with events.listening(lambda e: None, cancel), pytest.raises(events.Cancelled):
         events.run(["sleep", "30"])
+
+
+@pytest.mark.cold_cache
+def test_the_hiss_is_learned_from_the_groove_under_a_loud_rumble(job):
+    """A side whose lead-in and run-out rumble far louder than they hiss, swelling once a turn as a warped record's
+    does: both are found whole, to learn the hiss from, as the tracks are ID'd and when dehiss is turned on after."""
+    sr, rng = 48000, np.random.default_rng(3)
+    t = np.arange(32 * sr) / sr
+    x = rng.normal(0, 0.0005, len(t)) + 0.03 * np.sin(2 * np.pi * 8 * t) * np.sin(np.pi * t / 1.8) ** 4
+    x[6 * sr:26 * sr] += 0.3 * np.sin(2 * np.pi * 220 * t[6 * sr:26 * sr])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0", "-ac", "2",
+                    "-c:a", "pcm_s24be", str(job.audio)], input=x.astype(np.float32).tobytes(), check=True)
+    job.tracklist_file.write_text("Only | TEST Artist | TEST EP | 0:20\n")
+    job.clean = CleanSpec(dehiss=6.0)
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    lead_in, run_out = sorted(plan.noise.stretches)
+    assert lead_in == pytest.approx((0.3, 5.85), abs=0.4) and run_out == pytest.approx((26.3, 31.7), abs=0.4)
+    plan.set_cleanup(None, None)
+    assert plan.noise is None
+    plan.set_cleanup(CleanSpec(dehiss=6.0), None)
+    assert sorted(plan.noise.stretches) == [lead_in, run_out]
 
 
 def test_previews(job, tmp_path):

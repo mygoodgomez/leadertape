@@ -100,8 +100,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     # 2. Analysis copy
     log("Analysing the recording…", step="analyse")
     x, env_path, peaks_file = analysis_copy(src, cache, opts.start, opts.refresh)
-    db = audio.level_db(x)
-    sound = audio.sound_db(x)           # for where tracks start and end: without rumble, clicks and pops
+    sound = audio.sound_db(x)           # for where tracks and the groove's noise are: without rumble, clicks and pops
     upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
     del x
 
@@ -135,7 +134,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             unrecorded.append(f"{rel.artist} – {rel.album}: " + ", ".join(missing))
     releases = {k: r for k, r in releases.items() if any(it.release_id == k for it in items)}
 
-    stages, gap, noise, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db,
+    stages, gap, noise, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, sound,
                                                         report.cleanup_notes)
 
     plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
