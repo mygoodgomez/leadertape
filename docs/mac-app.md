@@ -439,8 +439,9 @@ Processed Rips (`folders.py`). The environment variables still move everything, 
   path that isn't whole, a file that isn't WAV, AIFF, FLAC or MP3 by its name, one that isn't there, one `audio.probe`
   can't read, and one a rip uses already ("“side-a.wav” is a rip already: “Artist – Album”."). It takes the release
   info in New rip's box, as an upload does. `ripWhereItIs` in `Home.tsx` calls it.
-- **The checksum.** `Job.checksum` is read in a thread of its own as the rip is made (`recording_cache.recording_checksum`,
-  which ID'ing tracks then waits for rather than reading the file again); the plan keeps it too.
+- **The checksum** (each recording's own, in `job.json`) is read in a thread of its own as the rip is made
+  (`recording_cache.recording_checksum`, which ID'ing tracks then waits for rather than reading the file again); the
+  plan keeps it too.
 - **A recording missing** (`JobManager.missing`: the rip has a recording, isn't recording, and the file isn't there),
   looked at each time the page asks, so a recording moved away or put back shows while the page is open. "ID tracks",
   "Make files", "Try again", playing it and its details all stop at "Can't find “side-a.wav”."; the waveform, kept in
@@ -575,6 +576,27 @@ plate itself, which the system masks to its shape.
 **About Leadertape** is AppKit's own panel (`About.swift`): the icon, "Version 0.5.0 (500)" (the version and the build
 number), the copyright, then "Rip vinyl into tagged tracks." and "Acknowledgements", a link that opens
 `Contents/Resources/licences` (with its `README.txt`) in the Finder. The not-affiliated notice for Discogs is there too.
+
+
+## What a rip is saved as
+
+A rip's folder has its `job.json` (where it's got to, and what was asked for), and, once its tracks are ID'd, its
+`plan.json`; with its files made, `plan-made.json` is the plan they were made from. (`server/jobs.py`, `rip/plan.py`)
+
+- **A list of recordings**, in both, though every rip is of one for now: each with its path, checksum, length, sample
+  rate and where it starts in the rip's one timeline. A track says which it's a stretch of. The cache goes by the
+  checksum, and no path into it is saved.
+- **The plan's four parts:** `measured`, what ID tracks found (the recordings, the releases, the tracks, the sides with
+  their wow and speed, the checks); `decided`, what the person chose (the settings, the starts, ends and track changes
+  set by hand, the tags, the checks dealt with, the clicks marked); `derived`, worked out from those two (where each
+  track is, the cleanup's stages); and `made`, what the last make did. An edit changes what was decided, and derives
+  again what follows from it.
+- **By id, never by place or by words.** A track's id is its release with its position there, or its title, so it's the
+  same whenever its tracks are ID'd (`release_info.name_tracks`); correcting a title doesn't change it. What's set by
+  hand is on the track's id. A check's id is its kind with what it's about: the track, the release, or for a track
+  change, when it is. The page sends a track's place, which the server turns into its id, and a check's id.
+- **Times set by hand** are in seconds from where the recording was started from (`options.start`), as the tracks' own
+  are, to the last digit: turned into the recording's time and back, a cut could move by a sample.
 
 
 ## Rips and settings across versions

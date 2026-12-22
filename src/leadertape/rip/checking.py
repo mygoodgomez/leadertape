@@ -123,9 +123,9 @@ GROOVE_MOST = 60.0    # (s) the last this many seconds of a run-out, at most, ar
 def speed_checks(src: Path, info: dict, analysis: Path, sides: list[tuple[wow.Side, list[Item]]], opts: Options,
                  report: Report) -> list[speed.SpeedReading | None]:
     """The turntable's speed (speed.py), from the locked groove after each side's last track: found on the analysis
-    copy (`speed.run_out`), read from the recording at its own rate (None: no reading). In Notes whenever there's a reading, and in
-    Things to check when it's off by enough to correct. Nothing about a side with no locked groove. Nothing at all
-    when the record was played at the wrong speed altogether: that's a thing to check of its own
+    copy (`speed.run_out`), read from the recording at its own rate (None: no reading). In Notes whenever there's a
+    reading, and in Things to check when it's off by enough to correct. Nothing about a side with no locked groove.
+    Nothing at all when the record was played at the wrong speed altogether: that's a thing to check of its own
     (`recording_checks`)."""
     if not sides:
         return []
