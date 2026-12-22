@@ -4760,6 +4760,26 @@ def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):
     assert (home / "settings (unreadable).json").read_text() == '{"clean": "lig'
 
 
+def test_a_rip_from_before_the_first_release_in_the_browser(server, tmp_path, page):
+    """A rip from before the first release is said under the title bar, and one opened by its address says why it can't
+    be, as does one whose plan alone is that old. (See test_migrate.py.)"""
+    from playwright.sync_api import expect
+    from test_migrate import TOO_OLD, fixture, older, put_rip
+    home = tmp_path / "home"
+    put_rip(home, "OLDER-1", older(fixture("job-v7.json"), 6))
+    recording = next((tmp_path / "inbox").iterdir())
+    put_rip(home, "NOW-1", {**fixture("job-v7.json"), "recording": str(recording), "title": "TEST Older Plan"},
+            older(fixture("plan-v3.json"), 2))
+    page.goto(server)
+    expect(page.get_by_role("status").filter(has_text="Leadertape 0.5.0")).to_contain_text(
+        "A rip was saved before Leadertape 0.5.0, the first release, so this version leaves it out. Leadertape 1.2.0 can "
+        "still open it.")
+    shoot(page, "older-rip")
+    for rip in ("OLDER-1", "NOW-1"):
+        page.goto(f"{server}#/rip/{rip}")
+        expect(page.get_by_role("main").get_by_text(TOO_OLD)).to_be_visible()
+
+
 def test_a_rip_that_cant_be_read_in_the_browser(server, tmp_path, page):
     """A rip whose job.json can't be read is said under the title bar, with where its recording is, rather than
     passed over; opened by its address, it says why it can't be. One whose tracks can't be read is listed, and its

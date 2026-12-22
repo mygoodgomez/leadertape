@@ -577,7 +577,8 @@ def test_interrupted_jobs_are_marked(offline_rip, tmp_path):
     home = tmp_path / "home"
     (home / "jobs" / "20260101-000000-abcdef").mkdir(parents=True)
     (home / "jobs" / "20260101-000000-abcdef" / "job.json").write_text(json.dumps(
-        {"id": "20260101-000000-abcdef", "created": "2026-01-01T00:00:00", "recording": "x.aif", "status": "analysing"}))
+        {"id": "20260101-000000-abcdef", "created": "2026-01-01T00:00:00", "recording": "x.aif", "status": "analysing",
+         "version": 7}))
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=home, notify=False, token=TOKEN)
     assert app.state.jobs.get("20260101-000000-abcdef").status == "interrupted"
     app.state.jobs.stop()
@@ -2060,8 +2061,8 @@ def test_a_folder_whose_disk_is_gone_isnt_made_again(tmp_path, monkeypatch):
 
 
 def test_a_rip_from_before_the_folders_still_plays_and_makes_its_files(tmp_path, offline_rip, monkeypatch):
-    """A rip saved by version 5 read its recording, by name, from the to-process folder: it still does, from there,
-    and "Make files" and the rest go on as they were."""
+    """A rip from before the folders could be chosen has its recording in the to-process folder: it still reads it
+    there, and "Make files" and the rest go on as they were."""
     monkeypatch.setattr("leadertape.inputs.trash", lambda p: shutil.rmtree(p) if p.is_dir() else p.unlink())
     old = paths.to_process()
     old.mkdir(parents=True)
@@ -2074,9 +2075,7 @@ def test_a_rip_from_before_the_folders_still_plays_and_makes_its_files(tmp_path,
         assert wait(c, rip, ("review", "failed"))["status"] == "review"
     stop_jobs(app.state.jobs)
     file = tmp_path / "home" / "jobs" / rip / "job.json"
-    saved = {**json.loads(file.read_text()), "version": 5, "recording": "TEST recording.aif"}
-    del saved["ours"]
-    file.write_text(json.dumps(saved))
+    file.write_text(json.dumps({**json.loads(file.read_text()), "ours": True}))      # (a take, or a copy made there)
 
     app = make()
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
