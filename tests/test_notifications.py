@@ -106,14 +106,14 @@ def test_a_switch_off_stops_only_its_kind(client, sent):
 def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypatch):
     def broken(*a, **k):
         raise LeadertapeError("TEST broken")
-    monkeypatch.setattr("leadertape.pipeline.analyse", broken)
+    monkeypatch.setattr("leadertape.rip.pipeline.analyse", broken)
     job = wait(client, start(client), ("failed",))
     assert job["error"] == "TEST broken"
     assert len(heard(sent)) == 1 and sent[0].startswith("ID'ing tracks failed: Recording, ")     # no title before the tracks
 
     def bug(*a, **k):
         raise ZeroDivisionError("TEST bug")
-    monkeypatch.setattr("leadertape.pipeline.analyse", bug)
+    monkeypatch.setattr("leadertape.rip.pipeline.analyse", bug)
     wait(client, start(client), ("failed",))
     assert len(heard(sent, 2)) == 2 and sent[1].startswith("ID'ing tracks failed: ")           # a bug looks the same from afar
 
@@ -121,7 +121,7 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
         for _ in range(200):
             events.emit("log", "waiting")
             time.sleep(0.05)
-    monkeypatch.setattr("leadertape.pipeline.analyse", slowly)
+    monkeypatch.setattr("leadertape.rip.pipeline.analyse", slowly)
     job_id = start(client)
     wait(client, job_id, ("analysing",))
     client.post(f"/api/jobs/{job_id}/cancel")
@@ -135,7 +135,7 @@ def test_making_the_files_failing_says_so(client, sent, monkeypatch):
 
     def broken(*a, **k):
         raise LeadertapeError("TEST broken")
-    monkeypatch.setattr("leadertape.pipeline.render", broken)
+    monkeypatch.setattr("leadertape.rip.pipeline.render", broken)
     client.post(f"/api/jobs/{job_id}/render")
     wait(client, job_id, ("failed",))
     assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"Making the files failed: {TITLE}"]

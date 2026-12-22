@@ -12,9 +12,10 @@ import mutagen
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, archive, cli, migrate, output, pipeline, tagging
-from leadertape.output import OutputSpec
-from leadertape.plan import Plan
+from leadertape import LeadertapeError, cli
+from leadertape.rip import archive, migrate, output, pipeline, tagging
+from leadertape.rip.output import OutputSpec
+from leadertape.rip.plan import Plan
 from leadertape.sound import audio
 
 from conftest import make_recording, offline

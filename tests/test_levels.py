@@ -5,7 +5,8 @@ import subprocess
 import numpy as np
 import pytest
 
-from leadertape import events, pipeline
+from leadertape import events
+from leadertape.rip import pipeline
 from leadertape.sound import audio, levels
 from leadertape.sound.levels import Levels
 
@@ -203,7 +204,7 @@ def test_a_clipped_track_is_a_thing_to_check(tmp_path):
     # It's in the report, and it's kept with the plan.
     assert text in pipeline.render_report(plan, dry_run=True)
     plan.save(tmp_path / "plan.json")
-    from leadertape.plan import Plan
+    from leadertape.rip.plan import Plan
     again = Plan.load(tmp_path / "plan.json")
     assert again.report.check(text).at == pytest.approx(c.at)
 

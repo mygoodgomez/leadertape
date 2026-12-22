@@ -9,8 +9,9 @@ import time
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, events, paths, pipeline, recording_cache, waveform
-from leadertape.plan import Plan
+from leadertape import LeadertapeError, events, paths
+from leadertape.rip import pipeline, recording_cache, waveform
+from leadertape.rip.plan import Plan
 from leadertape.sound import audio
 from leadertape.sound.cleanup.clean import CleanSpec
 
@@ -253,7 +254,7 @@ def test_the_hiss_is_learned_from_the_groove_under_a_loud_rumble(job):
 
 
 def test_previews(job, tmp_path):
-    from leadertape import preview
+    from leadertape.rip import preview
     from leadertape.sound.cleanup import clean
     job.clean = clean.CleanSpec(declick="normal", decrackle="normal", dehiss=6.0)
     plan, _ = quiet(pipeline.analyse, job, offline())
@@ -286,7 +287,7 @@ def test_removed_with_mono_bass_is_only_the_sides_bass(job, tmp_path):
     step. The Removed preview and the removed/ file are the same."""
     import subprocess
     from scipy.signal import welch
-    from leadertape import preview
+    from leadertape.rip import preview
     from leadertape.sound.cleanup import clean
     info = audio.probe(job.audio)
     m = clean.read_segment(job.audio, None, None, info)[0].astype(np.float64)
@@ -344,7 +345,7 @@ def test_cancel_kills_a_child_that_isnt_reading_its_input():
 
 
 def test_checks_follow_their_tracks(job, tmp_path):
-    from leadertape.plan import Report
+    from leadertape.rip.plan import Report
     r = Report()
     r.warn("about the first", "preview", 0)
     r.warn("about the second", "not_found", 1)

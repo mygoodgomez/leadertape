@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from leadertape import checking, cli, events, pipeline
+from leadertape import cli, events
+from leadertape.rip import checking, pipeline
 from leadertape.sound import audio
 from leadertape.sound import wow as W
 from conftest import offline

@@ -304,7 +304,8 @@ def in_settings(name: str) -> str | None:
     """A folder chosen in Settings (`recordings_folder`, `files_folder`), read from what the web app saved: for the
     command line. Settings saved by a newer Leadertape, or that can't be read, aren't used (the default folder is),
     and it says so."""
-    from . import migrate, settings
+    from . import settings
+    from .rip import migrate
 
     path = paths.settings_file()
     try:

@@ -12,7 +12,7 @@ import json
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from .folders import NotAllowed, refused, shown
+from ..folders import NotAllowed, refused, shown
 from .plan import Plan, Report, relative
 
 CUE_FPS = 75             # a cue sheet's frames per second

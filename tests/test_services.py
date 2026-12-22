@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from leadertape import LeadertapeError, events, release_info
+from leadertape import LeadertapeError, events
 from leadertape.catalogs import discogs, genres, metadata, services, tracklist
-from leadertape.plan import Report
+from leadertape.rip import release_info
+from leadertape.rip.plan import Report
 
 from conftest import offline
 

@@ -11,10 +11,11 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from .. import LeadertapeError, folders, migrate, settings
+from .. import LeadertapeError, folders, settings
 from ..capture import coreaudio
 from ..catalogs.services import Services
-from ..plan import Options
+from ..rip import migrate
+from ..rip.plan import Options
 from . import schemas
 from .jobs import JobManager, Settings
 from .notices import Notifier, Show

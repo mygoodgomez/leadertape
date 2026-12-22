@@ -9,8 +9,9 @@ import mutagen
 import pytest
 from mutagen.mp4 import MP4Cover
 
-from leadertape import LeadertapeError, art, output, pipeline, tagging
+from leadertape import LeadertapeError
 from leadertape.catalogs import metadata
+from leadertape.rip import art, output, pipeline, tagging
 from leadertape.sound import audio
 
 from conftest import WEBP_LOSSLESS, WEBP_LOSSY, offline

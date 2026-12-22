@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import LeadertapeError
-from .sound import track_edges
+from .. import LeadertapeError
+from ..sound import track_edges
 
 FPS = track_edges.FPS
 NEVER = 1e6                 # a cost no choice can afford

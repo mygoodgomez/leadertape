@@ -7,12 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import events
-from .capture import rig
-from .catalogs import metadata
-from .events import log
+from .. import events
+from ..capture import rig
+from ..catalogs import metadata
+from ..events import log
+from ..sound import audio, levels, speed, wow
 from .plan import Item, Options, Report
-from .sound import audio, levels, speed, wow
 
 
 def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,

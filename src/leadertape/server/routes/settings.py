@@ -5,8 +5,9 @@ import os
 
 from fastapi import FastAPI, HTTPException
 
-from ... import LeadertapeError, folders, output, settings
+from ... import LeadertapeError, folders, settings
 from ...catalogs import discogs
+from ...rip import output
 from ...sound.sound_types import PRESETS, check_mono_bass
 from .. import schemas
 from ..shared import Shared

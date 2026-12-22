@@ -4,9 +4,10 @@ No server is needed to call them, so they can be tested on a saved plan (tests/t
 import dataclasses
 from pathlib import Path
 
-from .. import folders, output
+from .. import folders
 from ..inputs import format_time
-from ..plan import NO_WOW, Plan, relative
+from ..rip import output
+from ..rip.plan import NO_WOW, Plan, relative
 from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS
 from .jobs import cover_url
 
@@ -134,7 +135,7 @@ def plain_mark(plan: Plan, m) -> dict:
 
 def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
     """Up to three places worth listening to the cleanup, in recording time."""
-    from ..sound_code import track_edges      # (first: it loads numpy, one thread at a time)
+    from ..rip.sound_code import track_edges      # (first: it loads numpy, one thread at a time)
     import numpy as np
     db = plan.level_db()
     fps = track_edges.FPS

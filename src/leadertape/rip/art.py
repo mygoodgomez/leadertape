@@ -19,8 +19,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError
-from .catalogs.metadata import ART_SIZE, Release, fetch
+from .. import LeadertapeError
+from ..catalogs.metadata import ART_SIZE, Release, fetch
 
 MAX_COVER = 20 * 1024 ** 2   # a cover goes into every file
 THUMB = 400                  # the page's copy of a cover, at most this wide and high (px)
@@ -78,7 +78,7 @@ def _part(dest: Path, suffix: str) -> Path:
 
 
 def _ffmpeg(*args: str) -> None:
-    from .sound.audio import run_ffmpeg
+    from ..sound.audio import run_ffmpeg
     run_ffmpeg(["-v", "error", "-y", *args])
 
 

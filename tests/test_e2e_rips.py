@@ -105,7 +105,7 @@ def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):
     is refused, and a rip of them opened by its address says why it can't be (as does one whose plan is newer).
     Settings that can't be read are said too, until a change starts new ones. (See test_migrate.py.)"""
     from playwright.sync_api import expect
-    from leadertape import migrate
+    from leadertape.rip import migrate
     from test_migrate import NEWER_SETTINGS, SAID, fixture, newer, put_rip
     home = tmp_path / "home"
     current = fixture(f"job-v{migrate.JOB_VERSION}.json")
@@ -171,7 +171,8 @@ def test_a_rip_that_cant_be_read_in_the_browser(server, tmp_path, page):
     passed over; opened by its address, it says why it can't be. One whose tracks can't be read is listed, and its
     page says so in place of the rip. (See test_migrate.py.)"""
     from playwright.sync_api import expect
-    from leadertape import folders, migrate
+    from leadertape import folders
+    from leadertape.rip import migrate
     from test_migrate import cut_short, fixture, job_text, put_rip, tracks_said, unreadable_rip_said
     home = tmp_path / "home"
     recording = next((tmp_path / "inbox").iterdir())

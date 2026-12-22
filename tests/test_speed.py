@@ -10,8 +10,9 @@ import subprocess
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, archive, cli, events, pipeline
-from leadertape.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED
+from leadertape import LeadertapeError, cli, events
+from leadertape.rip import archive, pipeline
+from leadertape.rip.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED
 from leadertape.sound import audio
 from leadertape.sound import speed as S
 from leadertape.sound.wow import TimeMap

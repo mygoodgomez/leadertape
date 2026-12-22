@@ -10,8 +10,9 @@ import os
 import secrets
 from pathlib import Path
 
-from . import LeadertapeError, migrate
+from . import LeadertapeError
 from .folders import shown
+from .rip import migrate
 
 # What the page says, under the title bar, while the settings aren't used; and when a change can't be saved.
 NEWER = ("Settings were saved by a newer version of Leadertape, so this one goes by its defaults and leaves them as "

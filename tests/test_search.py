@@ -10,10 +10,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import LeadertapeError, fitting, recorded
+from leadertape import LeadertapeError
 from leadertape.catalogs import discogs, musicbrainz, search
 from leadertape.catalogs.metadata import Release, Track
 from leadertape.catalogs.search import Hit
+from leadertape.rip import fitting, recorded
 from leadertape.server.app import create_app
 
 from conftest import offline, stop_jobs
@@ -414,7 +415,7 @@ def test_a_side_at_the_wrong_speed_is_named():
 
 def test_a_pick_at_the_wrong_speed_holds_id_tracks_and_says_so(client, monkeypatch):
     slow = recorded.Fit(fits=False, kept=[0, 1], worst=5.0, speeds={"A": 45 / (100 / 3)}, music=[74.25], runs=[(0, 2)])
-    monkeypatch.setattr("leadertape.recorded.fit", lambda lengths, db, sides=None: slow)
+    monkeypatch.setattr("leadertape.rip.recorded.fit", lambda lengths, db, sides=None: slow)
     job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": EP}).json()["id"]
     job = wait(client, job_id, checked)
     assert job["fit"]["state"] == "misfit" and job["fit"]["speed"] and job["fit"]["hold"]

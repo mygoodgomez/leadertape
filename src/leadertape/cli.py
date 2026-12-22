@@ -3,9 +3,10 @@ import contextlib
 import sys
 from pathlib import Path
 
-from . import LeadertapeError, folders, inputs, output, paths
+from . import LeadertapeError, folders, inputs, paths
 from .catalogs import links
-from .plan import Options
+from .rip import output
+from .rip.plan import Options
 from .sound.sound_types import DEHISS_DB, DEHISS_DEFAULT, LEVELS, PRESETS, CleanSpec, LoudSpec
 
 
@@ -150,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
             output=out_spec, fix_wow="wow" in args.fix, fix_speed="speed" in args.fix, speed=args.speed,
         )
-        from .sound_code import pipeline     # (`leadertape serve` starts without it)
+        from .rip.sound_code import pipeline     # (`leadertape serve` starts without it)
         pipeline.run(opts)
     except LeadertapeError as e:
         print(f"leadertape: {e}", file=sys.stderr)

@@ -11,7 +11,7 @@ opens later can replay them), `tracklist/` (the tracklist text it was given) and
 Leadertape wrote (a take, or the copy of a file dropped on the page), which is `ours`; anywhere, for a file of the
 person's used where it is (the Mac app's "Choose a file", `inbox/local`). The rip keeps the recording's checksum
 too, so that if the file is moved, "Locate…" can tell it from any other (`locate`). The files (MP3s, or others:
-see leadertape.output) go to the Processed files folder (folders.py), as with the CLI; `plan-made.json` is the plan
+see leadertape.rip.output) go to the Processed files folder (folders.py), as with the CLI; `plan-made.json` is the plan
 they were made from, for the report. Once made, the files are the person's: nothing here looks at them again (see `render` for the
 one time it does, to ask before replacing them). While they're being made, and after a make that stopped,
 `written.json` says which files that make wrote, so trying it again doesn't ask about its own.
@@ -34,13 +34,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from .. import LeadertapeError, archive, art, events, folders, inputs, migrate, paths
+from .. import LeadertapeError, events, folders, inputs, paths
 from ..catalogs import links, metadata
 from ..catalogs import tracklist as leadertape_tracklist
 from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
-from ..output import OutputSpec
-from ..plan import Options, Plan
+from ..rip import archive, art, migrate
+from ..rip.output import OutputSpec
+from ..rip.plan import Options, Plan
 from ..sound import audio
 from ..sound.sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
 from .notices import Notifier, rip_name
@@ -556,7 +557,7 @@ class JobManager:
         rip, if it still has that recording by then. ID'ing tracks needs it too, and waits for this read rather than
         reading the file again (`recording_cache.recording_checksum`)."""
         def read() -> None:
-            from ..sound_code import recording_cache
+            from ..rip.sound_code import recording_cache
             try:
                 checksum = recording_cache.recording_checksum(recording)
             except OSError:                 # gone already: the rip says so (`missing`)
@@ -680,7 +681,7 @@ class JobManager:
                                          "speed": False})
 
         def run() -> None:
-            from ..sound_code import fitting
+            from ..rip.sound_code import fitting
             try:
                 job = self.get(job_id)
                 opts = self.options(job)
@@ -826,7 +827,7 @@ class JobManager:
         with allowed(found.parent, self.files.app):
             if not found.is_file():
                 raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
-            from ..sound_code import recording_cache
+            from ..rip.sound_code import recording_cache
             checksum = recording_cache.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
         if known and checksum != known:
             # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
@@ -940,7 +941,7 @@ class JobManager:
         files made are the person's, and the next make makes them anew."""
         # Most changes look at the recording. What that needs is loaded before the lock is taken: a recording that's
         # starting takes the lock too, and mustn't wait for it.
-        from .. import sound_code  # noqa: F401
+        from ..rip import sound_code  # noqa: F401
         with self.lock:
             job = self.get(job_id)
             if job.status in ACTIVE:
@@ -1040,7 +1041,7 @@ class JobManager:
         try:
             with events.listening(sink, cancel):
                 self.recording_there(job)        # (it may have gone while the rip waited its turn)
-                from ..sound_code import pipeline
+                from ..rip.sound_code import pipeline
                 if job.stage == "analyse":
                     opts = self.options(job)
                     plan = pipeline.analyse(opts, self.services(opts))

@@ -20,7 +20,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import folders, pipeline
+from leadertape import folders
+from leadertape.rip import pipeline
 from leadertape.server.app import create_app
 
 from conftest import offline, stop_jobs
@@ -177,8 +178,9 @@ def test_the_record_worker_says_it_was_refused(tmp_path, offline_rip):
     folder.mkdir()
     with refusing(folder, 0o500):
         proc = subprocess.run([sys.executable, "-m", "leadertape.capture.record_worker"], capture_output=True,
-                              text=True, timeout=60, input=json.dumps({"mode": "record", "folder": str(folder), "name": "TEST.wav",
-                                                            "fake": {"file": str(offline_rip[0]), "speed": 64}}) + "\n")
+                              text=True, timeout=60,
+                              input=json.dumps({"mode": "record", "folder": str(folder), "name": "TEST.wav",
+                                                "fake": {"file": str(offline_rip[0]), "speed": 64}}) + "\n")
     said = json.loads(proc.stdout.splitlines()[-1])
     assert said["t"] == "error" and said["refused"] is True and proc.returncode == 1
     assert said["text"].startswith(f"Couldn't write the recording in {folders.shown(folder)}: Permission denied.")
@@ -291,7 +293,7 @@ def test_the_engine_starts_with_its_recordings_folder_refused(tmp_path, offline_
 
 def test_the_cue_sheet_beside_a_recording_in_a_folder_refused(job, tmp_path):
     """The files are made; the report says the cue sheet couldn't be, in the sentence."""
-    from leadertape.output import OutputSpec
+    from leadertape.rip.output import OutputSpec
     from conftest import offline as no_lookups
     locked = tmp_path / "Downloads"
     locked.mkdir()

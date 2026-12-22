@@ -13,10 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from leadertape import LeadertapeError, events, release_info
+from leadertape import LeadertapeError, events
 from leadertape.catalogs import genres, links, musicbrainz, services, tracklist
 from leadertape.catalogs.metadata import Release, Track
-from leadertape.plan import Report
+from leadertape.rip import release_info
+from leadertape.rip.plan import Report
 
 FIXTURES = Path(__file__).parent / "fixtures" / "musicbrainz"
 EP, NO_LENGTHS, REISSUE = ("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",

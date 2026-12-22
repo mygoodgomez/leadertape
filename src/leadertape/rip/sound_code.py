@@ -11,7 +11,7 @@ one thread at a time import a module). Not each by itself: parts of scipy import
 by different parts could find one half made. The types are in sound_types.py, for anything to import at its top.
 """
 
+from ..capture import rig  # noqa: F401
+from ..sound import audio, levels, speed, track_edges, wow  # noqa: F401
+from ..sound.cleanup import clean, clicks, crackle, hiss, limiter  # noqa: F401
 from . import fitting, pipeline, preview, recording_cache, waveform  # noqa: F401
-from .capture import rig  # noqa: F401
-from .sound import audio, levels, speed, track_edges, wow  # noqa: F401
-from .sound.cleanup import clean, clicks, crackle, hiss, limiter  # noqa: F401

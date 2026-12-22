@@ -191,7 +191,8 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
     import threading
     from playwright.sync_api import expect
-    from leadertape import encoding, events
+    from leadertape import events
+    from leadertape.rip import encoding
     # The second track waits to be made until the make is stopped (or a while has gone by), so it's stopped there.
     go_on = threading.Event()
     encode = encoding.encode_track

@@ -27,7 +27,7 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
     # Switching quickly between Original, Cleaned and Removed asks for slices side by side, the same one
     # again while it's still being made: each is made once, and every answer is whole.
     from concurrent.futures import ThreadPoolExecutor
-    from leadertape import preview
+    from leadertape.rip import preview
     made, real = [], preview.preview
     monkeypatch.setattr(preview, "preview", lambda plan, a, b, v, dest, **kw: (made.append(v), time.sleep(0.3), real(plan, a, b, v, dest, **kw))[2])
     asks = ["cleaned", "original", "cleaned", "removed", "cleaned", "original", "removed"]
@@ -66,7 +66,7 @@ def deep_wow(client, job_id):
 def test_the_wow_switch_is_only_for_a_side_that_needs_it(client):
     """Wow can't be turned on when no side wobbles enough (the server refuses it), and can when
     one does. It's the rip's own: not a default for the next."""
-    from leadertape.plan import NO_WOW
+    from leadertape.rip.plan import NO_WOW
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
@@ -109,7 +109,7 @@ def test_cleaned_has_the_wow_corrected_and_removed_doesnt(client, monkeypatch):
     made to swing by the ±1% said to be there): it can be heard with no other cleanup, and a Cleaned stretch already
     made is made again when the switch changes. Removed is what the cleanup takes out, the same with the switch on
     or off."""
-    from leadertape import preview
+    from leadertape.rip import preview
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     deep_wow(client, job_id)
@@ -166,8 +166,8 @@ def test_the_speed_switch_is_only_for_a_turntable_that_was_off(client, monkeypat
     """Turntable speed can't be turned on with no locked groove to measure, nor with a speed that was
     right (the server refuses it, and says why), and can with one 0.1% off or more, saying by how much. On, the
     tracks' lengths are as the files will be; Review's Cleaned still plays in the recording's time."""
-    from leadertape import preview
-    from leadertape.plan import NO_SPEED, NO_SPEED_READING
+    from leadertape.rip import preview
+    from leadertape.rip.plan import NO_SPEED, NO_SPEED_READING
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()

@@ -17,18 +17,19 @@ import typing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import LeadertapeError, events, migrate, output, paths
-from .catalogs.metadata import Release, Track
-from .inputs import format_time
+from .. import LeadertapeError, events, paths
+from ..catalogs.metadata import Release, Track
+from ..inputs import format_time
+from ..sound.sound_types import (MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, LoudSpec, Marked, NoiseMap, Segment,
+                                 SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, signed_speed,
+                                 speed_mismatch, turntable_warning, wow_warning)
+from . import migrate, output
 from .output import OutputSpec
-from .sound.sound_types import (MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, LoudSpec, Marked, NoiseMap, Segment,
-                                SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, signed_speed,
-                                speed_mismatch, turntable_warning, wow_warning)
 
 if typing.TYPE_CHECKING:
     import numpy as np
 
-    from .sound.wow import TimeMap
+    from ..sound.wow import TimeMap
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
 # ("preview" is only in rips made before previews were removed: "No preview audio for …".)

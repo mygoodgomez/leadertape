@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape.plan import Plan
+from leadertape.rip.plan import Plan
 from leadertape.server import schemas, views
 from leadertape.sound import track_edges
 

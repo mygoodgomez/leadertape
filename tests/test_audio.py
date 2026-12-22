@@ -138,7 +138,7 @@ def test_quiet_intro_is_kept():
 def test_encode_fades_lead_and_tail(tmp_path):
     import subprocess
     from leadertape.sound import audio
-    from leadertape.output import FORMATS
+    from leadertape.rip.output import FORMATS
     sr = 48000
     noise = np.random.default_rng(0).normal(0, 0.05, sr).astype(np.float32)       # 1 s of steady noise
     src = tmp_path / "TEST noise.aif"
@@ -438,7 +438,7 @@ def test_sound_before_keeps_the_last_hit_and_drops_a_lone_pop():
 def test_a_meters_levels_are_its_bands_as_an_analyser_has_them():
     """Each band's energy, as the page's meter sums an AnalyserNode's bins: a tone in one band is in that band
     alone; half as loud is 6 dB down; nothing at all is the floor; a frame at every 1/20 s from the start."""
-    from leadertape import waveform
+    from leadertape.rip import waveform
     sr = waveform.METER_SR
     t = np.arange(3 * sr) / sr
     tone = lambda hz, a=0.5: (a * np.sin(2 * np.pi * hz * t)).astype(np.float32)      # noqa: E731

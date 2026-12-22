@@ -15,7 +15,7 @@ The oldest formats read are the ones the first release, 0.5.0, wrote. A rip from
 from collections.abc import Callable
 from pathlib import Path
 
-from . import LeadertapeError
+from .. import LeadertapeError
 
 Migrations = dict[int, Callable[[dict], dict]]
 
