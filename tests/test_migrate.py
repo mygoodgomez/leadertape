@@ -368,6 +368,32 @@ def test_a_makes_own_checks_are_told_from_the_plans():
     assert plan.to_check() == [] and plan.result.warnings == []
 
 
+def test_version_8_of_a_rip_is_of_a_list_of_recordings():
+    """Version 7's one recording, with its checksum and length, is a list of one; a rip with no take yet has none. What
+    the page is told of it is as it was."""
+    d = fixture("job-v7.json")
+    new = migrate.upgrade(d, 8, migrate.JOB, "rip", migrate.JOB_OLDEST)
+    assert new["recordings"] == [{"path": d["recording"], "checksum": d["checksum"], "length": 1234.5,
+                                  "sample_rate": None, "at": 0.0}]
+    assert not {"recording", "checksum", "length", "screenshot"} & set(new) and new["unread"] is None
+    kept = set(d) - {"recording", "checksum", "length", "screenshot", "version"}
+    assert {k: new[k] for k in kept} == {k: d[k] for k in kept}
+    waiting = {**d, "status": "new", "recording": None, "checksum": None, "length": None, "screenshot": "TEST.png"}
+    job = Job.from_dict(waiting)
+    assert job.recordings == [] and (job.recording, job.checksum, job.length, job.unread) == (None, None, None, "TEST.png")
+
+
+def test_the_page_is_told_of_a_rip_what_it_was(tmp_path):
+    """The API's rip has its recording, checksum, length and screenshot as version 7 kept them, and no list."""
+    d = fixture("job-v7.json")
+    put_rip(tmp_path / "home", "OLD-1", d)
+    with server(tmp_path) as c:
+        page = c.get("/api/jobs/OLD-1").json()
+    assert {k: page[k] for k in d if k not in ("id", "version", "settings")} == {
+        k: v for k, v in d.items() if k not in ("id", "version", "settings")}
+    assert "recordings" not in page and "unread" not in page
+
+
 # --- each direction, for rips and for settings ------------------------------------------------------------------
 #
 # A newer Leadertape opens what any older one saved; an older one that meets what a newer one saved says so and
@@ -428,14 +454,22 @@ OLD_RIPS = {"OLD-0": ("job-v7.json", None, "recorded"), "OLD-3": ("job-v7.json",
             "OLD-33": ("job-v7.json", "plan-v3.json", "done"), "OLD-4": ("job-v7.json", "plan-v4.json", "review"),
             "OLD-5": ("job-v7.json", "plan-v5.json", "review"), "OLD-6": ("job-v7.json", "plan-v6.json", "done"),
             "OLD-7": ("job-v7.json", "plan-v7.json", "review"), "OLD-8": ("job-v7.json", "plan-v8.json", "review"),
-            "OLD-9": ("job-v7.json", "plan-v9.json", "review")}
+            "OLD-9": ("job-v8.json", "plan-v9.json", "review")}
 SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape to open it."
+
+
+def of(job: dict) -> dict:
+    """`job` with the "recording" given for it, where its version keeps it: in its list of recordings, since 8."""
+    if not isinstance(job.get("version"), int) or job["version"] < 8 or "recording" not in job:
+        return job
+    return {**{k: v for k, v in job.items() if k != "recording"},
+            "recordings": [{**job["recordings"][0], "path": job["recording"]}]}
 
 
 def put_rip(home: Path, rip: str, job: dict, plan: dict | None = None, made: bool = False) -> Path:
     folder = home / "jobs" / rip
     folder.mkdir(parents=True)
-    (folder / "job.json").write_text(json.dumps({**job, "id": rip}, indent=1))
+    (folder / "job.json").write_text(json.dumps({**of(job), "id": rip}, indent=1))
     for name in ("plan.json", "plan-made.json") if made else ("plan.json",):
         if plan:
             (folder / name).write_text(json.dumps(plan, indent=1))
@@ -779,13 +813,13 @@ def recording_in(tmp_path: Path) -> Path:
 
 def job_text(recording: Path, rip: str = "BROKEN-1") -> str:
     """A job.json, as Leadertape writes one (a key to a line), of a rip of `recording`."""
-    return json.dumps({**fixture(f"job-v{migrate.JOB_VERSION}.json"), "id": rip, "status": "review",
-                       "recording": str(recording)}, indent=1)
+    return json.dumps(of({**fixture(f"job-v{migrate.JOB_VERSION}.json"), "id": rip, "status": "review",
+                          "recording": str(recording)}), indent=1)
 
 
 def cut_short(text: str) -> str:
     """`text` as a write cut short might leave it: some way past the recording's line."""
-    return text[:text.index("\n", text.index('"recording"')) + 20]
+    return text[:text.index("\n", text.index('"path"')) + 20]
 
 
 UNREADABLE_RIPS = {"empty": "", "cut short": None, "not JSON": "TEST not a rip", "not text": b"\xff\xfe\x00",
@@ -852,6 +886,17 @@ def test_where_a_rip_that_cant_be_read_has_its_recording_is_said_if_it_can_be_to
             unreadable_rip_said(empty, recording), unreadable_rip_said(named, recording.with_name("TEST side B.wav"))]
         recording.unlink()
         assert c.get("/api/activity").json()["left_alone"][0] == unreadable_rip_said(empty, None)
+
+
+def test_where_an_older_rip_that_cant_be_read_has_its_recording_is_told_too(tmp_path):
+    """The same of one whose files are as 1.2.0 wrote them."""
+    from leadertape.server.jobs import recording_of
+    text = json.dumps({**fixture("job-v7.json"), "recording": "/TEST/a “side”.wav"}, indent=1)
+    folder = put_rip(tmp_path, "OLD-1", {}, {**fixture("plan-v8.json"), "recording": "/TEST/b.wav"})
+    (folder / "job.json").write_text(text[:text.index("screenshot")])
+    assert recording_of(folder) == Path("/TEST/a “side”.wav")
+    (folder / "job.json").write_text("")
+    assert recording_of(folder) == Path("/TEST/b.wav")
 
 
 def test_folders_that_arent_rips_are_passed_over_without_a_word(tmp_path, monkeypatch):

@@ -296,13 +296,23 @@ def _release_of(kind: str, about: str, text: str, releases: dict[str, dict], had
     return next((k for k in found if k not in had), found[0] if found else None)
 
 
+def _job_8(d: dict) -> dict:
+    """8: a rip is of a list of recordings, each with its place in the rip's timeline: every one from before, of one, or
+    of none yet. A screenshot of the release info, which isn't read any more, is `unread`."""
+    out = {k: v for k, v in d.items() if k not in ("recording", "checksum", "length", "screenshot")}
+    path = d["recording"]
+    return {**out, "unread": d.get("screenshot"),
+            "recordings": [{"path": path, "checksum": d.get("checksum"), "length": d.get("length"), "sample_rate": None,
+                            "at": 0.0}] if path else []}
+
+
 # Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).
 PLAN_VERSION, PLAN_OLDEST = 9, 3
 PLAN: Migrations = {3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7,
                     7: _plan_8, 8: _plan_9}                     # version n → a function from version n to n + 1
 
-JOB_VERSION, JOB_OLDEST = 7, 7
-JOB: Migrations = {}
+JOB_VERSION, JOB_OLDEST = 8, 7
+JOB: Migrations = {7: _job_8}
 
 # settings.json (settings.py). Version 1 is what was kept before settings had a version, with none written.
 SETTINGS_VERSION = 1

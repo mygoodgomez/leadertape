@@ -729,7 +729,7 @@ all_gone
 ok "“Stop and quit”: nothing of the app's left running"
 pmset -g assertions | grep -q "pid $QUIT_PID(" && fail "the app's assertion outlived it"
 grep -q '"status": *"recorded"' "$T/home/jobs/$RIP/job.json" || fail "the rip is $(field "$T/home/jobs/$RIP/job.json" status), not recorded"
-RECORDING=$(field "$T/home/jobs/$RIP/job.json" recording)
+RECORDING=$(field "$T/home/jobs/$RIP/job.json" recordings.0.path)
 LENGTH=$("$APP/Contents/Resources/bin/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$RECORDING")
 awk "BEGIN { exit !($LENGTH >= 6) }" || fail "the recording kept is $LENGTH s long"
 ok "the rip kept, recorded: $(basename "$RECORDING"), $LENGTH s"

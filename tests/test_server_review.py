@@ -107,7 +107,7 @@ def test_a_recording_can_be_heard_before_its_tracks_are_found(client):
     assert r.status_code == 400 and "as it is" in r.json()["detail"]
     # A rip still waiting for its recording has none.
     jobs = client.app.state.jobs
-    jobs.update(job_id, status="new", recording=None)
+    jobs.update(job_id, status="new", recordings=[])
     assert client.get(f"/api/jobs/{job_id}/recording").status_code == 404
     assert client.get(f"/api/jobs/{job_id}/audio", params={"start": 0, "end": 2}).status_code == 404
 
