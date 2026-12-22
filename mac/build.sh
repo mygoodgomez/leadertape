@@ -11,7 +11,7 @@
 #    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests, scipy.odr and the GCC runtime
 #    libraries scipy carries for it). It ships compiled only: each .py is replaced by its .pyc, but for Leadertape's
 #    own, which stay beside theirs. Then check-modules.sh sees that every module the engine imports loads.
-# 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
+# 3. ffmpeg and ffprobe, and the libraries they share, from mac/build-ffmpeg.sh.
 # 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in:
 #    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100). Sparkle
 #    (docs/releasing.md, “Updates”), fetched pinned by mac/sparkle.sh, in Contents/Frameworks, and the public half of
@@ -19,7 +19,8 @@
 #    or until it's there the throwaway key in mac/.cache (mac/sparkle.sh), which mac/release.sh refuses for a release.
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
-#    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset.
+#    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset. Then check-ffmpeg.sh sees that
+#    ffmpeg and ffprobe have all they load, and start as they're signed.
 #
 # --check-hooks builds the shell with what only mac/check.sh needs (the compilation condition CHECK_HOOKS: main.swift
 # says what), and marks Info.plist so (LeadertapeCheckHooks). check.sh builds so; mac/install.sh and mac/release.sh
@@ -191,8 +192,9 @@ find "$P" -name '*.py' -not -path "$SITE/leadertape/*" \
 
 say "ffmpeg and ffprobe"
 FFMPEG=$(MACOS=$MACOS BUILD_PYTHON="$BUILDER/python/bin/python3" "$MAC/build-ffmpeg.sh")
-mkdir -p "$RES/bin"
+mkdir -p "$RES/bin" "$RES/lib"
 cp "$FFMPEG/bin/ffmpeg" "$FFMPEG/bin/ffprobe" "$RES/bin/"
+cp "$FFMPEG"/lib/*.dylib "$RES/lib/"                     # beside bin/, where the two look for them
 
 say "The shell"
 SPARKLE_DIR=$("$MAC/sparkle.sh")                 # (before swift build: its binary target)
@@ -294,8 +296,8 @@ It's made with these, each under its own licence, in the folder named:
 - python-packages: the Python packages Leadertape uses, each in its own folder, with the libraries their wheels
   carry (numpy's and scipy's licence files name them; sounddevice carries PortAudio). The GCC runtime libraries
   scipy's names, with scipy.odr, which alone uses them, aren't in this app.
-- ffmpeg: ffmpeg and ffprobe, built under the LGPL, version 2.1 or later, with LAME (LGPL), soxr (LGPL) and dav1d
-  (BSD).
+- ffmpeg: ffmpeg and ffprobe, and the libraries they share (Contents/Resources/bin and lib), built under the LGPL,
+  version 2.1 or later, with LAME (LGPL), soxr (LGPL) and dav1d (BSD) in those libraries.
 - JetBrains-Mono-OFL.txt: the page's font, under the SIL Open Font License 1.1.
 - Sparkle-LICENSE.txt: Sparkle, which updates the app, under the MIT License (with the licences of what it's made
   with, in the same file).
@@ -313,14 +315,15 @@ entitlements() {
 entitlements com.apple.security.device.audio-input > "$WORK/app.entitlements"
 if [ "$IDENTITY" = - ]; then
   # Signed ad hoc, a program has no team, and the hardened runtime then lets it load no library that isn't
-  # macOS's own: Python's extension modules need this (docs/mac-app.md, “The bundle”). Not with a Developer ID.
-  entitlements com.apple.security.cs.disable-library-validation > "$WORK/python.entitlements"
+  # macOS's own: Python's extension modules, and ffmpeg's libraries, need this (docs/mac-app.md, “The bundle”). Not
+  # with a Developer ID.
+  entitlements com.apple.security.cs.disable-library-validation > "$WORK/program.entitlements"
   # And the app, for Sparkle.framework.
   entitlements com.apple.security.device.audio-input com.apple.security.cs.disable-library-validation > "$WORK/app.entitlements"
   stamp=(--timestamp=none)
   echo "ad hoc (LEADERTAPE_SIGN_IDENTITY is unset)"
 else
-  entitlements > "$WORK/python.entitlements"
+  entitlements > "$WORK/program.entitlements"
   # The time comes from Apple, asked for each file: most of signing's time. A build for checks is never handed out, so
   # it goes without.
   if [ -n "$CHECK_HOOKS" ]; then stamp=(--timestamp=none); else stamp=(--timestamp); fi
@@ -336,8 +339,7 @@ while IFS= read -r f; do
 done < <(find "$RES" -type f -print0 | xargs -0 file -N | grep -v ' (for architecture ' |
          sed -n -e '/: .*Mach-O.*executable/d' -e 's/: Mach-O.*//p')
 [ "$n" -gt 0 ] || { echo "no libraries found to sign" >&2; exit 1; }
-sign "$RES/bin/ffmpeg" "$RES/bin/ffprobe"                         # static: no libraries but macOS's own
-sign --entitlements "$WORK/python.entitlements" "$P/bin/python3.13"
+sign --entitlements "$WORK/program.entitlements" "$RES/bin/ffmpeg" "$RES/bin/ffprobe" "$P/bin/python3.13"
 leftover=$(find "$RES" -type f -perm +111 -print0 | xargs -0 file | grep 'Mach-O.*executable' | cut -d: -f1 |
            grep -v -x -e "$RES/bin/ffmpeg" -e "$RES/bin/ffprobe" -e "$P/bin/python3.13" || true)
 [ -z "$leftover" ] || { echo "programs signed by nothing here: $leftover"; exit 1; }
@@ -347,6 +349,7 @@ sign "$SPARKLE_FW/Versions/B/Updater.app"
 sign "$SPARKLE_FW"
 sign --entitlements "$WORK/app.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
+"$MAC/check-ffmpeg.sh" "$APP"
 echo "$n libraries signed, then ffmpeg, ffprobe, python3.13, Sparkle and the app"
 
 say "Built in $(( $(date +%s) - started )) s: $(du -sh "$APP" | cut -f1)"

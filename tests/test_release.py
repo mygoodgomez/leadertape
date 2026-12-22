@@ -142,6 +142,14 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         plain = run(checkout / "mac" / "check-hooks.sh", app, check=False)
         assert (plain.returncode, plain.stdout) == (1, f"{app}: without mac/check.sh's hooks\n")
         assert "Without mac/check.sh's hooks (mac/check-hooks.sh)" in made.stdout
+        # On the image too, ffmpeg and ffprobe have all they load, and start (issue #154).
+        resources = app / "Contents" / "Resources"
+        libraries = sorted(p.name for p in (resources / "lib").iterdir())
+        assert {n.split(".")[0] for n in libraries} == {"libavcodec", "libavdevice", "libavfilter", "libavformat",
+                                                        "libavutil", "libswresample", "libswscale"}
+        assert run(checkout / "mac" / "check-ffmpeg.sh", app).stdout == (
+            "ffmpeg and ffprobe start, and load macOS's own libraries and 7 of the app's own: "
+            f"{' '.join(libraries)}\n")
     finally:
         run("hdiutil", "detach", "-quiet", volume, check=False)
 
@@ -173,6 +181,33 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     missing = run(check, copy, check=False)
     assert missing.returncode == 1
     assert "ModuleNotFoundError: No module named 'uvicorn.config' (uvicorn doesn't load: leadertape/cli.py, " in missing.stderr
+
+    # What's wrong with ffmpeg's libraries is found (issue #154): one of them missing, there twice, or loaded from
+    # elsewhere on this Mac.
+    check = checkout / "mac" / "check-ffmpeg.sh"
+    avutil = next(n for n in libraries if n.startswith("libavutil."))
+    for how, says in (("missing", f"loads {avutil}, which isn't in "),
+                      ("twice", f"libavutil.dylib is named @loader_path/../lib/{avutil}, not by where it is in lib/."),
+                      ("unused", "libavutil.dylib is loaded by nothing: a copy too many."),
+                      ("linked", "libavutil.dylib isn't a library: lib/ holds each of ffmpeg's once, and nothing else."),
+                      ("elsewhere", f"loads /opt/homebrew/lib/{avutil}, which isn't macOS's own or in lib/.")):
+        copy = tmp_path / f"ffmpeg-{how}"
+        for folder in ("bin", "lib"):
+            run("ditto", built_app / "Contents" / "Resources" / folder, copy / folder)
+        library = copy / "lib" / avutil
+        if how == "missing":
+            library.unlink()
+        elif how in ("twice", "unused"):
+            shutil.copy(library, copy / "lib" / "libavutil.dylib")
+            if how == "unused":
+                run("install_name_tool", "-id", "@loader_path/../lib/libavutil.dylib", copy / "lib" / "libavutil.dylib")
+        elif how == "linked":
+            (copy / "lib" / "libavutil.dylib").symlink_to(avutil)
+        else:
+            run("install_name_tool", "-change", f"@loader_path/../lib/{avutil}", f"/opt/homebrew/lib/{avutil}",
+                copy / "bin" / "ffprobe")
+        found = run(check, copy, check=False)
+        assert found.returncode == 1 and not found.stdout and says in found.stderr, (how, said(found))
 
     # Released before: the tag here, then only on origin. Refused before anything is built or made.
     run("git", "-C", checkout, "tag", "-a", f"v{VERSION}", "-m", f"Leadertape {VERSION}")
