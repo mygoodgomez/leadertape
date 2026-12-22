@@ -21,11 +21,9 @@ from ..inputs import format_length, format_time
 from ..sound import audio, speed, track_edges, wow
 from ..sound.cleanup import clean
 from . import archive, art, checking, encoding, output, recorded, recording_cache, release_info, tagging
-from .plan import Item, Options, Plan, Report, cut_off
+from .plan import MADE, Item, Options, Plan, Recording, Report, Side, cut_off
 from .reporting import render_report
 
-RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
-                 "limiting_db", "cap_hit")      # an Item's fields that render fills in
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
 
 
@@ -70,7 +68,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     # 2. Analysis copy
     log("Analysing the recording…", step="analyse")
-    x, env_path, peaks_file = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh)
+    x, env_path, _ = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh)
     sound = track_edges.sound_db(x)      # for where tracks and the groove's noise are: without rumble, clicks and pops
     upper = track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)    # and above the groove's rumble, for where fades end
     del x
@@ -94,8 +92,9 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             events.emit("warning", check.text)
     log("Checking the recording…", step="level")
     checking.recording_checks(scanning.result(), info, env_path, items, opts, report)
-    readings = checking.wow_checks(env_path, items, releases, opts, report)
-    speeds = checking.speed_checks(src, info, env_path, items, opts, report)
+    sides = checking.sides(items, opts.start)
+    wows = checking.wow_checks(env_path, sides, releases, opts, report)
+    speeds = checking.speed_checks(src, info, env_path, sides, opts, report)
 
     # 5. Unrecorded tracks
     unrecorded = []
@@ -109,10 +108,11 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     stages, gap, noise, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, sound,
                                                         report.cleanup_notes)
 
-    plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
-                releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
-                cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={}, wow=readings,
-                speed_readings=speeds)
+    for it in items:
+        it.recording = checksum
+    plan = Plan(recordings=[Recording.of(src, checksum, info)], date=date, options=opts, items=items, found=releases,
+                report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
+                sides=plan_sides(sides, wows, speeds, checksum))
     if opts.fix_wow and not plan.wow_sides():
         log(f"  {NO_WOW_TO_FIX}")
         report.notes.append(NO_WOW_TO_FIX)
@@ -121,6 +121,23 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         log(f"  {text}")
         report.notes.append(text)
     return plan
+
+
+def plan_sides(sides: list[tuple[wow.Side, list[Item]]], wows: list[wow.WowReading | None],
+               speeds: list[speed.SpeedReading | None], recording: str) -> list[Side]:
+    """The recording's sides as the plan keeps them, with their readings, and each of their tracks pointing at its
+    own. A side's id is its name ("1" for one with none), with a number where two have the same (two releases')."""
+    out: list[Side] = []
+    for (side, tracks), w, s in zip(sides, wows, speeds, strict=True):
+        name, n = side.name or "1", 1
+        one = name
+        while any(o.id == one for o in out):
+            n += 1
+            one = f"{name} ({n})"
+        out.append(Side(one, side.name, recording, side.span, w, s))
+        for it in tracks:
+            it.side = one
+    return out
 
 
 NO_WOW_TO_FIX = ("No side wobbles enough to need correcting, so the files are made as recorded, without the "
@@ -176,7 +193,7 @@ def render(plan: Plan) -> Path:
     report.checks = [c for c in report.open() if c.id not in corrects]
     report.settled = plan.report.settled
     for it in items:
-        for name in RESULT_FIELDS:
+        for name in MADE:
             f = Item.__dataclass_fields__[name]
             setattr(it, name, f.default_factory() if callable(f.default_factory) else f.default)
     out_dir = plan.out_dir

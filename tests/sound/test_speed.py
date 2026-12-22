@@ -12,7 +12,7 @@ import pytest
 
 from leadertape import LeadertapeError, cli, events
 from leadertape.rip import archive, pipeline
-from leadertape.rip.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED
+from leadertape.rip.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED, Side
 from leadertape.sound import audio
 from leadertape.sound import speed as S
 from leadertape.sound.wow import TimeMap
@@ -153,6 +153,8 @@ def test_readings_that_agree_are_one_speed_for_every_track(job):
     first, second = plan.items[0].segment, plan.items[1].segment
     a = (first.cut_start, first.cut_end)
     b = (second.cut_start, second.cut_end)
+    plan.sides = [Side("A", "A", plan.checksum, a), Side("B", "B", plan.checksum, b)]
+    plan.items[0].side, plan.items[1].side = "A", "B"
     plan.speed_readings = [reading(1.0040, "A", span=a), reading(1.0044, "B", span=b)]
     assert [plan.speed_of(i) for i in range(2)] == [pytest.approx(1.0042)] * 2
     assert plan.speed_text() == "+0.42%" and plan.time_map(0) is None      # (off until it's turned on)
@@ -162,7 +164,8 @@ def test_readings_that_agree_are_one_speed_for_every_track(job):
     plan.speed_readings = [reading(1.0040, "A", span=a), reading(1.0100, "B", span=b)]
     assert [plan.speed_of(i) for i in range(2)] == [1.0040, 1.0100]
     assert plan.speed_text() == "+0.40% on side A, +1.00% on side B"
-    plan.speed_readings = [reading(1.0040, "A", span=a), reading(0.9970, "", span=(500.0, 600.0))]
+    plan.sides.append(Side("C", "C", plan.checksum, (500.0, 600.0)))
+    plan.speed_readings = [reading(1.0040, "A", span=a), reading(0.9970, "C", span=(500.0, 600.0))]
     assert [plan.speed_fix(i) for i in range(2)] == [1.0040, None]
 
 

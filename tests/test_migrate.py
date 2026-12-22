@@ -32,7 +32,7 @@ def fixture(name):
 def test_the_first_releases_plan_loads():
     plan = Plan.from_dict(fixture("plan-v3.json"))
     assert [it.title for it in plan.items] == ["First", "Second"]
-    assert plan.items[1].track is not None and plan.version == migrate.PLAN_VERSION
+    assert plan.items[1].track is not None and plan.to_dict()["version"] == migrate.PLAN_VERSION
     assert plan.options.output.formats == ["aiff", "mp3"] and plan.options.output.archive
     # Saved again, it's the current format and loads the same.
     again = Plan.from_dict(json.loads(json.dumps(plan.to_dict())))
@@ -181,7 +181,7 @@ def test_the_current_plan_fixture_loads_as_saved():
     d = fixture(f"plan-v{migrate.PLAN_VERSION}.json")
     plan = Plan.from_dict(d)
     assert [s.engine for s in plan.stages] == ["targeted", "crackle", "fir", "hiss"]
-    assert plan.to_dict()["stages"] == d["stages"] and plan.report.chain == d["report"]["chain"]
+    assert plan.to_dict() == d
 
 
 def test_a_plan_from_before_leadertapes_own_dehiss_uses_it():
@@ -208,7 +208,7 @@ def test_a_plan_from_before_the_wow_was_measured_has_no_readings_and_doesnt_corr
     now = Plan.from_dict(fixture("plan-v7.json"))
     (side,) = now.wow
     assert side.side == "A" and side.fixable and now.options.fix_wow
-    assert now.time_map(0).wow == side and now.to_dict()["wow"] == fixture("plan-v7.json")["wow"]
+    assert now.time_map(0).wow == side and now.to_dict()["measured"]["sides"][0]["wow"] == fixture("plan-v7.json")["wow"][0]
 
 
 def test_a_plan_from_before_the_speed_was_measured_has_no_readings_and_doesnt_correct_it():
@@ -219,13 +219,153 @@ def test_a_plan_from_before_the_speed_was_measured_has_no_readings_and_doesnt_co
     (r,) = now.speed_readings
     assert r.side == "A" and r.fixable and r.span == (0.78, 109.22) and now.options.fix_speed
     assert now.time_map(0).speed == r.speed and now.time_map(0).wow == now.wow[0]    # one map, both corrected
-    assert now.to_dict()["speed_readings"] == fixture("plan-v8.json")["speed_readings"]
+    assert now.to_dict()["measured"]["sides"][0]["speed"] == fixture("plan-v8.json")["speed_readings"][0]
 
 
 def test_a_rip_loads_as_saved():
     d = fixture("job-v7.json")
     job = Job.from_dict(dict(d))
     assert job.checksum == d["checksum"] and job.recording == d["recording"] and not job.ours
+
+
+# --- version 9: ids, and the four parts --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["reviewed-1.0.1.json", "reviewed-1.2.0.json"])
+def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
+    """A rip as 1.0.1 and 1.2.0 saved it, ID'd and reviewed (a start, an end and a track change set by hand, tags,
+    cleanup of two of the tracks, EQ, a click marked, checks dealt with), and what its page was told then: this
+    Leadertape tells it the same of it, to the last digit, and does once it's saved it again."""
+    from leadertape.server.views import summarise
+    was = fixture(name)
+
+    def told(plan: Plan) -> dict:
+        page = json.loads(json.dumps(summarise(plan, "TEST", Path("/TEST/out")), default=sorted))
+        for c in page["checks"]:
+            assert c.pop("id")
+        return page
+
+    page = was["page"]
+    if name == "reviewed-1.0.1.json":       # what its page was told that it isn't now (previews), or not yet, and its
+        for t in page["tracks"]:            # declick, which plan version 4 changed: not this version's doing
+            del t["found_by_preview"], t["has_preview"]
+        page["marks"], page["chain"][0] = [], "declick (Leadertape: k 14.0)"
+        page["settings"] |= {k: told(Plan.from_dict(was["plan"]))["settings"][k] for k in ("wow", "speed")}
+    plan = Plan.from_dict(was["plan"])
+    now = told(plan)
+    assert now == page
+    assert told(Plan.from_dict(json.loads(json.dumps(plan.to_dict())))) == now
+    # What was dealt with stays so, though it's found again: the change after the first track, and where the last ends.
+    first, *_, last = plan.items
+    assert {f"cut_off:{last.id}", f"cut_off:{first.id}"} <= plan.report.settled
+    assert any(i.startswith("split:") for i in plan.report.settled)
+
+
+def test_version_9_keeps_what_was_set_by_hand_by_id():
+    """Every place-keyed thing of version 8, written out as version 9 has it."""
+    d = fixture("plan-v8.json")
+    d["overrides"] = {"0": 63.123456789012345}
+    d["items"][1] |= {"trim_in": 64.00000000000001, "trim_out": 100.1, "tags": {"title": "Second (Edit)"}}
+    d["options"]["start"], d["options"]["clean"]["tracks"] = 0.1, [2]
+    d["report"]["settled"] = [["cut_off", 1], ["split", 0], ["tracklist", 0], ["not_found", 0]]
+    d["releases"]["TEST Artist — TEST EP"]["art_file"] = "/TEST/cover.png"
+    d["marks"] = [{"at": 20.0, "search": [19.9, 20.1], "found": None, "version": 1}]
+    new = upgraded(d, 9)
+    assert list(new) == ["measured", "decided", "derived", "made", "version"]
+    first, second = "TEST Artist — TEST EP | First", "TEST Artist — TEST EP | Second"
+    decided = new["decided"]
+    assert decided["splits"] == {first: 63.123456789012345}                    # (as it was, to the last digit)
+    assert decided["trims"] == {second: {"start": 64.00000000000001, "end": 100.1}}
+    assert decided["tags"] == {second: {"title": "Second (Edit)"}} and decided["marks"] == d["marks"]
+    assert decided["options"] == {k: v for k, v in d["options"].items() if k not in ("audio", "clean")} | {
+        "clean": {**d["options"]["clean"], "tracks": [second]}}
+    assert decided["releases"] == {"TEST Artist — TEST EP": {"art_file": "/TEST/cover.png"}}
+    assert decided["settled"] == [f"cut_off:{second}", "split:63.600", f"tracklist:{first}:recorded",
+                                  f"tracklist:{first}:release"]
+    assert new["derived"]["segments"] == {first: d["items"][0]["segment"], second: d["items"][1]["segment"]}
+    assert [t["id"] for t in new["measured"]["tracks"]] == [first, second]
+    assert new["measured"]["recordings"] == [{
+        "path": d["recording"], "checksum": d["checksum"], "length": 111.0, "sample_rate": 48000, "channels": 2,
+        "bits": None, "codec": "", "at": 0.0, "named": "TEST recording.aif"}]
+    (side,) = new["measured"]["sides"]
+    assert (side["wow"], side["speed"], side["id"]) == (d["wow"][0], d["speed_readings"][0], "A")
+    assert [t["side"] for t in new["measured"]["tracks"]] == ["A", "A"]
+    assert "/TEST/cache" not in json.dumps(new)
+
+
+def test_an_edit_that_fits_no_track_lands_on_none():
+    """A damaged plan, with edits of tracks and track changes it hasn't got: it opens, without them, and those that do
+    fit are kept."""
+    d = fixture("plan-v8.json")
+    d["overrides"] = {"0": 63.4, "1": 90.0, "7": 12.0, "-1": 3.0}
+    d["report"]["settled"] = [["cut_off", 9], ["split", 1], ["split", 5], ["cut_off", -1], ["cut_off", 0]]
+    d["options"]["clean"]["tracks"] = [2, 8]
+    plan = Plan.from_dict(d)
+    first, second = plan.items
+    assert plan.overrides == {first.id: 63.4} and plan.report.settled == {f"cut_off:{first.id}"}
+    assert plan.options.clean.tracks == {2} and first.trim_in is second.trim_in is None
+    d["options"]["clean"]["tracks"] = [8]                   # none of the tracks there are: still none, not all of them
+    plan = Plan.from_dict(json.loads(json.dumps(Plan.from_dict(d).to_dict())))
+    assert plan.options.clean.tracks and not plan.options.clean.tracks & {1, 2}
+
+
+def test_tracks_and_checks_alike_are_told_apart():
+    """Version 8 kept a line once however many tracks it was true of, with the first of them. Two tracks of one title,
+    both perhaps cut off, both with the change after them to check: each check is its own track's."""
+    d = fixture("plan-v8.json")
+    release = d["releases"]["TEST Artist — TEST EP"]
+    for t, it in zip(release["tracks"], d["items"]):
+        t["title"] = it["title"] = "Untitled"
+    third = json.loads(json.dumps(d["items"][1]))
+    d["items"][1]["segment"]["split_after"] = {"time": 110.0, "level": -70.0}
+    d["items"].append({**third, "track": None})
+    cut, doubt = "“Untitled” may be cut off: TEST.", "Check the change from “Untitled” to “Untitled” at 1:03: TEST."
+    d["report"] |= {"warnings": [cut, "“Untitled” may be cut off: TEST, another."], "uncertain": [doubt],
+                    "cut_off": {"0": cut, "1": "“Untitled” may be cut off: TEST, another."}, "split_doubts": {"0": doubt},
+                    "checks": {cut: {"kind": "cut_off", "track": 1, "made": False, "at": None},
+                               "“Untitled” may be cut off: TEST, another.": {"kind": "cut_off", "track": 1, "made": False,
+                                                                            "at": None},
+                               doubt: {"kind": "split", "track": 0, "made": False, "at": None}}}
+    plan = Plan.from_dict(d)
+    one, two, off = (it.id for it in plan.items)
+    assert (one, two, off) == ("TEST Artist — TEST EP | Untitled", "TEST Artist — TEST EP | Untitled (2)",
+                               "TEST Artist — TEST EP | Untitled (not on it)")
+    assert [(c.kind, c.track) for c in plan.to_check()] == [("split", one), ("cut_off", one), ("cut_off", two)]
+    assert len({c.id for c in plan.report.checks}) == 3
+    plan.dismiss(f"cut_off:{two}")
+    assert [(c.kind, c.track) for c in plan.to_check()] == [("split", one), ("cut_off", one)]
+
+
+def test_a_check_about_one_of_two_releases_of_a_name_is_its_own():
+    """A release that's in the tracklist twice said the same thing twice: each is about its own."""
+    d = fixture("plan-v8.json")
+    key = "TEST Artist — TEST EP"
+    d["releases"][f"{key} ·"] = json.loads(json.dumps(d["releases"][key]))
+    d["items"][1]["release_id"] = d["items"][1]["track"]["release_id"] = f"{key} ·"
+    genre = "No genre for TEST Artist – TEST EP: set one under Edit release info, or add a Genre: line."
+    d["report"] |= {"warnings": [genre, genre], "checks": {genre: {"kind": "release", "track": None, "made": False,
+                                                                 "at": None}}}
+    plan = Plan.from_dict(d)
+    assert [c.release for c in plan.to_check()] == [key, f"{key} ·"]
+    plan.set_tags(1, genre="Techno")
+    assert [c.release for c in plan.to_check()] == [key]
+
+
+def test_a_makes_own_checks_are_told_from_the_plans():
+    """The plan's result had the plan's checks too: they're the same ones, by id, and what the make raised is its own."""
+    d = fixture("plan-v8.json")
+    genre = "No genre for TEST Artist – TEST EP: set one under Edit release info, or add a Genre: line."
+    cover = "No cover found for TEST EP: choose one under Edit release info."
+    said = {genre: {"kind": "release", "track": None, "made": False, "at": None}}
+    d["report"] |= {"warnings": [genre], "checks": said}
+    d["result"] = {**d["report"], "warnings": [genre, cover],
+                   "checks": {**said, cover: {"kind": "art", "track": None, "made": True, "at": None}}}
+    plan = Plan.from_dict(d)
+    assert [(c.text, c.release) for c in plan.to_check()] == [(genre, "TEST Artist — TEST EP"),
+                                                             (cover, "TEST Artist — TEST EP")]
+    plan.set_cover("TEST Artist — TEST EP", Path("/TEST/cover.png"))
+    assert [c.text for c in plan.to_check()] == [genre]
+    plan.set_tags(0, genre="Techno")
+    assert plan.to_check() == [] and plan.result.warnings == []
 
 
 # --- each direction, for rips and for settings ------------------------------------------------------------------
@@ -270,7 +410,8 @@ def test_a_plan_that_matched_previews_still_opens(tmp_path):
                              d["report"]["warnings"][1]: {"kind": "preview", "track": 0, "made": False, "at": None}}
     plan = Plan.from_dict(d)
     saved = plan.to_dict()
-    assert "match" not in saved["items"][0] and "clip_url" not in next(iter(saved["releases"].values()))["tracks"][0]
+    assert "match" not in saved["measured"]["tracks"][0]
+    assert "clip_url" not in next(iter(saved["measured"]["releases"].values()))["tracks"][0]
     assert next(iter(plan.releases.values())).source == "apple"
     assert [(c.text, c.kind, c.track) for c in plan.to_check()] == [(no_match, "not_found", plan.items[1].id)]
     assert d["report"]["warnings"][1] in plan.notes()
@@ -698,7 +839,8 @@ def test_where_a_rip_that_cant_be_read_has_its_recording_is_said_if_it_can_be_to
     Not said once it's gone from there, nor when nothing names it."""
     home = tmp_path / "home"
     recording = recording_in(tmp_path)
-    plan = {**fixture(f"plan-v{migrate.PLAN_VERSION}.json"), "recording": str(recording)}
+    plan = fixture(f"plan-v{migrate.PLAN_VERSION}.json")
+    plan["measured"]["recordings"][0]["path"] = str(recording)
     empty = put_rip(home, "BROKEN-1", {}, plan)
     (empty / "job.json").write_text("")
     named = home / "jobs" / "BROKEN-2"
@@ -846,4 +988,4 @@ def test_a_recording_a_rip_that_cant_be_read_may_use_stays_when_a_rip_of_it_is_d
 def test_a_plan_from_before_marked_clicks_has_none():
     """Version 6 keeps the clicks marked by hand. A version 5 plan reads with none, and cleans as it did."""
     plan = Plan.from_dict(fixture("plan-v5.json"))
-    assert plan.marks == [] and plan.version == migrate.PLAN_VERSION and plan.marked() == []
+    assert plan.marks == [] and plan.to_dict()["version"] == migrate.PLAN_VERSION and plan.marked() == []

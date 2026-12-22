@@ -1,6 +1,7 @@
 """What's made: each format at its bit depth, rate and tags; the level; the names; files left behind; the
 cue sheet beside the recording."""
 
+import dataclasses
 import json
 import os
 import shutil
@@ -341,15 +342,18 @@ def test_a_plan_from_before_still_makes_mp3s(job):
     """A plan as the first release saved it (version 3), with none of what later ones added, still makes its files."""
     job.output = OutputSpec(folder="Vinyl Rips {date}")
     plan = pipeline.analyse(job, offline())
-    d = plan.to_dict()
-    d["version"] = 3
-    for added in ("marks", "wow", "speed_readings"):
-        del d[added]
-    for added in ("fix_wow", "fix_speed", "speed"):
-        del d["options"][added]
+    d = json.loads((Path(__file__).parent / "fixtures" / "plan-v3.json").read_text())
+    assert d["version"] == 3
+    d |= {"recording": str(plan.recording), "checksum": plan.checksum, "info": plan.info, "stages": [], "gap": None}
+    d["options"] |= {"audio": str(plan.recording), "out_root": str(job.out_root), "clean": None,
+                     "output": dataclasses.asdict(job.output)}
+    d["report"]["chain"] = []
+    for row, it in zip(d["items"], plan.items):
+        row["segment"] = dataclasses.asdict(it.segment)
     d["items"][0]["files"] = {"mp3": str(job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3")}
     old = Plan.from_dict(d)
-    assert old.version == migrate.PLAN_VERSION and old.options.output == OutputSpec(folder="Vinyl Rips {date}")
+    assert old.to_dict()["version"] == migrate.PLAN_VERSION
+    assert old.options.output == OutputSpec(folder="Vinyl Rips {date}")
     assert old.items[0].files == {"mp3": job.out_root / "Vinyl Rips x" / "TEST Artist - First.mp3"}
     out = pipeline.render(old)
     assert sorted(p.name for p in out.glob("*.mp3")) == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]

@@ -3,6 +3,20 @@
 Between the two it can be saved as JSON, looked at, and edited (a split moved, a tag corrected), so a
 person can review the work before anything is encoded. The CLI runs both halves back to back.
 
+It's saved in four parts, by where each thing comes from:
+
+- `measured`: what ID tracks found. The recordings, the releases as they were found, the tracks and which release's
+  each is, the sides, the checks. Nothing but ID'ing the tracks writes it.
+- `decided`: what the person chose. The settings, the starts and ends and track changes set by hand, the tags, the
+  checks dealt with, the clicks marked. An edit changes this alone.
+- `derived`: worked out from those two, again after each edit that bears on it. Where each track is, the cleanup's
+  stages. Kept so that a rip opens without the recording being read.
+- `made`: what the last make of the files did.
+
+What's decided or derived about a track is kept by the track's id, so it's still that track's if the measured part is
+replaced, or the tracks are in another order. In memory they're put together: a track (`Item`) has its segment, its
+tags and its files.
+
 A plan is read, shown, changed and saved without the code that works on the sound (numpy, scipy and what's built on them:
 see sound_code.py). Only the methods that look at the recording itself, as an edge or a mark is set, or a cleanup planned,
 load it, so they import it themselves.
@@ -41,6 +55,11 @@ FYI = frozenset({"preview", "limit_cap", "loudness"})
 PLACED_BY_EDGES = ("cut_off", "not_found")
 
 NO_GENRE = "genre"       # what a check of kind "release" is about, when the release has no genre
+# What a track (`Item`) has from ID'ing it (with its release's own track), and from the last make of its files.
+MEASURED = ("id", "title", "artist", "album", "listed", "catno", "release_id", "recording", "side")
+MADE = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter", "limiting_db",
+        "cap_hit")
+MADE_REPORT = ("checks", "notes", "chain", "cleanup_notes")
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
@@ -84,6 +103,8 @@ class Item:
     catno: str = ""                 # catalogue number, if the tracklist gives one
     release_id: str = ""
     track: Track | None = None
+    recording: str = ""             # the recording it's a stretch of: its checksum
+    side: str | None = None         # the side it's on: its id
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
     files: dict[str, Path] = field(default_factory=dict)    # format → its file, in the order the formats were chosen
@@ -115,6 +136,43 @@ class Item:
     @property
     def out_artist(self) -> str:
         return self.tags.get("artist") or (self.track.artist if self.track else self.artist)
+
+
+@dataclass
+class Recording:
+    """A recording a rip is of, and its place in the rip's one timeline. (Every rip is of one, for now.)"""
+    path: Path
+    checksum: str
+    length: float               # (s)
+    sample_rate: int
+    channels: int
+    bits: int | None = None     # None: a lossy file has none
+    codec: str = ""
+    at: float = 0.0             # where it starts in the rip's timeline (s)
+    named: str = ""             # its file's name as its tracks were ID'd: the report's heading, wherever it's moved since
+
+    @staticmethod
+    def of(path: Path, checksum: str, info: dict) -> "Recording":
+        """`info`: what audio.probe says of it."""
+        return Recording(path, checksum, info["duration"], info["sample_rate"], info["channels"], info["bits"],
+                         info["codec"], named=path.name)
+
+    @property
+    def info(self) -> dict:
+        """What audio.probe said of it."""
+        return {"sample_rate": self.sample_rate, "channels": self.channels, "duration": self.length, "bits": self.bits,
+                "codec": self.codec}
+
+
+@dataclass
+class Side:
+    """One side of a record, measured once: each of its tracks points at it (`Item.side`)."""
+    id: str
+    name: str                       # "A", "B", … (or "1", "2" with no positions to go by), or "" for the only one
+    recording: str                  # the recording it's on: its checksum
+    span: tuple[float, float]       # (s, recording time) its first track's start to its last's end, as they were found
+    wow: WowReading | None = None           # its once-a-turn wow, where it was measured
+    speed: SpeedReading | None = None       # the turntable's speed, from its locked groove, where it had one
 
 
 @dataclass
@@ -209,35 +267,101 @@ class Report:
 
 @dataclass
 class Plan:
-    recording: Path
-    checksum: str
-    info: dict
+    recordings: list[Recording]
     date: str
     options: Options
     items: list[Item]
-    releases: dict[str, Release]
+    found: dict[str, Release]       # the releases, as they were found
     report: Report
     unrecorded: list[str]
     stages: list[Stage]
     gap: tuple[float, float] | None
-    # Where the recording's cached files are. Saved, but a saved plan works them out again (`from_dict`), as the cache
-    # may have been emptied, or be in another place, since; `analysis` and `peaks` make the files again if so.
-    cache: Path
-    analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
-    peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
+    sides: list[Side] = field(default_factory=list)
+    # The times set by hand (these, and a track's trim_in and trim_out) are in seconds from where the recording was
+    # started from (`offset`), as the segments are, and are kept to the last digit: a cut never moves by saving it.
     overrides: dict[str, float] = field(default_factory=dict)   # track changes moved by hand: the id of the track
-    #                                                             before → when it is (s, analysed audio)
+    #                                                             before → when it is
+    release_edits: dict[str, dict[str, str]] = field(default_factory=dict)   # what was changed of a release: its key →
+    #                                                             artist, album, year, genre, or art_file (a cover chosen)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
     noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
-    wow: list[WowReading] = field(default_factory=list)      # each side's once-a-turn wow, where it was measured
-    speed_readings: list[SpeedReading] = field(default_factory=list)   # the turntable's speed, from each locked groove
-    version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
+    releases: dict[str, Release] = field(init=False)      # those found, with what was changed of them
+
+    def __post_init__(self) -> None:
+        self.releases = {key: dataclasses.replace(rel) for key, rel in self.found.items()}
+        for key, edits in self.release_edits.items():
+            for name, value in edits.items():
+                setattr(self.releases[key], name, Path(value) if name == "art_file" else value)
+
+    # --- the recording ------------------------------------------------------------------------------
+    # The one place that takes a rip to be of one recording: what reads the sound asks here for it.
+
+    @property
+    def recording(self) -> Path:
+        return self.recordings[0].path
+
+    @property
+    def checksum(self) -> str:
+        return self.recordings[0].checksum
+
+    @property
+    def info(self) -> dict:
+        """What audio.probe said of the recording."""
+        return self.recordings[0].info
+
+    @property
+    def cache(self) -> Path:
+        """The folder of the recording's cached files. It isn't saved: the cache may be emptied, or be in another
+        place, at any time; `analysis` and `peaks` make the files again if so."""
+        return paths.cache_folder(self.checksum)
+
+    @property
+    def analysis_file(self) -> Path:
+        """The mono 8 kHz analysis copy (.npy)."""
+        return paths.analysis_files(self.cache, self.offset)[0]
+
+    @property
+    def peaks_file(self) -> Path:
+        """Waveform peaks for drawing (.npy)."""
+        return paths.analysis_files(self.cache, self.offset)[1]
 
     @property
     def offset(self) -> float:
         return self.options.start
+
+    # --- the sides' readings --------------------------------------------------------------------------
+
+    @property
+    def wow(self) -> list[WowReading]:
+        """Each side's once-a-turn wow, where it was measured."""
+        return [s.wow for s in self.sides if s.wow]
+
+    @wow.setter
+    def wow(self, readings: list[WowReading]) -> None:
+        self._read("wow", readings)
+
+    @property
+    def speed_readings(self) -> list[SpeedReading]:
+        """The turntable's speed, from each side's locked groove."""
+        return [s.speed for s in self.sides if s.speed]
+
+    @speed_readings.setter
+    def speed_readings(self, readings: list[SpeedReading]) -> None:
+        self._read("speed", readings)
+
+    def _read(self, what: str, readings: list) -> None:
+        """Put `readings` on their sides, by name, in place of what's there."""
+        named = {r.side: r for r in readings}
+        for side in self.sides:
+            setattr(side, what, named.pop(side.name, None))
+        if named:
+            raise ValueError(f"There's no side {', '.join(map(repr, named))}.")
+
+    def side_of(self, index: int) -> Side | None:
+        """The side track `index` is on."""
+        return next((s for s in self.sides if s.id == self.items[index].side), None)
 
     @property
     def base_name(self) -> str:
@@ -316,7 +440,7 @@ class Plan:
     def _cached(self, peaks_only: bool):
         from .sound_code import recording_cache
         wanted = self.peaks_file if peaks_only else self.analysis_file
-        if not (wanted and wanted.exists()) and not self.recording.is_file():
+        if not wanted.exists() and not self.recording.is_file():
             raise LeadertapeError(f"Can't find “{self.recording.name}”.")
         self.cache.mkdir(parents=True, exist_ok=True)
         return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
@@ -345,8 +469,6 @@ class Plan:
         if not before + 1 < t < after - 1:
             raise LeadertapeError(f"{format_time(time_in_recording)} isn't between the two tracks' music.")
         self.overrides[self.items[index].id] = t
-        if doubt := self.report.find("split", self.items[index].id):
-            self.report.settled.add(doubt.id)
         self.resegment()
 
     def track_bounds(self, index: int) -> tuple[float, float]:
@@ -420,6 +542,8 @@ class Plan:
         for it, seg in zip(self.items, segments):
             it.segment = seg
         self.report.checks = [c for c in self.report.checks if c.kind != "cut_off"]
+        # One moved by hand is where the person wants it.
+        self.report.settled |= {c.id for c in self.report.checks if c.kind == "split" and c.track in self.overrides}
         for i, it in enumerate(self.items):
             self._apply_trim(i)
             # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
@@ -594,10 +718,9 @@ class Plan:
         return [r for r in self.wow if r.fixable]
 
     def wow_of(self, index: int) -> WowReading | None:
-        """The reading of the side track `index` is on: the one whose stretch its middle is in."""
-        seg = self.items[index].segment
-        mid = self.offset + (seg.cut_start + seg.cut_end) / 2
-        return next((r for r in self.wow if r.span[0] <= mid <= r.span[1]), None)
+        """The reading of the side track `index` is on."""
+        side = self.side_of(index)
+        return side.wow if side else None
 
     def time_map(self, index: int) -> "TimeMap | None":
         """How track `index` is resampled as it's made: by the turntable's speed when that's being corrected, and
@@ -622,9 +745,8 @@ class Plan:
         agreed = agreed_speed(self.speed_readings)
         if agreed is not None:
             return agreed
-        seg = self.items[index].segment
-        mid = self.offset + (seg.cut_start + seg.cut_end) / 2
-        return next((r.speed for r in self.speed_readings if r.span[0] <= mid <= r.span[1]), None)
+        side = self.side_of(index)
+        return side.speed.speed if side and side.speed else None
 
     def speed_fix(self, index: int) -> float | None:
         """The speed track `index` is corrected by, as it's made: when the correction is on, and it's off by enough
@@ -693,10 +815,10 @@ class Plan:
                     it.tags[key] = value
                 else:
                     it.tags.pop(key, None)
-            elif key in ("album", "year", "genre"):
-                setattr(rel, key, value)
-            elif key == "album_artist":
-                rel.artist = value
+            elif key in ("album", "year", "genre", "album_artist"):
+                name = "artist" if key == "album_artist" else key
+                setattr(rel, name, value)
+                self.release_edits.setdefault(it.release_id, {})[name] = value
             else:
                 raise LeadertapeError(f"Unknown tag {key!r}.")
         if rel.genre:
@@ -705,10 +827,11 @@ class Plan:
     def set_cover(self, key: str, path: Path | None) -> None:
         """Tag release `key`'s files with the image at `path`, as it is, or (None) with the release's own cover
         again. Choosing one settles the warnings that it had none, or that its own couldn't be had."""
-        rel = self.releases[key]
-        rel.art_file = path
+        self.releases[key].art_file = path
         if path is None:
+            self.release_edits.get(key, {}).pop("art_file", None)
             return
+        self.release_edits.setdefault(key, {})["art_file"] = str(path)
         self._settle_release("art", "", lambda release: release == key or len(self.releases) == 1)
 
     def _genre_given(self, key: str) -> None:
@@ -726,37 +849,78 @@ class Plan:
     # --- saving ------------------------------------------------------------------------------------
 
     def to_dict(self) -> dict:
-        d = _dump(self)
-        keys = list(self.releases)
-        for it, row in zip(self.items, d["items"]):
-            row["track"] = None
-            if it.track is not None:
-                rel = self.releases[it.release_id]
-                row["track"] = {"release_id": it.release_id,
-                                "index": next(i for i, t in enumerate(rel.tracks) if t is it.track)}
-        d["release_order"] = keys
-        if (clean := d["options"]["clean"]) and clean["tracks"] is not None:
-            clean["tracks"] = [it.id for n, it in enumerate(self.items, 1) if n in clean["tracks"]]
-        return d
+        """The plan as it's saved: its four parts (see the top of this file)."""
+        measured, derived = [], []
+        for place, c in enumerate(self.report.checks):    # (whether a track is cut off follows its edges)
+            if c.kind == "cut_off":
+                derived.append({"place": place, **_dump(c)})
+            else:
+                measured.append(c)
+        options = _dump(self.options)
+        del options["audio"]                              # (the recording's)
+        if self.options.clean and self.options.clean.tracks is not None:
+            options["clean"]["tracks"] = [it.id for n, it in enumerate(self.items, 1) if n in self.options.clean.tracks]
+        trims = {it.id: {"start": it.trim_in, "end": it.trim_out} for it in self.items}
+        return _dump({
+            "version": migrate.PLAN_VERSION,
+            "measured": {
+                "started": self.started, "date": self.date, "recordings": self.recordings,
+                "releases": self.found,
+                "tracks": [{**{name: getattr(it, name) for name in MEASURED},
+                            "release_track": it.track and next(
+                                n for n, t in enumerate(self.found[it.release_id].tracks) if t is it.track)}
+                           for it in self.items],
+                "sides": self.sides, "unrecorded": self.unrecorded, "checks": measured,
+                "notes": self.report.notes},
+            "decided": {
+                "options": options, "splits": self.overrides,
+                "trims": {i: t for i, t in trims.items() if any(edge is not None for edge in t.values())},
+                "tags": {it.id: it.tags for it in self.items if it.tags},
+                "releases": {key: edits for key, edits in self.release_edits.items() if edits},
+                "settled": sorted(self.report.settled), "marks": self.marks},
+            "derived": {
+                "segments": {it.id: it.segment for it in self.items}, "cut_off": derived,
+                "stages": self.stages, "gap": self.gap, "noise": self.noise,
+                "chain": self.report.chain, "cleanup_notes": self.report.cleanup_notes},
+            "made": {
+                "tracks": {it.id: {name: getattr(it, name) for name in MADE} for it in self.items},
+                "report": self.result and {name: getattr(self.result, name) for name in MADE_REPORT},
+            } if self.result or any(it.files for it in self.items) else None,
+        })
 
     @classmethod
     def from_dict(cls, d: dict) -> "Plan":
         d = migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "rip",    # (a rip, as the person knows it)
                             migrate.PLAN_OLDEST)
-        refs = [row.get("track") for row in d["items"]]
-        d = {**d, "items": [{**row, "track": None} for row in d["items"]]}
-        plan = _load(cls, d)
-        for it, ref in zip(plan.items, refs):
-            if ref:
-                it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
-        if (clean := plan.options.clean) and clean.tracks is not None:       # (0: none of the tracks there are)
-            clean.tracks = {n for n, it in enumerate(plan.items, 1) if it.id in clean.tracks} or {0}
-        if plan.result:
-            plan.result.settled = plan.report.settled
-        # The cache as it is now, not as it was when the plan was saved: the saved paths aren't read
-        plan.cache = paths.cache_folder(plan.checksum)
-        plan.analysis_file, plan.peaks_file = paths.analysis_files(plan.cache, plan.offset)
-        return plan
+        measured, decided, derived, made = d["measured"], d["decided"], d["derived"], d["made"]
+        recordings = _load(list[Recording], measured["recordings"])
+        found = _load(dict[str, Release], measured["releases"])
+        items = []
+        for row in measured["tracks"]:
+            trim = decided["trims"].get(row["id"], {})
+            it = _load(Item, {**row, "segment": derived["segments"].get(row["id"]), "trim_in": trim.get("start"),
+                              "trim_out": trim.get("end"), "tags": decided["tags"].get(row["id"], {}),
+                              **(made["tracks"].get(row["id"], {}) if made else {})})
+            if row["release_track"] is not None:
+                it.track = found[it.release_id].tracks[row["release_track"]]
+            items.append(it)
+        options = _load(Options, {**decided["options"], "audio": recordings[0].path})
+        if (clean := options.clean) and clean.tracks is not None:            # (0: none of the tracks there are)
+            clean.tracks = {n for n, it in enumerate(items, 1) if it.id in clean.tracks} or {0}
+        report = Report(checks=_load(list[Check], measured["checks"]), notes=measured["notes"], chain=derived["chain"],
+                        cleanup_notes=derived["cleanup_notes"], settled=set(decided["settled"]))
+        for c in derived["cut_off"]:
+            report.checks.insert(c["place"], _load(Check, c))
+        result = _load(Report, made["report"]) if made else None
+        if result:
+            result.settled = report.settled
+        return cls(recordings=recordings, date=measured["date"], options=options, items=items, found=found,
+                   report=report, unrecorded=measured["unrecorded"], stages=_load(list[Stage], derived["stages"]),
+                   gap=_load(tuple[float, float], derived["gap"]), sides=_load(list[Side], measured["sides"]),
+                   overrides=_load(dict[str, float], decided["splits"]),
+                   release_edits={key: e for key, e in decided["releases"].items() if key in found}, result=result,
+                   noise=_load(NoiseMap, derived["noise"]), marks=_load(list[Mark], decided["marks"]),
+                   started=measured["started"])
 
     def save(self, path: Path) -> None:
         tmp = path.with_suffix(".tmp")

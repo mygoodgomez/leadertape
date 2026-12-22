@@ -1,0 +1,718 @@
+{
+ "saved_by": "1.0.1",
+ "plan": {
+  "recording": "/TEST/inbox/TEST recording.aif",
+  "checksum": "7d23c1da2eb328c6b49b0aa1a0ca67cd42ac301936efc5ba46ab04afbc570d9b",
+  "info": {
+   "sample_rate": 16000,
+   "channels": 2,
+   "duration": 127.5,
+   "bits": 16,
+   "codec": "pcm_s16be"
+  },
+  "date": "2026-12-03",
+  "options": {
+   "audio": "/TEST/inbox/TEST recording.aif",
+   "tracklist_file": "/TEST/home/jobs/20261222-021246-45b880/tracklist/tracklist.txt",
+   "tracklist_text": null,
+   "start": 0.337,
+   "out_root": "/TEST/out",
+   "dry_run": false,
+   "notify": false,
+   "refresh": false,
+   "clean": {
+    "derumble": true,
+    "declick": "strong",
+    "decrackle": null,
+    "dehiss": null,
+    "mono_bass": null,
+    "tracks": [
+     1,
+     3
+    ]
+   },
+   "loud": null,
+   "eq": {
+    "low_shelf_hz": 100.0,
+    "low_shelf_db": 0.0,
+    "bell_hz": 3000.0,
+    "bell_db": 0.0,
+    "bell_q": 1.0,
+    "high_shelf_hz": 11000.0,
+    "high_shelf_db": -4.0
+   },
+   "keep_removed": false,
+   "output": {
+    "formats": [
+     "mp3"
+    ],
+    "mp3": "320",
+    "bits": 24,
+    "rate": "source",
+    "level": "peak",
+    "name": "{artist} - {title}",
+    "folder": "{album_artist} - {album}",
+    "archive": false
+   }
+  },
+  "items": [
+   {
+    "title": "First",
+    "artist": "TEST Artist",
+    "album": "TEST EP",
+    "screen_time": 35.0,
+    "screen_app": "other",
+    "catno": "",
+    "release_id": "TEST Artist — TEST EP",
+    "track": {
+     "release_id": "TEST Artist — TEST EP",
+     "index": 0
+    },
+    "match": null,
+    "segment": {
+     "music_start": 0.9964999999999999,
+     "music_end": 35.67,
+     "cut_start": 0.9964999999999999,
+     "cut_end": 35.87,
+     "reference": 35.0,
+     "split_after": {
+      "time": 35.96,
+      "level": -37.83640014026964
+     },
+     "candidates": [
+      {
+       "time": 35.96,
+       "level": -37.83640014026964
+      },
+      {
+       "time": 27.22,
+       "level": -13.443946525936726
+      },
+      {
+       "time": 18.95,
+       "level": -13.425300156844841
+      },
+      {
+       "time": 30.6,
+       "level": -13.423426526422567
+      }
+     ],
+     "flags": [
+      "there's no clear gap, so the tracks may run into each other"
+     ],
+     "abrupt_end": true
+    },
+    "tags": {
+     "title": "First (Edit)"
+    },
+    "files": {},
+    "gain": 0.0,
+    "out_peak": null,
+    "out_lufs": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "lufs_before": null,
+    "limiter": "",
+    "limiting_db": 0.0,
+    "cap_hit": false,
+    "trim_in": 0.9964999999999999,
+    "trim_out": null
+   },
+   {
+    "title": "Second",
+    "artist": "TEST Artist",
+    "album": "TEST EP",
+    "screen_time": 20.0,
+    "screen_app": "other",
+    "catno": "",
+    "release_id": "TEST Artist — TEST EP",
+    "track": {
+     "release_id": "TEST Artist — TEST EP",
+     "index": 1
+    },
+    "match": null,
+    "segment": {
+     "music_start": 37.16,
+     "music_end": 57.19,
+     "cut_start": 36.96,
+     "cut_end": 57.39,
+     "reference": 20.0,
+     "split_after": {
+      "time": 65.2,
+      "level": -96.92925475854923
+     },
+     "candidates": [
+      {
+       "time": 65.2,
+       "level": -96.92925475854923
+      },
+      {
+       "time": 62.29,
+       "level": -96.83297008163647
+      },
+      {
+       "time": 68.37,
+       "level": -96.82454827356244
+      },
+      {
+       "time": 60.29,
+       "level": -75.60525808678379
+      }
+     ],
+     "flags": [],
+     "abrupt_end": true
+    },
+    "tags": {},
+    "files": {},
+    "gain": 0.0,
+    "out_peak": null,
+    "out_lufs": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "lufs_before": null,
+    "limiter": "",
+    "limiting_db": 0.0,
+    "cap_hit": false,
+    "trim_in": null,
+    "trim_out": null
+   },
+   {
+    "title": "Third",
+    "artist": "TEST Artist",
+    "album": "TEST EP",
+    "screen_time": 30.0,
+    "screen_app": "other",
+    "catno": "",
+    "release_id": "TEST Artist — TEST EP",
+    "track": {
+     "release_id": "TEST Artist — TEST EP",
+     "index": 2
+    },
+    "match": null,
+    "segment": {
+     "music_start": 72.16,
+     "music_end": 95.27,
+     "cut_start": 71.96,
+     "cut_end": 95.27,
+     "reference": 30.0,
+     "split_after": {
+      "time": 95.27,
+      "level": -13.347588089900855
+     },
+     "candidates": [
+      {
+       "time": 104.42,
+       "level": -70.05573057837125
+      },
+      {
+       "time": 102.42,
+       "level": -56.735058679274985
+      },
+      {
+       "time": 100.32,
+       "level": -13.470143095053924
+      },
+      {
+       "time": 87.27,
+       "level": -13.46030687429091
+      }
+     ],
+     "flags": [
+      "other spots almost as quiet, at 1:41, 1:43 and 1:45, could be the change",
+      "there's no clear gap, so the tracks may run into each other"
+     ],
+     "abrupt_end": true
+    },
+    "tags": {},
+    "files": {},
+    "gain": 0.0,
+    "out_peak": null,
+    "out_lufs": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "lufs_before": null,
+    "limiter": "",
+    "limiting_db": 0.0,
+    "cap_hit": false,
+    "trim_in": null,
+    "trim_out": null
+   },
+   {
+    "title": "Third",
+    "artist": "TEST Artist",
+    "album": "TEST EP",
+    "screen_time": 20.0,
+    "screen_app": "other",
+    "catno": "",
+    "release_id": "TEST Artist — TEST EP",
+    "track": {
+     "release_id": "TEST Artist — TEST EP",
+     "index": 2
+    },
+    "match": null,
+    "segment": {
+     "music_start": 95.27,
+     "music_end": 115.863,
+     "cut_start": 95.27,
+     "cut_end": 115.863,
+     "reference": 30.0,
+     "split_after": null,
+     "candidates": [],
+     "flags": [],
+     "abrupt_end": false
+    },
+    "tags": {},
+    "files": {},
+    "gain": 0.0,
+    "out_peak": null,
+    "out_lufs": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "lufs_before": null,
+    "limiter": "",
+    "limiting_db": 0.0,
+    "cap_hit": false,
+    "trim_in": null,
+    "trim_out": 115.863
+   }
+  ],
+  "releases": {
+   "TEST Artist — TEST EP": {
+    "artist": "TEST Artist",
+    "album": "TEST EP",
+    "year": "",
+    "genre": "Techno",
+    "total": 0,
+    "tracks": [
+     {
+      "number": 0,
+      "title": "First",
+      "artist": "TEST Artist",
+      "duration": 35.0,
+      "clip_url": null,
+      "position": ""
+     },
+     {
+      "number": 0,
+      "title": "Second",
+      "artist": "TEST Artist",
+      "duration": 20.0,
+      "clip_url": null,
+      "position": ""
+     },
+     {
+      "number": 0,
+      "title": "Third",
+      "artist": "TEST Artist",
+      "duration": 30.0,
+      "clip_url": null,
+      "position": ""
+     },
+     {
+      "number": 0,
+      "title": "Third",
+      "artist": "TEST Artist",
+      "duration": 20.0,
+      "clip_url": null,
+      "position": ""
+     }
+    ],
+    "art_url": null,
+    "source": "tracklist",
+    "source_url": null,
+    "label": null,
+    "style_hints": [],
+    "format": "",
+    "art_file": null
+   }
+  },
+  "report": {
+   "warnings": [
+    "TEST EP wasn't found on TEST MusicBrainz, so it's tagged from the tracklist alone. Add its Bandcamp or Apple Music link to the release info to fill in the rest.",
+    "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30)."
+   ],
+   "notes": [
+    "No Discogs token is set, so Discogs wasn't searched. A free token lets Leadertape find vinyl-only releases by itself (see the README).",
+    "TEST EP has no preview audio, so its tracks were placed by their lengths and the gaps between them."
+   ],
+   "uncertain": [],
+   "discogs_hint_given": true,
+   "chain": [
+    "declick (Leadertape: threshold_db 16.0)",
+    "derumble (Leadertape: cutoff_hz 20, order 8)",
+    "cleaned tracks: 1, 3"
+   ],
+   "cleanup_notes": [],
+   "cut_off": {
+    "2": "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30)."
+   },
+   "split_doubts": {},
+   "checks": {
+    "TEST EP wasn't found on TEST MusicBrainz, so it's tagged from the tracklist alone. Add its Bandcamp or Apple Music link to the release info to fill in the rest.": {
+     "kind": "release",
+     "track": null,
+     "made": false,
+     "at": null
+    },
+    "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30).": {
+     "kind": "cut_off",
+     "track": 2,
+     "made": false,
+     "at": null
+    }
+   },
+   "settled": [
+    [
+     "cut_off",
+     0
+    ],
+    [
+     "cut_off",
+     3
+    ],
+    [
+     "not_found",
+     0
+    ],
+    [
+     "not_found",
+     3
+    ],
+    [
+     "split",
+     0
+    ]
+   ]
+  },
+  "unrecorded": [
+   "TEST Artist – TEST EP: Third"
+  ],
+  "stages": [
+   {
+    "step": "declick",
+    "engine": "targeted",
+    "params": {
+     "threshold_db": 16.0
+    }
+   },
+   {
+    "step": "derumble",
+    "engine": "fir",
+    "params": {
+     "cutoff_hz": 20,
+     "order": 8
+    }
+   }
+  ],
+  "gap": null,
+  "cache": "/TEST/cache/7d23c1da2eb328c6",
+  "analysis_file": "/TEST/cache/7d23c1da2eb328c6/analysis-0.337.npy",
+  "peaks_file": "/TEST/cache/7d23c1da2eb328c6/peaks-0.337.npy",
+  "overrides": {
+   "2": 95.273
+  },
+  "result": null,
+  "version": 3,
+  "started": 1796339508.357475,
+  "release_order": [
+   "TEST Artist — TEST EP"
+  ]
+ },
+ "page": {
+  "recording": "TEST recording.aif",
+  "duration": 127.5,
+  "sample_rate": 16000,
+  "start": 0.337,
+  "releases": [
+   {
+    "id": "TEST Artist — TEST EP",
+    "artist": "TEST Artist",
+    "album": "TEST EP",
+    "year": "",
+    "genre": "Techno",
+    "label": null,
+    "art_url": null,
+    "art_full_url": null,
+    "cover": null,
+    "source": "tracklist",
+    "source_url": null,
+    "total": 0,
+    "catno": null,
+    "missing": [
+     {
+      "position": "",
+      "number": 0,
+      "title": "Third",
+      "length": 20.0
+     }
+    ]
+   }
+  ],
+  "tracks": [
+   {
+    "index": 0,
+    "release": "TEST Artist — TEST EP",
+    "position": "",
+    "number": 0,
+    "title": "First (Edit)",
+    "artist": "TEST Artist",
+    "starts_at": 1.3335,
+    "ends_at": 36.207,
+    "starts_at_text": "0:01.333",
+    "length": 34.8735,
+    "length_text": "0:34",
+    "vs_release": -0.12650000000000006,
+    "found_by_preview": false,
+    "has_preview": false,
+    "file": null,
+    "format": null,
+    "size": 0,
+    "lufs": null,
+    "true_peak": null,
+    "gain": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "cap_hit": false,
+    "music_start": 1.3335,
+    "music_end": 36.007000000000005,
+    "split_after": {
+     "index": 0,
+     "time": 36.297000000000004,
+     "flagged": false,
+     "doubt": null,
+     "reasons": [
+      "there's no clear gap, so the tracks may run into each other"
+     ],
+     "candidates": [
+      19.29,
+      27.56,
+      30.94
+     ],
+     "moved": false
+    },
+    "cut_off": null,
+    "checks": [],
+    "start_set": true,
+    "end_set": false,
+    "min_start": 0.337,
+    "max_end": 36.297000000000004,
+    "edited": [
+     "title"
+    ]
+   },
+   {
+    "index": 1,
+    "release": "TEST Artist — TEST EP",
+    "position": "",
+    "number": 0,
+    "title": "Second",
+    "artist": "TEST Artist",
+    "starts_at": 37.297000000000004,
+    "ends_at": 57.727000000000004,
+    "starts_at_text": "0:37.297",
+    "length": 20.43,
+    "length_text": "0:20",
+    "vs_release": 0.4299999999999997,
+    "found_by_preview": false,
+    "has_preview": false,
+    "file": null,
+    "format": null,
+    "size": 0,
+    "lufs": null,
+    "true_peak": null,
+    "gain": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "cap_hit": false,
+    "music_start": 37.497,
+    "music_end": 57.527,
+    "split_after": {
+     "index": 1,
+     "time": 65.537,
+     "flagged": false,
+     "doubt": null,
+     "reasons": [],
+     "candidates": [
+      60.63,
+      62.63,
+      68.71
+     ],
+     "moved": false
+    },
+    "cut_off": null,
+    "checks": [],
+    "start_set": false,
+    "end_set": false,
+    "min_start": 36.297000000000004,
+    "max_end": 65.537,
+    "edited": []
+   },
+   {
+    "index": 2,
+    "release": "TEST Artist — TEST EP",
+    "position": "",
+    "number": 0,
+    "title": "Third",
+    "artist": "TEST Artist",
+    "starts_at": 72.297,
+    "ends_at": 95.607,
+    "starts_at_text": "1:12.297",
+    "length": 23.310000000000002,
+    "length_text": "0:23",
+    "vs_release": -6.689999999999998,
+    "found_by_preview": false,
+    "has_preview": false,
+    "file": null,
+    "format": null,
+    "size": 0,
+    "lufs": null,
+    "true_peak": null,
+    "gain": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "cap_hit": false,
+    "music_start": 72.497,
+    "music_end": 95.607,
+    "split_after": {
+     "index": 2,
+     "time": 95.607,
+     "flagged": false,
+     "doubt": null,
+     "reasons": [
+      "other spots almost as quiet, at 1:41, 1:43 and 1:45, could be the change",
+      "there's no clear gap, so the tracks may run into each other"
+     ],
+     "candidates": [
+      87.61,
+      100.66,
+      102.76,
+      104.76
+     ],
+     "moved": true
+    },
+    "cut_off": "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30).",
+    "checks": [
+     "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30)."
+    ],
+    "start_set": false,
+    "end_set": false,
+    "min_start": 65.537,
+    "max_end": 95.607,
+    "edited": []
+   },
+   {
+    "index": 3,
+    "release": "TEST Artist — TEST EP",
+    "position": "",
+    "number": 0,
+    "title": "Third",
+    "artist": "TEST Artist",
+    "starts_at": 95.607,
+    "ends_at": 116.2,
+    "starts_at_text": "1:35.607",
+    "length": 20.593000000000004,
+    "length_text": "0:20",
+    "vs_release": -9.406999999999996,
+    "found_by_preview": false,
+    "has_preview": false,
+    "file": null,
+    "format": null,
+    "size": 0,
+    "lufs": null,
+    "true_peak": null,
+    "gain": null,
+    "cleaned": false,
+    "clean_stats": null,
+    "cap_hit": false,
+    "music_start": 95.607,
+    "music_end": 116.2,
+    "split_after": null,
+    "cut_off": null,
+    "checks": [],
+    "start_set": false,
+    "end_set": true,
+    "min_start": 95.607,
+    "max_end": 127.5,
+    "edited": []
+   }
+  ],
+  "checks": [
+   {
+    "text": "TEST EP wasn't found on TEST MusicBrainz, so it's tagged from the tracklist alone. Add its Bandcamp or Apple Music link to the release info to fill in the rest.",
+    "kind": "release",
+    "track": null,
+    "at": null
+   },
+   {
+    "text": "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30).",
+    "kind": "cut_off",
+    "track": 2,
+    "at": null
+   }
+  ],
+  "made": false,
+  "files_word": "MP3s",
+  "making": "MP3 (320 kbps)",
+  "first_file": "/TEST/out/TEST Artist - TEST EP/TEST Artist - First (Edit).mp3",
+  "report": "TEST Artist - TEST EP - Leadertape report.md",
+  "notes": [
+   "No Discogs token is set, so Discogs wasn't searched. A free token lets Leadertape find vinyl-only releases by itself (see the README).",
+   "TEST EP has no preview audio, so its tracks were placed by their lengths and the gaps between them."
+  ],
+  "unrecorded": [
+   "TEST Artist – TEST EP: Third"
+  ],
+  "chain": [
+   "declick (Leadertape: threshold_db 16.0)",
+   "derumble (Leadertape: cutoff_hz 20, order 8)",
+   "cleaned tracks: 1, 3"
+  ],
+  "cleanup": [
+   "Click repair (strong)",
+   "Rumble filter (below 20 Hz)",
+   "EQ: high shelf -4.0 dB above 11.0 kHz"
+  ],
+  "folder": "/TEST/out/TEST Artist - TEST EP",
+  "folders": [
+   {
+    "path": "/TEST/out/TEST Artist - TEST EP",
+    "file": null
+   }
+  ],
+  "settings": {
+   "clean": {
+    "derumble": true,
+    "declick": "strong",
+    "decrackle": null,
+    "dehiss": null,
+    "mono_bass": null,
+    "tracks": [
+     1,
+     3
+    ]
+   },
+   "loud": null,
+   "eq": {
+    "low_shelf_hz": 100.0,
+    "low_shelf_db": 0.0,
+    "bell_hz": 3000.0,
+    "bell_db": 0.0,
+    "bell_q": 1.0,
+    "high_shelf_hz": 11000.0,
+    "high_shelf_db": -4.0
+   },
+   "output": {
+    "formats": [
+     "mp3"
+    ],
+    "mp3": "320",
+    "bits": 24,
+    "rate": "source",
+    "level": "peak",
+    "name": "{artist} - {title}",
+    "folder": "{album_artist} - {album}",
+    "archive": false
+   }
+  }
+ }
+}

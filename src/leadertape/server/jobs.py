@@ -196,8 +196,9 @@ def recording_of(folder: Path) -> Path | None:
             return Path(name) if (name := json.loads(m[1])) else None
     with contextlib.suppress(OSError, ValueError):
         d = json.loads((folder / "plan.json").read_text())
-        if isinstance(d, dict) and isinstance(d.get("recording"), str) and d["recording"]:
-            return Path(d["recording"])
+        with contextlib.suppress(KeyError, IndexError, TypeError):
+            path = d["measured"]["recordings"][0]["path"] if "measured" in d else d["recording"]
+            return Path(path) if path else None
     return None
 
 
@@ -839,7 +840,7 @@ class JobManager:
                 path = self.folder(job_id) / name
                 with contextlib.suppress(Unreadable, migrate.OtherVersion):      # (one it can't read is left as is)
                     if p := self.load_plan(path):
-                        p.recording = found
+                        p.recordings[0].path = found
                         p.save(path)
             return job
 
