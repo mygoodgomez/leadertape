@@ -20,7 +20,7 @@
 # 5. The licences of everything in the app, in Contents/Resources/licences.
 # 6. Everything signed, inside out, with the hardened runtime: with the identity in LEADERTAPE_SIGN_IDENTITY (as
 #    `security find-identity -v -p codesigning` names it), or ad hoc when that's unset. Then check-ffmpeg.sh sees that
-#    ffmpeg and ffprobe have all they load, and start as they're signed.
+#    ffmpeg and ffprobe have all they load, start as they're signed, and have all the engine asks for.
 #
 # --check-hooks builds the shell with what only mac/check.sh needs (the compilation condition CHECK_HOOKS: main.swift
 # says what), and marks Info.plist so (LeadertapeCheckHooks). check.sh builds so; mac/install.sh and mac/release.sh

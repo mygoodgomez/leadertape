@@ -103,7 +103,8 @@ def peak_db(path: Path, start: float | None = None, end: float | None = None) ->
         args += ["-ss", f"{start:.3f}"]
     if end is not None:
         args += ["-to", f"{end:.3f}"]
-    proc = run_ffmpeg([*args, "-i", str(path), "-af",
+    # (-vn: with nothing to write, ffmpeg would decode a video or a cover in the file too, and stop if it can't.)
+    proc = run_ffmpeg([*args, "-i", str(path), "-vn", "-af",
                        "astats=measure_perchannel=none:measure_overall=Peak_level", "-f", "null", "-"])
     m = re.findall(r"Peak level dB:\s*(-?[\d.]+|-inf)", proc.stderr)
     if not m:
@@ -118,7 +119,7 @@ def loudness(path: Path, start: float | None = None, end: float | None = None) -
         args += ["-ss", f"{start:.3f}"]
     if end is not None:
         args += ["-to", f"{end:.3f}"]
-    proc = run_ffmpeg([*args, "-i", str(path), "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"])
+    proc = run_ffmpeg([*args, "-i", str(path), "-vn", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"])
     summary = proc.stderr[proc.stderr.rfind("Summary:"):]
     i = re.search(r"I:\s*(-?[\d.]+|-inf|nan) LUFS", summary)
     tp = re.search(r"True peak:\s*Peak:\s*(-?[\d.]+|-inf) dBFS", summary)
