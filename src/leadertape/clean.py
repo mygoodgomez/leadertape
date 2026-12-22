@@ -45,7 +45,8 @@ DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 
 MONO_BASS_HZ = (40.0, 300.0)                                       # where mono bass can start
 # Dehiss: how far it can turn the hiss down (dB), and how far by default. Set by ear, blind, on dance records: where a
 # difference was heard (hats in a quiet intro, two long fades), 6 dB was best and 8 next every time; 10 and 12 last,
-# and alike; elsewhere all four sounded the same.
+# and alike; elsewhere all four sounded the same. On an orchestral record (4, 6, 8 and 10 dB, nine stretches) nothing
+# was wrong at 4 or 6, and 8 and 10 were each too strong in four.
 DEHISS_DB, DEHISS_DEFAULT = (3.0, 10.0), 6.0
 
 PRESETS = {
