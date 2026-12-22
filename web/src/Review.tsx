@@ -399,7 +399,9 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
   // The track change the selected start or end is beside, when it's one to check. Shown, it takes the place
   // of the things to check when it's the only one.
   const near = selected && splits.find((sp) => sp.flagged && sp.index === (selected.edge === "end" ? selected.track : selected.track - 1));
-  const onlyNear = near && plan.checks.length === 1 && plan.checks[0].kind === "split" && plan.checks[0].track === near.index;
+  const nearCheck = near && plan.checks.find((c) => c.kind === "split" && c.track === near.index);
+  const dismissNear = () => nearCheck && edit({ dismiss: [nearCheck.id] });
+  const onlyNear = nearCheck && plan.checks.length === 1;
   // The track the review is on: the one open in the table, else the one whose start or end is selected.
   const current = editing ?? selected?.track ?? null;
   const cleaning = !!plan.settings.clean;
@@ -483,10 +485,10 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       </section>
       {error && <p role="alert" className="mt-2 text-sm text-accent-ink">{error}</p>}
 
-      {near && <ChangeToCheck split={near} tracks={plan.tracks} onDismiss={() => near.doubt && edit({ dismiss: [near.doubt] })} />}
+      {near && <ChangeToCheck split={near} tracks={plan.tracks} onDismiss={dismissNear} />}
       {!onlyNear && (
         <ToCheck plan={plan} splits={splits} onShow={showSplit} onShowEnd={showEnding} onShowAt={showMoment} onTrack={openTrack}
-          onCleanup={showCleanup} onRelease={showRelease} onDismiss={(texts) => edit({ dismiss: texts })} />
+          onCleanup={showCleanup} onRelease={showRelease} onDismiss={(ids) => edit({ dismiss: ids })} />
       )}
 
       {/* As tall as what's in it, closed by its own bottom edge. */}
@@ -654,7 +656,7 @@ interface Destination {
 
 function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup, onRelease, onDismiss }: {
   plan: Plan; splits: Split[]; onShow: (s: Split) => void; onShowEnd: (t: PlanTrack) => void; onShowAt: (t: number) => void;
-  onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (texts: string[]) => void;
+  onTrack: (i: number) => void; onCleanup: () => void; onRelease: (c: PlanCheck) => void; onDismiss: (ids: string[]) => void;
 }) {
   const [closed, setClosed] = useState<CheckKind[]>([]);     // kinds whose explanations are folded away
   const groups = (Object.keys(KINDS) as CheckKind[])
@@ -729,7 +731,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
                 <Brackets>{d.label}</Brackets>
               </button>
             )}
-            <button type="button" className={cx(BRACKETED, "leading-5")} onClick={() => onDismiss([c.text])}
+            <button type="button" className={cx(BRACKETED, "leading-5")} onClick={() => onDismiss([c.id])}
               {...help("Take this off the list")}>
               <Brackets>{c.kind === "split" ? "Looks right" : "Dismiss"}</Brackets>
             </button>
@@ -767,7 +769,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
                       const d = destination(c);
                       const t = tag(c);
                       return (
-                        <li key={c.text} className="flex flex-wrap items-start gap-x-3 gap-y-1 @2xl:col-span-3 @2xl:grid @2xl:grid-cols-subgrid">
+                        <li key={c.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 @2xl:col-span-3 @2xl:grid @2xl:grid-cols-subgrid">
                           {t}
                           {details || !t
                             ? <p className={cx("min-w-0 flex-1 basis-60 text-ink-2", !t && "@2xl:col-span-2")}>{said(c, shared)}</p>
@@ -785,7 +787,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
                   {details && shared && <p className="mt-2 text-ink-2">{shared}</p>}
                 </div>
                 <button type="button" className={cx(BRACKETED, "self-start justify-self-start text-sm @2xl:justify-self-end")}
-                  onClick={() => onDismiss(checks.map((c) => c.text))}
+                  onClick={() => onDismiss(checks.map((c) => c.id))}
                   {...help(checks.length > 1 ? "Take all of these off the list" : "Take this off the list")}>
                   <Brackets>{kind === "split" ? "Looks right" : "Dismiss"}</Brackets>
                 </button>

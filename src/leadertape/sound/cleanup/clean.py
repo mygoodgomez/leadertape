@@ -760,15 +760,16 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
     )
 
 
-def stat_warnings(s: TrackCleanStats) -> list[str]:
-    out = []
+def stat_warnings(s: TrackCleanStats) -> dict[str, str]:
+    """What there is to say of a track's cleanup: what it's about → what to say of it."""
+    out = {}
     if s.repairs_per_min > 30 and s.on_hits_pct > 50:
-        out.append(f"{s.on_hits_pct:.0f}% of the {s.repairs_per_min:.0f} repairs a minute sit on drum hits; "
-                   "the declick setting may be catching hats or claps (listen to the removed file)")
+        out["hits"] = (f"{s.on_hits_pct:.0f}% of the {s.repairs_per_min:.0f} repairs a minute sit on drum hits; "
+                       "the declick setting may be catching hats or claps (listen to the removed file)")
     if s.hf_change_db < -1.0:
-        out.append(f"8–16 kHz dropped {-s.hf_change_db:.1f} dB; the cleanup may be dulling the highs")
+        out["highs"] = f"8–16 kHz dropped {-s.hf_change_db:.1f} dB; the cleanup may be dulling the highs"
     if abs(s.lf_change_db) > 0.5:
-        out.append(f"40–60 Hz changed {s.lf_change_db:+.1f} dB; the kick and bass shouldn't change")
+        out["bass"] = f"40–60 Hz changed {s.lf_change_db:+.1f} dB; the kick and bass shouldn't change"
     return out
 
 

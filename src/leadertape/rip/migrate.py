@@ -1,7 +1,7 @@
 """Upgrades for what Leadertape saves (a rip's plan.json and job.json, and settings.json), so a newer Leadertape
 still opens older rips and settings, and an older one that meets a newer one's says so (`Newer`) and leaves them as
 they are, rather than guessing at them. Each saved document has a `version`. To change a format: bump its version
-and add a function that turns the previous version into the new one, e.g. `PLAN[8] = lambda d: {**d, "new_field":
+and add a function that turns the previous version into the new one, e.g. `PLAN[9] = lambda d: {**d, "new_field":
 ...}`. tests/fixtures/ holds a document of each version, which the tests load (tests/test_migrate.py), with a rip
 and settings of each version as an older Leadertape left them.
 
@@ -101,13 +101,218 @@ def _plan_8(d: dict) -> dict:
     return {**d, "speed_readings": [], "options": {**d.get("options", {}), "fix_speed": False, "speed": None}}
 
 
-# Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).
-PLAN_VERSION, PLAN_OLDEST = 8, 3
-PLAN: Migrations = {3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7,
-                    7: _plan_8}                                 # version n → a function from version n to n + 1
+def _plan_9(d: dict) -> dict:
+    """9: a plan is in four parts: what ID tracks measured, what the person decided, what's derived from the two, and
+    what the last make of the files did. What's kept about a track is kept by the track's own id, what's kept about a
+    track change by when it is, and things to check by an id, not by which one in a list they are, or by their words. A
+    rip is of a list of recordings: every one from before, of one. The sides are kept, with a side's readings on it.
+    What a plan had of the cache's paths is let go."""
+    items, releases, was = d["items"], d["releases"], d["options"]
+    ids, n = _track_ids(items, releases), len(items)
+    start, segments = was.get("start", 0.0), [it["segment"] for it in items]
+    report, result, recording = d["report"], d.get("result"), d["checksum"]
+    sides, on = _sides(d.get("wow", []), d.get("speed_readings", []), segments, start, recording)
 
-JOB_VERSION, JOB_OLDEST = 7, 7
-JOB: Migrations = {}
+    changes = [seg["split_after"] and start + seg["split_after"]["time"] for seg in segments[:-1]]
+    checks = _checks(report, ids, changes, releases)
+    made = _checks(result, ids, changes, releases, checks) if result else []
+    listed = {c["id"] for c in checks + made}
+
+    options = {k: v for k, v in was.items() if k != "audio"}
+    if (clean := options.get("clean")) and clean.get("tracks") is not None:
+        options["clean"] = {**clean, "tracks": [ids[i - 1] for i in sorted(clean["tracks"]) if 1 <= i <= n]}
+    info = d["info"]
+    return {
+        "measured": {
+            "started": d.get("started", 0.0), "date": d["date"],
+            "recordings": [{"path": d["recording"], "checksum": recording, "length": info["duration"],
+                            "sample_rate": info["sample_rate"], "channels": info["channels"],
+                            "bits": info.get("bits"), "codec": info.get("codec", ""), "at": 0.0,
+                            "named": Path(was["audio"]).name}],
+            # As they are now: which of it was found and which was typed since isn't told apart, but for a cover chosen.
+            "releases": {k: {**r, "art_file": None} for k, r in releases.items()},
+            "tracks": [{"id": i, "title": it["title"], "artist": it["artist"], "album": it["album"],
+                        "listed": it.get("screen_time"), "catno": it.get("catno", ""), "release_id": it["release_id"],
+                        "recording": recording, "side": side,
+                        "release_track": it["track"]["index"] if it.get("track") else None}
+                       for i, it, side in zip(ids, items, on)],
+            "sides": sides, "unrecorded": d.get("unrecorded", []),
+            "checks": [c for c in checks if c["kind"] != "cut_off"], "notes": report.get("notes", [])},
+        "decided": {
+            "options": options,
+            # One for a change that isn't there (a damaged plan's, or after the last track) moves nothing.
+            "splits": {ids[int(i)]: t for i, t in d.get("overrides", {}).items() if 0 <= int(i) < n - 1},
+            "trims": {i: {"start": it.get("trim_in"), "end": it.get("trim_out")} for i, it in zip(ids, items)
+                      if it.get("trim_in") is not None or it.get("trim_out") is not None},
+            "tags": {i: it["tags"] for i, it in zip(ids, items) if it.get("tags")},
+            "releases": {k: {"art_file": r["art_file"]} for k, r in releases.items() if r.get("art_file")},
+            "settled": sorted(_settled(report, ids, changes) - listed),           # (what's listed isn't dealt with)
+            "marks": d.get("marks", [])},
+        "derived": {
+            "segments": dict(zip(ids, segments)),
+            "cut_off": [{"place": k, **c} for k, c in enumerate(checks) if c["kind"] == "cut_off"],
+            "stages": d.get("stages", []), "gap": d.get("gap"), "noise": d.get("noise"),
+            "chain": report.get("chain", []), "cleanup_notes": report.get("cleanup_notes", [])},
+        "made": {
+            "tracks": {i: {k: it[k] for k in MADE if k in it} for i, it in zip(ids, items)},
+            "report": result and {"checks": made, "notes": result.get("notes", []), "chain": result.get("chain", []),
+                                  "cleanup_notes": result.get("cleanup_notes", [])},
+        } if result or any(it.get("files") for it in items) else None}
+
+
+# What a track had from the last make of its files, in version 8.
+MADE = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter", "limiting_db",
+        "cap_hit")
+
+
+def _sides(wow: list[dict], speeds: list[dict], segments: list[dict], start: float, recording: str
+           ) -> tuple[list[dict], list[str | None]]:
+    """The sides version 8 had a reading of, and which each track is on: the one whose stretch its middle is in, as
+    version 8 told which reading was a track's. (It kept nothing of a side with none.)"""
+    sides: list[dict] = []
+    for of, r in [("wow", r) for r in wow] + [("speed", r) for r in speeds]:
+        side = next((s for s in sides if s["span"] == r["span"]), None)
+        if side is None:
+            side = {"name": r["side"], "recording": recording, "span": r["span"], "wow": None, "speed": None}
+            sides.append(side)
+        side[of] = r
+    sides.sort(key=lambda s: s["span"][0])
+    for k, side in enumerate(sides):
+        name, n = side["name"] or "1", 1
+        side["id"] = name
+        while any(s["id"] == side["id"] for s in sides[:k]):
+            n += 1
+            side["id"] = f"{name} ({n})"
+    middles = [start + (seg["cut_start"] + seg["cut_end"]) / 2 for seg in segments]
+    return sides, [next((s["id"] for s in sides if s["span"][0] <= mid <= s["span"][1]), None) for mid in middles]
+
+
+def _settled(report: dict, ids: list[str], changes: list[float | None]) -> set[str]:
+    """The ids of the checks version 8 had as dealt with, by their kind and which track (for "split", which track
+    change) they were about. One about a track or a change there isn't is let go."""
+    out = set()
+    for kind, i in report.get("settled", []):
+        if not 0 <= i < len(ids):
+            continue
+        if kind == "split":
+            if i < len(changes) and changes[i] is not None:
+                out.add(f"split:{changes[i]:.3f}")
+        elif kind == "tracklist":
+            out |= {f"tracklist:{ids[i]}:{about}" for about in ("release", "recorded")}
+        elif kind in ("cut_off", "clipping", "dropout"):       # (any other was said of one make, or isn't said now)
+            out.add(f"{kind}:{ids[i]}")
+    return out
+
+
+def _track_ids(items: list[dict], releases: dict[str, dict]) -> list[str]:
+    """Each track's id: its release and its position there, or its title for one with no position; or, for one that isn't
+    on its release, the title it was given. A second of the same has a number."""
+    ids = []
+    for it in items:
+        release, on = it["release_id"], it.get("track")
+        if on:
+            labels = [t.get("position", "").strip() or t["title"] for t in releases[on["release_id"]]["tracks"]]
+            name, n = labels[on["index"]], labels[:on["index"] + 1].count(labels[on["index"]])
+        else:
+            name, n = f"{it['title']} (not on it)", 1
+        name = f"{release} | {name}"
+        one = name if n == 1 else f"{name} ({n})"
+        while one in ids:
+            n += 1
+            one = f"{name} ({n})"
+        ids.append(one)
+    return ids
+
+
+# Which of the things a kind of check could say this is, by version 8's words for it.
+CHECK_ABOUT = {"release": {"No genre for ": "genre", " tagged from the tracklist alone": "lookup"},
+               "art": {": the Art: line's ": "line"},
+               "channels": {" is next to silent": "silent", " quieter than the ": "balance",
+                            " wired the wrong way round": "polarity"},
+               "tracklist": {" isn't on the release at the link ": "release",
+                             " isn't in the tracklist found for ": "release",
+                             " may not be on the recording. ": "recorded"}}
+
+
+def _checks(report: dict, ids: list[str], changes: list[float | None], releases: dict[str, dict],
+            own: list[dict] | None = None) -> list[dict]:
+    """A report's uncertain track changes and warnings, each with an id. `own`: those of the plan's own report, when
+    this is its make's, which has them too."""
+    said, out, taken = report.get("checks", {}), [], {c["id"] for c in own or []}
+    places: dict[str, list[int]] = {}            # which tracks a line is about, first to last: two can read the same
+    for of in ("split_doubts", "cut_off"):
+        for i, text in sorted(report.get(of, {}).items(), key=lambda x: int(x[0])):
+            places.setdefault(text, []).append(int(i))
+    uncertain = report.get("uncertain", [])
+    for k, text in enumerate([*uncertain, *report.get("warnings", [])]):
+        c = said.get(text, {})
+        kind = "split" if k < len(uncertain) else c.get("kind", "other")
+        i = places[text].pop(0) if places.get(text) else c.get("track")
+        track = ids[i] if i is not None and 0 <= i < len(ids) else None
+        about = next((a for words, a in CHECK_ABOUT.get(kind, {}).items() if words in text), "")
+        release = _release_of(kind, about, text, releases, [o["release"] for o in out if o["text"] == text])
+        if kind == "speed" and not text.startswith("The turntable ran "):
+            about = "wrong"
+        elif kind == "wow" and text.startswith("Side ") and "'s record is off-centre" in text:
+            about = text.removeprefix("Side ").split("'s record is off-centre")[0]
+        same = next((o for o in own or [] if o["text"] == text and o["track"] == track), None)
+        if same:
+            one = same["id"]
+        else:
+            if kind == "split" and track and i < len(changes) and changes[i] is not None:
+                name = f"split:{changes[i]:.3f}"
+            else:
+                name = ":".join(part for part in (kind, track or release, about) if part)
+            one, n = name, 1
+            while one in taken:
+                n += 1
+                one = f"{name} #{n}"
+            taken.add(one)
+        # (With nothing kept about a make's lines, those that aren't the plan's too are taken as raised by it.)
+        made = own is not None and not same and (c.get("made", False) if said else True)
+        out.append({"id": one, "text": text, "kind": kind, "track": track, "at": c.get("at"), "about": about,
+                    "release": release, "made": made})
+    return out
+
+
+def _release_of(kind: str, about: str, text: str, releases: dict[str, dict], had: list[str]) -> str | None:
+    """The release a check about a genre, a lookup or a cover is about (its key): the genre's names it as it was found,
+    which is what the key is made of, and the lookup's its album; a cover's names its album as it is now. The longest
+    name in it, when one's in another; and of two releases of a name, the one that hasn't said the same yet (`had`)."""
+    plain = lambda s: s.replace("—", "–")                                      # noqa: E731
+    if kind == "release" and about == "lookup":
+        named = {k: k.rstrip(" ·").split(" — ", 1)[-1] for k in releases}
+        found = [k for k, album in named.items() if text.startswith(f"{album} wasn't ")]
+    elif kind == "release" and about == "genre":
+        named = {k: plain(k.rstrip(" ·")) for k in releases}
+        found = [k for k, name in named.items() if plain(text).startswith("No genre for " + name)]
+    elif kind == "art":
+        named = {k: r["album"] for k, r in releases.items()}
+        found = [k for k, album in named.items() if len(releases) == 1 or album in text]
+    else:
+        return None
+    longest = max((len(named[k]) for k in found), default=0)
+    found = [k for k in found if len(named[k]) == longest]
+    return next((k for k in found if k not in had), found[0] if found else None)
+
+
+def _job_8(d: dict) -> dict:
+    """8: a rip is of a list of recordings, each with its place in the rip's timeline: every one from before, of one, or
+    of none yet. A screenshot of the release info, which isn't read any more, is `unread`."""
+    out = {k: v for k, v in d.items() if k not in ("recording", "checksum", "length", "screenshot")}
+    path = d["recording"]
+    return {**out, "unread": d.get("screenshot"),
+            "recordings": [{"path": path, "checksum": d.get("checksum"), "length": d.get("length"), "sample_rate": None,
+                            "at": 0.0}] if path else []}
+
+
+# Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).
+PLAN_VERSION, PLAN_OLDEST = 9, 3
+PLAN: Migrations = {3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7,
+                    7: _plan_8, 8: _plan_9}                     # version n → a function from version n to n + 1
+
+JOB_VERSION, JOB_OLDEST = 8, 7
+JOB: Migrations = {7: _job_8}
 
 # settings.json (settings.py). Version 1 is what was kept before settings had a version, with none written.
 SETTINGS_VERSION = 1

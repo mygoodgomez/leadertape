@@ -12,7 +12,7 @@ import pytest
 
 from leadertape import LeadertapeError, cli, events
 from leadertape.rip import archive, pipeline
-from leadertape.rip.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED
+from leadertape.rip.plan import NO_SPEED, NO_SPEED_READING, WRONG_SPEED, Side
 from leadertape.sound import audio
 from leadertape.sound import speed as S
 from leadertape.sound.wow import TimeMap
@@ -153,6 +153,8 @@ def test_readings_that_agree_are_one_speed_for_every_track(job):
     first, second = plan.items[0].segment, plan.items[1].segment
     a = (first.cut_start, first.cut_end)
     b = (second.cut_start, second.cut_end)
+    plan.sides = [Side("A", "A", plan.checksum, a), Side("B", "B", plan.checksum, b)]
+    plan.items[0].side, plan.items[1].side = "A", "B"
     plan.speed_readings = [reading(1.0040, "A", span=a), reading(1.0044, "B", span=b)]
     assert [plan.speed_of(i) for i in range(2)] == [pytest.approx(1.0042)] * 2
     assert plan.speed_text() == "+0.42%" and plan.time_map(0) is None      # (off until it's turned on)
@@ -162,7 +164,8 @@ def test_readings_that_agree_are_one_speed_for_every_track(job):
     plan.speed_readings = [reading(1.0040, "A", span=a), reading(1.0100, "B", span=b)]
     assert [plan.speed_of(i) for i in range(2)] == [1.0040, 1.0100]
     assert plan.speed_text() == "+0.40% on side A, +1.00% on side B"
-    plan.speed_readings = [reading(1.0040, "A", span=a), reading(0.9970, "", span=(500.0, 600.0))]
+    plan.sides.append(Side("C", "C", plan.checksum, (500.0, 600.0)))
+    plan.speed_readings = [reading(1.0040, "A", span=a), reading(0.9970, "C", span=(500.0, 600.0))]
     assert [plan.speed_fix(i) for i in range(2)] == [1.0040, None]
 
 
@@ -242,9 +245,9 @@ def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
     (r,) = plan.speed_readings
     assert r.rpm == "33⅓" and r.speed == pytest.approx(1 + FAST, abs=0.0001) and r.after == "Second"
     assert "The turntable ran 0.40% fast at 33⅓ rpm, measured from the locked groove after “Second”." in plan.notes()
-    (warned,) = [t for t in plan.report.warnings if plan.report.check(t).kind == "speed"]
+    (warned,) = [c.text for c in plan.report.checks if c.kind == "speed"]
     assert warned.startswith("The turntable ran 0.40% fast at 33⅓ rpm (measured from the locked groove)")
-    assert not [t for t, c in plan.to_check() if c.kind == "speed"]            # corrected: not a thing to check
+    assert not [c for c in plan.to_check() if c.kind == "speed"]            # corrected: not a thing to check
     assert plan.options.fix_speed and plan.speed_text() == "+0.40%"
     fades, real = [], audio.encode
     monkeypatch.setattr(audio, "encode", lambda **kw: (fades.append(kw), real(**kw))[1])
@@ -261,7 +264,7 @@ def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
     line = "Speed: slowed by 0.40% (the turntable ran fast, measured from the locked groove)"
     assert line in plan.result.chain and line in plan.report_file.read_text()
     assert warned not in plan.report_file.read_text() and warned not in plan.result.warnings
-    assert not [t for t, c in plan.to_check() if c.kind == "speed"]
+    assert not [c for c in plan.to_check() if c.kind == "speed"]
     doc = archive.splits_doc(plan)
     assert [t["speed"] for t in doc["tracks"]] == [pytest.approx(r.speed, abs=1e-6)] * 2
     assert json.dumps(doc)
@@ -296,8 +299,8 @@ def test_the_wrong_speed_altogether_isnt_corrected(tmp_path):
                "First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n", fix=("speed",))
     (r,) = plan.speed_readings
     assert r.rpm == "33⅓" and abs(r.error) < 0.0001
-    assert [c.kind for _, c in plan.to_check()].count("speed") == 1
-    assert "45 rpm record played at 33⅓" in next(t for t, c in plan.to_check() if c.kind == "speed")
+    assert [c.kind for c in plan.to_check()].count("speed") == 1
+    assert "45 rpm record played at 33⅓" in next(c.text for c in plan.to_check() if c.kind == "speed")
     assert not any("turntable" in n.lower() for n in plan.notes())
     assert plan.speed_why() == WRONG_SPEED and plan.time_map(0) is None
 

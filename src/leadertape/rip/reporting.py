@@ -108,7 +108,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             cap_hit=it.cap_hit, true_peak=it.out_peak))
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
-        recording=opts.audio.name, dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
+        recording=plan.recordings[0].named, dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
         usual=spec.formats == ["mp3"] and spec.mp3 == "320", subfolders=spec.subfolders,
         as_recorded=spec.level == "as-recorded" and not opts.loud,
         releases=[ReportRelease(r.artist, r.album, r.year, r.genre, r.total) for r in plan.releases.values()],

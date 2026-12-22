@@ -232,7 +232,7 @@ A field that's empty for a track drops out, with the separator next to it and an
 
 ### The cue sheet
 
-**Cue sheet** (`--archive`) also writes two files beside the recording, named after it: `<recording>.cue`, a cue sheet of where each track starts, for players and editors that open one, and `<recording> - splits.json`, with each track's exact in and out points (a cue sheet counts only in 75ths of a second). The recording itself isn't copied or changed. Making the files again writes both again, without asking; a file of either name that Leadertape didn't write for this recording is left as it is, and the report says so. If nothing can be written where the recording is, the report says that, and the tracks are made all the same.
+**Cue sheet** (`--archive`) also writes two files beside the recording, named after it: `<recording>.cue`, a cue sheet of where each track starts, for players and editors that open one, and `<recording> - splits.json`, with each track's exact in and out points (a cue sheet counts only in 75ths of a second). Its `format`, 1, says which form it's in, for anything that reads it; one that Leadertape 1.2 or earlier wrote is the same without it. The recording itself isn't copied or changed. Making the files again writes both again, without asking; a file of either name that Leadertape didn't write for this recording is left as it is, and the report says so. If nothing can be written where the recording is, the report says that, and the tracks are made all the same.
 
 ## Cleaning up dirty vinyl
 
@@ -482,7 +482,7 @@ The app is signed ad hoc unless `LEADERTAPE_SIGN_IDENTITY` names a signing ident
 
 ## Code layout
 
-The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`rip/plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
+The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds the release and the split points, and returns a `Plan` (`rip/plan.py`) that can be saved as JSON and edited: a split moved, a tag corrected, the cleanup changed. It's saved in four parts: what was measured, what the person decided, what's derived from those two, and what the last make did. `pipeline.render` cleans, encodes and tags from that plan. The CLI runs both back to back; the web app shows the plan for review in between.
 
 - `mac/`: the Mac app (see [Building the Mac app](#building-the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe, and the libraries they share; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
 - `src/leadertape/`: the engine, in packages, with what they all share beside them.

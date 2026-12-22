@@ -15,6 +15,8 @@ from pathlib import Path
 from ..folders import NotAllowed, refused, shown
 from .plan import Plan, Report, relative
 
+FORMAT = 1               # the splits' format, for what reads them: raised when what's in them changes meaning. (Those
+                         # that Leadertape 1.2 and before wrote are this one, without saying so.)
 CUE_FPS = 75             # a cue sheet's frames per second
 CUE_TYPES = {".aif": "AIFF", ".aiff": "AIFF", ".mp3": "MP3"}      # WAVE for the rest, FLAC among them, as is the custom
 MARK = 'REM COMMENT "Leadertape '
@@ -62,7 +64,7 @@ def write(plan: Plan, report: Report) -> list[Path]:
         except OSError as e:
             report.warn(f"The cue sheet couldn't be written beside the recording: {NotAllowed(path.parent)}" if refused(e)
                         else f"The cue sheet couldn't be written beside the recording, in {shown(path.parent)}: "
-                             f"{e.strerror or e}.")
+                             f"{e.strerror or e}.", about="cue sheet")
             break
         finally:
             _gone(tmp)
@@ -122,6 +124,6 @@ def splits_doc(plan: Plan) -> dict:
             "files": [relative(p, plan.folder) for p in it.files.values()],
             **({"speed": round(fix, 6)} if (fix := plan.speed_fix(n - 1)) else {}),
         })
-    return {"leadertape": leadertape_version(), "recording": plan.recording.name, "checksum": plan.checksum,
-            "sample_rate": plan.info["sample_rate"], "channels": plan.info["channels"],
-            "bits": plan.info.get("bits"), "start": plan.offset, "tracks": tracks}
+    return {"format": FORMAT, "leadertape": leadertape_version(), "recording": plan.recording.name,
+            "checksum": plan.checksum, "sample_rate": plan.info["sample_rate"],
+            "channels": plan.info["channels"], "bits": plan.info["bits"], "start": plan.offset, "tracks": tracks}

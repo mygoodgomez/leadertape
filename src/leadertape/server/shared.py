@@ -108,9 +108,13 @@ class Shared:
             raise HTTPException(404, "No such rip.") from None
 
     def out(self, job) -> dict:
-        """A rip as the page gets it: as saved, and whether its recording is missing (looked at now)."""
+        """A rip as the page gets it: as saved, with its one recording as the rip's own, and whether that's missing
+        (looked at now)."""
         refusal = self.jobs.not_allowed(job)
-        return {**dataclasses.asdict(job), "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
+        d = dataclasses.asdict(job)
+        del d["recordings"], d["unread"]
+        return {**d, "recording": job.recording, "checksum": job.checksum, "length": job.length,
+                "screenshot": job.unread, "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
 
     def native_only(self) -> None:
         if not self.native:

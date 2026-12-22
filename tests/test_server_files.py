@@ -562,8 +562,8 @@ def test_the_report_as_data_says_what_the_markdown_says(client):
 
     # A tag changed and a check ticked off after the make: the rip stays made, and the report isn't changed.
     client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
-    if data["to_check"]:
-        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [data["to_check"][0]]})
+    if checks := client.get(f"/api/jobs/{job_id}/plan").json()["checks"]:
+        assert client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [checks[0]["id"]]}).status_code == 200
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
     assert client.get(f"/api/jobs/{job_id}/report/data").json() == data
     assert client.get(f"/api/jobs/{job_id}/report").text == md.text

@@ -12,7 +12,7 @@ from ..capture import rig
 from ..catalogs import metadata
 from ..events import log
 from ..sound import audio, levels, speed, wow
-from .plan import Item, Options, Report
+from .plan import WRONG, Item, Options, Report
 
 
 def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,
@@ -27,17 +27,17 @@ def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[
 
     speed = rig.speed_mismatch(items)
     if speed:
-        report.warn(rig.speed_warning(speed), "speed")
+        report.warn(rig.speed_warning(speed), "speed", about=WRONG)
     clipped = 0
-    for i, it in enumerate(items):
+    for it in items:
         seg = it.segment
         found = levels.clip_warning(lv, it.title, off + seg.cut_start, off + seg.cut_end)
         if found:
-            report.warn(found[0], "clipping", i, at=found[1])
+            report.warn(found[0], "clipping", it.id, at=found[1])
             clipped += 1
         dropped = rig.dropout_warning(lv, it.title, off + seg.music_start, off + seg.music_end)
         if dropped:
-            report.warn(dropped[0], "dropout", i, at=dropped[1])
+            report.warn(dropped[0], "dropout", it.id, at=dropped[1])
     quiet = levels.quiet_warning(lv, spans, info.get("bits"))
     if quiet:
         report.warn(quiet, "quiet")
@@ -47,8 +47,8 @@ def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[
     del x
     if hum:
         report.warn(rig.hum_warning(hum), "hum")
-    for text in rig.channel_warnings(lv, spans):
-        report.warn(text, "channels")
+    for about, text in rig.channel_warnings(lv, spans).items():
+        report.warn(text, "channels", about=about)
     if loudest is not None:
         log(f"  The loudest track peaks at about {loudest:.0f} dBFS; "
             + (f"{clipped} clipped." if clipped else "none is clipped."))
@@ -95,45 +95,47 @@ def release_rpm(rel: metadata.Release | None) -> str | None:
     return speeds.pop() if len(speeds) == 1 else None
 
 
-def wow_checks(analysis: Path, items: list[Item], releases: dict[str, metadata.Release], opts: Options,
-               report: Report) -> list[wow.WowReading]:
-    """Each side's once-a-turn wow (wow.py), measured on the analysis copy: in Notes whenever there's a reading, and
-    in Things to check when it's deep enough to be worth recording again."""
-    if not items:
+def wow_checks(analysis: Path, sides: list[tuple[wow.Side, list[Item]]], releases: dict[str, metadata.Release],
+               opts: Options, report: Report) -> list[wow.WowReading | None]:
+    """Each side's once-a-turn wow (wow.py), measured on the analysis copy (None: no reading): in Notes whenever
+    there's a reading, and in Things to check when it's deep enough to be worth recording again."""
+    if not sides:
         return []
     x = np.load(analysis)
     readings = []
-    for side, tracks in sides(items, opts.start):
+    for side, tracks in sides:
         events.checkpoint()
         r = wow.measure(x, audio.ANALYSIS_SR, side, opts.start, release_rpm(releases.get(tracks[0].release_id)))
+        readings.append(r)
         if r is None:
             continue
-        readings.append(r)
         log(f"  {wow.describe(r)}")
         if text := wow.note(r):
             report.notes.append(text)
         if text := wow.warning(r):
-            report.warn(text, "wow")
+            report.warn(text, "wow", about=r.side)
     return readings
 
 
 GROOVE_MOST = 60.0    # (s) the last this many seconds of a run-out, at most, are read for the turntable's speed
 
 
-def speed_checks(src: Path, info: dict, analysis: Path, items: list[Item], opts: Options,
-                 report: Report) -> list[speed.SpeedReading]:
+def speed_checks(src: Path, info: dict, analysis: Path, sides: list[tuple[wow.Side, list[Item]]], opts: Options,
+                 report: Report) -> list[speed.SpeedReading | None]:
     """The turntable's speed (speed.py), from the locked groove after each side's last track: found on the analysis
-    copy (`speed.run_out`), read from the recording at its own rate. In Notes whenever there's a reading, and in
-    Things to check when it's off by enough to correct. Nothing about a side with no locked groove. Nothing at all
-    when the record was played at the wrong speed altogether: that's a thing to check of its own
+    copy (`speed.run_out`), read from the recording at its own rate (None: no reading). In Notes whenever there's a
+    reading, and in Things to check when it's off by enough to correct. Nothing about a side with no locked groove.
+    Nothing at all when the record was played at the wrong speed altogether: that's a thing to check of its own
     (`recording_checks`)."""
-    if not items:
+    if not sides:
         return []
+    items = [it for _, tracks in sides for it in tracks]
     x = np.load(analysis, mmap_mode="r")
     sr8, sr = audio.ANALYSIS_SR, info["sample_rate"]
     starts = sorted(it.segment.music_start for it in items)
-    readings = []
-    for side, tracks in sides(items, opts.start):
+    by_side: list[speed.SpeedReading | None] = []
+    for side, tracks in sides:
+        by_side.append(None)
         events.checkpoint()
         last = tracks[-1].segment
         later = [t for t in starts if t > last.music_start]
@@ -153,20 +155,21 @@ def speed_checks(src: Path, info: dict, analysis: Path, items: list[Item], opts:
             log(f"  No turntable speed from the {len(y) / sr:.0f} s after “{tracks[-1].title}”: no locked groove "
                 "there, or none that could be timed.")
             continue
-        readings.append(r)
+        by_side[-1] = r
         log(f"  {speed.describe(r)}")
     del x
+    readings = [r for r in by_side if r]
     if not readings or rig.speed_mismatch(items):
-        return readings
+        return by_side
     for r in readings:
         report.notes.append(speed.note(r))
         if text := speed.warning(r):
-            report.warn(text, "speed")
+            report.warn(text, "speed", about=r.side)
     agreed = speed.agree(readings)
     if agreed is not None and abs(agreed - 1) >= speed.THRESHOLD:
         measured = {r.side for r in readings}
-        for side, _ in sides(items, opts.start):
+        for side, _ in sides:
             if side.name not in measured:
                 report.notes.append(f"{'Side ' + side.name if side.name else 'A side'} has no locked groove of its "
                                     "own to measure: it's taken to have run at the same speed as the others.")
-    return readings
+    return by_side

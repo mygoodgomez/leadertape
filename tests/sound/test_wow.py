@@ -203,7 +203,7 @@ def test_a_two_sided_rip_measures_each_side_and_corrects_only_the_deep_one(tmp_p
     notes = plan.notes()
     assert any(n.startswith("Side 1 wobbles once a turn (") for n in notes)
     assert any(n.startswith("Side 2 wobbles slightly once a turn (") for n in notes)
-    wow_checks = [(text, c.track) for text, c in plan.report.checks.items() if c.kind == "wow"]
+    wow_checks = [(c.text, c.track) for c in plan.report.checks if c.kind == "wow"]
     assert len(wow_checks) == 1 and wow_checks[0][0].startswith("Side 1's record is off-centre: held notes wobble ±")
     assert [plan.time_map(i) is not None for i in range(4)] == [True, True, False, False]
     resampled, real = [], W.render

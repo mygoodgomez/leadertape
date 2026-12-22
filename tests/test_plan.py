@@ -34,7 +34,7 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     # Placed by their lengths and the gaps between them, as every release is: nothing is said about it, and there's
     # no step to check the tracks against previews.
     assert "match" not in {e.step for e in got if e.kind == "step"}
-    assert not [t for t in plan.report.warnings if plan.report.check(t).kind in ("preview", "not_found")]
+    assert not [c for c in plan.report.checks if c.kind in ("preview", "not_found")]
     assert not any("preview" in n for n in plan.report.notes)
     peaks = np.load(plan.peaks_file)
     assert peaks.shape == (pytest.approx(6100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
@@ -54,24 +54,25 @@ def test_giving_a_genre_takes_its_warning_off(job):
     """The release had no genre, so it was on the list to check; setting one under Edit release info takes it off,
     even with the album renamed in an earlier edit."""
     plan, _ = quiet(pipeline.analyse, job, offline())
-    rel = plan.releases[plan.items[0].release_id]
+    key = plan.items[0].release_id
+    rel = plan.releases[key]
     rel.genre = ""
     text = f"No genre for {rel.artist} – {rel.album} (it's tagged Electronic): set one under Edit release info."
-    plan.report.warn(text, "release")
+    plan.report.warn(text, "release", about="genre", release=key)
     plan.set_tags(0, album="TEST EP (Remastered)")
-    assert text in [t for t, _ in plan.to_check()]
+    assert text in [c.text for c in plan.to_check()]
     plan.set_tags(0, genre="Techno")
-    assert text not in plan.report.warnings and text not in [t for t, _ in plan.to_check()]
+    assert text not in plan.report.warnings and text not in [c.text for c in plan.to_check()]
 
 
 def test_edit_then_render(job, tmp_path):
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.doubt(0, "a doubt")
-    assert ("a doubt", plan.report.checks["a doubt"]) in plan.to_check()
-    assert plan.report.checks["a doubt"].kind == "split" and plan.report.checks["a doubt"].track == 0
+    first = plan.items[0].id
+    doubt = plan.report.doubt(first, plan.items[0].segment.split_after.time, "a doubt")
+    assert doubt in plan.to_check() and doubt.kind == "split" and doubt.track == first
     plan.move_split(0, 37.0)                      # 0.5 s before the gap's middle: still in the gap
-    assert plan.overrides[0] == pytest.approx(37.0) and not plan.report.uncertain
-    assert "a doubt" not in plan.report.checks
+    assert plan.overrides[first] == pytest.approx(37.0) and not plan.report.uncertain
+    assert doubt not in plan.to_check()
     plan.set_tags(1, title="Second (Edit)", genre="Techno")
     path = tmp_path / "plan.json"
     plan.save(path)
@@ -138,7 +139,7 @@ def test_trim_sets_where_a_track_starts_and_ends(job, tmp_path):
     seg = plan.items[0].segment
     assert (seg.cut_start, seg.cut_end) == (pytest.approx(5.0), pytest.approx(20.0))
     assert seg.length == pytest.approx(15.0, abs=0.05)              # the music is clamped to the file
-    assert 0 not in plan.report.cut_off                             # cut short on purpose, so not flagged
+    assert not plan.report.find("cut_off", plan.items[0].id)        # cut short on purpose, so not flagged
     path = tmp_path / "plan.json"
     plan.save(path)
     plan = Plan.load(path)
@@ -205,7 +206,7 @@ def test_eq_saved_before_the_low_shelf_and_bell_loads_flat_for_them(job, tmp_pat
     path = tmp_path / "plan.json"
     plan.save(path)
     d = json.loads(path.read_text())
-    d["options"]["eq"] = {"high_shelf_hz": 5000, "high_shelf_db": -4}
+    d["decided"]["options"]["eq"] = {"high_shelf_hz": 5000, "high_shelf_db": -4}
     path.write_text(json.dumps(d))
     assert Plan.load(path).options.eq == EqSpec(high_shelf_hz=5000, high_shelf_db=-4)
     assert not list(plan.cache.glob("*-eq.wav"))                       # its scratch files are gone
@@ -345,28 +346,19 @@ def test_cancel_kills_a_child_that_isnt_reading_its_input():
 
 
 def test_checks_follow_their_tracks(job, tmp_path):
-    from leadertape.rip.plan import Report
-    r = Report()
-    r.warn("about the first", "preview", 0)
-    r.warn("about the second", "not_found", 1)
-    r.warn("about nothing", "release")
-    r.renumber({0: 1, 1: 0})                       # the tracks were recorded in the other order
-    assert r.checks["about the first"].track == 1 and r.checks["about the second"].track == 0
-    assert r.checks["about nothing"].track is None
-
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.warn("before", "not_found", 1)
+    first, second = (it.id for it in plan.items)
+    plan.report.warn("before", "not_found", second)
     out, _ = quiet(pipeline.render, plan)
-    plan.result.warn("while making", "cleanup", 0)          # as render would
-    plan.result.checks["while making"].made = True
+    plan.result.warn("while making", "cleanup", first).made = True          # as render would
     path = tmp_path / "plan.json"
     plan.save(path)
     plan = Plan.load(path)
-    lines = dict(plan.to_check())
-    assert lines["before"].track == 1 and lines["while making"].kind == "cleanup"
-    assert list(lines).count("before") == 1                 # in the report and the result, listed once
-    plan.dismiss("while making")
-    assert "while making" not in dict(plan.to_check()) and "while making" not in plan.result.warnings
+    lines = {c.text: c for c in plan.to_check()}
+    assert lines["before"].track == second and lines["while making"].kind == "cleanup"
+    assert [c.text for c in plan.to_check()].count("before") == 1       # in the report and the result, listed once
+    plan.dismiss(lines["while making"].id)
+    assert "while making" not in [c.text for c in plan.to_check()] and "while making" not in plan.result.warnings
 
 
 DISCOGS_PAGE = """TEST Artist* – TEST EP
@@ -422,7 +414,7 @@ def test_a_release_with_no_lengths_has_nothing_to_check(job, tmp_path):
     assert plan.items[1].segment.music_start == pytest.approx(64.0, abs=0.5)
     # Nothing about the track changes or the tracklist. (Offline, the release isn't looked up; and these TEST tones
     # stop dead, so they're checked for being cut off.)
-    assert {c.kind for _, c in plan.to_check()} <= {"release", "cut_off"}
+    assert {c.kind for c in plan.to_check()} <= {"release", "cut_off"}
     assert not plan.report.uncertain
     assert any(n.startswith("All 2 tracks of ") and n.endswith(
         " – TEST Comp were kept. If only some of the tracks were recorded, add a Tracks: line to the release "
@@ -543,7 +535,7 @@ def test_the_length_note_follows_the_in_and_out_points(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
     assert plan.length_note() is None                            # each within half a second of 0:35 and 0:20
     for it, ref in zip(plan.items, (30.0, 15.0)):                # as if the release said 0:30 and 0:15
-        it.screen_time = ref
+        it.listed = ref
         if it.track:                                             # the release made from the tracklist
             it.track.duration = ref
     plan.resegment()
@@ -559,12 +551,13 @@ def test_what_asks_for_nothing_is_a_note(job):
     """The limiting cap and peaks (and, in a rip made before previews were removed, no preview) are worth knowing but
     ask for nothing: they're notes. (An older rip's "No match" asks for a listen.)"""
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.warn("TEST capped", "limit_cap", 0)
-    plan.report.warn("TEST not found", "not_found", 1)
-    plan.report.warn("TEST no preview", "preview", 0)
-    texts = [t for t, _ in plan.to_check()]
+    first, second = (it.id for it in plan.items)
+    plan.report.warn("TEST capped", "limit_cap", first)
+    plan.report.warn("TEST not found", "not_found", second)
+    plan.report.warn("TEST no preview", "preview", first)
+    texts = [c.text for c in plan.to_check()]
     assert "TEST not found" in texts and "TEST capped" not in texts
-    assert not any(c.kind == "preview" for _, c in plan.to_check())
+    assert not any(c.kind == "preview" for c in plan.to_check())
     assert "TEST capped" in plan.notes() and "TEST no preview" in plan.notes()
     report = pipeline.render_report(plan, dry_run=True)
     check_these = report.split("## Check these")[1].split("## ")[0]
@@ -575,20 +568,26 @@ def test_setting_an_edge_settles_where_the_track_sits(job):
     """An in or out point set by hand deals with the track change on that side and with whether the track
     is cut off or out of place; the other side's change stays to check."""
     plan, _ = quiet(pipeline.analyse, job, offline())
-    plan.report.doubt(0, "TEST change")
-    plan.report.warn("TEST cut off", "cut_off", 1)
-    plan.report.cut_off[1] = "TEST cut off"
-    plan.report.warn("TEST no match", "not_found", 1)
-    plan.report.warn("TEST about the first", "not_found", 0)
+    first, second = (it.id for it in plan.items)
+    at = plan.items[0].segment.split_after.time
+    texts = lambda: [c.text for c in plan.to_check()]              # noqa: E731
+    plan.report.doubt(first, at, "TEST change")
+    plan.report.checks = [c for c in plan.report.checks if c.kind != "cut_off"]
+    plan.report.warn("TEST cut off", "cut_off", second)
+    plan.report.warn("TEST no match", "not_found", second)
+    plan.report.warn("TEST about the first", "not_found", first)
     plan.set_trim(1, end=plan.items[1].segment.cut_end - 1)        # the last track's end: no change after it
-    texts = [t for t, _ in plan.to_check()]
-    assert "TEST change" in texts and "TEST about the first" in texts
-    assert "TEST cut off" not in texts and "TEST no match" not in texts
+    assert "TEST change" in texts() and "TEST about the first" in texts()
+    assert "TEST cut off" not in texts() and "TEST no match" not in texts()
     plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.5)  # its in point: the change before it
-    assert "TEST change" not in [t for t, _ in plan.to_check()]
-    plan.report.doubt(0, "TEST change again")
+    assert "TEST change" not in texts()
+    plan.report.checks = [c for c in plan.report.checks if c.kind != "split"]
+    plan.report.doubt(first, at, "TEST change, in other words")    # what's dealt with is the change at that time
+    assert "TEST change, in other words" not in texts()
+    plan.report.doubt(first, at + 0.5, "TEST another change")
+    assert "TEST another change" in texts()
     plan.set_trim(0, end=plan.items[0].segment.cut_end - 0.5)      # the first track's out point: the same change
-    assert "TEST change again" not in [t for t, _ in plan.to_check()] and "TEST about the first" not in plan.report.warnings
+    assert "TEST another change" not in texts() and "TEST about the first" not in plan.report.warnings
 
 
 def test_a_dismissed_warning_stays_dismissed_after_edits(job):
@@ -598,12 +597,133 @@ def test_a_dismissed_warning_stays_dismissed_after_edits(job):
     plan, _ = quiet(pipeline.analyse, job, offline())
     plan.items[0].track.duration = 75.0                            # so the first track comes out 14 s short
     plan.resegment()
-    line = plan.report.cut_off[0]
-    assert line in [t for t, _ in plan.to_check()]
-    plan.dismiss(line)
+    first = plan.items[0].id
+    check = plan.report.find("cut_off", first)
+    assert check in plan.to_check()
+    plan.dismiss(check.id)
     plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.5)  # an edit elsewhere works it out again
-    assert 0 not in plan.report.cut_off and not any(c.kind == "cut_off" for _, c in plan.to_check())
+    assert not plan.report.find("cut_off", first) and not any(c.kind == "cut_off" for c in plan.to_check())
     plan.save(plan.cache / "TEST plan.json")
     again = Plan.load(plan.cache / "TEST plan.json")
     again.resegment()
-    assert 0 not in again.report.cut_off
+    assert not again.report.find("cut_off", first)
+
+
+# --- the four parts of a saved plan, and ids ----------------------------------------------------------------------
+
+def saved(plan) -> dict:
+    return json.loads(json.dumps(plan.to_dict()))
+
+
+def test_an_edit_changes_what_was_decided_and_what_follows_from_it_alone(job):
+    """A saved plan is in parts: what ID tracks measured and what the last make did are the same, to the letter, after
+    every edit there is. One that moves no track changes only what was decided. No part has a path into the cache."""
+    longer(job)
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    quiet(pipeline.render, plan)
+    was = saved(plan)
+    assert list(was) == ["version", "measured", "decided", "derived", "made"]
+    assert was["made"]["tracks"][plan.items[0].id]["files"] and was["made"]["report"]["checks"]
+    key = plan.items[0].release_id
+    alone = [lambda p: p.set_tags(0, title="First (Edit)", artist="TEST Other"),
+             lambda p: p.set_tags(1, album="TEST EP (Edit)", album_artist="TEST VA", year="1999", genre="Techno"),
+             lambda p: p.set_cover(key, job.out_root / "TEST cover.png"), lambda p: p.set_cover(key, None),
+             lambda p: p.mark(20.0, (19.95, 20.05)), lambda p: p.unmark(20.0),
+             lambda p: p.dismiss(p.to_check()[0].id), lambda p: p.set_eq(None),
+             lambda p: p.set_output(type(p.options.output)(formats=["flac"]))]
+    moves = [lambda p: p.move_split(0, p.items[0].segment.split_after.time - 0.4),
+             lambda p: p.set_trim(0, start=1.5), lambda p: p.set_trim(1, end=p.items[1].segment.cut_end - 1.25),
+             lambda p: p.set_cleanup(CleanSpec(declick="normal", tracks={2}), None)]
+    for k, edit in enumerate(alone + moves):
+        before = saved(plan)
+        edit(plan)
+        now = saved(plan)
+        assert now["decided"] != before["decided"] or k in (3, 5, 7), k
+        assert now["measured"] == was["measured"] and now["made"] == was["made"], k
+        assert (now["derived"] == before["derived"]) == (k < len(alone)), k
+        plan = Plan.from_dict(now)
+        assert saved(plan) == now
+    assert str(plan.cache) not in json.dumps(now) and str(paths.cache()) not in json.dumps(now)
+
+
+def test_tracks_found_again_keep_what_was_decided(job):
+    """ID tracks run again, as a new measured part with what was decided kept and the rest derived again: a start set by
+    hand and a dismissed check are still so, and so is one that's worded another way now. (No button does this yet.)"""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    first, second = (it.id for it in plan.items)
+    plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.3337)
+    plan.set_tags(0, title="First (Edit)")
+    genre = next(c for c in plan.to_check() if c.about == "genre")
+    plan.dismiss(genre.id)
+    changed = plan.items[0].segment.split_after.time
+    plan.move_split(0, changed - 0.3)
+    old = saved(plan)
+
+    new, _ = quiet(pipeline.analyse, job, offline())
+    again = saved(new)["measured"]
+    said = next(c for c in again["checks"] if c["id"] == genre.id)
+    said["text"] = "TEST the same thing, said another way."
+    doubt = {**said, "id": f"split:{changed:.3f}", "kind": "split", "track": first, "text": "TEST the change", "about": ""}
+    again["checks"].append(doubt)                         # (found where it was before it was moved)
+    found = Plan.from_dict({**old, "measured": again})
+    found.resegment()
+    found.set_cleanup(found.options.clean, found.options.loud)
+    assert [it.id for it in found.items] == [first, second] and found.items[0].out_title == "First (Edit)"
+    assert found.items[1].trim_in == plan.items[1].trim_in == found.items[1].segment.cut_start
+    assert said["text"] not in [c.text for c in found.to_check()]
+    assert "TEST the same thing" not in pipeline.render_report(found, dry_run=True)
+    assert [c.id for c in found.to_check()] == [c.id for c in plan.to_check()]
+    assert found.overrides == plan.overrides and saved(found)["derived"] == old["derived"]
+
+
+def test_a_start_stays_on_its_track_when_the_tracks_are_in_another_order(job):
+    """A start set by hand, a title and which tracks are cleaned are the track's, wherever it comes in the list."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    start = plan.items[1].segment.cut_start + 0.25
+    plan.set_trim(1, start=start)
+    plan.set_tags(1, title="Second (Edit)")
+    plan.set_cleanup(CleanSpec(declick="normal", tracks={2}), None)
+    d = saved(plan)
+    d["measured"]["tracks"].reverse()
+    turned = Plan.from_dict(d)
+    assert [(it.title, it.out_title, it.trim_in) for it in turned.items] == [
+        ("Second", "Second (Edit)", start), ("First", "First", None)]
+    assert turned.items[0].segment == plan.items[1].segment and turned.options.clean.tracks == {1}
+    assert turned.items[0].track.title == "Second"
+
+
+def test_tracks_alike_have_ids_of_their_own():
+    """Two tracks of a name on a release, a release that's in the tracklist twice, tracks with no position, and ones that
+    aren't on it: each has an id of its own, and the same one however many of the others were recorded."""
+    from leadertape.catalogs.metadata import Release, Track
+    from leadertape.rip.plan import Item
+    from leadertape.rip.release_info import name_tracks
+
+    def release(*tracks):
+        return Release(artist="TEST", album="EP", year="", genre="", total=0, art_url=None, source="tracklist",
+                       tracks=[Track(number=n, title=title, artist="TEST", position=position, duration=None)
+                               for n, (position, title) in enumerate(tracks, 1)])
+
+    def item(key, track, title="?"):
+        return Item(title=title, artist="TEST", album="EP", listed=None, release_id=key, track=track)
+
+    one = release(("A1", "Untitled"), ("A2", "Untitled"), ("", "Untitled"), ("", "Untitled"), ("", "Other"))
+    ids = {"r": one, "r ·": one}
+    items = [item("r", t) for t in one.tracks] + [item("r ·", one.tracks[0])]
+    items += [item("r", None, "Untitled"), item("r", None, "Untitled"), item("r", one.tracks[0])]
+    name_tracks(items, ids)
+    assert [it.id for it in items] == [
+        "r | A1", "r | A2", "r | Untitled", "r | Untitled (2)", "r | Other", "r · | A1", "r | Untitled (not on it)",
+        "r | Untitled (not on it) (2)", "r | A1 (2)"]
+    last = [item("r", one.tracks[3])]                     # the second of the name, on its own
+    name_tracks(last, ids)
+    assert last[0].id == "r | Untitled (2)"
+
+
+def test_two_checks_of_a_kind_on_a_track_are_two():
+    from leadertape.rip.plan import Report
+    r = Report()
+    ids = [r.warn("TEST", "cleanup", "t", about=about).id for about in ("hits", "highs", "hits")]
+    assert ids == ["cleanup:t:hits", "cleanup:t:highs", "cleanup:t:hits #2"]
+    r.settled.add(ids[0])
+    assert [c.id for c in r.open()] == ids[1:] and r.warnings == ["TEST", "TEST"]

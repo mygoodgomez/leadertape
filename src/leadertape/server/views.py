@@ -67,6 +67,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "missing": missing_tracks(plan, key, rel),
         })
     checks = plan.to_check()
+    place = {it.id: i for i, it in enumerate(plan.items)}          # (the page goes by a track's place in the list)
     tracks = []
     made = False
     for i, it in enumerate(plan.items):
@@ -91,8 +92,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "cap_hit": it.cap_hit,
             "music_start": plan.offset + seg.music_start, "music_end": plan.offset + seg.music_end,
             "split_after": split_info(plan, i),
-            "cut_off": plan.report.cut_off.get(i),
-            "checks": [text for text, c in checks if c.track == i and c.kind != "split"],
+            "cut_off": (cut := plan.report.find("cut_off", it.id)) and cut.text,
+            "checks": [c.text for c in checks if c.track == it.id and c.kind != "split"],
             "start_set": it.trim_in is not None, "end_set": it.trim_out is not None,
             "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
             "edited": sorted(it.tags),
@@ -101,7 +102,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
     return {
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
-        "checks": [{"text": text, "kind": c.kind, "track": c.track, "at": c.at} for text, c in checks],
+        "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place.get(c.track), "at": c.at} for c in checks],
         "made": plan.result is not None and made,
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),
@@ -169,15 +170,15 @@ def split_info(plan: Plan, i: int) -> dict | None:
         return None
     seg = plan.items[i].segment
     at = seg.split_after.time if seg.split_after else (seg.cut_end + plan.items[i + 1].segment.cut_start) / 2
-    doubt = plan.report.split_doubts.get(i)
+    doubt = plan.report.find("split", plan.items[i].id)
     return {
         "index": i,
         "time": plan.offset + at,
         "flagged": doubt is not None,
-        "doubt": doubt,
+        "doubt": doubt and doubt.text,
         "reasons": seg.flags,
         "candidates": sorted({round(plan.offset + c.time, 2) for c in seg.candidates} - {round(plan.offset + at, 2)}),
-        "moved": i in plan.overrides,
+        "moved": plan.items[i].id in plan.overrides,
     }
 
 

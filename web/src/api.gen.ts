@@ -371,6 +371,7 @@ export interface Plan {
 
 /** A thing to check: an uncertain split or a warning. */
 export interface PlanCheck {
+  id: string;
   text: string;
   kind: "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
   track: number | null;
