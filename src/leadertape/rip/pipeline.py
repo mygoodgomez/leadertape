@@ -21,7 +21,7 @@ from ..inputs import format_length, format_time
 from ..sound import audio, speed, track_edges, wow
 from ..sound.cleanup import clean
 from . import archive, art, checking, encoding, output, recorded, recording_cache, release_info, tagging
-from .plan import Item, Options, Plan, Report
+from .plan import Item, Options, Plan, Report, cut_off
 from .reporting import render_report
 
 RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
@@ -77,22 +77,21 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     # 3. Which tracks were recorded
     items = recorded_tracks(items, groups, sound, report)
-    for it, text, kind in (w for g in groups for w in g.warnings):
+    for it, text in (w for g in groups for w in g.warnings):
         if it in items:
-            report.warn(text, kind, items.index(it))
+            report.warn(text, "tracklist", it.id, about="release")
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
     segments = track_edges.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start)
     for f in collect_flags(items, segments, sound):
         line = (f"Check the change from “{items[f['index']].title}” to “{items[f['index'] + 1].title}” at "
                 f"{format_length(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]) + ".")
-        report.doubt(f["index"], line)
-    for i, (it, seg) in enumerate(zip(items, segments)):
+        report.doubt(items[f["index"]].id, opts.start + f["proposed"], line)
+    for it, seg in zip(items, segments):
         it.segment = seg
-        warning = track_edges.cut_off_warning(seg)
-        if warning:
-            report.warn(f"“{it.title}” {warning}.", "cut_off", i)
-            report.cut_off[i] = report.warnings[-1]
+        if warning := track_edges.cut_off_warning(seg):
+            check = report.add(cut_off(it, it.title, warning))
+            events.emit("warning", check.text)
     log("Checking the recording…", step="level")
     checking.recording_checks(scanning.result(), info, env_path, items, opts, report)
     readings = checking.wow_checks(env_path, items, releases, opts, report)
@@ -154,11 +153,10 @@ def recorded_tracks(items: list[Item], groups: list[release_info.Group], db: np.
         it = items[i]
         if it in kept:
             report.warn(f"“{it.title}” may not be on the recording. If it isn't, list the tracks that are in a "
-                        "Tracks: line and rip again.", "tracklist",
-                        kept.index(it))
+                        "Tracks: line and rip again.", "tracklist", it.id, about="recorded")
         else:
             report.warn(f"“{it.title}” was left out but may be on the recording. If it is, list the tracks that are "
-                        "in a Tracks: line and rip again.", "tracklist")
+                        "in a Tracks: line and rip again.", "tracklist", about=f"{it.id} left out")
     log(f"  {len(kept)} of {len(items)} tracks are on the recording: " + ", ".join(label(it) for it in kept))
     return kept
 
@@ -173,9 +171,10 @@ def render(plan: Plan) -> Path:
     src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
     cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
     spec = opts.output
+    corrects = plan.corrected()                # (corrected as they're made: not to check in what's made)
     report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
-    for text in plan.corrected():              # (corrected as they're made: not to check in what's made)
-        report.drop(text)
+    report.checks = [c for c in report.open() if c.id not in corrects]
+    report.settled = plan.report.settled
     for it in items:
         for name in RESULT_FIELDS:
             f = Item.__dataclass_fields__[name]
@@ -191,10 +190,12 @@ def render(plan: Plan) -> Path:
         try:
             art_files[key] = art.cover(rel, cache)
         except LeadertapeError as e:
-            report.warn(f"Couldn't get the cover for {rel.album} ({e}): choose one under Edit release info.", "art")
+            report.warn(f"Couldn't get the cover for {rel.album} ({e}): choose one under Edit release info.", "art",
+                        about="cover", release=key)
             continue
         if art_files[key] is None:
-            report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art")
+            report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art",
+                        about="cover", release=key)
     cleaner, failed = None, False
     marks = plan.marked()
     if stages or marks:
@@ -220,15 +221,16 @@ def render(plan: Plan) -> Path:
                     it.cleaned = True
                 except LeadertapeError as e:
                     report.warn(f"The cleanup failed ({e}), so “{title}” and the tracks after it are uncleaned.",
-                                "cleanup")
+                                "cleanup", about="failed")
                     failed = True
                 if it.cleaned:
                     removed = (plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
                                if opts.keep_removed else None)
                     it.clean_stats = clean.track_stats(src, source, start, end, info, removed, offset)
-                    for w in [*clean.stat_warnings(it.clean_stats), clean.hiss_warning(cleaner.hiss)]:
+                    said = {**clean.stat_warnings(it.clean_stats), "hiss": clean.hiss_warning(cleaner.hiss)}
+                    for about, w in said.items():
                         if w:
-                            report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
+                            report.warn(f"“{title}”: {w}.", "cleanup", it.id, about=about)
         tags = tagging.Tags(title=title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,
                             number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
                             genre=rel.genre, art=art_files[it.release_id])
@@ -236,7 +238,7 @@ def render(plan: Plan) -> Path:
         warp = plan.time_map(pos - 1)
         with progress.part("encode", pos, cleaned=it.cleaned):
             heard = encoding.encode_track(it, source, start - offset, end - offset, info, opts,
-                                          cache / f"render-{pos:02d}.wav", report, pos - 1, tags, warp=warp,
+                                          cache / f"render-{pos:02d}.wav", report, tags, warp=warp,
                                           source_at=offset)
         if heard is not None:
             corrected.setdefault(id(warp.wow), (warp.wow, warp.speed, []))[2].append((start, heard))
@@ -260,10 +262,14 @@ def render(plan: Plan) -> Path:
         archive.write(plan, report)
 
     if inputs.sha256(src) != plan.checksum:
-        report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.")
+        report.warn(f"Something else changed the recording while the {spec.words} were made: make them again.",
+                    about="recording changed")
 
-    for text, c in report.checks.items():
-        c.made = c.made or text not in plan.report.checks
+    known = {c.id for c in plan.report.checks}
+    for c in report.checks:
+        if c.id not in known:              # one this make raised: dismissed after an earlier one, it's there to see again
+            c.made = True
+            plan.report.settled.discard(c.id)
     plan.result = report
     text = render_report(plan, dry_run=False, report=report)
     plan.report_file.write_text(text)
@@ -307,7 +313,7 @@ def wow_corrected(reading: wow.WowReading, made: list[tuple[float, np.ndarray]],
     log(f"  Off-centre wow on {side}: ±{reading.peak_cents:.1f} → ±{after:.1f} cents")
     if after > wow.HELPED * reading.peak_cents:
         report.warn(f"The off-centre wow correction didn't help {side} (±{before} → ±{round(after)} cents, measured): "
-                    "turn off Wow in Cleanup and make the files again.", "wow")
+                    "turn off Wow in Cleanup and make the files again.", "wow", about=f"{reading.side} corrected".strip())
 
 
 class MakeProgress:

@@ -184,7 +184,7 @@ def rip(tmp_path, x: np.ndarray, tracklist: str = "First | TEST Artist | TEST EP
 
 
 def checks(plan, kind):
-    return [(t, c) for t, c in plan.to_check() if c.kind == kind]
+    return [(c.text, c) for c in plan.to_check() if c.kind == kind]
 
 
 def test_a_clipped_track_is_a_thing_to_check(tmp_path):
@@ -196,7 +196,7 @@ def test_a_clipped_track_is_a_thing_to_check(tmp_path):
     found = checks(plan, "clipping")
     assert len(found) == 1
     text, c = found[0]
-    assert c.track == 1 and text.startswith("“Second” is clipped")
+    assert c.track == plan.items[1].id and text.startswith("“Second” is clipped")
     seg = plan.items[1].segment
     assert seg.cut_start <= c.at <= seg.cut_end
     assert not checks(plan, "quiet")
@@ -206,7 +206,7 @@ def test_a_clipped_track_is_a_thing_to_check(tmp_path):
     plan.save(tmp_path / "plan.json")
     from leadertape.rip.plan import Plan
     again = Plan.load(tmp_path / "plan.json")
-    assert again.report.check(text).at == pytest.approx(c.at)
+    assert next(x for x in again.report.checks if x.text == text).at == pytest.approx(c.at)
 
 
 def test_a_quiet_recording_is_a_thing_to_check(tmp_path):

@@ -12,8 +12,7 @@ from .plan import Item, Options, Report
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
-                 report: Report, index: int | None, tags: tagging.Tags, warp: wow.TimeMap | None = None,
-                 source_at: float = 0.0) -> np.ndarray | None:
+                 report: Report, tags: tagging.Tags, warp: wow.TimeMap | None = None, source_at: float = 0.0) -> np.ndarray | None:
     """Make one track's files (`it.files`, a path per format), tagged. With a time map (`warp`: the turntable's
     speed, its side's wow or both, being corrected), the track is first resampled through it, `source` starting
     `source_at` s into the recording.
@@ -58,7 +57,7 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         it.gain = audio.AS_RECORDED_MAX_DB - peak if peak > 0.0 else 0.0
         if it.gain:
             report.warn(f"“{it.title}” went over 0 dBFS{f' with the {why}' if why else ''} ({peak:+.2f} dBFS), "
-                        f"so it was turned down {-it.gain:.2f} dB.", "loudness", index)
+                        f"so it was turned down {-it.gain:.2f} dB.", "loudness", it.id, about="over")
     else:
         it.gain = audio.PEAK_TARGET_DB - audio.peak_db(source, start, end)
     parts.skip()                        # measured (a quick read, with nothing to say how far it's got)
@@ -82,7 +81,7 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             if it.limiter == "alimiter":
                 raise
             report.warn(f"“{it.title}”: {clean.LIMITER_NAMES[it.limiter]} failed ({e}); used ffmpeg's alimiter.",
-                        "loudness", index)
+                        "loudness", it.id, about="limiter")
             it.limiter = "alimiter"
             clean.render_loud(source, start, end, scratch, it.gain, ceiling, it.limiter)
 
@@ -131,7 +130,8 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
                     else:
                         trim -= over
                 else:
-                    report.warn(f"{it.files['mp3'].name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", index)
+                    report.warn(f"{it.files['mp3'].name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", it.id,
+                                about="peaks")
         else:
             it.out_lufs, it.out_peak = audio.loudness(it.files[lossless[0]])
     finally:
@@ -143,5 +143,5 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         tagging.write(path, tags)
     if it.cap_hit:
         report.warn(f"“{it.title}” reached the {opts.loud.max_gr_db:g} dB limiting cap, so it's quieter than the target "
-                    f"({it.out_lufs:.1f} LUFS).", "limit_cap", index)
+                    f"({it.out_lufs:.1f} LUFS).", "limit_cap", it.id)
     return heard

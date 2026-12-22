@@ -126,7 +126,7 @@ class PlanEdit(BaseModel):
     splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
     trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
-    dismiss: list[str] = []                     # things to check, ticked off
+    dismiss: list[str] = []                     # things to check, ticked off: their ids
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
     eq: EqEdit | None = None                    # given (even as null): the new EQ
@@ -719,6 +719,7 @@ CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropo
 
 class PlanCheck(Out):
     """A thing to check: an uncertain split or a warning."""
+    id: str                          # for PlanEdit.dismiss
     text: str
     kind: CheckKind
     track: int | None                # the track it's about; for a split, the track before it

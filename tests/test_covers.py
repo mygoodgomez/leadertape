@@ -207,7 +207,7 @@ def test_an_art_line_can_name_any_image(job, tmp_path):
 def test_an_art_line_with_a_file_that_cant_be_used(job, given, problem):
     plan = pipeline.analyse(with_art(job, given), offline())
     warned = [w for w in plan.report.warnings if problem in w]
-    assert warned and plan.report.check(warned[0]).kind == "art"
+    assert warned and next(c for c in plan.report.checks if c.text == warned[0]).kind == "art"
     assert next(iter(plan.releases.values())).art_url is None
 
 

@@ -99,15 +99,15 @@ def same(a, b) -> bool:
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
-def upgraded(d: dict) -> dict:
-    return migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "rip", migrate.PLAN_OLDEST)
+def upgraded(d: dict, to: int = 8) -> dict:
+    """`d` as plan version `to`: 8 for the upgrades up to it (version 9's own tests are below)."""
+    return migrate.upgrade(d, to, migrate.PLAN, "rip", migrate.PLAN_OLDEST)
 
 
 @pytest.mark.parametrize("name", ["plan-v3.json", "plan-v4.json"])
-def test_a_plan_from_before_the_cleanup_changed_becomes_exactly_this(name, monkeypatch):
+def test_a_plan_from_before_the_cleanup_changed_becomes_exactly_this(name):
     """The whole plan: its stages and its report's chain are these, what later versions added is empty or off, and
     everything else is as it was."""
-    monkeypatch.setattr(migrate, "PLAN_VERSION", 8)            # (a later version's upgrade has its own test)
     d = fixture(name)
     stages = [{"step": "declick", "engine": "targeted", "params": {"k": 20.0}},
               {"step": "decrackle", "engine": "crackle", "params": {"k": 7.0}},
@@ -272,7 +272,7 @@ def test_a_plan_that_matched_previews_still_opens(tmp_path):
     saved = plan.to_dict()
     assert "match" not in saved["items"][0] and "clip_url" not in next(iter(saved["releases"].values()))["tracks"][0]
     assert next(iter(plan.releases.values())).source == "apple"
-    assert [(t, c.kind, c.track) for t, c in plan.to_check()] == [(no_match, "not_found", 1)]
+    assert [(c.text, c.kind, c.track) for c in plan.to_check()] == [(no_match, "not_found", plan.items[1].id)]
     assert d["report"]["warnings"][1] in plan.notes()
     # The page gets them as they were, for "No match" and "No preview".
     from leadertape.server.views import summarise
@@ -286,7 +286,8 @@ def test_a_plan_that_matched_previews_still_opens(tmp_path):
 OLD_RIPS = {"OLD-0": ("job-v7.json", None, "recorded"), "OLD-3": ("job-v7.json", "plan-v3.json", "review"),
             "OLD-33": ("job-v7.json", "plan-v3.json", "done"), "OLD-4": ("job-v7.json", "plan-v4.json", "review"),
             "OLD-5": ("job-v7.json", "plan-v5.json", "review"), "OLD-6": ("job-v7.json", "plan-v6.json", "done"),
-            "OLD-7": ("job-v7.json", "plan-v7.json", "review"), "OLD-8": ("job-v7.json", "plan-v8.json", "review")}
+            "OLD-7": ("job-v7.json", "plan-v7.json", "review"), "OLD-8": ("job-v7.json", "plan-v8.json", "review"),
+            "OLD-9": ("job-v7.json", "plan-v9.json", "review")}
 SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape to open it."
 
 
@@ -338,7 +339,8 @@ def test_a_rip_of_every_version_opens(tmp_path):
             r = c.get(f"/api/jobs/{rip}/plan")
             assert r.status_code == (200 if plan else 404), (rip, r.text)
             if plan:
-                assert [t["title"] for t in r.json()["tracks"]] == ["First", "Second"]
+                first = "First (Edit)" if plan == "plan-v9.json" else "First"        # (that one has been reviewed)
+                assert [t["title"] for t in r.json()["tracks"]] == [first, "Second"]
 
 
 def test_an_older_leadertape_leaves_a_newer_rip_as_it_is(tmp_path):

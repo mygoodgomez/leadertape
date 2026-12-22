@@ -14,6 +14,7 @@ import os
 import time
 import types
 import typing
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from ..catalogs.metadata import Release, Track
 from ..inputs import format_time
 from ..sound.sound_types import (MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, LoudSpec, Marked, NoiseMap, Segment,
                                  SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, signed_speed,
-                                 speed_mismatch, turntable_warning, wow_warning)
+                                 speed_mismatch)
 from . import migrate, output
 from .output import OutputSpec
 
@@ -33,13 +34,13 @@ if typing.TYPE_CHECKING:
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
 # ("preview" is only in rips made before previews were removed: "No preview audio for …".)
-NO_GENRE = "No genre for "      # how the warning that a release has no genre starts, followed by "artist – album"
 FYI = frozenset({"preview", "limit_cap", "loudness"})
 # What setting a track's in or out point settles: where the track sits, so whether it's cut off (or, in a rip made
 # before previews were removed, is the track its preview wasn't found in: "not_found"). (The track change on that
 # side is settled too: see `Plan.set_trim`.)
 PLACED_BY_EDGES = ("cut_off", "not_found")
 
+NO_GENRE = "genre"       # what a check of kind "release" is about, when the release has no genre
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
@@ -47,6 +48,7 @@ NO_WOW = "No side of this recording wobbles enough to need correction."
 NO_SPEED_READING = ("No locked groove was recorded that the turntable's speed could be measured from: let the needle "
                     "ride it for 15 seconds at the end of a side.")
 NO_SPEED = "The turntable's speed was right, to within 0.1%, so there's nothing to correct."
+WRONG = "wrong"          # what a check of kind "speed" is about, when the record was played at the wrong speed altogether
 WRONG_SPEED = "The record was played at the wrong speed: record it again at the right one."
 
 
@@ -72,12 +74,13 @@ class Options:
 
 @dataclass
 class Item:
-    """One recorded track. (The screen_ names date from when tracklists were screenshots; saved plans use them.)"""
+    """One recorded track. What's kept about it (its edges, its tags, what there is to check) is kept by its `id`, not
+    by its place in the list."""
     title: str                      # as the tracklist gives it
     artist: str
     album: str
-    screen_time: float | None       # length the tracklist gives (s), if it gives one
-    screen_app: str = ""            # where the tracklist came from: discogs (a pasted Discogs page), other
+    listed: float | None            # length the tracklist gives (s), if it gives one
+    id: str = ""                    # its own, the same whenever its tracks are ID'd (see release_info.name_tracks)
     catno: str = ""                 # catalogue number, if the tracklist gives one
     release_id: str = ""
     track: Track | None = None
@@ -103,7 +106,7 @@ class Item:
 
     @property
     def reference(self) -> float | None:
-        return (self.track.duration if self.track and self.track.duration else None) or self.screen_time
+        return (self.track.duration if self.track and self.track.duration else None) or self.listed
 
     @property
     def out_title(self) -> str:
@@ -126,70 +129,82 @@ class Mark:
 
 @dataclass
 class Check:
-    """What a warning or uncertain split is about: its kind (as the page groups them) and its track
-    (index in the plan's items; for a split, the track before it), if it's about one."""
-    kind: str = "other"
-    track: int | None = None
-    made: bool = False      # raised while making the files (so it's only in the plan's result)
+    """A thing to check or to know: a warning, or an uncertain track change. It's told from the others by its `id`,
+    made from its kind and what it's about, never by its words."""
+    id: str
+    text: str
+    kind: str = "other"         # as the page groups them; "split" for an uncertain track change
+    track: str | None = None    # the id of the track it's about, if it's about one (a track change: the one before it)
     at: float | None = None     # where in the recording to look (s, recording time), for a moment in a track
+    about: str = ""             # which it is, of the things of its kind there can be to say
+    release: str | None = None  # the release it's about (its key in the plan's), when it's about one's tags or cover
+    made: bool = False          # raised while making the files (so it's only in the plan's result)
+
+
+def check_id(kind: str, track: str | None = None, about: str = "") -> str:
+    return ":".join(part for part in (kind, track, about) if part)
+
+
+def split_id(at: float) -> str:
+    """The id of the check on a track change: by when it is (s, recording), not by which one it is."""
+    return check_id("split", about=f"{at:.3f}")
 
 
 @dataclass
 class Report:
-    warnings: list[str] = field(default_factory=list)
+    checks: list[Check] = field(default_factory=list)           # every one raised, in order
     notes: list[str] = field(default_factory=list)
-    uncertain: list[str] = field(default_factory=list)
     discogs_hint_given: bool = False
     chain: list[str] = field(default_factory=list)   # cleanup steps, as run
     cleanup_notes: list[str] = field(default_factory=list)      # notes from planning the cleanup
-    cut_off: dict[int, str] = field(default_factory=dict)       # track index → its cut-off warning
-    split_doubts: dict[int, str] = field(default_factory=dict)  # split index → its line in `uncertain`
-    checks: dict[str, Check] = field(default_factory=dict)      # warning or uncertain line → what it's about
-    # (kind, track) of what's been dealt with, by dismissing it or setting the track's edges: a warning worked
-    # out again after an edit (whether a track is cut off) doesn't come back for it.
-    settled: set[tuple[str, int]] = field(default_factory=set)
+    # The ids of the checks dealt with, by dismissing them or by setting what they're about: one raised or worked out
+    # again (whether a track is cut off, after an edit) doesn't come back. A plan's result has the plan's own.
+    settled: set[str] = field(default_factory=set)
 
-    def warn(self, text: str, kind: str = "other", track: int | None = None, at: float | None = None) -> None:
+    def add(self, check: Check) -> Check:
+        """Raise a check. Its id is its own: a second about the very same thing (a release that's in the tracklist
+        twice, say) has a number after it."""
+        base, n, taken = check.id, 1, {c.id for c in self.checks}
+        while check.id in taken:
+            n += 1
+            check.id = f"{base} #{n}"
+        self.checks.append(check)
+        return check
+
+    def warn(self, text: str, kind: str = "other", track: str | None = None, at: float | None = None, *,
+             about: str = "", release: str | None = None) -> Check:
         events.emit("warning", text)
-        self.warnings.append(text)
-        self.checks[text] = Check(kind, track, at=at)
+        return self.add(Check(check_id(kind, track or release, about), text, kind, track, at, about, release))
 
-    def doubt(self, index: int, text: str) -> None:
-        """An uncertain split, after track `index`."""
-        self.uncertain.append(text)
-        self.split_doubts[index] = text
-        self.checks[text] = Check("split", index)
+    def doubt(self, track: str, at: float, text: str) -> Check:
+        """An uncertain track change, at `at` (s, recording), after the track `track`."""
+        return self.add(Check(split_id(at), text, "split", track))
 
-    def drop(self, text: str) -> None:
-        """Take a warning or uncertain split off the list."""
-        for xs in (self.warnings, self.uncertain):
-            if text in xs:
-                xs.remove(text)
-        for d in (self.cut_off, self.split_doubts):
-            for k, v in list(d.items()):
-                if v == text:
-                    del d[k]
-        self.checks.pop(text, None)
+    def open(self) -> list[Check]:
+        """Those not dealt with."""
+        return [c for c in self.checks if c.id not in self.settled]
+
+    def find(self, kind: str, track: str) -> Check | None:
+        """The one of a kind about a track, if there is one that isn't dealt with."""
+        return next((c for c in self.open() if c.kind == kind and c.track == track), None)
+
+    @property
+    def uncertain(self) -> list[str]:
+        """What the uncertain track changes say."""
+        return [c.text for c in self.open() if c.kind == "split"]
+
+    @property
+    def warnings(self) -> list[str]:
+        """What the warnings say."""
+        return [c.text for c in self.open() if c.kind != "split"]
 
     def actionable(self) -> list[str]:
         """The warnings that ask for something: a listen, or an edge or a tag put right."""
-        return [t for t in self.warnings if self.check(t).kind not in FYI]
+        return [c.text for c in self.open() if c.kind != "split" and c.kind not in FYI]
 
     def fyi(self) -> list[str]:
         """The warnings that are only worth knowing."""
-        return [t for t in self.warnings if self.check(t).kind in FYI]
-
-    def check(self, text: str) -> Check:
-        """What a line is about. Reports saved before checks were kept say nothing about kind or track."""
-        return self.checks.get(text) or Check("split" if text in self.uncertain else "other")
-
-    def renumber(self, new_index: dict[int, int]) -> None:
-        """The tracks were put in a different order: old index → new."""
-        for c in self.checks.values():
-            if c.track is not None and c.kind != "split":
-                c.track = new_index[c.track]
-        self.cut_off = {new_index[k]: v for k, v in self.cut_off.items()}
-        self.settled = {(k, t if k == "split" else new_index[t]) for k, t in self.settled}
+        return [c.text for c in self.open() if c.kind in FYI]
 
 
 @dataclass
@@ -210,7 +225,8 @@ class Plan:
     cache: Path
     analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
-    overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
+    overrides: dict[str, float] = field(default_factory=dict)   # track changes moved by hand: the id of the track
+    #                                                             before → when it is (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
     noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
@@ -328,10 +344,9 @@ class Plan:
         after = self.items[index + 1].segment.music_end
         if not before + 1 < t < after - 1:
             raise LeadertapeError(f"{format_time(time_in_recording)} isn't between the two tracks' music.")
-        self.overrides[index] = t
-        line = self.report.split_doubts.get(index)
-        if line:
-            self.report.drop(line)
+        self.overrides[self.items[index].id] = t
+        if doubt := self.report.find("split", self.items[index].id):
+            self.report.settled.add(doubt.id)
         self.resegment()
 
     def track_bounds(self, index: int) -> tuple[float, float]:
@@ -399,45 +414,36 @@ class Plan:
     def resegment(self) -> None:
         from .sound_code import track_edges
         sound, upper = self.sound_db()
-        segments = track_edges.find_segments(sound, [it.reference for it in self.items], overrides=self.overrides,
+        moved = {i: self.overrides[it.id] for i, it in enumerate(self.items) if it.id in self.overrides}
+        segments = track_edges.find_segments(sound, [it.reference for it in self.items], overrides=moved,
                                              upper=upper, offset=self.offset)
         for it, seg in zip(self.items, segments):
             it.segment = seg
+        self.report.checks = [c for c in self.report.checks if c.kind != "cut_off"]
         for i, it in enumerate(self.items):
             self._apply_trim(i)
-            seg = it.segment
-            old = self.report.cut_off.get(i)
-            if old:
-                self.report.drop(old)
-            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off; nor is one
-            # whose warning was dealt with.
+            # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
             trimmed = it.trim_in is not None or it.trim_out is not None
-            warning = None if trimmed or ("cut_off", i) in self.report.settled else track_edges.cut_off_warning(seg)
-            if warning:
-                text = f"“{it.out_title}” {warning}."
-                self.report.cut_off[i] = text
-                self.report.warnings.append(text)
-                self.report.checks[text] = Check("cut_off", i)
+            if not trimmed and (warning := track_edges.cut_off_warning(it.segment)):
+                self.report.add(cut_off(it, it.out_title, warning))
 
-    def dismiss(self, text: str) -> None:
-        """Mark a warning or an uncertain split as checked: it's dropped from the list, and stays off it for
-        that track when it's worked out again."""
-        found = next((c for t, c in self.to_check() if t == text), None)
-        if found is None:
+    def dismiss(self, check: str) -> None:
+        """Mark a warning or an uncertain track change as checked, by its id: it's off the list, and stays off it when
+        it's worked out again."""
+        if not any(c.id == check for c in self.to_check()):
             raise LeadertapeError("That isn't on the list any more.")
-        if found.track is not None:
-            self.report.settled.add((found.kind, found.track))
-        self.report.drop(text)
-        if self.result:
-            self.result.drop(text)
+        self.report.settled.add(check)
 
-    def settle(self, kind: str, track: int) -> None:
-        """Take what there is of a kind about a track (for a split, the change after it) off the list, for good."""
-        self.report.settled.add((kind, track))
-        for report in (self.report, self.result):
-            if report:
-                for text in [t for t, c in report.checks.items() if c.kind == kind and c.track == track]:
-                    report.drop(text)
+    def settle(self, kind: str, index: int) -> None:
+        """Take what there is of a kind about track `index` (for a split, the change after it) off the list, for good."""
+        it = self.items[index]
+        found = {c.id for report in (self.report, self.result) if report
+                 for c in report.checks if c.kind == kind and c.track == it.id}
+        if kind == "cut_off":                    # (one worked out later too, or found if it's ID'd again)
+            found.add(check_id(kind, it.id))
+        elif kind == "split" and not found and it.segment.split_after:
+            found.add(split_id(self.offset + it.segment.split_after.time))
+        self.report.settled |= found
 
     def length_note(self) -> str | None:
         """When every track comes out longer than the release says (or every one shorter), by more than
@@ -475,25 +481,19 @@ class Plan:
         return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
 
     def corrected(self) -> set[str]:
-        """The things to check that a correction turned on deals with: a side's wow, with Wow on, and the
-        turntable's speed, with Turntable speed on. They're no longer to check while it's on (Notes still says what
-        was measured), and are again if it's turned off."""
-        done = {t for r in self.wow_sides() if (t := wow_warning(r))} if self.options.fix_wow else set()
-        if self.options.fix_speed:
-            done |= {t for r in self.speed_readings if (t := turntable_warning(r))}
-        return done
+        """The things to check (their ids) that a correction turned on deals with: a side's wow, with Wow on, and the
+        turntable's speed, with Turntable speed on (not a record played at the wrong speed altogether). They're no
+        longer to check while it's on (Notes still says what was measured), and are again if it's turned off."""
+        return {c.id for c in self.report.checks if (c.kind == "wow" and self.options.fix_wow)
+                or (c.kind == "speed" and c.about != WRONG and self.options.fix_speed)}
 
-    def to_check(self) -> list[tuple[str, Check]]:
+    def to_check(self) -> list[Check]:
         """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
         from making the MP3s."""
-        r, done = self.report, self.corrected()
-        lines = [(t, r.check(t)) for t in r.uncertain + r.actionable() if t not in done]
-        if self.result:
-            res = self.result
-            seen = set(r.uncertain + r.warnings)
-            lines += [(t, res.check(t)) for t in res.actionable()
-                      if t not in seen and (res.check(t).made if res.checks else True)]
-        return lines
+        done = self.corrected()
+        found = [c for c in self.report.open() if c.id not in done and c.kind not in FYI]
+        made = [c for c in self.result.open() if c.made and c.kind not in FYI] if self.result else []
+        return sorted(found, key=lambda c: c.kind != "split") + made            # (sorted keeps their order)
 
     # --- clicks marked by hand ---------------------------------------------------------------------------
 
@@ -686,7 +686,6 @@ class Plan:
         """Correct a track's title or artist, or its release's album, album artist, year or genre."""
         it = self.items[index]
         rel = self.releases[it.release_id]
-        names = {f"{rel.artist} – {rel.album}"}
         for key, value in tags.items():
             value = value.strip()
             if key in ("title", "artist"):
@@ -701,7 +700,7 @@ class Plan:
             else:
                 raise LeadertapeError(f"Unknown tag {key!r}.")
         if rel.genre:
-            self._genre_given(names | {f"{rel.artist} – {rel.album}"})
+            self._genre_given(it.release_id)
 
     def set_cover(self, key: str, path: Path | None) -> None:
         """Tag release `key`'s files with the image at `path`, as it is, or (None) with the release's own cover
@@ -710,19 +709,19 @@ class Plan:
         rel.art_file = path
         if path is None:
             return
-        for report in (self.report, self.result):
-            for text in list(report.warnings if report else []):
-                if report.check(text).kind == "art" and (len(self.releases) == 1 or rel.album in text):
-                    report.drop(text)
+        self._settle_release("art", "", lambda release: release == key or len(self.releases) == 1)
 
-    def _genre_given(self, names: set[str]) -> None:
-        """A release's genre was set: the warning that it had none goes, found by the release's name before or
-        after this edit; and every such warning goes once every release has a genre."""
+    def _genre_given(self, key: str) -> None:
+        """Release `key` has a genre: the warning that it had none goes; and every such warning goes once every
+        release has a genre."""
         every = all(r.genre for r in self.releases.values())
+        self._settle_release("release", NO_GENRE, lambda release: release == key or every)
+
+    def _settle_release(self, kind: str, about: str, which: Callable[[str | None], bool]) -> None:
         for report in (self.report, self.result):
-            for text in list(report.warnings if report else []):
-                if text.startswith(NO_GENRE) and (every or any(text.startswith(NO_GENRE + n) for n in names)):
-                    report.drop(text)
+            if report:
+                self.report.settled |= {c.id for c in report.checks if c.kind == kind and which(c.release)
+                                        and (not about or c.about == about)}
 
     # --- saving ------------------------------------------------------------------------------------
 
@@ -736,6 +735,8 @@ class Plan:
                 row["track"] = {"release_id": it.release_id,
                                 "index": next(i for i, t in enumerate(rel.tracks) if t is it.track)}
         d["release_order"] = keys
+        if (clean := d["options"]["clean"]) and clean["tracks"] is not None:
+            clean["tracks"] = [it.id for n, it in enumerate(self.items, 1) if n in clean["tracks"]]
         return d
 
     @classmethod
@@ -748,6 +749,10 @@ class Plan:
         for it, ref in zip(plan.items, refs):
             if ref:
                 it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
+        if (clean := plan.options.clean) and clean.tracks is not None:       # (0: none of the tracks there are)
+            clean.tracks = {n for n, it in enumerate(plan.items, 1) if it.id in clean.tracks} or {0}
+        if plan.result:
+            plan.result.settled = plan.report.settled
         # The cache as it is now, not as it was when the plan was saved: the saved paths aren't read
         plan.cache = paths.cache_folder(plan.checksum)
         plan.analysis_file, plan.peaks_file = paths.analysis_files(plan.cache, plan.offset)
@@ -761,6 +766,11 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
+
+
+def cut_off(it: Item, title: str, warning: str) -> Check:
+    """The check that a track (`title`, as it's called now) may be cut off."""
+    return Check(check_id("cut_off", it.id), f"“{title}” {warning}.", "cut_off", it.id)
 
 
 def mark_time(t: float) -> str:

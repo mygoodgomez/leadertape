@@ -187,8 +187,8 @@ def add(app: FastAPI, shared: Shared) -> None:
                 plan.set_tags(int(index), **tags)
             for index, trim in body.trims.items():
                 plan.set_trim(int(index), **{k: getattr(trim, k) for k in trim.model_fields_set})
-            for text in body.dismiss:
-                plan.dismiss(text)
+            for check in body.dismiss:
+                plan.dismiss(check)
             if {"cleanup", "loud"} & body.model_fields_set:
                 spec = body.cleanup.spec() if body.cleanup else None
                 loud = body.loud.spec() if body.loud else None

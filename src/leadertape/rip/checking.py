@@ -12,7 +12,7 @@ from ..capture import rig
 from ..catalogs import metadata
 from ..events import log
 from ..sound import audio, levels, speed, wow
-from .plan import Item, Options, Report
+from .plan import WRONG, Item, Options, Report
 
 
 def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,
@@ -27,17 +27,17 @@ def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[
 
     speed = rig.speed_mismatch(items)
     if speed:
-        report.warn(rig.speed_warning(speed), "speed")
+        report.warn(rig.speed_warning(speed), "speed", about=WRONG)
     clipped = 0
-    for i, it in enumerate(items):
+    for it in items:
         seg = it.segment
         found = levels.clip_warning(lv, it.title, off + seg.cut_start, off + seg.cut_end)
         if found:
-            report.warn(found[0], "clipping", i, at=found[1])
+            report.warn(found[0], "clipping", it.id, at=found[1])
             clipped += 1
         dropped = rig.dropout_warning(lv, it.title, off + seg.music_start, off + seg.music_end)
         if dropped:
-            report.warn(dropped[0], "dropout", i, at=dropped[1])
+            report.warn(dropped[0], "dropout", it.id, at=dropped[1])
     quiet = levels.quiet_warning(lv, spans, info.get("bits"))
     if quiet:
         report.warn(quiet, "quiet")
@@ -47,8 +47,8 @@ def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[
     del x
     if hum:
         report.warn(rig.hum_warning(hum), "hum")
-    for text in rig.channel_warnings(lv, spans):
-        report.warn(text, "channels")
+    for about, text in rig.channel_warnings(lv, spans).items():
+        report.warn(text, "channels", about=about)
     if loudest is not None:
         log(f"  The loudest track peaks at about {loudest:.0f} dBFS; "
             + (f"{clipped} clipped." if clipped else "none is clipped."))
@@ -113,7 +113,7 @@ def wow_checks(analysis: Path, items: list[Item], releases: dict[str, metadata.R
         if text := wow.note(r):
             report.notes.append(text)
         if text := wow.warning(r):
-            report.warn(text, "wow")
+            report.warn(text, "wow", about=r.side)
     return readings
 
 
@@ -161,7 +161,7 @@ def speed_checks(src: Path, info: dict, analysis: Path, items: list[Item], opts:
     for r in readings:
         report.notes.append(speed.note(r))
         if text := speed.warning(r):
-            report.warn(text, "speed")
+            report.warn(text, "speed", about=r.side)
     agreed = speed.agree(readings)
     if agreed is not None and abs(agreed - 1) >= speed.THRESHOLD:
         measured = {r.side for r in readings}

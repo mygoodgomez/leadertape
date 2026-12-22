@@ -62,7 +62,7 @@ def write(plan: Plan, report: Report) -> list[Path]:
         except OSError as e:
             report.warn(f"The cue sheet couldn't be written beside the recording: {NotAllowed(path.parent)}" if refused(e)
                         else f"The cue sheet couldn't be written beside the recording, in {shown(path.parent)}: "
-                             f"{e.strerror or e}.")
+                             f"{e.strerror or e}.", about="cue sheet")
             break
         finally:
             _gone(tmp)

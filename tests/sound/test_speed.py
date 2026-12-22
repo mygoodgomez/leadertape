@@ -242,9 +242,9 @@ def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
     (r,) = plan.speed_readings
     assert r.rpm == "33⅓" and r.speed == pytest.approx(1 + FAST, abs=0.0001) and r.after == "Second"
     assert "The turntable ran 0.40% fast at 33⅓ rpm, measured from the locked groove after “Second”." in plan.notes()
-    (warned,) = [t for t in plan.report.warnings if plan.report.check(t).kind == "speed"]
+    (warned,) = [c.text for c in plan.report.checks if c.kind == "speed"]
     assert warned.startswith("The turntable ran 0.40% fast at 33⅓ rpm (measured from the locked groove)")
-    assert not [t for t, c in plan.to_check() if c.kind == "speed"]            # corrected: not a thing to check
+    assert not [c for c in plan.to_check() if c.kind == "speed"]            # corrected: not a thing to check
     assert plan.options.fix_speed and plan.speed_text() == "+0.40%"
     fades, real = [], audio.encode
     monkeypatch.setattr(audio, "encode", lambda **kw: (fades.append(kw), real(**kw))[1])
@@ -261,7 +261,7 @@ def test_a_rip_reads_the_speed_and_corrects_it(tmp_path, monkeypatch):
     line = "Speed: slowed by 0.40% (the turntable ran fast, measured from the locked groove)"
     assert line in plan.result.chain and line in plan.report_file.read_text()
     assert warned not in plan.report_file.read_text() and warned not in plan.result.warnings
-    assert not [t for t, c in plan.to_check() if c.kind == "speed"]
+    assert not [c for c in plan.to_check() if c.kind == "speed"]
     doc = archive.splits_doc(plan)
     assert [t["speed"] for t in doc["tracks"]] == [pytest.approx(r.speed, abs=1e-6)] * 2
     assert json.dumps(doc)
@@ -296,8 +296,8 @@ def test_the_wrong_speed_altogether_isnt_corrected(tmp_path):
                "First | TEST Artist | TEST EP | 1:00\nSecond | TEST Artist | TEST EP | 0:45\n", fix=("speed",))
     (r,) = plan.speed_readings
     assert r.rpm == "33⅓" and abs(r.error) < 0.0001
-    assert [c.kind for _, c in plan.to_check()].count("speed") == 1
-    assert "45 rpm record played at 33⅓" in next(t for t, c in plan.to_check() if c.kind == "speed")
+    assert [c.kind for c in plan.to_check()].count("speed") == 1
+    assert "45 rpm record played at 33⅓" in next(c.text for c in plan.to_check() if c.kind == "speed")
     assert not any("turntable" in n.lower() for n in plan.notes())
     assert plan.speed_why() == WRONG_SPEED and plan.time_map(0) is None
 

@@ -27,9 +27,10 @@ def test_review_edits(client):
     assert plan["tracks"][1]["edited"] == ["title"]
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"splits": {"0": 0.5}}).status_code == 400
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": ["not there"]}).status_code == 400
-    warning = plan["checks"][0]["text"]
-    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [warning]}).json()
-    assert warning not in [c["text"] for c in plan["checks"]]
+    warning = plan["checks"][0]
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [warning["text"]]}).status_code == 400   # (by id)
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [warning["id"]]}).json()
+    assert warning["text"] not in [c["text"] for c in plan["checks"]]
 
     peaks = client.get(f"/api/jobs/{job_id}/peaks")
     assert peaks.headers["x-peaks-per-second"] == "100" and len(peaks.content) == 2 * 6100

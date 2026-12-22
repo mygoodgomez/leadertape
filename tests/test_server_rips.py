@@ -109,7 +109,7 @@ def test_full_rip(client):
     # The files made are exports: whatever's changed after (a check ticked off, a track's title, the EQ), the
     # rip stays made, and there's no going back to what they were made with.
     if plan["checks"]:
-        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [plan["checks"][0]["text"]]})
+        client.patch(f"/api/jobs/{job_id}/plan", json={"dismiss": [plan["checks"][0]["id"]]})
     client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {"0": {"title": "First (Edit)"}}})
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"eq": {"high_shelf_hz": 11000, "high_shelf_db": -4}}).json()
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"

@@ -12,7 +12,7 @@ from ..catalogs import discogs, genres, links, metadata, tracklist
 from ..catalogs.services import Services
 from ..events import log
 from . import art
-from .plan import NO_GENRE, Item, Report
+from .plan import NO_GENRE, Check, Item, Report
 
 
 @dataclass
@@ -22,7 +22,9 @@ class Group:
     items: list[Item]
     release: metadata.Release | None = None
     whole: bool = False                     # its items are the whole release; the recording decides which are on it
-    warnings: list[tuple[Item, str, str]] = field(default_factory=list)   # (item, text, kind), raised once it's settled
+    warnings: list[tuple[Item, str]] = field(default_factory=list)   # (item, text), raised once it's settled which
+    #                                                                  tracks were recorded
+    checks: list[Check] = field(default_factory=list)      # those raised about its release's tags and cover
 
 
 def find_releases(text: str, report: Report, services: Services
@@ -43,25 +45,51 @@ def find_releases(text: str, report: Report, services: Services
         releases[key] = g.release
         for it in g.items:
             it.release_id = key
+        for c in g.checks:
+            c.release = key
+    name_tracks([it for g in groups for it in g.items], releases)
     return groups, releases
+
+
+def name_tracks(items: list[Item], releases: dict[str, metadata.Release]) -> None:
+    """Give each track its id: its release's key with its position there ("A1"), or its title for one with no position;
+    or, for one that isn't on its release, a made-up one from the title it was given. So the same track has the same
+    id whenever its tracks are ID'd, whichever of the others were recorded. Two alike on a release (a title it has
+    twice) are told apart by which comes first on it, and a track that's in the tracklist twice by a number too."""
+    taken = set()
+    for it in items:
+        label = lambda t: t.position.strip() or t.title                        # noqa: E731
+        if it.track is None:
+            name, n = f"{it.title} (not on it)", 1
+        else:
+            name, n = label(it.track), 0
+            for t in releases[it.release_id].tracks:
+                n += label(t) == name
+                if t is it.track:
+                    break
+        name = f"{it.release_id} | {name}"
+        it.id = name if n == 1 else f"{name} ({n})"
+        while it.id in taken:
+            n += 1
+            it.id = f"{name} ({n})"
+        taken.add(it.id)
 
 
 def groups_of(block: tracklist.Block, source: str, report: Report, services: Services) -> list[Group]:
     """The tracks of one release in the tracklist, with the release found for them: read from its link,
     or looked up in the catalogs. A block with no release artist (a compilation typed out) is looked up
     per track artist, as before."""
-    screen_app = "discogs" if source == "discogs" else "other"
     if block.link:
         rel = read_link(block.link, services)
         g = Group(block=block, items=[], release=rel, whole=block.whole)
         if block.rows:
             for r in filter_only(block.rows, block, rel):
                 t = match_row(r, rel)
-                it = item_of(r, block, screen_app)
+                it = item_of(r, block)
                 it.track = t
                 if t is None:
                     g.warnings.append((it, f"“{it.title}” isn't on the release at the link ({rel.album}); "
-                                           "it gets no track number.", "tracklist"))
+                                           "it gets no track number."))
                 g.items.append(it)
         else:
             tracks = rel.tracks
@@ -72,11 +100,11 @@ def groups_of(block: tracklist.Block, source: str, report: Report, services: Ser
                     raise LeadertapeError(f"Tracks: {', '.join(missing)} isn't on {rel.artist} – {rel.album}, whose "
                                         "tracks are " + ", ".join(t.position or str(t.number) for t in rel.tracks) + ".")
             g.items = [Item(title=t.title, artist=discogs.clean_artist(t.artist or rel.artist), album=rel.album,
-                            screen_time=None, screen_app=screen_app, catno=block.catno, track=t) for t in tracks]
+                            listed=None, catno=block.catno, track=t) for t in tracks]
             g.whole = not block.only
         if block.album:
             rel.album = block.album                    # the album name typed with a link wins
-        finish_release(rel, block, source, report)
+        finish_release(g, source, report)
         return [g]
 
     rows = filter_only(block.rows, block, None)
@@ -89,22 +117,22 @@ def groups_of(block: tracklist.Block, source: str, report: Report, services: Ser
         parts = list(by_artist.values())
     groups = []
     for part in parts:
-        g = Group(block=block, items=[item_of(r, block, screen_app) for r in part], whole=block.whole)
+        g = Group(block=block, items=[item_of(r, block) for r in part], whole=block.whole)
         artist = discogs.clean_artist(block.artist) or g.items[0].artist
-        g.release = find_release(artist, block.album, block.catno, g.items, report, services)
+        g.release = find_release(artist, block.album, block.catno, g.items, source, report, services)
         for it in g.items:
             it.track = g.release.track(it.title)
             if it.track is None:
                 g.warnings.append((it, f"“{it.title}” isn't in the tracklist found for {g.release.album}; "
-                                       "it gets no track number.", "tracklist"))
-        finish_release(g.release, block, source, report)
+                                       "it gets no track number."))
+        finish_release(g, source, report)
         groups.append(g)
     return groups
 
 
-def item_of(r: tracklist.Row, block: tracklist.Block, screen_app: str) -> Item:
+def item_of(r: tracklist.Row, block: tracklist.Block) -> Item:
     return Item(title=r.title, artist=discogs.clean_artist(r.artist or block.artist), album=block.album,
-                screen_time=inputs.parse_time(r.time) if r.time else None, screen_app=screen_app, catno=block.catno)
+                listed=inputs.parse_time(r.time) if r.time else None, catno=block.catno)
 
 
 def names_track(name: str, t: metadata.Track) -> bool:
@@ -182,8 +210,8 @@ def fill_lengths(rel: metadata.Release, services: Services, unreached: list[str]
     return None
 
 
-def find_release(artist: str, album: str, catno: str, members: list[Item], report: Report, services: Services
-                 ) -> metadata.Release:
+def find_release(artist: str, album: str, catno: str, members: list[Item], source: str, report: Report,
+                 services: Services) -> metadata.Release:
     """Each searchable catalog in turn (Discogs with Leadertape's key or a token, then MusicBrainz). If none has it,
     the release is made from the tracklist itself."""
     titles = [it.title for it in members]
@@ -201,7 +229,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
         if rel:
             lengths = fill_lengths(rel, services)
             log(f"  Found on {cat.label}: {rel.source_url}" + (f" (the lengths from {lengths})" if lengths else ""))
-            return keep_screen_album(rel, first)
+            return keep_album(rel, first.album, source)
     hint = f"A {links.sources()} link fills in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
@@ -211,7 +239,8 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
     why = f"wasn't found on {where}" if where else "wasn't looked up"
     if unreached:
         why += f" ({' and '.join(unreached)} couldn't be reached)"
-    report.warn(f"{album or first.title} {why}, so it is tagged from the tracklist alone. {hint}", "release")
+    report.warn(f"{album or first.title} {why}, so it is tagged from the tracklist alone. {hint}", "release",
+                about="lookup", release=f"{first.artist} — {album}")
     return tracklist_release(members)
 
 
@@ -244,7 +273,7 @@ def lookup(text: str, services: Services) -> tuple[metadata.Release | None, str]
     if len(t.blocks) != 1 or t.blocks[0].link or not t.blocks[0].artist or not t.blocks[0].album:
         return None, ""
     block = t.blocks[0]
-    members = [item_of(r, block, "other") for r in filter_only(block.rows, block, None)]
+    members = [item_of(r, block) for r in filter_only(block.rows, block, None)]
     if not members:
         return None, ""
     artist, titles = discogs.clean_artist(block.artist), [it.title for it in members]
@@ -261,19 +290,22 @@ def lookup(text: str, services: Services) -> tuple[metadata.Release | None, str]
     return None, line
 
 
-def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, report: Report) -> None:
+def finish_release(g: Group, source: str, report: Report) -> None:
     """What the tracklist says about the release (Year:, Label:, Art:, Genre:, Style:) beats the catalog's;
     then the genre is chosen from the style tags."""
+    rel, block = g.release, g.block
+    key = f"{rel.artist} — {rel.album}"          # (find_releases puts right that of a second release of the name)
     rel.year = block.year or rel.year
     rel.label = block.label or rel.label
     name = f"{rel.artist} – {rel.album}"
     if block.art and not art.is_link(block.art):
         path = Path(block.art).expanduser()
         if not path.is_absolute():
-            report.warn(f"{name}: the Art: line's {block.art} needs its whole path, as in ~/Pictures/cover.jpg.", "art")
+            g.checks.append(report.warn(f"{name}: the Art: line's {block.art} needs its whole path, as in "
+                                        "~/Pictures/cover.jpg.", "art", about="line", release=key))
         elif not path.is_file() or art.probe(path) is None:
-            report.warn(f"{name}: the Art: line's {block.art} isn't an image Leadertape can read "
-                        f"({art.IMAGE_KINDS}).", "art")
+            g.checks.append(report.warn(f"{name}: the Art: line's {block.art} isn't an image Leadertape can read "
+                                        f"({art.IMAGE_KINDS}).", "art", about="line", release=key))
         else:
             rel.art_url = str(path)
     else:
@@ -289,21 +321,22 @@ def finish_release(rel: metadata.Release, block: tracklist.Block, source: str, r
     genre = genres.choose(tags)
     if not genre:
         said = ", ".join(tags)
-        report.warn(f"{NO_GENRE}{name}" + (f" (it's tagged {said})" if said else "")
-                    + ": set one under Edit release info, or add a Genre: line.", "release")
+        g.checks.append(report.warn(f"No genre for {name}" + (f" (it's tagged {said})" if said else "")
+                                    + ": set one under Edit release info, or add a Genre: line.", "release",
+                                    about=NO_GENRE, release=key))
     rel.genre = genre
     rel.style_hints = tags
 
 
-def keep_screen_album(rel: metadata.Release, first: Item) -> metadata.Release:
+def keep_album(rel: metadata.Release, album: str, source: str) -> metadata.Release:
     """A pasted Discogs page's album name wins (the vinyl release's own name); otherwise the source's."""
-    if first.album and first.screen_app == "discogs":
-        rel.album = first.album
-    rel.album = rel.album or first.album
+    if album and source == "discogs":
+        rel.album = album
+    rel.album = rel.album or album
     return rel
 
 
 def tracklist_release(members: list[Item]) -> metadata.Release:
-    tracks = [metadata.Track(number=0, title=it.title, artist=it.artist, duration=it.screen_time) for it in members]
+    tracks = [metadata.Track(number=0, title=it.title, artist=it.artist, duration=it.listed) for it in members]
     return metadata.Release(artist=members[0].artist, album=members[0].album, year="", genre="", total=0,
                             tracks=tracks, art_url=None, source="tracklist")

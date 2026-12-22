@@ -45,8 +45,8 @@ def test_the_split_after_a_track(plan):
     split = views.split_info(plan, 0)
     assert split["time"] == 63.5 and not split["flagged"] and split["doubt"] is None and not split["moved"]
     assert split["candidates"] == [42.66, 58.74, 61.4]          # the others it could go to, in order
-    plan.report.split_doubts[0] = "TEST doubt"
-    plan.overrides[0] = 63.5
+    plan.report.doubt(plan.items[0].id, 63.5, "TEST doubt")
+    plan.overrides[plan.items[0].id] = 63.5
     split = views.split_info(plan, 0)
     assert split["flagged"] and split["doubt"] == "TEST doubt" and split["moved"]
     assert views.split_info(plan, 1) is None                    # nothing after the last

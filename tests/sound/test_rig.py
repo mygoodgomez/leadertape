@@ -127,7 +127,7 @@ def channels(tmp_path, *tracks):
     x = np.concatenate([noise(1), tracks[0], noise(2)] + ([tracks[1], noise(1)] if len(tracks) > 1 else []))
     lv = scan(write(tmp_path / "channels.aif", x))
     spans = [(1.2, 20.8)] + ([(23.2, 42.8)] if len(tracks) > 1 else [])
-    return rig.channel_warnings(lv, spans), lv, spans
+    return list(rig.channel_warnings(lv, spans).values()), lv, spans
 
 
 def test_well_wired_channels_say_nothing(tmp_path):
@@ -164,7 +164,7 @@ def test_a_mono_recording_has_no_channels_to_check(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
                     "-c:a", "pcm_s24le", str(path)], input=x.tobytes(), check=True)
     lv = scan(path)
-    assert rig.channel_warnings(lv, [(0.5, 9.5)]) == []
+    assert rig.channel_warnings(lv, [(0.5, 9.5)]) == {}
 
 
 # --- dropouts ----------------------------------------------------------------------------------------------
@@ -192,5 +192,5 @@ def test_setup_checks_in_a_rip(tmp_path):
     x[int(30 * SR):int(30.01 * SR)] = 0.0
     plan, _ = rip(tmp_path, x)
     found = checks(plan, "dropout")
-    assert len(found) == 1 and found[0][1].track == 1 and found[0][1].at == pytest.approx(30.0, abs=0.001)
+    assert len(found) == 1 and found[0][1].track == plan.items[1].id and found[0][1].at == pytest.approx(30.0, abs=0.001)
     assert not checks(plan, "hum") and not checks(plan, "channels") and not checks(plan, "speed")

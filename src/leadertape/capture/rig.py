@@ -113,34 +113,35 @@ def speed_warning(found: tuple[float, str, str]) -> str:
 
 # --- channels ----------------------------------------------------------------------------------------------
 
-def channel_warnings(lv: Levels, spans: list[tuple[float, float]]) -> list[str]:
-    """What's wrong with the left and right channels, over the tracks' music (`spans`, s, recording time)."""
+def channel_warnings(lv: Levels, spans: list[tuple[float, float]]) -> dict[str, str]:
+    """What's wrong with the left and right channels, over the tracks' music (`spans`, s, recording time): what it's
+    about → what to say of it."""
     if lv.power.ndim != 2 or lv.power.shape[1] < 2:
-        return []
+        return {}
     per_track = []
     for a, b in spans:
         p = lv.power[lv.frames(a, b), :2].astype(np.float64)
         if len(p):
             per_track.append(p.mean(axis=0))
     if not per_track:
-        return []
+        return {}
     left, right = np.mean(per_track, axis=0)
     if max(left, right) <= 0:
-        return []
+        return {}
     diff = to_db(np.sqrt(left)) - to_db(np.sqrt(right))       # dB, left over right
     quiet, loud = ("right", "left") if diff > 0 else ("left", "right")
     if abs(diff) >= DEAD_DB:
-        return [f"The {quiet} channel is next to silent, {abs(diff):.0f} dB under the {loud}. Check its cable and the "
-                "cartridge's leads, and record again."]
-    out = []
+        return {"silent": f"The {quiet} channel is next to silent, {abs(diff):.0f} dB under the {loud}. Check its "
+                          "cable and the cartridge's leads, and record again."}
+    out = {}
     diffs = [to_db(np.sqrt(l)) - to_db(np.sqrt(r)) for l, r in per_track if l > 0 and r > 0]
     if len(diffs) >= 2 and (all(d >= BALANCE_DB for d in diffs) or all(d <= -BALANCE_DB for d in diffs)):
-        out.append(f"The {quiet} channel is {abs(diff):.1f} dB quieter than the {loud} on every track. Set the audio "
-                   "interface's two input gains the same; if they are, the cartridge may need aligning.")
+        out["balance"] = (f"The {quiet} channel is {abs(diff):.1f} dB quieter than the {loud} on every track. Set the "
+                          "audio interface's two input gains the same; if they are, the cartridge may need aligning.")
     c = channel_correlation(lv, spans)
     if c is not None and c <= POLARITY:
-        out.append("One channel is wired the wrong way round, so the bass cancels and it sounds hollow. Put each of "
-                   "the cartridge's four leads on the pin of its own colour, and record again.")
+        out["polarity"] = ("One channel is wired the wrong way round, so the bass cancels and it sounds hollow. Put "
+                           "each of the cartridge's four leads on the pin of its own colour, and record again.")
     return out
 
 
