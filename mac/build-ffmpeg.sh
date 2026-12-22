@@ -1,13 +1,20 @@
 #!/bin/bash
 # ffmpeg and ffprobe for the app (docs/mac-app.md, “The bundle”), built from source at pinned versions:
 #
-# - static: they load nothing but macOS's own libraries, so the app needs no others beside them;
+# - sharing one copy of ffmpeg's libraries (libavcodec and the rest), in lib/ beside bin/: they load macOS's own
+#   libraries and these, each found by where it is from the file that loads it, so the two folders can go anywhere
+#   together (mac/check-ffmpeg.sh sees that). LAME, soxr and dav1d are inside ffmpeg's own (static);
 # - LGPL: never --enable-gpl, never --enable-nonfree (the app couldn't be given out at all with that);
 # - with LAME (MP3s), soxr (the resampler Leadertape asks for when it's there: audio.resampler) and dav1d (AVIF
-#   covers), and all of ffmpeg's own decoders and filters: people drop all kinds of files;
+#   covers), and all of ffmpeg's own decoders of sound, its readers of files (demuxers) and its filters: people drop
+#   all kinds of files, and a filter Leadertape comes to use must not be missing only here;
+# - without what Leadertape never asks for (issue #154): decoders of video but for the pictures a cover comes in
+#   (PICTURES), encoders and writers of files (muxers) but for ENCODERS and MUXERS, devices, the network, and decoding
+#   by the graphics hardware. A video still gives its sound. mac/check-ffmpeg.sh sees that what the engine asks for is
+#   here;
 # - no ffplay, no docs; Apple silicon, the macOS in MACOS (mac/build.sh gives it; 14.0 by itself) and later.
 #
-#   mac/build-ffmpeg.sh           # prints the folder holding bin/ffmpeg and bin/ffprobe
+#   mac/build-ffmpeg.sh           # prints the folder holding bin/ffmpeg, bin/ffprobe and lib/
 #   mac/build-ffmpeg.sh sources   # prints the source archives it builds from, one a line
 #
 # Built once, then kept in mac/.cache (git-ignored), under a name made from the versions and this script, so a
@@ -35,6 +42,15 @@ TOOLS="cmake==4.5.1 --hash=sha256:0186dbbe478778bf84be5285ae3ed7efdf16cd7956aa10
 meson==1.12.1 --hash=sha256:930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02    # meson-1.12.1-py3-none-any.whl
 ninja==1.13.2 --hash=sha256:fd82e26c0706ad4ab88e5fdd26f3fab0a987a90f810160f6c322e752c6af298b    # ninja-1.13.2-py3-none-macosx_10_9_universal2.whl
 pkgconf==3.0.7.post0 --hash=sha256:47cbf6889d84297b9a4e1741ae016daa4e198f3ec8bab7ce74554cc50b77cce4    # pkgconf-3.0.7.post0-py3-none-macosx_11_0_arm64.whl"
+# The pictures a cover can come in, by ffmpeg's names for their decoders: every kind of picture file it knows, HEIC
+# (hevc), AVIF (libdav1d) and WebP (made of vp8) among them. wrapped_avframe is how ffmpeg's own test pictures come.
+PICTURES="alias_pix apng bmp brender_pix cri dds dpx exr fits gem gif hdr hevc jpeg2000 jpegls libdav1d mjpeg pam pbm
+  pcx pfm pgm pgmyuv pgx phm photocd pictor png ppm psd ptx qdraw qoi rw2 sgi sunrast targa tiff vbn vp8 wbmp webp
+  webp_anim wrapped_avframe xbm xface xpm xwd"
+# What Leadertape writes: the formats it makes (output.FORMATS), its working files, and covers. And, for its tests,
+# which GitHub runs with this ffmpeg: 32-bit PCM, and the TIFFs, GIFs and BMPs they try as covers.
+ENCODERS="alac flac libmp3lame mjpeg pcm_f32le pcm_s16be pcm_s16le pcm_s24be pcm_s24le png  bmp gif pcm_s32le tiff"
+MUXERS="aiff flac image2 ipod mp3 null pcm_f32le wav  gif pcm_s16le pcm_s32le"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
 
 MACOS=${MACOS:-14.0}
@@ -69,7 +85,7 @@ fi
 
 key=$( (cat "$0"; echo "$MACOS") | shasum -a 256 | cut -c1-10)
 OUT=$PWD/.cache/ffmpeg-$FFMPEG-$key
-if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ]; then
+if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ] && [ -d "$OUT/licences" ]; then   # (licences: made last, once the rest is checked)
   echo "$OUT"
   exit
 fi
@@ -132,28 +148,56 @@ tar -xjf "$(dav1d_source)" -C "$work"
 
 log "ffmpeg $FFMPEG"
 tar -xJf "$(ffmpeg_source)" -C "$work"
+# Its decoders of video, by their type in its source, but for PICTURES: named so, any other decoder stays, those of
+# sound all of them, those a later ffmpeg brings too.
+video=$(python3 -I - "$work/ffmpeg-$FFMPEG/libavcodec" $PICTURES <<'PY'
+import pathlib, re, sys
+video = {name for f in pathlib.Path(sys.argv[1]).rglob("*.c")
+         for name, body in re.findall(r"^const FFCodec ff_(\w+)_decoder = \{(.*?)^\};", f.read_text("utf-8", "replace"),
+                                      re.M | re.S)
+         if re.search(r"\.p\.type\s*=\s*AVMEDIA_TYPE_VIDEO\b", body)}
+print(",".join(sorted(video - set(sys.argv[2:]))))
+PY
+)
+commas() { tr -s ' \n' ',' <<<"$*" | sed 's/,$//'; }
+# Each library's name, which is how the programs and the other libraries load it, is where it is from bin/ and from
+# lib/ alike.
 (cd "$work/ffmpeg-$FFMPEG" &&
   PKG_CONFIG_LIBDIR=$DEPS/lib/pkgconfig ./configure --prefix="$OUT" \
     --pkg-config=pkg-config --pkg-config-flags=--static \
     --disable-autodetect --enable-audiotoolbox --enable-videotoolbox --enable-zlib --enable-bzlib --enable-iconv \
     --enable-libmp3lame --enable-libsoxr --enable-libdav1d \
-    --disable-ffplay --disable-doc --disable-debug --disable-shared --enable-static \
+    --disable-decoder="$video" --disable-encoders --enable-encoder="$(commas $ENCODERS)" \
+    --disable-muxers --enable-muxer="$(commas $MUXERS)" --disable-devices --enable-indev=lavfi \
+    --disable-network --disable-hwaccels \
+    --disable-ffplay --disable-doc --disable-debug --enable-shared --disable-static \
+    --install-name-dir=@loader_path/../lib \
     --extra-cflags="-I$DEPS/include $CFLAGS" --extra-ldflags="-L$DEPS/lib -mmacosx-version-min=$MACOS" \
     --extra-libs=-liconv >&2 &&
+  # One that needs another that's been left out is left out too, and configure doesn't say so.
+  for c in $(printf '%s_decoder ' $PICTURES; printf '%s_encoder ' $ENCODERS; printf '%s_muxer ' $MUXERS); do
+    grep -q "^#define CONFIG_$(tr '[:lower:]' '[:upper:]' <<<"$c") 1$" config_components.h ||
+      { echo "ffmpeg would be built without its $c, which mac/build-ffmpeg.sh asks for" >&2; exit 1; }
+  done &&
   # `ffmpeg -buildconf` repeats the configure line: without the folders it was built in, which name this Mac's user.
   sed -i '' -e "s|$DEPS|DEPS|g" -e "s|$OUT|PREFIX|g" config.h &&
   make -s -j"$JOBS" >&2 && make -s install >&2)
 
-# What they load: macOS's own, and nothing else.
-for p in "$OUT/bin/ffmpeg" "$OUT/bin/ffprobe"; do
-  if otool -L "$p" | tail -n +2 | grep -v -E '^\s+(/usr/lib/|/System/)' | grep -q .; then
-    echo "$p loads a library that isn't macOS's own:" >&2
-    otool -L "$p" >&2
-    exit 1
-  fi
+# Each library once, as the file its name says (libavcodec.63.dylib): make installs it under its whole version, with
+# links to that by the shorter names, which a copy could turn into more of the same library.
+mkdir "$work/lib"
+for f in "$OUT"/lib/*.dylib; do
+  [ -L "$f" ] || cp "$f" "$work/lib/$(basename "$(otool -D "$f" | tail -1)")"
 done
-"$OUT/bin/ffmpeg" -hide_banner -buildconf | grep -q -- --enable-gpl && { echo "a GPL build" >&2; exit 1; }
-rm -rf "$OUT/include" "$OUT/lib" "$OUT/share"           # the libraries are inside the programs
+rm -rf "$OUT/include" "$OUT/lib" "$OUT/share"
+mv "$work/lib" "$OUT/lib"
+# They load macOS's own libraries and these, start, and are under the LGPL; and nothing in them names the folder they
+# were built in, which names this Mac's user.
+"$PWD/check-ffmpeg.sh" "$OUT" >&2
+if grep -rlF "$PWD/.cache" "$OUT" >&2; then
+  echo "these name the folder they were built in" >&2
+  exit 1
+fi
 mkdir -p "$OUT/licences"
 cp "$work/ffmpeg-$FFMPEG/LICENSE.md" "$OUT/licences/ffmpeg-LICENSE.md"
 cp "$work/ffmpeg-$FFMPEG/COPYING.LGPLv2.1" "$OUT/licences/ffmpeg-COPYING.LGPLv2.1"

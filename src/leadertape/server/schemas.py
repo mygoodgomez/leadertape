@@ -94,7 +94,7 @@ class EqEdit(BaseModel):
 
 
 class OutputEdit(BaseModel):
-    """What a rip makes (see leadertape.output): left out, it's 320 kbps MP3s at −1 dBFS, as always."""
+    """What a rip makes (see leadertape.rip.output): left out, it's 320 kbps MP3s at −1 dBFS, as always."""
     formats: list[Format] = ["mp3"]
     mp3: Mp3Quality = "320"
     bits: Literal[16, 24] = 24                  # the lossless files'
@@ -267,7 +267,7 @@ class InputDevices(Out):
 
 
 class RecordMessage(Out):
-    """Advice while recording (see leadertape.live): restart (start the side again), fix (before the next record)
+    """Advice while recording (see leadertape.capture.live): restart (start the side again), fix (before the next record)
     or info (nothing wrong)."""
     id: str
     level: AdviceLevel
@@ -881,7 +881,7 @@ class ReportCleanup(Out):
 
 
 class Report(Out):
-    """The report from the last time the files were made, as the Markdown file says it (see leadertape.reporting)."""
+    """The report from the last time the files were made, as the Markdown file says it (see leadertape.rip.reporting)."""
     name: str                        # the Markdown file's name
     recording: str
     dry_run: bool

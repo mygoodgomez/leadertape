@@ -16,10 +16,14 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
+
+from leadertape.rip import art
+from conftest import AVIF
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = next(line.split('"')[1] for line in (ROOT / "pyproject.toml").read_text().splitlines()
@@ -142,6 +146,15 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
         plain = run(checkout / "mac" / "check-hooks.sh", app, check=False)
         assert (plain.returncode, plain.stdout) == (1, f"{app}: without mac/check.sh's hooks\n")
         assert "Without mac/check.sh's hooks (mac/check-hooks.sh)" in made.stdout
+        # On the image too, ffmpeg and ffprobe have all they load, and start (issue #154).
+        resources = app / "Contents" / "Resources"
+        libraries = sorted(p.name for p in (resources / "lib").iterdir())
+        assert {n.split(".")[0] for n in libraries} == {"libavcodec", "libavdevice", "libavfilter", "libavformat",
+                                                        "libavutil", "libswresample", "libswscale"}
+        found = run(checkout / "mac" / "check-ffmpeg.sh", app).stdout.splitlines()
+        assert found[0] == ("ffmpeg and ffprobe start, and load macOS's own libraries and 7 of the app's own: "
+                            f"{' '.join(libraries)}")
+        assert found[1].startswith("ffmpeg has all the engine's source asks for: ")
     finally:
         run("hdiutil", "detach", "-quiet", volume, check=False)
 
@@ -173,6 +186,67 @@ def test_the_ad_hoc_disk_image_and_a_version_released_before(built, tmp_path):
     missing = run(check, copy, check=False)
     assert missing.returncode == 1
     assert "ModuleNotFoundError: No module named 'uvicorn.config' (uvicorn doesn't load: leadertape/cli.py, " in missing.stderr
+
+    # What's wrong with ffmpeg's libraries is found (issue #154): one of them missing, there twice, or loaded from
+    # elsewhere on this Mac.
+    check = checkout / "mac" / "check-ffmpeg.sh"
+    avutil = next(n for n in libraries if n.startswith("libavutil."))
+    for how, says in (("missing", f"loads {avutil}, which isn't in "),
+                      ("twice", f"libavutil.dylib is named @loader_path/../lib/{avutil}, not by where it is in lib/."),
+                      ("unused", "libavutil.dylib is loaded by nothing: a copy too many."),
+                      ("linked", "libavutil.dylib isn't a library: lib/ holds each of ffmpeg's once, and nothing else."),
+                      ("elsewhere", f"loads /opt/homebrew/lib/{avutil}, which isn't macOS's own or in lib/.")):
+        copy = tmp_path / f"ffmpeg-{how}"
+        for folder in ("bin", "lib"):
+            run("ditto", built_app / "Contents" / "Resources" / folder, copy / folder)
+        library = copy / "lib" / avutil
+        if how == "missing":
+            library.unlink()
+        elif how in ("twice", "unused"):
+            shutil.copy(library, copy / "lib" / "libavutil.dylib")
+            if how == "unused":
+                run("install_name_tool", "-id", "@loader_path/../lib/libavutil.dylib", copy / "lib" / "libavutil.dylib")
+        elif how == "linked":
+            (copy / "lib" / "libavutil.dylib").symlink_to(avutil)
+        else:
+            run("install_name_tool", "-change", f"@loader_path/../lib/{avutil}", f"/opt/homebrew/lib/{avutil}",
+                copy / "bin" / "ffprobe")
+        found = run(check, copy, check=False)
+        assert found.returncode == 1 and not found.stdout and says in found.stderr, (how, said(found))
+
+    # And what the engine comes to ask for that this ffmpeg hasn't, or that can't be read out of its source, is found.
+    copy = tmp_path / "asks" / "Leadertape.app"
+    run("ditto", built_app, copy)
+    preview = copy / python / "site-packages" / "leadertape" / "rip" / "preview.py"
+    source = preview.read_text()
+    line = 1 + source[:source.index('"-c:a", "pcm_s16le"')].count("\n")
+    for asked, says in (('"-c:a", "libopus"', f"this ffmpeg has no encoder libopus, which the engine asks for: "
+                                              f"leadertape/rip/preview.py, line {line}\n"),
+                        ('"-c:a", os.environ["CODEC"]', f"leadertape/rip/preview.py, line {line}: what -c:a is given can't be "
+                                                        "read from the source (os.environ['CODEC'])")):
+        preview.write_text(source.replace('"-c:a", "pcm_s16le"', asked, 1))
+        found = run(check, copy, check=False)
+        assert found.returncode == 1 and says in found.stderr, said(found)
+
+    # Every kind of recording and of cover the tests open opens with the app's own ffmpeg, which is built without what
+    # Leadertape never asks for: those tests again, with it first on PATH. AVIF, which they make with an encoder it
+    # hasn't got (so theirs is skipped), from one made before.
+    path = f"{built_app / 'Contents' / 'Resources' / 'bin'}:{os.environ['PATH']}"
+    own = {**{k: v for k, v in env.items() if not k.startswith("PYTEST_")}, "PATH": path}
+    opened = run(sys.executable, "-m", "pytest", "-q", "-rs", "-n", "2", "-p", "no:cacheprovider",
+                 "tests/test_covers.py", "tests/test_output.py", "tests/sound/test_audio.py",
+                 "tests/test_plan.py::test_other_recording_formats", cwd=ROOT, env=own, check=False)
+    assert opened.returncode == 0, said(opened)[-3000:]
+    assert re.findall(r"^SKIPPED .*: (.*)$", opened.stdout, re.M) == ["AVIF is made with ffmpeg's SVT-AV1"], opened.stdout
+    (tmp_path / "TEST photo.avif").write_bytes(AVIF)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", path)
+        cover = art.as_cover(tmp_path / "TEST photo.avif", tmp_path / "TEST cover")
+        assert (cover.suffix, art.image_size(cover)) == (".jpg", (16, 16))
+
+    # Nothing in it names the folder it was built in: of Python's programs, only Python is there.
+    assert sorted(p.name for p in (built_app / python).parents[1].joinpath("bin").iterdir()) == ["python", "python3", "python3.13"]
+    assert run("grep", "-rlF", checkout, built_app, check=False).stdout == ""
 
     # Released before: the tag here, then only on origin. Refused before anything is built or made.
     run("git", "-C", checkout, "tag", "-a", f"v{VERSION}", "-m", f"Leadertape {VERSION}")

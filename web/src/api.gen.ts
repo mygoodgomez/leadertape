@@ -322,7 +322,7 @@ export interface Opened {
   opened: string;
 }
 
-/** What a rip makes (see leadertape.output): left out, it's 320 kbps MP3s at −1 dBFS, as always. */
+/** What a rip makes (see leadertape.rip.output): left out, it's 320 kbps MP3s at −1 dBFS, as always. */
 export interface OutputEdit {
   formats?: ("mp3" | "aiff" | "wav" | "flac" | "alac")[];
   mp3?: "320" | "256" | "192" | "v0";
@@ -505,7 +505,7 @@ export interface QuitQuestion {
   quit: string;
 }
 
-/** Advice while recording (see leadertape.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */
+/** Advice while recording (see leadertape.capture.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */
 export interface RecordMessage {
   id: string;
   level: "restart" | "fix" | "info";
@@ -626,7 +626,7 @@ export interface ReleaseRead {
   read: string;
 }
 
-/** The report from the last time the files were made, as the Markdown file says it (see leadertape.reporting). */
+/** The report from the last time the files were made, as the Markdown file says it (see leadertape.rip.reporting). */
 export interface Report {
   name: string;
   recording: string;
