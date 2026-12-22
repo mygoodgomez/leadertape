@@ -266,7 +266,7 @@ mkdir -p "$OUT"
 # 270: never covered, though then below the middle. The Finder shows "Leadertape" without ".app", unless
 # it's set to show every file's extension; hiding it on the image would mark the app with Finder information, which a
 # strict check of its signature refuses. Compressed with LZMA (ULMO, macOS 10.15
-# or later): 54 MB where the usual LZFSE (ULFO) is 71, for 3 s more checking it when it's opened.
+# or later): 48 MB where the usual LZFSE (ULFO) is 63, for 3 s more checking it when it's opened.
 cat > "$T/dmg-settings.py" <<EOF
 files = ["$APP"]
 symlinks = {"Applications": "/Applications"}

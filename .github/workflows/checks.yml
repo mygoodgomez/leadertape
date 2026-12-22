@@ -44,6 +44,9 @@ jobs:
       - name: The page's types
         working-directory: web
         run: npm run typecheck
+      - name: The page's own tests
+        working-directory: web
+        run: npm test
       - name: The whole suite but the browser tests and the release tests (each has its own jobs)
         run: .venv/bin/pytest -rs --durations=10 --ignore-glob='tests/test_e2e_*.py' --ignore=tests/test_release.py
       - name: The Swift tests
