@@ -27,6 +27,7 @@ Leadertape.app/Contents
 ├── Frameworks/Sparkle.framework   updates (releasing.md)
 ├── Resources/python/         a whole Python 3.13, with Leadertape and its dependencies installed in it
 ├── Resources/bin/            ffmpeg and ffprobe
+├── Resources/lib/            the libraries the two share: ffmpeg's own
 ├── Resources/licences/       the licences of everything bundled, with a README.txt
 ├── Resources/Assets.car, Leadertape.icns   the icon
 └── Info.plist
@@ -614,8 +615,8 @@ release.
 `mac/build.sh` makes `dist/Leadertape.app` from the checkout, the same way every time (its header says each step). From
 nothing it takes about two and a half minutes (two of them building ffmpeg); after that, about 30 s. Downloads and
 ffmpeg's build are kept in `mac/.cache` (clone it into a new worktree with `cp -cR` to skip them), the build's work in
-`mac/build`, the app in `dist/`, all git-ignored. The app is about 166 MB, 66 MB zipped: scipy 51 MB, numpy 14,
-ffmpeg and ffprobe 47, the rest of Python and its packages about 47.
+`mac/build`, the app in `dist/`, all git-ignored. The app is about 143 MB, 55 MB zipped: scipy 51 MB, numpy 14,
+ffmpeg and ffprobe 24, the rest of Python and its packages about 47.
 
 - **The page** (`npm ci`, `npm run build`) and Leadertape's wheel. `server/webbuild.py` does nothing when there's no
   `web/` beside the package, so there's nothing to switch off in the bundle.
@@ -635,8 +636,12 @@ ffmpeg and ffprobe 47, the rest of Python and its packages about 47.
   can't be shipped so: `mac/check-modules.sh`, which each build runs, fails if it doesn't load
   ([checking it](#checking-it)).
 - **ffmpeg** (`mac/build-ffmpeg.sh`): ffmpeg, LAME, soxr (so the better resampler is always there), and dav1d for AVIF
-  covers. Static, LGPL (never `--enable-gpl` or `--enable-nonfree`), loading nothing but macOS's own libraries, and
-  `ffmpeg -buildconf` doesn't name the folders it was built in. Each source is checked against its pinned hash. The
+  covers. LGPL (never `--enable-gpl` or `--enable-nonfree`), and `ffmpeg -buildconf` doesn't name the folders it was
+  built in. ffmpeg and ffprobe share one copy of ffmpeg's libraries, in `Resources/lib` beside `bin`, with LAME, soxr
+  and dav1d inside them. They load macOS's own libraries and the app's own, and nothing else: each of the app's is
+  named by where it is from the file that loads it (`@loader_path/../lib/…`), so the two folders can go anywhere
+  together, and is there once, with no links. `mac/check-ffmpeg.sh`, which each build runs, fails if not
+  ([checking it](#checking-it)). Each source is checked against its pinned hash. The
   tools that build it (cmake, meson, ninja, pkg-config) come from PyPI into `mac/.cache`, each the very file pinned in
   the script: nothing from Homebrew. The engine finds ffmpeg on `PATH` by name, and the shell puts `Resources/bin`
   first.
@@ -652,13 +657,13 @@ ffmpeg and ffprobe 47, the rest of Python and its packages about 47.
   from `mac/licences/`, as sounddevice doesn't carry it; ffmpeg's, LAME's, soxr's and dav1d's; the font's; Sparkle's.
   It also gives the address of the source owed under the GPL and the LGPL: the version's GitHub release, where
   `mac/release.sh` puts the archives (releasing.md, "What a release is").
-- **Signed** inside out with the hardened runtime: every `.so` and `.dylib`, `python3`, ffmpeg and ffprobe, Sparkle,
+- **Signed** inside out with the hardened runtime: every `.so` and `.dylib`, ffmpeg and ffprobe, `python3`, Sparkle,
   then the app. The app has the audio-input entitlement and nothing else. No entitlement for executable memory is
   needed (sounddevice's cffi callback runs under the hardened runtime as it is). With `LEADERTAPE_SIGN_IDENTITY` (a
   Developer ID), a secure timestamp, and everything shares one team. Without it, ad hoc: a program then has no team,
-  so `python3.13` and the app also get `disable-library-validation`, to load their libraries and Sparkle. Signed ad
-  hoc, each build is a new app to macOS, which forgets the microphone permission: build with the Developer ID to use
-  it day to day (`mac/install.sh`, releasing.md).
+  so `python3.13`, ffmpeg, ffprobe and the app also get `disable-library-validation`, to load their libraries and
+  Sparkle. Signed ad hoc, each build is a new app to macOS, which forgets the microphone permission: build with the
+  Developer ID to use it day to day (`mac/install.sh`, releasing.md).
 
 
 ## Checking it
@@ -684,6 +689,11 @@ N+1 (releasing.md).
 of Leadertape's, and everything their source imports, inside a function too, read from the source in the app rather
 than from a list. It needs no window, so it can be run by itself with the screen locked; `mac/build.sh` runs it on each
 app it makes, and `mac/check.sh` on the one it checks.
+
+**`mac/check-ffmpeg.sh`** sees that ffmpeg and ffprobe, and each library they share, load only macOS's own libraries
+and ones that are there in the app, that none is there twice, and that both programs start as they're signed. It needs
+no window either; `mac/build-ffmpeg.sh` runs it on what it makes, `mac/build.sh` on each app, once signed, and
+`mac/check.sh` on the one it checks.
 
 **A launch for a check** is one with `LEADERTAPE_SHELL_INFO` set: the shell writes the port, the token, its pids, what
 it would have shown (notifications, the menu bar item, the Dock's bar, what it would show in the Finder) and what it

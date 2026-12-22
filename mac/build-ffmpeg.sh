@@ -1,13 +1,15 @@
 #!/bin/bash
 # ffmpeg and ffprobe for the app (docs/mac-app.md, “The bundle”), built from source at pinned versions:
 #
-# - static: they load nothing but macOS's own libraries, so the app needs no others beside them;
+# - sharing one copy of ffmpeg's libraries (libavcodec and the rest), in lib/ beside bin/: they load macOS's own
+#   libraries and these, each found by where it is from the file that loads it, so the two folders can go anywhere
+#   together (mac/check-ffmpeg.sh sees that). LAME, soxr and dav1d are inside ffmpeg's own (static);
 # - LGPL: never --enable-gpl, never --enable-nonfree (the app couldn't be given out at all with that);
 # - with LAME (MP3s), soxr (the resampler Leadertape asks for when it's there: audio.resampler) and dav1d (AVIF
 #   covers), and all of ffmpeg's own decoders and filters: people drop all kinds of files;
 # - no ffplay, no docs; Apple silicon, the macOS in MACOS (mac/build.sh gives it; 14.0 by itself) and later.
 #
-#   mac/build-ffmpeg.sh           # prints the folder holding bin/ffmpeg and bin/ffprobe
+#   mac/build-ffmpeg.sh           # prints the folder holding bin/ffmpeg, bin/ffprobe and lib/
 #   mac/build-ffmpeg.sh sources   # prints the source archives it builds from, one a line
 #
 # Built once, then kept in mac/.cache (git-ignored), under a name made from the versions and this script, so a
@@ -69,7 +71,7 @@ fi
 
 key=$( (cat "$0"; echo "$MACOS") | shasum -a 256 | cut -c1-10)
 OUT=$PWD/.cache/ffmpeg-$FFMPEG-$key
-if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ]; then
+if [ -x "$OUT/bin/ffmpeg" ] && [ -x "$OUT/bin/ffprobe" ] && [ -d "$OUT/licences" ]; then   # (licences: made last, once the rest is checked)
   echo "$OUT"
   exit
 fi
@@ -132,28 +134,36 @@ tar -xjf "$(dav1d_source)" -C "$work"
 
 log "ffmpeg $FFMPEG"
 tar -xJf "$(ffmpeg_source)" -C "$work"
+# Each library's name, which is how the programs and the other libraries load it, is where it is from bin/ and from
+# lib/ alike.
 (cd "$work/ffmpeg-$FFMPEG" &&
   PKG_CONFIG_LIBDIR=$DEPS/lib/pkgconfig ./configure --prefix="$OUT" \
     --pkg-config=pkg-config --pkg-config-flags=--static \
     --disable-autodetect --enable-audiotoolbox --enable-videotoolbox --enable-zlib --enable-bzlib --enable-iconv \
     --enable-libmp3lame --enable-libsoxr --enable-libdav1d \
-    --disable-ffplay --disable-doc --disable-debug --disable-shared --enable-static \
+    --disable-ffplay --disable-doc --disable-debug --enable-shared --disable-static \
+    --install-name-dir=@loader_path/../lib \
     --extra-cflags="-I$DEPS/include $CFLAGS" --extra-ldflags="-L$DEPS/lib -mmacosx-version-min=$MACOS" \
     --extra-libs=-liconv >&2 &&
   # `ffmpeg -buildconf` repeats the configure line: without the folders it was built in, which name this Mac's user.
   sed -i '' -e "s|$DEPS|DEPS|g" -e "s|$OUT|PREFIX|g" config.h &&
   make -s -j"$JOBS" >&2 && make -s install >&2)
 
-# What they load: macOS's own, and nothing else.
-for p in "$OUT/bin/ffmpeg" "$OUT/bin/ffprobe"; do
-  if otool -L "$p" | tail -n +2 | grep -v -E '^\s+(/usr/lib/|/System/)' | grep -q .; then
-    echo "$p loads a library that isn't macOS's own:" >&2
-    otool -L "$p" >&2
-    exit 1
-  fi
+# Each library once, as the file its name says (libavcodec.63.dylib): make installs it under its whole version, with
+# links to that by the shorter names, which a copy could turn into more of the same library.
+mkdir "$work/lib"
+for f in "$OUT"/lib/*.dylib; do
+  [ -L "$f" ] || cp "$f" "$work/lib/$(basename "$(otool -D "$f" | tail -1)")"
 done
-"$OUT/bin/ffmpeg" -hide_banner -buildconf | grep -q -- --enable-gpl && { echo "a GPL build" >&2; exit 1; }
-rm -rf "$OUT/include" "$OUT/lib" "$OUT/share"           # the libraries are inside the programs
+rm -rf "$OUT/include" "$OUT/lib" "$OUT/share"
+mv "$work/lib" "$OUT/lib"
+# They load macOS's own libraries and these, start, and are under the LGPL; and nothing in them names the folder they
+# were built in, which names this Mac's user.
+"$PWD/check-ffmpeg.sh" "$OUT" >&2
+if grep -rlF "$PWD/.cache" "$OUT" >&2; then
+  echo "these name the folder they were built in" >&2
+  exit 1
+fi
 mkdir -p "$OUT/licences"
 cp "$work/ffmpeg-$FFMPEG/LICENSE.md" "$OUT/licences/ffmpeg-LICENSE.md"
 cp "$work/ffmpeg-$FFMPEG/COPYING.LGPLv2.1" "$OUT/licences/ffmpeg-COPYING.LGPLv2.1"
