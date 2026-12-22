@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import LeadertapeError, audio, clean, inputs, paths
+from .. import LeadertapeError, audio, inputs, paths
 from ..plan import Plan
 
 
@@ -31,7 +31,7 @@ class PreviewCache:
         self.making: dict[str, threading.Lock] = {}    # one per slice being made, so it's made once
 
     def get(self, job_id: str, plan: Plan, start: float, end: float, variant: str) -> Path:
-        from .. import preview
+        from ..sound_code import clean, preview
         start, end = round(start, 3), round(end, 3)
         i = preview.track_at(plan, start)
         seg = plan.items[i].segment
@@ -53,7 +53,7 @@ class PreviewCache:
 
     def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
         """start..end (s) of a recording whose tracks aren't ID'd yet, as it is, as a 16-bit WAV."""
-        from .. import preview
+        from ..sound_code import preview
         start, end = round(max(0.0, start), 3), round(end, 3)
         if not 0 < end - start <= preview.MAX_SECONDS:
             raise LeadertapeError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")

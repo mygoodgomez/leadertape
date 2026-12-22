@@ -3,8 +3,9 @@ import contextlib
 import sys
 from pathlib import Path
 
-from . import LeadertapeError, clean, folders, inputs, links, output, paths
-from .pipeline import Options, run
+from . import LeadertapeError, folders, inputs, links, output, paths
+from .plan import Options
+from .sound_types import DEHISS_DB, DEHISS_DEFAULT, LEVELS, PRESETS, CleanSpec, LoudSpec
 
 
 FIXES = ("wow", "speed")      # what --fix corrects
@@ -56,14 +57,14 @@ def build_parser() -> argparse.ArgumentParser:
     cl = ap.add_argument_group("cleanup (off unless asked for)")
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
                     help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
-                         f"heavy (standard + decrackle + {clean.DEHISS_DEFAULT:g} dB dehiss)")
+                         f"heavy (standard + decrackle + {DEHISS_DEFAULT:g} dB dehiss)")
     cl.add_argument("--derumble", action="store_true", help="removes rumble below 20 Hz, without shifting the bass")
     cl.add_argument("--declick", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
     cl.add_argument("--decrackle", nargs="?", const="normal", metavar="LEVEL",
                     help="repairs crackle: gentle, normal (default) or strong")
-    lo, hi = clean.DEHISS_DB
-    cl.add_argument("--dehiss", nargs="?", const=f"{clean.DEHISS_DEFAULT:g}", metavar="DB",
-                    help=f"surface-noise reduction, {lo:g}–{hi:g} dB (default {clean.DEHISS_DEFAULT:g})")
+    lo, hi = DEHISS_DB
+    cl.add_argument("--dehiss", nargs="?", const=f"{DEHISS_DEFAULT:g}", metavar="DB",
+                    help=f"surface-noise reduction, {lo:g}–{hi:g} dB (default {DEHISS_DEFAULT:g})")
     cl.add_argument("--mono-bass", nargs="?", const="100", metavar="HZ",
                     help="make the bass mono below HZ (default 100); never part of a preset")
     cl.add_argument("--clean-tracks", metavar="LIST", help="clean only these tracks, by position in the recording: 1,3-5")
@@ -148,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
             output=out_spec, fix_wow="wow" in args.fix, fix_speed="speed" in args.fix, speed=args.speed,
         )
-        run(opts)
+        from .sound_code import pipeline     # (`leadertape serve` starts without it)
+        pipeline.run(opts)
     except LeadertapeError as e:
         print(f"leadertape: {e}", file=sys.stderr)
         if not args.no_notify and not args.dry_run:
@@ -202,7 +204,7 @@ def serve(argv: list[str]) -> int:
     import threading
     import webbrowser
 
-    from .server.app import create_app
+    from .server.app import LoadsSoundLater, create_app
 
     home = paths.home()
 
@@ -225,7 +227,7 @@ def serve(argv: list[str]) -> int:
     # (it waits for every request to finish); anything else still going is cut off after a few seconds.
     from .server.shell import server_class as listening_server
     server_class = listening_server(shell.ready if shell else listening)
-    server = server_class(uvicorn.Config(app, host="127.0.0.1", port=args.port,
+    server = server_class(uvicorn.Config(LoadsSoundLater(app), host="127.0.0.1", port=args.port,
                                          log_level="warning", timeout_graceful_shutdown=5))
     handle_exit = server.handle_exit
 
@@ -246,7 +248,7 @@ def serve(argv: list[str]) -> int:
     return 0
 
 
-def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None]:
+def cleanup_options(args) -> tuple[CleanSpec | None, LoudSpec | None]:
     """Turn the cleanup options into specs. An option with an optional value can swallow a file name
     that follows it (`--declick rec.aif`): that's given back to the file list."""
     def value(name: str, default: str):
@@ -258,8 +260,8 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
 
     def level(name: str):
         v = value(name, "normal")
-        if v is not None and v not in clean.LEVELS:
-            raise LeadertapeError(f"--{name.replace('_', '-')} takes {', '.join(clean.LEVELS)}, not {v!r}.")
+        if v is not None and v not in LEVELS:
+            raise LeadertapeError(f"--{name.replace('_', '-')} takes {', '.join(LEVELS)}, not {v!r}.")
         return v
 
     def number(name: str, default: str):
@@ -269,23 +271,23 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
         except ValueError:
             raise LeadertapeError(f"--{name.replace('_', '-')} takes a number, not {v!r}.") from None
 
-    spec = clean.CleanSpec()
+    spec = CleanSpec()
     preset = value("clean", "standard")
     if preset is not None:
-        if preset not in clean.PRESETS:
-            raise LeadertapeError(f"--clean takes {', '.join(clean.PRESETS)}, not {preset!r}.")
-        for k, v in clean.PRESETS[preset].items():
+        if preset not in PRESETS:
+            raise LeadertapeError(f"--clean takes {', '.join(PRESETS)}, not {preset!r}.")
+        for k, v in PRESETS[preset].items():
             setattr(spec, k, v)
     spec.derumble = spec.derumble or args.derumble
     for name in ("declick", "decrackle"):
         v = level(name)
         if v is not None:
             setattr(spec, name, v)
-    dehiss = number("dehiss", f"{clean.DEHISS_DEFAULT:g}")
+    dehiss = number("dehiss", f"{DEHISS_DEFAULT:g}")
     if dehiss is not None:
-        lo, hi = clean.DEHISS_DB
+        lo, hi = DEHISS_DB
         if not lo <= dehiss <= hi:
-            raise LeadertapeError(f"--dehiss takes {lo:g} to {hi:g} dB; more than {clean.DEHISS_DEFAULT:g} can dull hats "
+            raise LeadertapeError(f"--dehiss takes {lo:g} to {hi:g} dB; more than {DEHISS_DEFAULT:g} can dull hats "
                                   "and cymbals, and make a fade sound underwater.")
         spec.dehiss = dehiss
     mono = number("mono_bass", "100")
@@ -307,11 +309,11 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
             raise LeadertapeError("--loud takes a target from -20 to -5 LUFS.")
         if not 0 <= args.max_limiting <= 12:
             raise LeadertapeError("--max-limiting takes 0 to 12 dB.")
-        loud = clean.LoudSpec(target_lufs=target, max_gr_db=args.max_limiting)
+        loud = LoudSpec(target_lufs=target, max_gr_db=args.max_limiting)
     return (spec if spec.any else None), loud
 
 
-def output_options(args, loud: clean.LoudSpec | None) -> output.OutputSpec:
+def output_options(args, loud: LoudSpec | None) -> output.OutputSpec:
     formats = [f.strip().lower() for f in args.format.split(",") if f.strip()]
     spec = output.OutputSpec(formats=formats, mp3=args.mp3, bits=args.bits, rate=args.rate, level=args.level,
                              name=args.name, folder=args.folder_name, archive=args.archive)

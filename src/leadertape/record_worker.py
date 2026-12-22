@@ -70,6 +70,7 @@ import numpy as np
 from . import coreaudio, live, paths, wavfile
 from .folders import refused, shown
 from .inputs import sha256
+from .take import FAKE_NAME, free_name, partial
 
 METER_EVERY = 0.1           # (s) meters are sent this often
 STATUS_EVERY = 0.5
@@ -79,7 +80,6 @@ DISK_MARGIN = 200 * 1024 ** 2    # bytes left free when it stops for want of spa
 DISK_STOP_S = 15.0          # (s) of recording time left: stop, keeping what's recorded
 NO_AUDIO_S = 3.0            # (s) nothing from the input this long: it's gone (unplugged, switched off)
 DEVICE_EVERY = 0.5          # (s) whether the input's device is still there is asked this often
-FAKE_NAME = "Test input"    # a fake input's name, unless it's given one
 CLOSE_WAIT_S = 3.0          # (s) the most letting go of the input may take
 
 _server_gone = False
@@ -280,19 +280,6 @@ def last_slept() -> float | None:
 
 
 # --- the take --------------------------------------------------------------------------------------
-
-def free_name(folder: Path, name: str) -> Path:
-    dest, n = folder / name, 2
-    while dest.exists():
-        dest = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
-        n += 1
-    return dest
-
-
-def partial(folder: Path, name: str) -> Path:
-    """Where a take is written while it's recording: hidden in the folder it's going in."""
-    return folder / f".{name}.recording"
-
 
 def save_scan(path: Path, take: live.Take) -> None:
     """The take's scan, kept as the recording's in the cache (as recording_cache.recording_scan does), so Find tracks

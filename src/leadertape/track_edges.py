@@ -2,13 +2,12 @@
 run-out, needle lift and lead-in, and where a fade-out ends; and what there is to say of a track placed so.
 """
 
-from dataclasses import dataclass, field
-
 import numpy as np
 
 from . import LeadertapeError
 from .audio import ANALYSIS_SR, SILENCE_DB
 from .inputs import format_length
+from .sound_types import Candidate, Segment
 
 FPS = 100                   # level frames per second (10 ms)
 PAD = 0.2                   # silence kept before and after each track (s)
@@ -119,43 +118,6 @@ def smooth_db(db: np.ndarray, frames: int) -> np.ndarray:
     power = 10 ** (db / 10)
     kernel = np.ones(frames) / frames
     return to_db(np.convolve(power, kernel, mode="same"))
-
-
-@dataclass
-class Candidate:
-    time: float            # split point, seconds from the start of the analysed audio
-    level: float           # quietest 0.5 s around it, dBFS
-
-
-@dataclass
-class Segment:
-    music_start: float     # first sound of the track (s, relative to the analysed audio)
-    music_end: float       # last sound of the track
-    cut_start: float       # where the file starts (music_start minus padding)
-    cut_end: float         # where the file ends
-    reference: float | None  # the release's track length (s), if known
-    split_after: Candidate | None = None          # split point to the next track
-    candidates: list[Candidate] = field(default_factory=list)  # other places the split could be
-    flags: list[str] = field(default_factory=list)
-    abrupt_end: bool = False
-
-    @property
-    def length(self) -> float:
-        return self.music_end - self.music_start
-
-    @property
-    def length_diff(self) -> float:
-        return self.length - self.reference if self.reference else 0.0
-
-    # What's shown: the file, from the in point to the out point (the music's length above is for checking
-    # the splits; the two differ when an edge set by hand keeps a quiet tail, or leaves out some music).
-    @property
-    def file_length(self) -> float:
-        return self.cut_end - self.cut_start
-
-    @property
-    def file_diff(self) -> float:
-        return self.file_length - self.reference if self.reference else 0.0
 
 
 def noise_floor(db: np.ndarray) -> float:

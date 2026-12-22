@@ -14,11 +14,13 @@ catches from the tracks' lengths. Corrected, each track is resampled by the read
 side's time map (wow.TimeMap's constant speed), which changes pitch and length together, as the turntable did.
 """
 
-from dataclasses import dataclass
-
 import numpy as np
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import butter, sosfiltfilt
+
+from .sound_types import (SPEED_AGREE, SPEED_THRESHOLD, SpeedReading,  # noqa: F401  (exported from here too)
+                          agreed_speed as agree, percent_off as percent, signed_speed as signed,
+                          turntable_warning as warning)
 
 TURNS = {"33⅓": 60 / (100 / 3), "45": 60 / 45}     # (s) a turn at each speed
 MIN_STRETCH = 8.0            # (s) a stretch with no music after a side's last track this long, at least, is looked in
@@ -44,36 +46,12 @@ NOISE_TURNS = 4              # ...each up to this many turns later...
 NOISE_MATCH = 0.3            # ...matching this well...
 NOISE_SHARE = 0.5            # ...over this share of the turn, at least: a groove's noise is everywhere in it, and a
 #                              sound that repeats once a bar (a sampled drum hit) only where it sounds
-AGREE = 0.0005               # pairs within this share of their median lap agree...
+AGREE = SPEED_AGREE          # pairs within this share of their median lap agree...
 PAIRS = 4                    # ...and it takes this many agreeing
 NUDGE = 0.007                # (s) found again from a rough lap this far off either way...
 SAME = 0.0002                # ...it comes out within this share of the lap, or it's no reading
-THRESHOLD = 0.001            # ±0.1% off (1.7 cents, 0.13 BPM at 128): worth correcting
+THRESHOLD = SPEED_THRESHOLD  # off by this much, it's worth correcting
 RIGHT = 0.0001               # within ±0.01%: the speed was right
-
-
-@dataclass
-class SpeedReading:
-    """The turntable's speed from one stretch of locked groove."""
-    side: str                   # "A", "B", … or "" for a recording of one side: the side it's after
-    rpm: str                    # "33⅓" or "45": the speed the platter was set to, nearest the lap
-    lap: float                  # (s) the measured lap
-    speed: float                # a turn's nominal time over the measured lap: 1.004 is 0.4% fast
-    pairs: int                  # the click pairs (or stretches of noise) that agreed on it
-    spread: float               # how far they're spread (median absolute deviation over the lap)
-    at: tuple[float, float]     # (s, recording time) the stretch of locked groove it's from
-    after: str = ""             # the title of the track it's after
-    span: tuple[float, float] = (0.0, 0.0)    # (s, recording time) the side it's of: its first track's in point to
-    #                                            its last's out point
-
-    @property
-    def error(self) -> float:
-        return self.speed - 1.0
-
-    @property
-    def fixable(self) -> bool:
-        """Off by enough to correct."""
-        return abs(self.error) >= THRESHOLD
 
 
 # --- measuring ---------------------------------------------------------------------------------------------------
@@ -356,10 +334,6 @@ def groove_end(x: np.ndarray, sr: int) -> int:
 
 # --- what's said ---------------------------------------------------------------------------------------------------
 
-def percent(r: SpeedReading) -> str:
-    return f"{abs(r.error) * 100:.2f}%"
-
-
 def where(r: SpeedReading) -> str:
     return f"the locked groove after “{r.after}”" if r.after else f"the locked groove after side {r.side}" if r.side \
         else "the locked groove"
@@ -371,23 +345,6 @@ def note(r: SpeedReading) -> str:
         return f"The turntable's speed was right (within 0.01%), measured from {where(r)}."
     how = "fast" if r.error > 0 else "slow"
     return f"The turntable ran {percent(r)} {how} at {r.rpm} rpm, measured from {where(r)}."
-
-
-def warning(r: SpeedReading) -> str | None:
-    """Things to check, for a reading off by enough to correct."""
-    if not r.fixable:
-        return None
-    fast = r.error > 0
-    return (f"The turntable ran {percent(r)} {'fast' if fast else 'slow'} at {r.rpm} rpm (measured from the locked "
-            f"groove), so the tracks play {percent(r)} {'sharp and short' if fast else 'flat and long'}. Set the "
-            "pitch control to zero, or the speed, before the next record; or turn on Turntable speed in "
-            "Cleanup.")
-
-
-def signed(s: float) -> str:
-    """A speed as the switch says it: "+0.42%" (fast) or "−0.30%" (slow)."""
-    e = (s - 1) * 100
-    return f"{'+' if e >= 0 else '−'}{abs(e):.2f}%"
 
 
 def corrected(s: float, given: bool = False) -> str:
@@ -402,12 +359,3 @@ def describe(r: SpeedReading) -> str:
     """A reading in full, for the log and --dry-run."""
     return (f"Turntable speed from {where(r)} ({r.at[0]:.1f}–{r.at[1]:.1f} s): {r.rpm} rpm, lap {r.lap * 1000:.3f} ms, "
             f"{(r.speed - 1) * 100:+.3f}%, from {r.pairs} pairs, spread {r.spread * 100:.3f}%")
-
-
-def agree(readings: list[SpeedReading]) -> float | None:
-    """The speed every reading agrees on (their median, all within AGREE of it), or None."""
-    if not readings:
-        return None
-    s = np.array([r.speed for r in readings])
-    med = float(np.median(s))
-    return med if np.all(np.abs(s - med) <= AGREE * med) else None
