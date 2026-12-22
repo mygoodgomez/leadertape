@@ -11,7 +11,6 @@ by the shell (`window.leadertapeHost.token`), and it's left out of the HTML.
 """
 
 import asyncio
-import contextlib
 import dataclasses
 import json
 import os
@@ -19,7 +18,6 @@ import secrets
 import shutil
 import subprocess
 import sys
-import threading
 from collections.abc import Callable
 from html import escape as html_escape
 from pathlib import Path
@@ -31,122 +29,22 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from .. import (LeadertapeError, art, audio, clean, coreaudio, discogs, folders, inputs, links, macos, metadata, migrate,
-                musicbrainz, output, paths, pipeline, reporting, search, settings, tracklist)
+from .. import (LeadertapeError, art, audio, clean, discogs, folders, inputs, links, macos, metadata, musicbrainz,
+               output, paths, pipeline, reporting, search, settings, tracklist)
 from ..plan import Plan
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
-from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, JobManager, Settings, cover_url
-from .notices import Notifier, Show, rip_name
+from .jobs import ACTIVE, STEPS, YOUR_TURN, FilesThere, cover_url
+from .notices import Show, rip_name
 from .shell import activity_now, busy as busy_words, progress as progress_of, quit_question
-from .recorder import Recorder
+from .shared import Shared
 from .views import PLAY_ORDER, listening_spots, made_files, summarise
 from .webbuild import STATIC
 
 RECENT = 8                  # rips the sidebar lists under Recent
 MAX_UPLOAD = 8 * 1024 ** 3            # 8 GB: a long session at 96 kHz/24-bit is a few GB
 MAX_COVER_UPLOAD = 100 * 1024 ** 2    # an image to make a cover of: a big TIFF or BMP is smaller once it's one
-
-
-class PreviewCache:
-    """Listening slices, keyed by everything that shapes them, kept in the cache (paths.previews()) in a folder
-    per rip. One limit holds across every rip: past `limit` bytes in all, the slices played longest ago go
-    first. A slice that's played again counts as new. Deleting a rip removes its folder (JobManager.delete), and
-    if the cache is emptied (macOS may empty ~/Library/Caches), a slice is made again when it's asked for.
-
-    1 GB is a few hundred slices: a slice is 6 to 20 s of 16-bit WAV, about 1 MB for 6 s at 44.1 kHz stereo and
-    7 MB for 20 s at 96 kHz. That's the slices of several rips under review at once, where the per-rip counts it
-    replaced (the newest 40, and 6 of the recording before its tracks were ID'd) were kept until the rip went."""
-
-    LIMIT = 1024 ** 3
-
-    def __init__(self, limit: int = LIMIT):
-        self.limit = limit
-        self.gains: dict[tuple, tuple[float, str]] = {}
-        self.lock = threading.Lock()
-        self.making: dict[str, threading.Lock] = {}    # one per slice being made, so it's made once
-
-    def get(self, job_id: str, plan: Plan, start: float, end: float, variant: str) -> Path:
-        from .. import preview
-        start, end = round(start, 3), round(end, 3)
-        i = preview.track_at(plan, start)
-        seg = plan.items[i].segment
-        gkey = (job_id, i, round(seg.cut_start, 3), round(seg.cut_end, 3), repr(plan.options.loud), plan.options.output.level)
-        with self.lock:
-            gain = self.gains.get(gkey)
-        if gain is None:
-            gain = preview.planned_gain(plan, i)
-            with self.lock:
-                self.gains[gkey] = gain
-        # The wow's correction, for Cleaned: made again when it's switched on or off.
-        warp = preview.time_map(plan, start) if variant == "cleaned" else None
-        key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, plan.noise and dataclasses.asdict(plan.noise), gain,
-                                             clean.clicks.VERSION, clean.hiss.VERSION,
-                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]
-                                            + ([dataclasses.asdict(warp.wow)] if warp else [])))
-        return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
-
-    def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
-        """start..end (s) of a recording whose tracks aren't ID'd yet, as it is, as a 16-bit WAV."""
-        from .. import preview
-        start, end = round(max(0.0, start), 3), round(end, 3)
-        if not 0 < end - start <= preview.MAX_SECONDS:
-            raise LeadertapeError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")
-        stat = src.stat()
-        key = inputs.sha256_text(json.dumps(["recording", src.name, stat.st_size, stat.st_mtime_ns, start, end]))
-        return self._kept(job_id, key, lambda tmp: audio.run_ffmpeg(
-            ["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-map", "0:a:0",
-             "-c:a", "pcm_s16le", str(tmp)]))
-
-    def _kept(self, job_id: str, key: str, write: Callable[[Path], object]) -> Path:
-        """The slice named `key` in the rip's folder, written by `write` (to the path it's given) if it isn't
-        there yet."""
-        if not job_id or not all(c.isalnum() or c == "-" for c in job_id):     # as JobManager.folder checks
-            raise KeyError(job_id)
-        folder = paths.previews() / job_id
-        folder.mkdir(parents=True, exist_ok=True)
-        dest = folder / f"{key}.wav"
-        # Switching back and forth between Original, Cleaned and Removed can ask for a slice again while
-        # it's still being made: the second request waits for the first instead of writing the same file.
-        with self.lock:
-            making = self.making.setdefault(key, threading.Lock())
-        try:
-            with making:
-                try:
-                    os.utime(dest)          # played again: it's as new as one just made
-                except FileNotFoundError:
-                    tmp = folder / f".{key}.{secrets.token_hex(4)}.tmp.wav"
-                    try:
-                        write(tmp)
-                        tmp.replace(dest)
-                    finally:
-                        tmp.unlink(missing_ok=True)
-                    self._trim(dest)
-        finally:
-            with self.lock:
-                self.making.pop(key, None)
-        return dest
-
-    def _trim(self, new: Path) -> None:
-        """Past the limit, the slices played longest ago go, across every rip, until it's met (never `new`)."""
-        kept = []
-        for p in paths.previews().glob("*/*.wav"):
-            if p.name.startswith("."):          # one being written
-                continue
-            try:
-                st = p.stat()
-            except FileNotFoundError:           # gone meanwhile (its rip deleted, or trimmed by another request)
-                continue
-            kept.append((st.st_mtime_ns, st.st_size, p))
-        total = sum(size for _, size, _ in kept)
-        for _, size, p in sorted(kept):
-            if total <= self.limit:
-                break
-            if p != new:
-                p.unlink(missing_ok=True)
-                total -= size
 
 
 def create_app(recordings: Path | None = None, files: Path | None = None, *, home: Path | None = None, notify: bool = True,
@@ -169,81 +67,23 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     page doesn't have it written in (see the top of this file)."""
     native = app_shell or fake_host
     home = home or paths.home()
-    defaults_file = home / "settings.json"
-
-    def saved() -> tuple[schemas.Defaults, Literal["newer", "unreadable"] | None]:
-        """The settings, and why they're the defaults rather than what's saved, if so: a newer Leadertape saved them,
-        or they can't be read. Either way they're left as they are (settings.py), and the page says so
-        (`left_alone`)."""
-        try:
-            kept = settings.read(defaults_file)
-            if kept is None:
-                return schemas.Defaults(), None
-            # Auto-stop's wait could be as short as 10 s until it was made 30 s at least: kept shorter, it's 30 s
-            # now, rather than the file not being read and every setting going back to how it starts.
-            if isinstance(after := kept.get("record_stop_after_s"), (int, float)) and after < 30:
-                kept["record_stop_after_s"] = 30
-            return schemas.Defaults(**kept), None
-        except migrate.Newer:
-            return schemas.Defaults(), "newer"
-        except (settings.Unreadable, ValueError, TypeError):      # (a value that isn't one: pydantic's ValueError)
-            return schemas.Defaults(), "unreadable"
-
-    def defaults() -> schemas.Defaults:
-        return saved()[0]
-
-    # Held while the settings are read, changed and written back (Settings saved, Record remembering the input), so
-    # two at once don't lose one's change. Reading alone needs no lock: each write replaces the file whole.
-    settings_lock = threading.Lock()
-
-    def left_alone() -> list[str]:
-        """What this Leadertape leaves as it is, in a sentence each, for the page to say under its title bar."""
-        said = {"newer": settings.NEWER, "unreadable": settings.unreadable(defaults_file), None: None}[saved()[1]]
-        return [said] if said else []
-
-    def wants(kind: str) -> bool:
-        n = defaults().notify
-        return n.on and getattr(n, kind)
-
-    notifier = Notifier(notify, wants, show_notification)
-    recordings_folder = folders.recordings(recordings, lambda: defaults().recordings_folder, app=native)
-    files_folder = folders.files(files, lambda: defaults().files_folder, app=native)
-    with contextlib.suppress(LeadertapeError):      # there to be found; if it can't be, Record and the upload say why
-        recordings_folder.ready()
-    lookups: dict = {}          # ID tracks' lookups, kept a while (pipeline.looked_up): the page's is the one used
-    given_services = services or Services.default
-
-    def rip_services(opts) -> Services:
-        return dataclasses.replace(given_services(opts), lookups=lookups)
-
-    jobs = JobManager(home / "jobs", files_folder, notify=notifier, services=rip_services)
+    shared = Shared(recordings, files, home=home, native=native, notify=notify, services=services, fake_input=fake_input,
+                    show_notification=show_notification, show_in_finder=show_in_finder)
+    jobs, recorder, previews, stopping = shared.jobs, shared.recorder, shared.previews, shared.stopping
+    recordings_folder, files_folder, notifier = shared.recordings_folder, shared.files_folder, shared.notifier
+    defaults_file, settings_lock = shared.defaults_file, shared.settings_lock
+    saved, defaults, left_alone, rip_settings = shared.saved, shared.defaults, shared.left_alone, shared.rip_settings
+    rip_services, microphone = shared.rip_services, shared.microphone
+    job_or_404, out, native_only = shared.job_or_404, shared.out, shared.native_only
     searches = search.Searches(lambda: rip_services(None).catalogs)
     search_covers = search.Covers()
-    previews = PreviewCache()
     token = token or secrets.token_urlsafe(24)
-
-    def rip_settings() -> Settings:
-        d = defaults()
-        return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
-                        loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
-
-    def microphone(name: str) -> bool:
-        """Whether the input of that name is a microphone (a pretend input says if it's to be)."""
-        if fake_input is not None:
-            return bool(fake_input.get("microphone"))
-        device = coreaudio.find(name)
-        return device is not None and coreaudio.microphone(device)
-
-    recorder = Recorder(recordings_folder, jobs, rip_settings, fake=fake_input,      # (settles a take left over, first)
-                        monitor=defaults().monitor, microphone=microphone)
     uploaded: set[Path] = set()      # the files saved by `upload`, whose rips are then told Leadertape wrote them
     app = FastAPI(title="Leadertape", docs_url=None, redoc_url=None, openapi_url=None,
                   on_shutdown=[recorder.close])
     app.state.jobs, app.state.token, app.state.recorder = jobs, token, recorder
     app.state.previews = previews
-    # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
-    # request to finish before it stops, and a page left open would otherwise keep it running.
-    stopping = app.state.stopping = threading.Event()
+    app.state.stopping = stopping
     hosts = {"localhost", "127.0.0.1", "testserver"}
 
     @app.middleware("http")
@@ -286,21 +126,6 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
             if where is None or where.is_relative_to(folder.path):
                 return folder.not_allowed()
         return folders.NotAllowed(where.parent, native)
-
-    def job_or_404(job_id: str):
-        try:
-            return jobs.get(job_id)
-        except KeyError:
-            raise HTTPException(404, "No such rip.") from None
-
-    def out(job) -> dict:
-        """A rip as the page gets it: as saved, and whether its recording is missing (looked at now)."""
-        refusal = jobs.not_allowed(job)
-        return {**dataclasses.asdict(job), "missing": jobs.missing(job), "not_allowed": refusal and str(refusal)}
-
-    def native_only() -> None:
-        if not native:
-            raise HTTPException(403, "Only the Mac app can hand over a file's path.")
 
     def recording_name(name: str) -> str:
         """`name`, if a recording in the Recordings folder can be called that."""

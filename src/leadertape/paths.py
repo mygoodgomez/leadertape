@@ -48,7 +48,7 @@ def cache() -> Path:
 
 
 def previews() -> Path:
-    """The listening slices, a folder per rip (see server.app.PreviewCache)."""
+    """The listening slices, a folder per rip (see server.previews.PreviewCache)."""
     return cache() / "previews"
 
 
