@@ -39,10 +39,10 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import LeadertapeError, inputs, live, paths, tracklist, wavfile
+from .. import LeadertapeError, inputs, paths, tracklist
 from ..folders import Folder, NotAllowed, free_bytes, refused, shown
 from ..inputs import format_length
-from ..record_worker import free_name, partial
+from ..take import STOP_AFTER_S, free_name, partial
 from .jobs import JobManager, Settings, given_text
 
 LOG = 4000                 # events kept for pages to catch up with; one further behind gets the whole take again
@@ -147,7 +147,7 @@ class Recorder:
         self.peak_hold: float | None = None
         self.gain_advice: str | None = None
         self.stop_at_end = False
-        self.stop_after_s = live.STOP_AFTER_S
+        self.stop_after_s = STOP_AFTER_S
         self.job: str | None = None          # the rip the take is for (None until it starts, for a new rip)
         self.text: str | None = None         # a new rip's tracklist
         self.name: str | None = None         # the take's file name, asked for
@@ -200,7 +200,7 @@ class Recorder:
         return self.phase != "idle"
 
     def start(self, mode: str, *, device: str | None, hostapi: str | None, first: int,
-              stop_at_end: bool = False, stop_after_s: float = live.STOP_AFTER_S, tracklist_text: str | None = None,
+              stop_at_end: bool = False, stop_after_s: float = STOP_AFTER_S, tracklist_text: str | None = None,
               job: str | None = None, name: str | None = None) -> dict:
         """Check the level, or record a take: for the rip `job` (one waiting for its take), or a new rip with the
         tracklist `tracklist_text`, if given.
@@ -674,6 +674,7 @@ class Recorder:
         rip = next((j.id for j in self.jobs.list() if j.status == "recording" and self.jobs.uses(j, take)), None)
         dest, seconds = take, None
         if path.is_file():
+            from .. import wavfile               # (it needs numpy, which nothing else does as the server starts)
             try:
                 _, rate, frames = wavfile.repair(path)
             except (ValueError, OSError) as e:   # left as it is, hidden

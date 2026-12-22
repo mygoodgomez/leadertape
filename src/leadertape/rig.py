@@ -20,6 +20,7 @@ from scipy.signal import welch
 
 from .inputs import format_time
 from .levels import Levels, to_db
+from .sound_types import SPEED_MIN_S, SPEED_TOL, SPEEDS, speed_mismatch  # noqa: F401  (exported from here too)
 
 ANALYSIS_SR = 8000           # the analysis copy (audio.ANALYSIS_SR)
 
@@ -35,11 +36,6 @@ HUM_SHARE = 0.25             # and it's said when it's at least this share of th
 HUM_UNDER_MUSIC_DB = 75.0    # ...and no further than this under the music's peaks
 GAP_EDGE = 0.3               # (s) left off each end of a gap, where the music fades or starts
 GAP_MIN = 0.6                # (s) the shortest stretch of gap that's used
-
-# Speed
-SPEEDS = ((45 / (100 / 3), "45", "33⅓"), ((100 / 3) / 45, "33⅓", "45"))   # (length ratio, record's speed, played at)
-SPEED_TOL = 0.05             # the tracks' lengths against the release's within this of a ratio is that mistake
-SPEED_MIN_S = 60.0           # with at least this much of the release's length to go by
 
 # Channels
 DEAD_DB = 20.0               # one channel this much quieter than the other is next to silent
@@ -107,21 +103,6 @@ def hum_warning(found: tuple[float, list[float], float]) -> str:
 
 
 # --- speed -------------------------------------------------------------------------------------------------
-
-def speed_mismatch(items) -> tuple[float, str, str] | None:
-    """(how much longer the music is than the release says, the record's speed, the speed it was played at)
-    when that's a 45 played at 33⅓ or the other way round. `items` are the plan's, with their segments."""
-    pairs = [(it.segment.music_end - it.segment.music_start, it.reference) for it in items
-             if it.reference and it.segment is not None]
-    total = sum(r for _, r in pairs)
-    if total < SPEED_MIN_S:
-        return None
-    ratio = sum(s for s, _ in pairs) / total
-    for r, speed, played in SPEEDS:
-        if abs(ratio / r - 1) <= SPEED_TOL:
-            return ratio, speed, played
-    return None
-
 
 def speed_warning(found: tuple[float, str, str]) -> str:
     ratio, speed, played = found

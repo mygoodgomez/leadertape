@@ -11,7 +11,8 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from .. import LeadertapeError, coreaudio, folders, migrate, pipeline, settings
+from .. import LeadertapeError, coreaudio, folders, migrate, settings
+from ..plan import Options
 from ..services import Services
 from . import schemas
 from .jobs import JobManager, Settings
@@ -22,7 +23,7 @@ from .recorder import Recorder
 
 class Shared:
     def __init__(self, recordings: Path | None, files: Path | None, *, home: Path, native: bool, notify: bool,
-                 services: Callable[[pipeline.Options], Services] | None, fake_input: dict | None,
+                 services: Callable[[Options], Services] | None, fake_input: dict | None,
                  show_notification: Show | None, show_in_finder: Callable[..., None] | None):
         """As `create_app` is given them. `native`: in the Mac app, or with its pretend one (`--fake-host`)."""
         self.native, self.notify = native, notify

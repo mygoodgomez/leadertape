@@ -43,6 +43,7 @@ from scipy.signal import butter, sosfilt
 
 from . import audio, levels, macos, rig, track_edges
 from .inputs import format_length
+from .take import STOP_AFTER_S
 
 METER_S = 0.05              # (s) the meters' frames
 BLOCK_S = 0.1               # (s) what's happening is decided this often
@@ -78,7 +79,6 @@ LOW_DB = -16.0              # the bottom of levels.TARGET: Check level says to t
 TARGET_TOP_DB = -6.0        # the top of levels.TARGET: where music should peak, for hum before there's music
 RUN_OUT_S = 20.0            # (s) of only groove noise after music: the side has finished
 NEEDLE_UP_SAY_S = 120.0     # (s) of only the interface's noise after music: said, in case the record's done
-STOP_AFTER_S = 60.0         # (s) auto-stop's wait after the music, unless it's given (Settings: 30 s to 5 minutes)
 REVOLUTIONS = {"33⅓": 60 / (100 / 3), "45": 60 / 45}   # (s) a revolution: a locked groove clicks once a turn
 LOCKED_TURNS = 6            # a click at the same point of this many turns in a row is a locked groove...
 LOCKED_CORRELATION = 0.5    # ...when the clicks' envelope correlates this well a turn apart

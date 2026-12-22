@@ -53,6 +53,7 @@ from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
 from . import crackle
+from .sound_types import CLICK_LEVELS, MARK_VERSION, Marked
 
 VERSION = 3             # what it finds or how it repairs changes with this: cleaned audio made before is made again
 # Sizes are times (s). At 48 kHz: ORDER 32 samples, FRAME 4, HOLE 6, JOIN 16, PRE 16, POST 40, SPREAD 24.
@@ -61,7 +62,7 @@ BLOCK = 0.02            # per AR model
 NEAR = (0.5e-3, 3e-3)   # the two-sided error's level is measured this far before and after each sample
 FRAME = 4 / 48000       # frames when measuring that level
 K_LOW = 3.0             # a click's samples: those this many times above that level...
-LEVELS = {"gentle": 28.0, "normal": 20.0, "strong": 14.0}   # ...and its peak this many times (k)
+LEVELS = CLICK_LEVELS   # ...and its peak this many times (k)
 ALSO = 0.5              # the other channel is repaired too when it shows the click at this share of k
 HOLE = 6 / 48000        # shorter gaps inside a click are part of it
 JOIN = 16 / 48000       # clicks of either channel this close are one
@@ -83,7 +84,6 @@ SETTLED = 1e-3          # ...stopping once no sample's click part moves by this 
 ZERO = 2.0              # a click part under this many times the music's unpredictable level is none: the split
                         # can't tell it from the music, and the sample stays exactly as it was
 PASSES = 2
-MARK_VERSION = 1        # how a marked click is found and repaired: cleaned audio made before is made again
 MARK_K = 8.0            # a marked click: a run in the stretch searched whose peak stands this many times its level
 MARK_LEN = 8e-3         # ...at most this long
 CONTEXT = 0.3           # (s) what a chunk needs either side: the guard's reach, a block and the onset test, twice
@@ -311,17 +311,6 @@ def repair(x: np.ndarray, sr: int, k: float, at: int = 0) -> tuple[np.ndarray, l
 
 
 # --- a click the person marks ---------------------------------------------------------------------------------
-
-@dataclass
-class Marked:
-    """The click found where one was marked: where it's split from the music (samples of the recording), where it
-    peaks, the channels it's in, and how high it stood (MARK_K is the bar)."""
-    start: int
-    end: int
-    peak: int
-    channels: tuple[int, ...]
-    height: float
-
 
 def _marked_runs(z: np.ndarray, t: np.ndarray, sr: int) -> list[tuple[int, int, dict[int, float]]]:
     """Runs where a channel stands over K_LOW, by its two-sided error or its treble (counted as BIG times less, as
