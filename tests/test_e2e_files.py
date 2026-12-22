@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from e2e import (ASKED, FLOURISHES_ASKED, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
+from e2e import (ASKED, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
                  in_review, live_jobs, made, resize, shoot, shown_in_finder, until, until_idle)
 
 
@@ -358,6 +358,7 @@ def test_a_progress_bar_catches_up_a_tick_at_a_time_in_the_browser(server, page)
     report that comes before it has caught up sets a new target, and it goes on from where it is; done, it steps the
     rest in quickly, still one at a time; a new run (less far) is shown at once. aria-valuenow is the true percentage
     at once, whatever the bar shows."""
+    page.add_init_script(FRAMES_BY_TIMER)           # (a tick a frame, at most: a Mac too busy to give them never gets there)
     jobs = live_jobs(server)
     job, _ = found(page, server)
     jobs.update(job, status="rendering", stage="render", overall=0.1)
