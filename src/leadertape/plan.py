@@ -737,8 +737,8 @@ class Plan:
             if ref:
                 it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
         # The cache as it is now, not as it was when the plan was saved: the saved paths aren't read
-        plan.cache = cache_folder(plan.checksum)
-        plan.analysis_file, plan.peaks_file = analysis_files(plan.cache, plan.offset)
+        plan.cache = paths.cache_folder(plan.checksum)
+        plan.analysis_file, plan.peaks_file = paths.analysis_files(plan.cache, plan.offset)
         return plan
 
     def save(self, path: Path) -> None:
@@ -749,17 +749,6 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
-
-
-def cache_folder(checksum: str) -> Path:
-    """The folder in the cache of the recording with this checksum."""
-    return paths.cache() / checksum[:16]
-
-
-def analysis_files(cache: Path, start: float) -> tuple[Path, Path]:
-    """A recording's analysis copy from `start`, and its waveform's peaks, in its `cache` folder (see
-    `pipeline.analysis_copy`)."""
-    return cache / f"analysis-{start:.3f}.npy", cache / f"peaks-{start:.3f}.npy"
 
 
 def mark_time(t: float) -> str:

@@ -20,7 +20,7 @@ They're shown by osascript, or, started by the Mac app (`leadertape serve --app`
 import datetime as dt
 from collections.abc import Callable
 
-from .. import LeadertapeError, pipeline
+from .. import LeadertapeError, inputs
 
 KINDS = ("review", "made", "failed", "take_stopped", "take_end")
 LONGEST = 200          # characters: a notification shows about two lines, and osascript wants a short string
@@ -60,7 +60,7 @@ def osascript(kind: str, text: str, rip: str | None) -> None:
 
 def send(text: str) -> None:
     try:
-        pipeline.notify(text[:LONGEST])
+        inputs.notify(text[:LONGEST])
     except OSError as e:
         raise LeadertapeError(f"The notification couldn't be sent: {e}") from None
 

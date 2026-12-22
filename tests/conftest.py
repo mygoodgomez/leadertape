@@ -85,12 +85,12 @@ def no_outside_calls(monkeypatch):
 import threading  # noqa: E402
 import traceback  # noqa: E402
 
-from leadertape import cli, inputs  # noqa: E402
+from leadertape import inputs  # noqa: E402
 
 # What each one really is, for the few tests that call it with its own insides (subprocess.run) replaced.
-REAL_MACOS = {"trash": inputs.trash, "notify": pipeline.notify, "reveal": inputs.reveal}
-_MACOS = {"leadertape.inputs.trash": "put {} in the Trash", "leadertape.pipeline.notify": "show the notification {}",
-          "leadertape.cli.notify": "show the notification {}", "leadertape.inputs.reveal": "open {} in the Finder"}
+REAL_MACOS = {"trash": inputs.trash, "notify": inputs.notify, "reveal": inputs.reveal}
+_MACOS = {"leadertape.inputs.trash": "put {} in the Trash", "leadertape.inputs.notify": "show the notification {}",
+          "leadertape.inputs.reveal": "open {} in the Finder"}
 
 
 @pytest.fixture(autouse=True)
@@ -197,7 +197,7 @@ def recorded(recorder, seconds: float, timeout: float = 20.0) -> None:
 def stop_jobs(jobs) -> None:
     """End a test server's job worker: cancel the rips queued or running, and wait for it to stop. Otherwise
     one carries on after its test, into the next one in that process, which may have swapped out what it calls
-    (pipeline.analyse, pipeline.notify): it fails there, or notifies there."""
+    (pipeline.analyse, inputs.notify): it fails there, or notifies there."""
     for job in jobs.list():
         if job.status in ("queued", "analysing", "rendering"):
             jobs.cancel(job.id)

@@ -9,7 +9,6 @@ import contextlib
 import copy
 import json
 import re
-import subprocess
 import tempfile
 import threading
 import time
@@ -21,9 +20,10 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, metadata,
-               output, recorded, rig, speed, tagging, tracklist, wow)
+               output, paths, recorded, rig, speed, tagging, tracklist, wow)
+from .events import log
 from .inputs import format_length, format_time
-from .plan import NO_GENRE, Item, Options, Plan, Report, analysis_files, cache_folder
+from .plan import NO_GENRE, Item, Options, Plan, Report
 from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
@@ -31,10 +31,6 @@ PEAKS_PER_SECOND = 100
 RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
                  "limiting_db", "cap_hit")      # an Item's fields that render fills in
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
-
-
-def log(text: str, step: str | None = None, fraction: float | None = None, track: int | None = None) -> None:
-    events.emit("step" if step else "log", text, step=step, fraction=fraction, track=track)
 
 
 @dataclass
@@ -93,7 +89,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     log("Checksumming the recording…", step="checksum")
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
     checksum = recording_checksum(src)
-    cache = cache_folder(checksum)
+    cache = paths.cache_folder(checksum)
     cache.mkdir(parents=True, exist_ok=True)
     # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
     scanning = events.meanwhile(recording_scan, src, info, cache, opts.refresh)
@@ -412,7 +408,7 @@ def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
     kept in its `cache`: (the copy, its file, the peaks' file). Made once, one at a time, so the waveform asked
     for before Find tracks is the one Find tracks keeps, and isn't made twice. `peaks_only`: the copy isn't
     wanted (None), only the peaks' file, made if it isn't there."""
-    env_path, peaks_file = analysis_files(cache, start)
+    env_path, peaks_file = paths.analysis_files(cache, start)
     with one_at_a_time(env_path):
         if peaks_only and peaks_file.exists() and not refresh:
             return None, env_path, peaks_file
@@ -430,7 +426,7 @@ def recording_peaks(src: Path, start: float = 0.0) -> Path:
     """The file of the waveform's peaks of a recording whose tracks aren't found yet: the ones `analyse` keeps,
     made by it the same way and kept in the same place, so the waveform doesn't change when the tracks are found
     and Find tracks doesn't make them again. Made on the first ask, which for a long recording takes a while."""
-    cache = cache_folder(recording_checksum(src))
+    cache = paths.cache_folder(recording_checksum(src))
     cache.mkdir(parents=True, exist_ok=True)
     return analysis_copy(src.resolve(), cache, start, peaks_only=True)[2]
 
@@ -631,10 +627,9 @@ def render(plan: Plan) -> Path:
     log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
         with contextlib.suppress(OSError):      # the files are made either way
-            notify(f"{len(items)} tracks in “{plan.folder.name}”"
-                   + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
+            inputs.notify(f"{len(items)} tracks in “{plan.folder.name}”"
+                          + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
-
 
 
 def speed_corrected(plan: Plan, report: Report) -> None:
@@ -1128,15 +1123,3 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged
-
-
-NOTIFY = ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Leadertape"', "-e", "end run"]
-
-
-def notify(text: str) -> None:
-    """Show a macOS notification. The text goes to osascript as an argument, never into the script, so any
-    character comes through as it is (AppleScript can't read the \\u escapes JSON gives an en dash or an accent).
-    Raises OSError if it can't be shown: no osascript (not a Mac), or osascript failed."""
-    done = subprocess.run(["osascript", *NOTIFY, "--", text], capture_output=True, text=True)
-    if done.returncode:
-        raise OSError(done.stderr.strip() or f"osascript stopped with {done.returncode}")
