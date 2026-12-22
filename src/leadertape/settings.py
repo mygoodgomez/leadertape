@@ -53,7 +53,7 @@ def read(path: Path) -> dict | None:
 def write(path: Path, d: dict) -> None:
     """Save the settings `d`, with this version, all at once: a write cut short leaves the settings that were there.
     Each write has a temporary file of its own, so two at once can't trip over each other's. (Reading, changing and
-    writing them back, as the web app does, is one at a time there: server/app.py's `settings_lock`.)"""
+    writing them back, as the web app does, is one at a time there: server/shared.py's `settings_lock`.)"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:

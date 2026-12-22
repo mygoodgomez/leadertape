@@ -1658,7 +1658,7 @@ def test_what_isnt_taken_as_a_cover(client, tmp_path):
 
 
 def test_an_upload_over_100_mb_isnt_kept(client, monkeypatch):
-    monkeypatch.setattr("leadertape.server.app.MAX_COVER_UPLOAD", 1000)
+    monkeypatch.setattr("leadertape.server.routes.rip.MAX_COVER_UPLOAD", 1000)
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     r = keep_cover(client, job_id, "TEST scan.tiff", bytes(2000))
@@ -1708,9 +1708,9 @@ def test_each_release_has_its_own_cover(client, tmp_path):
 
 def test_a_recording_can_be_bigger_than_a_cover(client):
     """The two uploads have limits of their own: a recording isn't held to a cover's 100 MB."""
-    from leadertape.server import app
-    assert app.MAX_UPLOAD == 8 * 1024 ** 3 and app.MAX_COVER_UPLOAD == 100 * 1024 ** 2
-    r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(app.MAX_COVER_UPLOAD + 1), "audio/wav"))])
+    from leadertape.server.routes import new_rip, rip
+    assert new_rip.MAX_UPLOAD == 8 * 1024 ** 3 and rip.MAX_COVER_UPLOAD == 100 * 1024 ** 2
+    r = client.post("/api/inbox", files=[("files", ("TEST big.wav", bytes(rip.MAX_COVER_UPLOAD + 1), "audio/wav"))])
     assert r.status_code == 200, r.text
 
 

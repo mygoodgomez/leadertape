@@ -269,7 +269,7 @@ def test_a_plan_that_matched_previews_still_opens(tmp_path):
     assert [(t, c.kind, c.track) for t, c in plan.to_check()] == [(no_match, "not_found", 1)]
     assert d["report"]["warnings"][1] in plan.notes()
     # The page gets them as they were, for "No match" and "No preview".
-    from leadertape.server.app import summarise
+    from leadertape.server.views import summarise
     page = summarise(plan, "OLD", tmp_path)
     assert [(c["text"], c["kind"]) for c in page["checks"]] == [(no_match, "not_found")]
     assert d["report"]["warnings"][1] in page["notes"]

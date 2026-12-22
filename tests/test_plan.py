@@ -396,7 +396,7 @@ def test_a_pasted_page_is_narrowed_to_what_was_recorded(job, tmp_path):
     assert (rel.genre, rel.year, rel.label) == ("House", "2026", "TEST Label")
     assert plan.unrecorded == ["TEST Artist – TEST EP: Longer One"]
     # The page lists it under its release, as a row that wasn't recorded; the heading has the catalogue number.
-    from leadertape.server.app import summarise
+    from leadertape.server.views import summarise
     page_rel = summarise(plan, "TEST", plan.options.out_root)["releases"][0]
     assert page_rel["missing"] == [{"position": "", "number": 0, "title": "Longer One", "length": 160.0}]
     assert page_rel["catno"] == "TEST001"
