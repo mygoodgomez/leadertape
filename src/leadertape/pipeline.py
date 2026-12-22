@@ -244,7 +244,7 @@ def release_rpm(rel: metadata.Release | None) -> str | None:
 def wow_checks(analysis: Path, items: list[Item], releases: dict[str, metadata.Release], opts: Options,
                report: Report) -> list[wow.WowReading]:
     """Each side's once-a-turn wow (wow.py), measured on the analysis copy: in Notes whenever there's a reading, and
-    in Things to check when it's deep enough to hear."""
+    in Things to check when it's deep enough to be worth recording again."""
     if not items:
         return []
     x = np.load(analysis)

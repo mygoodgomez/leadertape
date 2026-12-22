@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="save what the cleanup took out of each track, in a removed/ folder, to listen to")
     cl.add_argument("--fix", action="append", choices=FIXES, default=[], metavar="WHAT",
                     help="wow: correct the once-a-turn wow of an off-centre record, on the sides where it's deep "
-                         "enough to hear (--dry-run says what each side measures)")
+                         "enough to correct (--dry-run says what each side measures)")
     cl.add_argument("--loud", nargs="?", const="-9.5", metavar="LUFS",
                     help="raise each track towards LUFS (default -9.5) with a true-peak limiter at -1 dBTP")
     cl.add_argument("--max-limiting", type=float, default=4.0, metavar="DB",

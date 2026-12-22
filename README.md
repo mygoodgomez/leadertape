@@ -257,7 +257,7 @@ leadertape --declick strong --dehiss 6 --clean-tracks 2-3 --keep-removed
 | `--max-limiting DB` | with `--loud`, at most this much limiting (default 4 dB); a track that would need more ends up quieter, and the report says so | |
 | `--clean-tracks 1,3-5` | cleans only these tracks (by position in the recording), for sessions that mix clean and dirty records | |
 | `--keep-removed` | saves what the cleanup took out of each track, in `removed/` next to the files, so you can hear it | |
-| `--fix wow` | corrects the once-a-turn wow of an off-centre record, on the sides where it's deep enough to hear (±0.25% or more) and Leadertape is sure of it. In a rip's review, **Wow** in Cleanup, which can only be turned on for such a side | Leadertape's own measurement and resampler (below) |
+| `--fix wow` | corrects the once-a-turn wow of an off-centre record, on the sides where it's deep enough to correct (±0.25% or more) and Leadertape is sure of it. In a rip's review, **Wow** in Cleanup, which can only be turned on for such a side | Leadertape's own measurement and resampler (below) |
 
 How it works:
 
@@ -320,7 +320,7 @@ How it works:
    - **the wrong speed**: the music 35% longer than the release says (a 45 played at 33⅓) or 26% shorter (the other way round), within 5%. The track changes are found from the release's lengths, so they can't be trusted then. It goes by the tracks found on the recording, so for a whole release, where the recording decides which tracks are on it, it can miss it;
    - **channel faults**: a channel 20 dB or more quieter than the other (not connected), one 1.5 dB or more quieter on every track (two input gains set differently, or the cartridge), and one wired the wrong way round, told from the bass between 40 and 200 Hz, which a record has in the middle: the two channels' bass correlating at −0.5 or less;
    - **dropouts**: the music cutting to digital silence on every channel for 1 ms or more. A record's noise never stops, so that's the computer or the audio interface missing audio while recording;
-   - **an off-centre record**: each side's once-a-turn wow (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)), in the notes whenever it's measured, and to check when it's ±0.25% (about ±4.3 cents) or deeper. A side is the tracks with the same letter (A1, A2), or, without positions, the tracks between gaps of 8 s or more.
+   - **an off-centre record**: each side's once-a-turn wow (see [Cleaning up dirty vinyl](#cleaning-up-dirty-vinyl)), in the notes whenever it's measured, and to check when it's ±0.5% (about ±8.6 cents) or deeper. From ±0.25% the notes say it can be corrected. A side is the tracks with the same letter (A1, A2), or, without positions, the tracks between gaps of 8 s or more.
 
    Those thresholds are at the top of `src/leadertape/rig.py`.
 6. **Genre.** One broad genre per release, such as House, Techno, Electro or UK Garage, from a table in `src/leadertape/genres.py` that maps a release's Discogs styles and genres, MusicBrainz tags or Bandcamp tags (or your `Style:` line) onto broad ones: Deep House, Tech House and Italo House are House; Dub Techno and Minimal are Techno. The genre named most often wins, and on a tie, the first named. A `Genre:` line wins outright. Edit the table to change how styles map.

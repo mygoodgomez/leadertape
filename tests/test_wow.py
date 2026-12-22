@@ -136,14 +136,21 @@ def reading(peak_cents: float, trusted: bool = True, side: str = "B", depth=None
 
 
 def test_what_notes_and_things_to_check_say():
-    """Notes says what was measured on every side with a reading; Things to check, only at ±0.25% or deeper, and
-    only when it's sure."""
-    at = W.cents(W.THRESHOLD)
+    """Notes says what was measured on every side with a reading; Things to check, only at ±0.5% or deeper, and
+    only when it's sure. From ±0.25% to that, Notes says it can be corrected."""
+    at = W.cents(W.WARN)
     deep = reading(at + 0.01)
     assert deep.fixable
-    assert W.note(deep) == "Side B wobbles once a turn (±3–4 cents, deeper towards the label): the record is off-centre."
-    assert W.warning(deep) == ("Side B's record is off-centre: held notes wobble ±4 cents once a turn by the end of "
+    assert W.note(deep) == "Side B wobbles once a turn (±5–9 cents, deeper towards the label): the record is off-centre."
+    assert W.warning(deep) == ("Side B's record is off-centre: held notes wobble ±9 cents once a turn by the end of "
                                "the side. Re-centre it and record the side again, or turn on Wow in Cleanup.")
+    at_most = reading(at - 0.01)
+    assert at_most.fixable and W.warning(at_most) is None
+    at = W.cents(W.THRESHOLD)
+    between = reading(at + 0.01)
+    assert between.fixable and W.warning(between) is None
+    assert W.note(between) == ("Side B wobbles slightly once a turn (±3–4 cents, deeper towards the label): the record "
+                               "is a little off-centre, which is normal. Wow in Cleanup can correct it.")
     shallow = reading(at - 0.01)
     assert not shallow.fixable and W.warning(shallow) is None
     assert W.note(shallow) == ("Side B wobbles slightly once a turn (±3–4 cents, deeper towards the label): the "
@@ -154,9 +161,9 @@ def test_what_notes_and_things_to_check_say():
     assert W.note(unsure) == ("Leadertape couldn't tell whether side B wobbles once a turn: the music's own pitch "
                               "moves got in the way.")
     assert W.note(reading(8.0, trusted=False, clear=1.5)) is None        # nothing stood out: nothing to say
-    one = reading(8.0, side="", depth=(0.0046, 0.0046))
-    assert W.warning(one).startswith("The record is off-centre: held notes wobble ±8 cents once a turn. ")
-    assert W.note(one) == "The record wobbles once a turn (±8 cents): the record is off-centre."
+    one = reading(10.0, side="", depth=(0.0058, 0.0058))
+    assert W.warning(one).startswith("The record is off-centre: held notes wobble ±10 cents once a turn. ")
+    assert W.note(one) == "The record wobbles once a turn (±10 cents): the record is off-centre."
 
 
 

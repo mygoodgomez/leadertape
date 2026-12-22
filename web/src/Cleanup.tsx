@@ -34,7 +34,7 @@ export function cleanupKey(plan: Plan, variant: Variant = "cleaned") {
 /** What Wow does, said by its name whatever this recording's wow: what the switch is for. */
 export const WOW_TIP = "Corrects off-centre wow: when a record's hole isn't at the centre of its grooves, held notes rise "
   + "and fall in pitch once a turn, more towards the label. Measured from the music, it's undone as each file is made. "
-  + "It can only be turned on for a side that wobbles enough to hear. Re-centring the record and recording the side "
+  + "It can only be turned on for a side that wobbles enough to correct. Re-centring the record and recording the side "
   + "again is better, when you can.";
 
 /** What the Wow switch says of this recording: on which sides it corrects, or why it can't be turned on. */
