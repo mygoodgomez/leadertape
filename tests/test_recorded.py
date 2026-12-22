@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from leadertape import audio, recorded
+from leadertape import audio, recorded, track_edges
 from leadertape.recorded import Candidate
 
 SR = audio.ANALYSIS_SR
@@ -21,7 +21,7 @@ def level(parts, seed=0):
             out.append(0.01 * np.sin(2 * np.pi * 440 * t) + rng.normal(0, 0.002, len(t)))
         else:
             out.append(0.3 * np.sin(2 * np.pi * kind * t) + rng.normal(0, 0.07, len(t)))
-    return audio.level_db(np.concatenate(out).astype(np.float32))
+    return track_edges.level_db(np.concatenate(out).astype(np.float32))
 
 
 LENGTHS = [300, 240, 360, 200]           # A1, A2, B1, B2

@@ -1,0 +1,114 @@
+"""What the API's areas share (server/routes/): one `Shared` for each app, made by `create_app` and handed to each area.
+The job manager, the recorder, the two folders and the settings with their lock are here, so there's one of each. What
+only one area uses, it keeps itself."""
+
+import contextlib
+import dataclasses
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+
+from fastapi import HTTPException
+
+from .. import LeadertapeError, coreaudio, folders, migrate, pipeline, settings
+from ..services import Services
+from . import schemas
+from .jobs import JobManager, Settings
+from .notices import Notifier, Show
+from .previews import PreviewCache
+from .recorder import Recorder
+
+
+class Shared:
+    def __init__(self, recordings: Path | None, files: Path | None, *, home: Path, native: bool, notify: bool,
+                 services: Callable[[pipeline.Options], Services] | None, fake_input: dict | None,
+                 show_notification: Show | None, show_in_finder: Callable[..., None] | None):
+        """As `create_app` is given them. `native`: in the Mac app, or with its pretend one (`--fake-host`)."""
+        self.native, self.notify = native, notify
+        self.fake_input, self.show_in_finder = fake_input, show_in_finder
+        self.defaults_file = home / "settings.json"
+        # Held while the settings are read, changed and written back (Settings saved, Record remembering the input), so
+        # two at once don't lose one's change. Reading alone needs no lock: each write replaces the file whole.
+        self.settings_lock = threading.Lock()
+        self.notifier = Notifier(notify, self.wants, show_notification)
+        self.recordings_folder = folders.recordings(recordings, lambda: self.defaults().recordings_folder, app=native)
+        self.files_folder = folders.files(files, lambda: self.defaults().files_folder, app=native)
+        with contextlib.suppress(LeadertapeError):      # there to be found; if it can't be, Record and the upload say why
+            self.recordings_folder.ready()
+        self.lookups: dict = {}      # ID tracks' lookups, kept a while (release_info.looked_up): the page's is the one used
+        self.given_services = services or Services.default
+        self.jobs = JobManager(home / "jobs", self.files_folder, notify=self.notifier, services=self.rip_services)
+        self.previews = PreviewCache()
+        # (Settles a take left over, first.)
+        self.recorder = Recorder(self.recordings_folder, self.jobs, self.rip_settings, fake=fake_input,
+                                 monitor=self.defaults().monitor, microphone=self.microphone)
+        # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
+        # request to finish before it stops, and a page left open would otherwise keep it running.
+        self.stopping = threading.Event()
+
+    # --- the settings -----------------------------------------------------------------------------
+
+    def saved(self) -> tuple[schemas.Defaults, Literal["newer", "unreadable"] | None]:
+        """The settings, and why they're the defaults rather than what's saved, if so: a newer Leadertape saved them,
+        or they can't be read. Either way they're left as they are (settings.py), and the page says so
+        (`left_alone`)."""
+        try:
+            kept = settings.read(self.defaults_file)
+            if kept is None:
+                return schemas.Defaults(), None
+            # Auto-stop's wait could be as short as 10 s until it was made 30 s at least: kept shorter, it's 30 s
+            # now, rather than the file not being read and every setting going back to how it starts.
+            if isinstance(after := kept.get("record_stop_after_s"), (int, float)) and after < 30:
+                kept["record_stop_after_s"] = 30
+            return schemas.Defaults(**kept), None
+        except migrate.Newer:
+            return schemas.Defaults(), "newer"
+        except (settings.Unreadable, ValueError, TypeError):      # (a value that isn't one: pydantic's ValueError)
+            return schemas.Defaults(), "unreadable"
+
+    def defaults(self) -> schemas.Defaults:
+        return self.saved()[0]
+
+    def left_alone(self) -> list[str]:
+        """What this Leadertape leaves as it is, in a sentence each, for the page to say under its title bar."""
+        said = {"newer": settings.NEWER, "unreadable": settings.unreadable(self.defaults_file), None: None}[self.saved()[1]]
+        return [said] if said else []
+
+    def wants(self, kind: str) -> bool:
+        n = self.defaults().notify
+        return n.on and getattr(n, kind)
+
+    def rip_settings(self) -> Settings:
+        d = self.defaults()
+        return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
+                        loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
+
+    # --- what the job manager and the recorder ask ------------------------------------------------
+
+    def rip_services(self, opts) -> Services:
+        return dataclasses.replace(self.given_services(opts), lookups=self.lookups)
+
+    def microphone(self, name: str) -> bool:
+        """Whether the input of that name is a microphone (a pretend input says if it's to be)."""
+        if self.fake_input is not None:
+            return bool(self.fake_input.get("microphone"))
+        device = coreaudio.find(name)
+        return device is not None and coreaudio.microphone(device)
+
+    # --- what the endpoints ask -------------------------------------------------------------------
+
+    def job_or_404(self, job_id: str):
+        try:
+            return self.jobs.get(job_id)
+        except KeyError:
+            raise HTTPException(404, "No such rip.") from None
+
+    def out(self, job) -> dict:
+        """A rip as the page gets it: as saved, and whether its recording is missing (looked at now)."""
+        refusal = self.jobs.not_allowed(job)
+        return {**dataclasses.asdict(job), "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
+
+    def native_only(self) -> None:
+        if not self.native:
+            raise HTTPException(403, "Only the Mac app can hand over a file's path.")

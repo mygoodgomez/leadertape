@@ -9,7 +9,7 @@ import { Icon } from "./ui";
 // than the top end, so on one scale for all three the bass bar would fill and the high one hardly move; and
 // against its loudest, a band that's held (a bass line, a chord) would sit full. So a band at its average is
 // halfway up, a beat lifts it, and a gap drops it; silence is an empty bar whatever its average.
-const METER_BANDS = [[40, 250], [250, 2000], [2000, 12000]] as const;    // Hz (and pipeline.py's METER_BANDS)
+const METER_BANDS = [[40, 250], [250, 2000], [2000, 12000]] as const;    // Hz (and waveform.py's METER_BANDS)
 const METER_TICK = 90;          // ms: about 11 times a second
 const METER_STEPS = 4;          // above none: five heights in all
 const METER_DB_A_STEP = 2;      // dB above or below a band's average for each step up or down

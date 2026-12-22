@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from leadertape import rig
-from leadertape.audio import Segment
+from leadertape.track_edges import Segment
 
 from test_levels import SR, checks, music, noise, rip, scan, write
 
