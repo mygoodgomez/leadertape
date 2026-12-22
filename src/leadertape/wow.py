@@ -440,13 +440,15 @@ def in_step(x: np.ndarray, sr: int, start: float, a: float, b: float, lap_hz: fl
     return bool(corr[near].max() >= IN_STEP and corr[near].max() > 2 * np.median(np.abs(corr[far])) + 0.1)
 
 
-def remeasure(pieces: list[tuple[float, np.ndarray]], sr: int, reading: WowReading) -> float | None:
+def remeasure(pieces: list[tuple[float, np.ndarray]], sr: int, reading: WowReading,
+              speed: float = 1.0) -> float | None:
     """The wow left (cents, at the deepest) in corrected tracks: (where each starts, s, recording time; its audio,
-    mono at `sr`), fitted as the side was, at its lap rate. None when there isn't enough to measure."""
+    mono at `sr`, slowed by `speed` when that was corrected too), fitted as the side was, at its lap rate. None when
+    there isn't enough to measure."""
     ts, ys, ws = [], [], []
     for at, x in pieces:
         t, y, w = drift(x, sr)
-        ts.append(t + at)
+        ts.append(t / speed + at)
         ys.append(y)
         ws.append(w)
     if not ts:

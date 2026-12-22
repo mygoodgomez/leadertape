@@ -140,3 +140,54 @@ def quiet(secs, seed=9, peak=0.001, level=GROOVE, spread_db=2.5):
     t = np.arange(n) / SR
     x = peak * (0.7 * np.sin(2 * np.pi * 220 * t) + 0.3 * np.sin(2 * np.pi * 330 * t))
     return wavering(secs, seed=seed, level=level, spread_db=spread_db) + x[:, None]
+
+
+def click_at(n, at, sr, ring_hz=12000.0, decay_s=0.00025, taps=32):
+    """A groove click as a cartridge gives it, peaking at `at` (s), placed to a fraction of a sample: an impulse
+    there (a windowed sinc), ringing at the cartridge's resonance (`ring_hz`) and dying away within a millisecond.
+    n samples, mono."""
+    x = np.zeros(n)
+    centre = at * sr
+    base = int(np.floor(centre))
+    k = np.arange(base - taps, base + taps + 1)
+    k = k[(k >= 0) & (k < n)]
+    d = k - centre
+    imp = np.sinc(d) * np.kaiser(2 * taps + 1, 8.0)[(k - base + taps)]
+    x[k] = imp
+    m = int(8 * decay_s * sr)
+    t = np.arange(m) / sr
+    ring = np.exp(-t / decay_s) * np.cos(2 * np.pi * ring_hz * t)
+    return np.convolve(x, ring)[:n]
+
+
+def locked_groove(secs, lap, sr=SR, seed=7, places=(0.13, 0.41, 0.77), level=0.05, wow=0.0, flutter=0.0,
+                  hum=0.0, dust=0.0):
+    """A locked groove as a real one sounds, mono at `sr`: groove noise that doesn't repeat from turn to turn (it
+    wears as the needle rides it), and a click once a turn at each of `places` (a share of the turn), each a little
+    different every time round, placed to a fraction of a sample at the platter's real `lap` (s). An off-centre
+    record's once-a-turn wow (`wow`: ± the speed) moves each click by the same amount every turn; flutter (`flutter`:
+    the speed's rms, at 6 to 12 Hz) moves them all a little, differently each turn. `hum`: 60 Hz mains hum and its
+    harmonics, at this many times the groove noise's level; `dust`: random clicks of the same shape, a second."""
+    r = rng(seed)
+    n = int(secs * sr)
+    x = r.normal(0, GROOVE, n)
+    t = np.arange(n) / sr
+    jitter = lambda at: 0.0
+    if flutter:
+        freqs = r.uniform(6, 12, 4)
+        phases = r.uniform(0, 2 * np.pi, 4)
+        amp = flutter * np.sqrt(2 / len(freqs))
+        # The time the flutter's speed moves a click by: the integral of the speed's change.
+        jitter = lambda at: sum(amp / (2 * np.pi * f) * (np.sin(2 * np.pi * f * at + p) - np.sin(p))
+                                for f, p in zip(freqs, phases))
+    for k in range(int(secs / lap) + 1):
+        for j, p in enumerate(places):
+            at = (k + p) * lap + wow * lap / (2 * np.pi) * np.sin(2 * np.pi * p + 0.6)
+            at += jitter(at)
+            if 0.01 < at < secs - 0.01:
+                x += level * (0.8 + 0.4 * r.random()) * (-1 if j % 2 else 1) * click_at(n, at, sr)
+    for at in r.uniform(0.01, secs - 0.01, int(dust * secs)):
+        x += level * (0.5 + r.random()) * r.choice([-1, 1]) * click_at(n, at, sr)
+    if hum:
+        x += hum * GROOVE * np.sqrt(2) * sum(np.sin(2 * np.pi * 60 * h * t + h) / h for h in (1, 2, 3, 5, 7))
+    return x

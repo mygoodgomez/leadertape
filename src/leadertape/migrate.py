@@ -124,8 +124,15 @@ def _plan_7(d: dict) -> dict:
     return {**d, "wow": [], "options": {**d.get("options", {}), "fix_wow": False}}
 
 
-PLAN_VERSION = 7
-PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7}   # version n → a function from n to n + 1
+def _plan_8(d: dict) -> dict:
+    """8: the turntable's speed is measured from the locked groove (speed.py), and can be corrected. A plan from
+    before has no readings, and the correction off."""
+    return {**d, "speed_readings": [], "options": {**d.get("options", {}), "fix_speed": False, "speed": None}}
+
+
+PLAN_VERSION = 8
+PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7,
+                    7: _plan_8}                                 # version n → a function from version n to n + 1
 
 
 def _job_6(d: dict) -> dict:

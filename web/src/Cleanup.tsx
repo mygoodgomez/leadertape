@@ -28,7 +28,23 @@ const HISS = ["off", "4", "6", "8", "10"] as const;
  * (the original is the same, however many are marked). */
 export function cleanupKey(plan: Plan, variant: Variant = "cleaned") {
   return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level,
-    ...(variant === "original" ? [] : [plan.settings.wow.on, plan.marks.map((m) => [m.found, m.track])])]);
+    ...(variant === "original" ? [] : [plan.settings.wow.on, plan.settings.speed.on,
+      plan.marks.map((m) => [m.found, m.track])])]);
+}
+
+/** What Turntable speed does, said by its name whatever this recording's speed: what the switch is for. */
+export const SPEED_TIP = "Corrects a turntable that ran a little fast or slow. The speed is measured from the locked "
+  + "groove at the end of each side, and each file is made that much slower or faster, its pitch and length together, "
+  + "as they changed on the turntable. It can only be turned on when the speed was off by 0.1% or more. Review plays "
+  + "the recording as it is.";
+
+/** What the Turntable speed switch says of this recording: what it corrects by, or why it can't be turned on. */
+export function speedTip(plan: Plan) {
+  const { by, why } = plan.settings.speed;
+  if (!by) return why ?? "The turntable's speed was right";
+  if (by.includes("side")) return `Corrects the speed on each side by what it was off by: ${by} (+ is fast).`;
+  const much = by.replace(/^[+−]/, ""), slow = by.startsWith("−");
+  return `Makes each file ${much} ${slow ? "faster" : "slower"} based on the measured turntable speed.`;
 }
 
 /** What Wow does, said by its name whatever this recording's wow: what the switch is for. */
@@ -77,6 +93,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
 }) {
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
+  const speedBy = plan.settings.speed.by;      // what Turntable speed corrects by, if it can be on
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
   const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
@@ -122,6 +139,13 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
           <span {...help(wowTip(plan))}>
             <Switch label="Wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
               onChange={(v) => onEdit({ wow: v })} />
+          </span>
+        </label>
+        <label className="flex min-h-7 items-center justify-between gap-3">
+          <Tip tip={SPEED_TIP}>Turntable speed{speedBy && ` (${speedBy})`}</Tip>
+          <span {...help(speedTip(plan))}>
+            <Switch label="Turntable speed" checked={plan.settings.speed.on} disabled={!speedBy}
+              onChange={(v) => onEdit({ speed: v })} />
           </span>
         </label>
         <div className={row}>

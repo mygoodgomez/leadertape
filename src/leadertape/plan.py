@@ -15,12 +15,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clicks, events, migrate, output, paths, wow
+from . import LeadertapeError, audio, clicks, events, migrate, output, paths, speed, wow
 from .audio import Segment
 from .clean import CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
+from .speed import SpeedReading
 from .wow import TimeMap, WowReading
 
 # Kinds of warning worth knowing about that ask for nothing: they're listed with the notes, not as things to check.
@@ -36,6 +37,10 @@ MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 NO_WOW = "No side of this recording wobbles enough to need correction."
+NO_SPEED_READING = ("No locked groove was recorded that the turntable's speed could be measured from: let the needle "
+                    "ride it for 15 seconds at the end of a side.")
+NO_SPEED = "The turntable's speed was right, to within 0.1%, so there's nothing to correct."
+WRONG_SPEED = "The record was played at the wrong speed: record it again at the right one."
 
 
 @dataclass
@@ -53,6 +58,8 @@ class Options:
     eq: EqSpec | None = None           # tone, if asked for (applied to every track, before loudness)
     keep_removed: bool = False               # save what the cleanup took out, per track
     fix_wow: bool = False                    # correct the once-a-turn wow of the sides deep enough to (see wow.py)
+    fix_speed: bool = False                  # correct the turntable's speed, as measured (see speed.py)...
+    speed: float | None = None               # ...or as given (`--speed`): 1.004 is 0.4% fast, for every track
     output: OutputSpec = field(default_factory=OutputSpec)    # the formats, level and names
 
 
@@ -201,6 +208,7 @@ class Plan:
     noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
     wow: list[WowReading] = field(default_factory=list)      # each side's once-a-turn wow, where it was measured
+    speed_readings: list[SpeedReading] = field(default_factory=list)   # the turntable's speed, from each locked groove
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
 
@@ -423,19 +431,32 @@ class Plan:
     def length_note(self) -> str | None:
         """When every track comes out longer than the release says (or every one shorter), by more than
         LENGTH_NOTE_S: a sign the turntable's speed is off, or the release's times are. Lengths are the
-        files', from each track's in point to its out point, so it follows them as they're set."""
+        files', from each track's in point to its out point (with the speed corrected, if it is), so it follows them
+        as they're set. A reading from the locked groove says which it is."""
         from .rig import speed_mismatch
         if speed_mismatch(self.items):
             return None                     # the wrong speed altogether, which is a thing to check
-        diffs = [it.segment.file_diff for it in self.items if it.segment.reference]
+        diffs = [self.made_diff(i) for i, it in enumerate(self.items) if it.segment.reference]
         if len(diffs) < 2 or not (all(d > LENGTH_NOTE_S for d in diffs) or all(d < -LENGTH_NOTE_S for d in diffs)):
             return None
         lo, hi = sorted((abs(min(diffs, key=abs)), abs(max(diffs, key=abs))))
         span = f"{lo:.0f}–{hi:.0f} s" if round(lo) != round(hi) else f"{lo:.0f} s"
         longer = diffs[0] > 0
-        return (f"Every track is {span} {'longer' if longer else 'shorter'} than the release says, from its start "
-                f"to its end. The release's times may be off, or the turntable may run a little "
-                f"{'slow' if longer else 'fast'}: check the pitch if it matters.")
+        said = (f"Every track is {span} {'longer' if longer else 'shorter'} than the release says, from its start "
+                "to its end.")
+        readings = self.speed_readings
+        agreed = speed.agree(readings)
+        if not readings and not self.options.speed:
+            return (f"{said} The release's times may be off, or the turntable may run a little "
+                    f"{'slow' if longer else 'fast'}: check the pitch if it matters. Let the needle ride the locked "
+                    "groove for 15 seconds at the end of a side, and Leadertape measures the speed itself.")
+        if not self.options.speed and agreed is not None and abs(agreed - 1) < speed.THRESHOLD:
+            return (f"{said} The turntable's speed was right (measured from the locked groove), so the release's "
+                    "times are off.")
+        if any(self.speed_fix(i) for i in range(len(self.items))):
+            return f"{said} That's with the turntable's speed corrected, so the release's times are off."
+        return (f"{said} Part of that may be the turntable's speed, measured from the locked groove: Turntable "
+                "speed in Cleanup puts it right.")
 
     def notes(self, report: Report | None = None) -> list[str]:
         """The notes to show: the report's, the warnings only worth knowing, and the lengths compared as
@@ -444,9 +465,13 @@ class Plan:
         return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
 
     def corrected(self) -> set[str]:
-        """The things to check that a correction turned on deals with: a side's wow, with Wow on. They're no longer
-        to check while it's on (Notes still says what was measured), and are again if it's turned off."""
-        return {t for r in self.wow_sides() if (t := wow.warning(r))} if self.options.fix_wow else set()
+        """The things to check that a correction turned on deals with: a side's wow, with Wow on, and the
+        turntable's speed, with Turntable speed on. They're no longer to check while it's on (Notes still says what
+        was measured), and are again if it's turned off."""
+        done = {t for r in self.wow_sides() if (t := wow.warning(r))} if self.options.fix_wow else set()
+        if self.options.fix_speed:
+            done |= {t for r in self.speed_readings if (t := speed.warning(r))}
+        return done
 
     def to_check(self) -> list[tuple[str, Check]]:
         """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
@@ -565,10 +590,78 @@ class Plan:
         return next((r for r in self.wow if r.span[0] <= mid <= r.span[1]), None)
 
     def time_map(self, index: int) -> TimeMap | None:
-        """How track `index` is resampled as it's made: through its side's wow when that's being corrected, else
-        not at all (None)."""
+        """How track `index` is resampled as it's made: by the turntable's speed when that's being corrected, and
+        through its side's wow when that is, else not at all (None). One map, so a side with both is resampled once."""
         r = self.wow_of(index) if self.options.fix_wow else None
-        return TimeMap(wow=r) if r is not None and r.fixable else None
+        r = r if r is not None and r.fixable else None
+        s = self.speed_fix(index) or 1.0
+        return TimeMap(speed=s, wow=r) if r is not None or s != 1.0 else None
+
+    def speed_of(self, index: int) -> float | None:
+        """The turntable's speed for track `index`, as given or measured, whether it's corrected or not: when every
+        reading agrees, theirs, for every track; when they don't (the pitch was moved between sides), the reading
+        after the track on its side; None when there's none, or the record was played at the wrong speed
+        altogether (`rig.speed_mismatch`), which no correction puts right."""
+        if self.options.speed:
+            return self.options.speed
+        from .rig import speed_mismatch
+        if not self.speed_readings or speed_mismatch(self.items):
+            return None
+        agreed = speed.agree(self.speed_readings)
+        if agreed is not None:
+            return agreed
+        seg = self.items[index].segment
+        mid = self.offset + (seg.cut_start + seg.cut_end) / 2
+        return next((r.speed for r in self.speed_readings if r.span[0] <= mid <= r.span[1]), None)
+
+    def speed_fix(self, index: int) -> float | None:
+        """The speed track `index` is corrected by, as it's made: when the correction is on, and it's off by enough
+        (or was given)."""
+        s = self.speed_of(index) if self.options.fix_speed or self.options.speed else None
+        if s is None or s == 1.0 or (not self.options.speed and abs(s - 1) < speed.THRESHOLD):
+            return None
+        return s
+
+    def speed_why(self) -> str | None:
+        """Why the speed can't be corrected, or None when it can: there's a reading off by enough."""
+        if self.options.speed:
+            return None
+        from .rig import speed_mismatch
+        if not self.speed_readings:
+            return NO_SPEED_READING
+        if speed_mismatch(self.items):
+            return WRONG_SPEED
+        if not any(r.fixable for r in self.speed_readings):
+            return NO_SPEED
+        return None
+
+    def speed_text(self) -> str | None:
+        """What the correction corrects by, as the switch says it: "+0.42%", or per side when the sides disagree
+        ("+0.12% on side A, +0.42% on side B"); None when it can't be turned on."""
+        if self.speed_why():
+            return None
+        if self.options.speed:
+            return speed.signed(self.options.speed)
+        agreed = speed.agree(self.speed_readings)
+        if agreed is not None:
+            return speed.signed(agreed)
+        return ", ".join(speed.signed(r.speed) + (f" on side {r.side}" if r.side else "")
+                         for r in self.speed_readings if r.fixable)
+
+    def set_speed(self, on: bool) -> None:
+        """Correct the turntable's speed, or don't. It can only be turned on when it was measured off by enough."""
+        if on and (why := self.speed_why()):
+            raise LeadertapeError(why)
+        self.options.fix_speed = on
+
+    def made_length(self, index: int) -> float:
+        """Track `index`'s file's length (s): its in to out point, longer or shorter by the speed it's corrected by."""
+        return self.items[index].segment.file_length * (self.speed_fix(index) or 1.0)
+
+    def made_diff(self, index: int) -> float:
+        """Its file's length less the release's (0 when the release gives none)."""
+        seg = self.items[index].segment
+        return self.made_length(index) - seg.reference if seg.reference else 0.0
 
     def set_output(self, spec: OutputSpec) -> None:
         """Change the formats, level or names. Nothing needs working out again: they're used when encoding."""

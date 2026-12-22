@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, metadata,
-               output, recorded, rig, tagging, tracklist, wow)
+               output, recorded, rig, speed, tagging, tracklist, wow)
 from .inputs import format_length, format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report, analysis_files, cache_folder
 from .reporting import render_report
@@ -126,6 +126,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     log("Checking the recording…", step="level")
     recording_checks(scanning.result(), info, env_path, items, opts, report)
     readings = wow_checks(env_path, items, releases, opts, report)
+    speeds = speed_checks(src, info, env_path, items, opts, report)
 
     # 5. Unrecorded tracks
     unrecorded = []
@@ -141,10 +142,15 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
                 releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
-                cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={}, wow=readings)
+                cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={}, wow=readings,
+                speed_readings=speeds)
     if opts.fix_wow and not plan.wow_sides():
         log(f"  {NO_WOW_TO_FIX}")
         report.notes.append(NO_WOW_TO_FIX)
+    if opts.fix_speed and (why := plan.speed_why()):
+        text = f"{why} The files are made at the speed they were recorded."
+        log(f"  {text}")
+        report.notes.append(text)
     return plan
 
 
@@ -260,6 +266,61 @@ def wow_checks(analysis: Path, items: list[Item], releases: dict[str, metadata.R
             report.notes.append(text)
         if text := wow.warning(r):
             report.warn(text, "wow")
+    return readings
+
+
+GROOVE_MOST = 60.0    # (s) the last this many seconds of a run-out, at most, are read for the turntable's speed
+
+
+def speed_checks(src: Path, info: dict, analysis: Path, items: list[Item], opts: Options,
+                 report: Report) -> list[speed.SpeedReading]:
+    """The turntable's speed (speed.py), from the locked groove after each side's last track: found on the analysis
+    copy (`speed.run_out`), read from the recording at its own rate. In Notes whenever there's a reading, and in
+    Things to check when it's off by enough to correct. Nothing about a side with no locked groove. Nothing at all
+    when the record was played at the wrong speed altogether: that's a thing to check of its own
+    (`recording_checks`)."""
+    if not items:
+        return []
+    x = np.load(analysis, mmap_mode="r")
+    sr8, sr = audio.ANALYSIS_SR, info["sample_rate"]
+    starts = sorted(it.segment.music_start for it in items)
+    readings = []
+    for side, tracks in sides(items, opts.start):
+        events.checkpoint()
+        last = tracks[-1].segment
+        later = [t for t in starts if t > last.music_start]
+        stop = later[0] if later else len(x) / sr8        # (s, analysed) the next side's music, or the end
+        lo = max(0.0, last.music_start)
+        found = speed.run_out(np.asarray(x[int(lo * sr8):int(stop * sr8)]), sr8,
+                              (0.0, last.music_end - lo))
+        if found is None:
+            continue
+        a, b = opts.start + lo + found[0], opts.start + lo + found[1] + 0.5
+        y = audio.decode_mono(src, a, b - a, sr=sr)
+        y = y[:speed.groove_end(y, sr)]
+        if len(y) > GROOVE_MOST * sr:
+            a, y = a + (len(y) - int(GROOVE_MOST * sr)) / sr, y[-int(GROOVE_MOST * sr):]
+        r = speed.measure(y, sr, a, side.name, tracks[-1].title, side.span)
+        if r is None:
+            log(f"  No turntable speed from the {len(y) / sr:.0f} s after “{tracks[-1].title}”: no locked groove "
+                "there, or none that could be timed.")
+            continue
+        readings.append(r)
+        log(f"  {speed.describe(r)}")
+    del x
+    if not readings or rig.speed_mismatch(items):
+        return readings
+    for r in readings:
+        report.notes.append(speed.note(r))
+        if text := speed.warning(r):
+            report.warn(text, "speed")
+    agreed = speed.agree(readings)
+    if agreed is not None and abs(agreed - 1) >= speed.THRESHOLD:
+        measured = {r.side for r in readings}
+        for side, _ in sides(items, opts.start):
+            if side.name not in measured:
+                report.notes.append(f"{'Side ' + side.name if side.name else 'A side'} has no locked groove of its "
+                                    "own to measure: it's taken to have run at the same speed as the others.")
     return readings
 
 
@@ -501,7 +562,7 @@ def render(plan: Plan) -> Path:
         cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
     progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
-    corrected: dict[int, tuple[wow.WowReading, list[tuple[float, np.ndarray]]]] = {}   # side → its tracks as made
+    corrected: dict[int, tuple[wow.WowReading, float, list[tuple[float, np.ndarray]]]] = {}  # side → its tracks as made
     if opts.fix_wow and not plan.wow_sides():
         log(NO_WOW_TO_FIX)
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
@@ -538,21 +599,22 @@ def render(plan: Plan) -> Path:
             heard = encode_track(it, source, start - offset, end - offset, info, opts, cache / f"render-{pos:02d}.wav",
                                  report, pos - 1, tags, warp=warp, source_at=offset)
         if heard is not None:
-            corrected.setdefault(id(warp.wow), (warp.wow, []))[1].append((start, heard))
+            corrected.setdefault(id(warp.wow), (warp.wow, warp.speed, []))[2].append((start, heard))
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
         kinds = "" if len(files) == 1 else " (" + ", ".join(output.FORMATS[f].name for f in files) + ")"
         # The page shows each track as made, with its loudness and (with click or crackle repair) the clicks.
         repaired = it.clean_stats and (opts.clean.declick or opts.clean.decrackle)
         clicks = round(it.clean_stats.repairs_per_min * (end - start) / 60) if repaired else None
-        events.emit("made", f"  {it.file.stem}{kinds}  ({format_time(seg.cut_end - seg.cut_start)[:-4]}, "
+        events.emit("made", f"  {it.file.stem}{kinds}  ({format_time(plan.made_length(pos - 1))[:-4]}, "
                     f"gain {it.gain:+.2f} dB{extra})", track=pos, lufs=it.out_lufs, clicks=clicks,
                     check=False)        # the file's there: a stop now still says so (the next track checks)
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()
     report.notes += plan.mark_notes()
-    for reading, made in corrected.values():
-        wow_corrected(reading, made, report)
+    for reading, rate, made in corrected.values():
+        wow_corrected(reading, made, report, rate)
+    speed_corrected(plan, report)
     if spec.archive:
         log("Writing the cue sheet beside the recording…")
         archive.write(plan, report)
@@ -575,10 +637,26 @@ def render(plan: Plan) -> Path:
 
 
 
-def wow_corrected(reading: wow.WowReading, made: list[tuple[float, np.ndarray]], report: Report) -> None:
+def speed_corrected(plan: Plan, report: Report) -> None:
+    """Say, under Cleanup and volume, what speed each track was corrected by: once, when it's the same for all."""
+    fixes = [plan.speed_fix(i) for i in range(len(plan.items))]
+    given = bool(plan.options.speed)
+    if not any(fixes):
+        return
+    if len(set(fixes)) == 1:
+        report.chain.append(speed.corrected(fixes[0], given))
+        return
+    for r in plan.speed_readings:
+        if r.fixable:
+            report.chain.append(f"{speed.corrected(r.speed)} on side {r.side}" if r.side else speed.corrected(r.speed))
+
+
+def wow_corrected(reading: wow.WowReading, made: list[tuple[float, np.ndarray]], report: Report,
+                  rate: float = 1.0) -> None:
     """Say what the correction did to a side's wow, measured again on its tracks as made (`made`: where each
-    starts, s, recording; and its audio as the analysis copy has it); and when it didn't help, that it didn't."""
-    after = wow.remeasure(made, audio.ANALYSIS_SR, reading)
+    starts, s, recording; and its audio as the analysis copy has it, slowed by `rate` with the speed); and when it
+    didn't help, that it didn't."""
+    after = wow.remeasure(made, audio.ANALYSIS_SR, reading, rate)
     side = f"side {reading.side}" if reading.side else "the record"
     before = round(reading.peak_cents)
     if after is None:
@@ -639,8 +717,9 @@ class MakeProgress:
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
                  report: Report, index: int | None, tags: tagging.Tags, warp: wow.TimeMap | None = None,
                  source_at: float = 0.0) -> np.ndarray | None:
-    """Make one track's files (`it.files`, a path per format), tagged. With a time map (`warp`: its side's wow
-    being corrected), the track is first resampled through it, `source` starting `source_at` s into the recording.
+    """Make one track's files (`it.files`, a path per format), tagged. With a time map (`warp`: the turntable's
+    speed, its side's wow or both, being corrected), the track is first resampled through it, `source` starting
+    `source_at` s into the recording.
     Its gain is worked out once, after the EQ (if set), to the level asked for: a peak at −1 dBFS; as recorded; or
     towards a loudness target, through a limiter if needed, which renders the limited track to `scratch`. Each
     format is encoded from the track, or that render, with the gain and the fades. An MP3's true peak is checked,
@@ -658,7 +737,8 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         with parts.next():
             length = wow.render(source, source_at, source_at + start, source_at + end, warp, warped, info)
         source, start, end = warped, 0.0, length
-        heard = audio.decode_mono(warped)
+        if warp.wow is not None:
+            heard = audio.decode_mono(warped)
     if opts.eq:
         # The EQ comes first, so the loudness and the limiter see the track as it will sound.
         eq_file = scratch.with_name(f"{scratch.stem}-eq.wav")
@@ -687,7 +767,9 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     parts.skip()                        # measured (a quick read, with nothing to say how far it's got)
     ceiling = opts.loud.ceiling_dbtp if opts.loud else 0.0
     seg = it.segment
-    fades = dict(fade_in=seg.music_start - seg.cut_start, fade_out=seg.cut_end - seg.music_end, duration=end - start)
+    stretch = warp.speed if warp else 1.0       # the speed corrected makes the fades longer or shorter with the track
+    fades = dict(fade_in=(seg.music_start - seg.cut_start) * stretch, fade_out=(seg.cut_end - seg.music_end) * stretch,
+                 duration=end - start)
     # An edge set by hand may be inside the music: fade it anyway, so the cut doesn't click.
     if it.trim_in is not None:
         fades["fade_in"] = max(fades["fade_in"], audio.PAD)

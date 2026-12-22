@@ -202,6 +202,17 @@ def test_a_plan_from_before_the_wow_was_measured_has_no_readings_and_doesnt_corr
     assert now.time_map(0).wow == side and now.to_dict()["wow"] == fixture("plan-v7.json")["wow"]
 
 
+def test_a_plan_from_before_the_speed_was_measured_has_no_readings_and_doesnt_correct_it():
+    plan = Plan.from_dict(fixture("plan-v7.json"))
+    assert plan.speed_readings == [] and not plan.options.fix_speed and plan.options.speed is None
+    assert plan.time_map(0).speed == 1.0 and plan.speed_fix(0) is None       # (its wow, alone)
+    now = Plan.from_dict(fixture("plan-v8.json"))
+    (r,) = now.speed_readings
+    assert r.side == "A" and r.fixable and r.span == (0.78, 109.22) and now.options.fix_speed
+    assert now.time_map(0).speed == r.speed and now.time_map(0).wow == now.wow[0]    # one map, both corrected
+    assert now.to_dict()["speed_readings"] == fixture("plan-v8.json")["speed_readings"]
+
+
 def test_a_rip_from_before_its_checksum_was_kept_has_none():
     """Version 7 keeps the recording's checksum on the rip, for "Locate…". An older rip has none (its plan's is
     used, once its tracks are ID'd); a current one loads as saved."""

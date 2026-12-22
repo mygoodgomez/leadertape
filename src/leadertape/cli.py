@@ -7,7 +7,7 @@ from . import LeadertapeError, clean, folders, inputs, links, output, paths
 from .pipeline import Options, notify, run
 
 
-FIXES = ("wow",)       # what --fix corrects
+FIXES = ("wow", "speed")      # what --fix corrects
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -71,12 +71,27 @@ def build_parser() -> argparse.ArgumentParser:
                     help="save what the cleanup took out of each track, in a removed/ folder, to listen to")
     cl.add_argument("--fix", action="append", choices=FIXES, default=[], metavar="WHAT",
                     help="wow: correct the once-a-turn wow of an off-centre record, on the sides where it's deep "
-                         "enough to correct (--dry-run says what each side measures)")
+                         "enough to correct; speed: correct the turntable's speed, as measured from the locked groove, "
+                         "when it's 0.1%% off or more (--dry-run says what each side measures)")
+    cl.add_argument("--speed", type=speed_ratio, metavar="RATIO",
+                    help="correct the turntable's speed by this ratio for every track, for a recording with no locked "
+                         "groove: 1.0042 is 0.42%% fast, which slows the files by that much")
     cl.add_argument("--loud", nargs="?", const="-9.5", metavar="LUFS",
                     help="raise each track towards LUFS (default -9.5) with a true-peak limiter at -1 dBTP")
     cl.add_argument("--max-limiting", type=float, default=4.0, metavar="DB",
                     help="with --loud, at most this much limiting (default 4 dB)")
     return ap
+
+
+def speed_ratio(text: str) -> float:
+    """--speed's ratio: within ±10% of 1, as no turntable set to the right speed is further off."""
+    try:
+        r = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text} isn't a number: give a ratio, as 1.0042 for 0.42% fast") from None
+    if not 0.9 <= r <= 1.1:
+        raise argparse.ArgumentTypeError(f"{text} is more than 10% off: give a ratio, as 1.0042 for 0.42% fast")
+    return r
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -131,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
             tracklist_text=text, start=inputs.parse_time(args.start), out_root=made.path if args.dry_run else made.ready(),
             dry_run=args.dry_run, notify=not args.no_notify,
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
-            output=out_spec, fix_wow="wow" in args.fix,
+            output=out_spec, fix_wow="wow" in args.fix, fix_speed="speed" in args.fix, speed=args.speed,
         )
         run(opts)
     except LeadertapeError as e:

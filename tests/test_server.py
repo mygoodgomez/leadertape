@@ -963,6 +963,68 @@ def test_cleaned_has_the_wow_corrected_and_removed_doesnt(client, monkeypatch):
     assert made.count("cleaned") == 3 and made.count("removed") == 1
 
 
+def fast_turntable(client, job_id, speed=1.0042):
+    """Give a rip's recording a reading from a locked groove: its turntable ran `speed` (0.42% fast)."""
+    from leadertape.speed import SpeedReading, TURNS
+    jobs = client.app.state.jobs
+    plan = jobs.plan(job_id)
+    plan.speed_readings = [SpeedReading("", "33⅓", TURNS["33⅓"] / speed, speed, 12, 0.00001, (56.0, 58.0), "Second",
+                                        (0.0, plan.info["duration"]))]
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+
+
+def test_the_speeds_thing_to_check_goes_while_turntable_speed_is_on(client):
+    """The turntable's speed is a thing to check until Turntable speed is turned on, which deals with it; turned
+    off, it's one again. What was measured stays in Notes either way."""
+    from leadertape import speed as S
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    fast_turntable(client, job_id)
+    jobs = client.app.state.jobs
+    plan = jobs.plan(job_id)
+    text, note = S.warning(plan.speed_readings[0]), S.note(plan.speed_readings[0])
+    plan.report.warn(text, "speed")
+    plan.report.notes.append(note)
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+    checks = lambda p: [c["text"] for c in p["checks"]]          # noqa: E731
+    assert text in checks(client.get(f"/api/jobs/{job_id}/plan").json())
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": True}).json()
+    assert text not in checks(plan) and note in plan["notes"]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": False}).json()
+    assert text in checks(plan)
+
+
+def test_the_speed_switch_is_only_for_a_turntable_that_was_off(client, monkeypatch):
+    """Turntable speed can't be turned on with no locked groove to measure, nor with a speed that was
+    right (the server refuses it, and says why), and can with one 0.1% off or more, saying by how much. On, the
+    tracks' lengths are as the files will be; Review's Cleaned still plays in the recording's time."""
+    from leadertape import preview
+    from leadertape.plan import NO_SPEED, NO_SPEED_READING
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert plan["settings"]["speed"] == {"on": False, "by": None, "why": NO_SPEED_READING}
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": True})
+    assert r.status_code == 400 and r.json()["detail"] == NO_SPEED_READING
+    fast_turntable(client, job_id, 1.0004)
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["speed"]["why"] == NO_SPEED
+    fast_turntable(client, job_id)
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert plan["settings"]["speed"] == {"on": False, "by": "+0.42%", "why": None}
+    lengths = [t["length"] for t in plan["tracks"]]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": True}).json()
+    assert plan["settings"]["speed"]["on"] and plan["cleanup"] == ["The turntable's speed corrected (+0.42%)"]
+    assert [t["length"] for t in plan["tracks"]] == [pytest.approx(n * 1.0042) for n in lengths]
+    assert "speed" not in client.get("/api/settings").json()
+    made, real = [], preview.preview
+    monkeypatch.setattr(preview, "preview", lambda plan, a, b, v, dest, **kw: (made.append(preview.time_map(plan, a)),
+                                                                              real(plan, a, b, v, dest, **kw))[1])
+    hear = client.get(f"/api/jobs/{job_id}/audio", params={"start": 10, "end": 16, "variant": "cleaned"})
+    assert hear.status_code == 200 and made == [None]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": False}).json()
+    assert not plan["settings"]["speed"]["on"] and plan["cleanup"] == []
+
+
 def pitch_swing(wav: bytes) -> float:
     """How far the TEST recording's 220 Hz tone swings in pitch in a WAV, peak to peak, as a share: its frequency
     in each quarter second, to 1/16 Hz."""

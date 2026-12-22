@@ -386,6 +386,7 @@ export interface PlanEdit {
   loud?: LoudEdit | null;
   eq?: EqEdit | null;
   wow?: boolean | null;
+  speed?: boolean | null;
   output?: OutputEdit | null;
   covers?: Record<string, string | null>;
   mark?: MarkEdit | null;
@@ -429,6 +430,7 @@ export interface PlanSettings {
   eq: EqSettings | null;
   output: OutputSettings;
   wow: WowSettings;
+  speed: SpeedSettings;
 }
 
 export interface PlanTrack {
@@ -757,6 +759,13 @@ export interface SettingsPlaces {
   microphone: SettingsPlace;
   files_and_folders: SettingsPlace;
   notifications: SettingsPlace;
+}
+
+/** Correcting the turntable's speed (speed.py): whether it's on, and what it corrects by, as the switch says it ("+0.42%": the turntable ran that much fast; per side, when the sides disagree). When it can't be turned on (no locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why` says why. */
+export interface SpeedSettings {
+  on: boolean;
+  by: string | null;
+  why: string | null;
 }
 
 export interface Split {

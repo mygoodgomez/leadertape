@@ -999,6 +999,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 plan.set_eq(body.eq.spec() if body.eq else None)
             if body.wow is not None:
                 plan.set_wow(body.wow)
+            if body.speed is not None:
+                plan.set_speed(body.speed)
             if body.output is not None:
                 plan.set_output(body.output.spec())
             for key, name in body.covers.items():
@@ -1346,8 +1348,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "title": it.out_title, "artist": it.out_artist,
             "starts_at": plan.offset + seg.cut_start, "ends_at": plan.offset + seg.cut_end,
             "starts_at_text": format_time(plan.offset + seg.cut_start),
-            "length": seg.file_length, "length_text": format_time(seg.file_length)[:-4],
-            "vs_release": seg.file_diff if seg.reference else None,
+            "length": plan.made_length(i), "length_text": format_time(plan.made_length(i))[:-4],
+            "vs_release": plan.made_diff(i) if seg.reference else None,
             "file": names[it.files[play]] if play else None, "format": play,
             "size": made_size(it.files[key] for key in there),
             "lufs": it.out_lufs, "true_peak": it.out_peak, "gain": it.gain if it.file else None,
@@ -1384,6 +1386,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "output": dataclasses.asdict(plan.options.output),
             "wow": {"on": plan.options.fix_wow, "sides": [r.side for r in plan.wow_sides()],
                     "why": None if plan.wow_sides() else NO_WOW},
+            "speed": {"on": plan.options.fix_speed, "by": plan.speed_text(), "why": plan.speed_why()},
         },
         "marks": [plain_mark(plan, m) for m in plan.marks],
     }
@@ -1463,4 +1466,6 @@ def plain_cleanup(plan: Plan) -> list[str]:
         out.append(plan.options.eq.describe())
     if plan.options.fix_wow and (fixed := plan.wow_sides()):
         out.append("Off-centre wow corrected" + (f" on side {', '.join(r.side for r in fixed)}" if fixed[0].side else ""))
+    if plan.options.fix_speed and (by := plan.speed_text()):
+        out.append(f"The turntable's speed corrected ({by})")
     return out
