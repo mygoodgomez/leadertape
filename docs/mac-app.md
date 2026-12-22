@@ -578,12 +578,17 @@ number), the copyright, then "Rip vinyl into tagged tracks." and "Acknowledgemen
 A newer Leadertape opens an older one's rips and settings; an older one that meets a newer one's says so and leaves
 them as they are, instead of guessing. `migrate.py` does both, for a rip's `job.json` and `plan.json` and for
 `settings.json`, each with a version, and `tests/test_migrate.py` holds it to that each way, on a fixture of every
-version (`tests/fixtures/`). Change a format, and add its version and fixture.
+version since the first release's (`tests/fixtures/`). Change a format, and add its version and fixture. An upgrade has
+its own copy of the values and words it writes: it takes none from the engine, which changes.
 
 - **A rip a newer Leadertape saved** isn't listed. Under the title bar: "A rip was saved by a newer version of
   Leadertape, so this one leaves it out. Update Leadertape to open it." Opened by its address, or a rip whose plan
   alone is newer, every action on it is refused with those words, and nothing in its folder changes. Deleting another
   rip of the same recording leaves the recording.
+- **A rip from before 0.5.0**, the first release, isn't listed either, and is refused and left as it is in the same way.
+  Under the title bar: "A rip was saved before Leadertape 0.5.0, the first release, so this version leaves it out.
+  Leadertape 1.2.0 can still open it." (1.2.0 was the last with the upgrades for it. Opening a rip there doesn't save
+  it as the new version: changing something on its Review does, and for its report, making its files again.)
 - **Newer settings** aren't used, nor changed: the defaults are, with a line under the title bar, and a change in
   Settings is refused. The Discogs token, kept apart in `.env`, can still be changed. Settings are written all at once.
 - **Settings that can't be read** are kept as they are, and the defaults used, with a line under the title bar.
@@ -595,9 +600,10 @@ version (`tests/fixtures/`). Change a format, and add its version and fixture.
 - **The command line** reads only the two folders from Settings: from newer settings, or ones it can't read, it uses
   the default folders and says so on a "Note:" line.
 
-What lasts beyond any version: **Old rips open in new versions, always.** What's made is ordinary tagged files with
-nothing only Leadertape can read, and nothing Leadertape keeps watch over once they're made. And no version changes
-the data in a way an older one can't recognise and refuse, so there's a way back from a bad release.
+What lasts beyond any version: **Old rips open in new versions, always**, back to the first release's. What's made is
+ordinary tagged files with nothing only Leadertape can read, and nothing Leadertape keeps watch over once they're made.
+And no version changes the data in a way an older one can't recognise and refuse, so there's a way back from a bad
+release.
 
 
 ## The bundle
