@@ -143,6 +143,6 @@ jobs:
           for i in 1 2 3; do
             echo "::group::Run $i"
             LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py \
-              tests/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
+              tests/sound/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
             echo "::endgroup::"
           done

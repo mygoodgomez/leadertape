@@ -38,10 +38,9 @@ unset LEADERTAPE_SIGN_IDENTITY LEADERTAPE_NOTARY_PROFILE
 
 # ---- What a change runs. In doubt, more: a file this doesn't know runs the engine's tests and the browser tests.
 #
-# The engine's tests of the audio itself, which nothing in web/ can change.
-AUDIO_TESTS="audio clean clicks coreaudio crackle hiss levels limiter live loud make_progress rig speed wow"
-# The engine's modules that the page never sees: what they do to the sound, not what's said or shown of it.
-AUDIO_ONLY='src/leadertape/(sound/cleanup/clean|sound/cleanup/clicks|capture/coreaudio|sound/cleanup/crackle|sound/cleanup/hiss|sound/cleanup/limiter|capture/rig)\.py'
+# Two folders say what can be left out, with no list to keep. tests/sound/ has the engine's tests of the audio itself, which
+# nothing in web/ can change. src/leadertape/sound/cleanup/ has what the page never sees: what's done to the sound, not what's
+# said or shown of it.
 choose() {   # the files changed, one a line: sets everything, suite, browsers, audio, types, page, release, app and site
   local changed=$1
   touched() { grep -qE "$1" <<<"$changed" && echo true || echo false; }      # any of these
@@ -52,7 +51,7 @@ choose() {   # the files changed, one a line: sets everything, suite, browsers, 
   suite=$(either other "^($docs)")
   types=$suite
   page=$(either touched '^web/')
-  browsers=$(either other "^($docs|mac/|$AUDIO_ONLY|tests/test_[a-z_]+\.py$)")
+  browsers=$(either other "^($docs|mac/|src/leadertape/sound/cleanup/|tests/(sound/)?test_[a-z_]+\.py$)")
   [ "$(touched "^$browser_tests")" = false ] || browsers=true
   audio=$(either other "^($docs|web/|$browser_tests)")
   release=$(either touched '^(mac/|CHANGELOG\.md|LICENSE|tests/test_release\.py)')
@@ -238,7 +237,7 @@ step() {     # name, command...: beside the rest, unless it passed before
 
 SUITE=(env LEADERTAPE_REQUIRE_E2E=1 LEADERTAPE_CHANGED_SINCE="$BASE" .venv/bin/pytest -q --ignore=tests/test_release.py)
 [ "$browsers" = true ] || SUITE+=('--ignore-glob=tests/test_e2e_*.py')
-[ "$audio" = true ] || for t in $AUDIO_TESTS; do SUITE+=("--ignore=tests/test_$t.py"); done
+[ "$audio" = true ] || SUITE+=(--ignore=tests/sound)
 RELEASE=(.venv/bin/pytest -q -n 2 tests/test_release.py)
 TYPES=(npm --prefix web run typecheck)
 PAGE=(npm --prefix web test)
