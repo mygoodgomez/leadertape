@@ -359,7 +359,7 @@ def test_the_interfaces_are_listed_afresh_while_a_check_listens(tmp_path, monkey
     def device(name):
         return {"name": name, "hostapi": "Core Audio", "channels": 2, "default_rate": 48000, "default": True}
     answers = iter([[device("TEST A")], [device("TEST B")]])
-    monkeypatch.setattr("leadertape.server.app.subprocess.run",
+    monkeypatch.setattr("leadertape.server.routes.recording.subprocess.run",
                         lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(next(answers)), ""))
     app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
                      services=lambda opts: offline())

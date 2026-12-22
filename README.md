@@ -514,7 +514,11 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `crackle.py`: decrackle's targeted crackle repair.
 - `preview.py`: a stretch of up to 60 s as original, cleaned or removed, at the gain the files will get. Only that stretch is processed, so a preview takes about a second.
 - `server/`: the web app.
-  - `app.py`: the API.
+  - `app.py`: `create_app`, which puts the server together: who it answers, what it says when something goes wrong, the API and the page.
+  - `routes/`: the API's endpoints, a module for each area: `new_rip.py`, `rip.py` (a rip and its plan), `listening.py`, `files.py` (with the report), `recording.py`, `settings.py`, and `activity.py` (what the title bar, the sidebar and the Mac app ask).
+  - `shared.py`: what those share, one of each: the job manager, the recorder, the two folders, the settings and their lock.
+  - `views.py`: what the page is told about a plan, as plain functions that need no server.
+  - `previews.py`: the cache of the stretches of a recording the page plays.
   - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m leadertape.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
   - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records.
   - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
@@ -568,7 +572,8 @@ To run the tests nearest what you changed:
 | `audio.py`, `inputs.py` | `test_audio.py`, `test_misc.py` |
 | `wavfile.py`, `record_worker.py`, `server/recorder.py` | `test_record.py` |
 | `coreaudio.py` | `test_coreaudio.py` (macOS only) |
-| `server/app.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
+| `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server.py`, `test_record.py`, `test_notifications.py` |
+| `server/views.py` | `test_views.py`, `test_server.py` |
 | `server/notices.py` | `test_notifications.py` |
 | `server/schemas.py` | `test_openapi.py`, `test_server.py` |
 | `cli.py` (`serve`), `server/shell.py` | `test_serve.py` |
