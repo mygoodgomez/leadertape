@@ -21,9 +21,9 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, metadata,
-               output, paths, recorded, rig, tagging, tracklist, wow)
+               output, recorded, rig, tagging, tracklist, wow)
 from .inputs import format_length, format_time
-from .plan import NO_GENRE, Item, Options, Plan, Report
+from .plan import NO_GENRE, Item, Options, Plan, Report, analysis_files, cache_folder
 from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
@@ -93,7 +93,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     log("Checksumming the recording…", step="checksum")
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
     checksum = recording_checksum(src)
-    cache = paths.cache() / checksum[:16]
+    cache = cache_folder(checksum)
     cache.mkdir(parents=True, exist_ok=True)
     # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
     scanning = events.meanwhile(recording_scan, src, info, cache, opts.refresh)
@@ -101,8 +101,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     # 2. Analysis copy
     log("Analysing the recording…", step="analyse")
     x, env_path, peaks_file = analysis_copy(src, cache, opts.start, opts.refresh)
-    db = audio.level_db(x)
-    sound = audio.sound_db(x)           # for where tracks start and end: without rumble, clicks and pops
+    sound = audio.sound_db(x)           # for where tracks and the groove's noise are: without rumble, clicks and pops
     upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
     del x
 
@@ -137,10 +136,11 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             unrecorded.append(f"{rel.artist} – {rel.album}: " + ", ".join(missing))
     releases = {k: r for k, r in releases.items() if any(it.release_id == k for it in items)}
 
-    stages, gap, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, db, report.cleanup_notes)
+    stages, gap, noise, report.chain = clean.plan_chain(opts.clean, opts.loud, opts.start, segments, sound,
+                                                        report.cleanup_notes)
 
     plan = Plan(recording=src, checksum=checksum, info=info, date=date, options=opts, items=items,
-                releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap,
+                releases=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
                 cache=cache, analysis_file=env_path, peaks_file=peaks_file, overrides={}, wow=readings)
     if opts.fix_wow and not plan.wow_sides():
         log(f"  {NO_WOW_TO_FIX}")
@@ -351,8 +351,7 @@ def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
     kept in its `cache`: (the copy, its file, the peaks' file). Made once, one at a time, so the waveform asked
     for before Find tracks is the one Find tracks keeps, and isn't made twice. `peaks_only`: the copy isn't
     wanted (None), only the peaks' file, made if it isn't there."""
-    env_path = cache / f"analysis-{start:.3f}.npy"
-    peaks_file = cache / f"peaks-{start:.3f}.npy"
+    env_path, peaks_file = analysis_files(cache, start)
     with one_at_a_time(env_path):
         if peaks_only and peaks_file.exists() and not refresh:
             return None, env_path, peaks_file
@@ -370,7 +369,7 @@ def recording_peaks(src: Path, start: float = 0.0) -> Path:
     """The file of the waveform's peaks of a recording whose tracks aren't found yet: the ones `analyse` keeps,
     made by it the same way and kept in the same place, so the waveform doesn't change when the tracks are found
     and Find tracks doesn't make them again. Made on the first ask, which for a long recording takes a while."""
-    cache = paths.cache() / recording_checksum(src)[:16]
+    cache = cache_folder(recording_checksum(src))
     cache.mkdir(parents=True, exist_ok=True)
     return analysis_copy(src.resolve(), cache, start, peaks_only=True)[2]
 
@@ -472,6 +471,7 @@ def render(plan: Plan) -> Path:
     """Clean (if asked), encode, tag and report. Returns the rip's folder (the first track's)."""
     opts, items, releases = plan.options, plan.items, plan.releases
     src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
+    cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
     spec = opts.output
     report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
     for text in plan.corrected():              # (corrected as they're made: not to check in what's made)
@@ -496,8 +496,9 @@ def render(plan: Plan) -> Path:
         if art_files[key] is None:
             report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art")
     cleaner, failed = None, False
-    if stages:
-        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes)
+    marks = plan.marked()
+    if stages or marks:
+        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
     progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
     corrected: dict[int, tuple[wow.WowReading, list[tuple[float, np.ndarray]]]] = {}   # side → its tracks as made
@@ -525,8 +526,9 @@ def render(plan: Plan) -> Path:
                     removed = (plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
                                if opts.keep_removed else None)
                     it.clean_stats = clean.track_stats(src, source, start, end, info, removed, offset)
-                    for w in clean.stat_warnings(it.clean_stats):
-                        report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
+                    for w in [*clean.stat_warnings(it.clean_stats), clean.hiss_warning(cleaner.hiss)]:
+                        if w:
+                            report.warn(f"“{title}”: {w}.", "cleanup", pos - 1)
         tags = tagging.Tags(title=title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,
                             number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
                             genre=rel.genre, art=art_files[it.release_id])
@@ -548,6 +550,7 @@ def render(plan: Plan) -> Path:
     if cleaner:
         cleaner.note_clicks()
         cleaner.forget()
+    report.notes += plan.mark_notes()
     for reading, made in corrected.values():
         wow_corrected(reading, made, report)
     if spec.archive:
@@ -923,7 +926,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
             lengths = fill_lengths(rel, services)
             log(f"  Found on {cat.label}: {rel.source_url}" + (f" (the lengths from {lengths})" if lengths else ""))
             return keep_screen_album(rel, first)
-    hint = f"Add its {links.sources()} link to the release info to fill in the rest."
+    hint = f"A {links.sources()} link fills in the rest."
     if not any(c.name == "discogs" for c in searched) and not report.discogs_hint_given:
         report.discogs_hint_given = True
         report.notes.append("No Discogs token is set, so Discogs wasn't searched. A free token lets Leadertape find "
@@ -932,7 +935,7 @@ def find_release(artist: str, album: str, catno: str, members: list[Item], repor
     why = f"wasn't found on {where}" if where else "wasn't looked up"
     if unreached:
         why += f" ({' and '.join(unreached)} couldn't be reached)"
-    report.warn(f"{album or first.title} {why}, so it's tagged from the tracklist alone. {hint}", "release")
+    report.warn(f"{album or first.title} {why}, so it is tagged from the tracklist alone. {hint}", "release")
     return tracklist_release(members)
 
 

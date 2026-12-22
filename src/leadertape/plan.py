@@ -15,9 +15,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, events, migrate, output, wow
+from . import LeadertapeError, audio, clicks, events, migrate, output, paths, wow
 from .audio import Segment
-from .clean import CleanSpec, EqSpec, LoudSpec, Stage, TrackCleanStats
+from .clean import CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats
 from .metadata import Release, Track
 from .inputs import format_time
 from .output import OutputSpec
@@ -33,6 +33,7 @@ FYI = frozenset({"preview", "limit_cap", "loudness"})
 PLACED_BY_EDGES = ("cut_off", "not_found")
 
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
+MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 NO_WOW = "No side of this recording wobbles enough to need correction."
 
@@ -97,6 +98,16 @@ class Item:
     @property
     def out_artist(self) -> str:
         return self.tags.get("artist") or (self.track.artist if self.track else self.artist)
+
+
+@dataclass
+class Mark:
+    """A click the person marked on Review: where (s, recording), the stretch it was looked for in, and the click
+    found there (None: nothing stood out). A better search later can look again in the same stretch."""
+    at: float
+    search: tuple[float, float]
+    found: clicks.Marked | None = None
+    version: int = clicks.MARK_VERSION
 
 
 @dataclass
@@ -180,11 +191,15 @@ class Plan:
     unrecorded: list[str]
     stages: list[Stage]
     gap: tuple[float, float] | None
+    # Where the recording's cached files are. Saved, but a saved plan works them out again (`from_dict`), as the cache
+    # may have been emptied, or be in another place, since; `analysis` and `peaks` make the files again if so.
     cache: Path
     analysis_file: Path             # the mono 8 kHz analysis copy (.npy)
     peaks_file: Path | None = None  # waveform peaks for drawing (.npy)
     overrides: dict[int, float] = field(default_factory=dict)   # split index → time (s, analysed audio)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
+    marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
     wow: list[WowReading] = field(default_factory=list)      # each side's once-a-turn wow, where it was measured
     version: int = migrate.PLAN_VERSION
     started: float = field(default_factory=time.time)
@@ -256,13 +271,32 @@ class Plan:
             out.append({f: spec.path(folder, name, f) for f in spec.formats})
         return out
 
+    # --- the recording's cached files ---------------------------------------------------------------
+
+    def analysis(self) -> np.ndarray:
+        """The recording's analysis copy, made again from the recording if it's gone from the cache (macOS may
+        empty it, and a Mac restored from a backup has none). That takes a while for a long recording."""
+        return self._cached(peaks_only=False)[0]
+
+    def peaks(self) -> Path:
+        """The file of the waveform's peaks, made again (with the analysis copy) if it's gone from the cache."""
+        return self._cached(peaks_only=True)[2]
+
+    def _cached(self, peaks_only: bool):
+        from . import pipeline
+        wanted = self.peaks_file if peaks_only else self.analysis_file
+        if not (wanted and wanted.exists()) and not self.recording.is_file():
+            raise LeadertapeError(f"Can't find “{self.recording.name}”.")
+        self.cache.mkdir(parents=True, exist_ok=True)
+        return pipeline.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
+
     def level_db(self) -> np.ndarray:
-        return audio.level_db(np.load(self.analysis_file))
+        return audio.level_db(self.analysis())
 
     def sound_db(self) -> tuple[np.ndarray, np.ndarray]:
         """The levels for finding where tracks start and end (see `audio.sound_db`): all of it, and above
         the groove's rumble, for where fade-outs end."""
-        x = np.load(self.analysis_file)
+        x = self.analysis()
         return audio.sound_db(x), audio.sound_db(x, cutoff=audio.FADE_HZ)
 
     # --- edits -------------------------------------------------------------------------------------
@@ -426,14 +460,91 @@ class Plan:
                       if t not in seen and (res.check(t).made if res.checks else True)]
         return lines
 
+    # --- clicks marked by hand ---------------------------------------------------------------------------
+
+    def track_at(self, t: float) -> int | None:
+        """The track whose file has t (s, recording) in it, if one does."""
+        rel = t - self.offset
+        return next((i for i, it in enumerate(self.items) if it.segment.cut_start <= rel < it.segment.cut_end), None)
+
+    def mark(self, at: float, search: tuple[float, float]) -> Mark:
+        """Mark a click at `at` (s, recording), looked for in `search` (s, recording), which the page works out from
+        how it was marked. One found where a mark already found it is that mark: it's returned, and nothing is
+        added."""
+        if self.track_at(at) is None:
+            raise LeadertapeError("A click is cleaned inside a track: mark one between a track's start and end.")
+        sr, duration = self.info["sample_rate"], self.info["duration"]
+        s0, s1 = max(0.0, min(search)), min(duration, max(search))
+        if not 0 < s1 - s0 <= MARK_SEARCH:
+            raise LeadertapeError(f"A click is looked for in at most {MARK_SEARCH:g} s.")
+        a, b = round(s0 * sr), round(s1 * sr)
+        ctx = round(clicks.CONTEXT * sr)
+        lo, hi = max(0, a - ctx), min(round(duration * sr), b + ctx)
+        from .clean import read_segment
+        found = clicks.find_marked(read_segment(self.recording, lo / sr, hi / sr, self.info), sr, lo, (a, b))
+        if found:
+            same = next((m for m in self.marks if m.found and m.found.start < found.end and found.start < m.found.end),
+                        None)
+            if same:
+                return same
+        mark = Mark(round(at, 3), (round(s0, 4), round(s1, 4)), found)
+        self.marks = sorted([*(m for m in self.marks if abs(m.at - mark.at) >= 5e-4), mark], key=lambda m: m.at)
+        return mark
+
+    def unmark(self, at: float) -> None:
+        """Take off the mark made at `at` (s, recording)."""
+        self.marks = [m for m in self.marks if abs(m.at - at) >= 5e-4]
+
+    def cleans_marks(self) -> bool:
+        """Whether marked clicks are cleaned: while Clicks is on, at any level, Only marked too."""
+        return bool(self.options.clean and self.options.clean.declick)
+
+    def marked(self) -> list[clicks.Marked]:
+        """The marked clicks to clean: found, in a track (where they are now: a start or end moved since can leave
+        one outside), and a track that's cleaned, while Clicks is on."""
+        if not self.cleans_marks():
+            return []
+        only = self.options.clean.tracks
+        sr = self.info["sample_rate"]
+        out = []
+        for m in self.marks:
+            i = self.track_at(m.found.peak / sr) if m.found else None
+            if i is not None and (not only or i + 1 in only):
+                out.append(m.found)
+        return out
+
+    def mark_notes(self) -> list[str]:
+        """What the report says about the marks it didn't clean: where nothing stood out, those outside the tracks,
+        and all of them while Clicks is Off."""
+        if not self.marks:
+            return []
+        sr = self.info["sample_rate"]
+        say = lambda ms: " and ".join(filter(None, [", ".join(t for t in ms[:-1]), ms[-1]]))   # noqa: E731
+        notes = []
+        if not self.cleans_marks():
+            n = len(self.marks)
+            notes.append(f"{n} click{'s' if n != 1 else ''} marked by hand {'weren' if n != 1 else 'wasn'}'t cleaned: "
+                         "Clicks is Off.")
+            return notes
+        nothing = [mark_time(m.at) for m in self.marks if not m.found]
+        if nothing:
+            notes.append(f"Nothing stood out as a click where one was marked by hand at {say(nothing)}.")
+        outside = [mark_time(m.at) for m in self.marks if m.found and self.track_at(m.found.peak / sr) is None]
+        if outside:
+            notes.append(f"The click{'s' if len(outside) > 1 else ''} marked by hand at {say(outside)} "
+                         f"{'are' if len(outside) > 1 else 'is'} outside the tracks now, so "
+                         f"{'they were' if len(outside) > 1 else 'it was'} left alone.")
+        return notes
+
     def set_cleanup(self, spec: CleanSpec | None, loud: LoudSpec | None) -> None:
         """Change the cleanup and loudness settings; the stages are planned again."""
         from .clean import plan_chain
         self.options.clean = spec if spec and spec.any else None
         self.options.loud = loud
         self.report.cleanup_notes = []
-        self.stages, self.gap, self.report.chain = plan_chain(
-            self.options.clean, loud, self.offset, [it.segment for it in self.items], self.level_db(),
+        sound = audio.sound_db(self.analysis()) if spec and spec.dehiss else None      # (about 0.4 s for 30 minutes)
+        self.stages, self.gap, self.noise, self.report.chain = plan_chain(
+            self.options.clean, loud, self.offset, [it.segment for it in self.items], sound,
             self.report.cleanup_notes)
 
     def set_wow(self, on: bool) -> None:
@@ -532,6 +643,9 @@ class Plan:
         for it, ref in zip(plan.items, refs):
             if ref:
                 it.track = plan.releases[ref["release_id"]].tracks[ref["index"]]
+        # The cache as it is now, not as it was when the plan was saved: the saved paths aren't read
+        plan.cache = cache_folder(plan.checksum)
+        plan.analysis_file, plan.peaks_file = analysis_files(plan.cache, plan.offset)
         return plan
 
     def save(self, path: Path) -> None:
@@ -542,6 +656,23 @@ class Plan:
     @classmethod
     def load(cls, path: Path) -> "Plan":
         return cls.from_dict(json.loads(path.read_text()))
+
+
+def cache_folder(checksum: str) -> Path:
+    """The folder in the cache of the recording with this checksum."""
+    return paths.cache() / checksum[:16]
+
+
+def analysis_files(cache: Path, start: float) -> tuple[Path, Path]:
+    """A recording's analysis copy from `start`, and its waveform's peaks, in its `cache` folder (see
+    `pipeline.analysis_copy`)."""
+    return cache / f"analysis-{start:.3f}.npy", cache / f"peaks-{start:.3f}.npy"
+
+
+def mark_time(t: float) -> str:
+    """A time in the recording to a hundredth, as Review's Pos shows it: 7:29.20."""
+    m, s = divmod(max(round(t, 2), 0.0), 60)
+    return f"{int(m)}:{s:05.2f}"
 
 
 def relative(path: Path, root: Path) -> str:

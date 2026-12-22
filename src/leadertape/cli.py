@@ -56,12 +56,14 @@ def build_parser() -> argparse.ArgumentParser:
     cl = ap.add_argument_group("cleanup (off unless asked for)")
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
                     help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
-                         "heavy (standard + decrackle + 8 dB dehiss)")
+                         f"heavy (standard + decrackle + {clean.DEHISS_DEFAULT:g} dB dehiss)")
     cl.add_argument("--derumble", action="store_true", help="removes rumble below 20 Hz, without shifting the bass")
     cl.add_argument("--declick", nargs="?", const="normal", metavar="LEVEL", help="gentle, normal (default) or strong")
     cl.add_argument("--decrackle", nargs="?", const="normal", metavar="LEVEL",
                     help="repairs crackle: gentle, normal (default) or strong")
-    cl.add_argument("--dehiss", nargs="?", const="8", metavar="DB", help="surface-noise reduction, 3–12 dB (default 8)")
+    lo, hi = clean.DEHISS_DB
+    cl.add_argument("--dehiss", nargs="?", const=f"{clean.DEHISS_DEFAULT:g}", metavar="DB",
+                    help=f"surface-noise reduction, {lo:g}–{hi:g} dB (default {clean.DEHISS_DEFAULT:g})")
     cl.add_argument("--mono-bass", nargs="?", const="100", metavar="HZ",
                     help="make the bass mono below HZ (default 100); never part of a preset")
     cl.add_argument("--clean-tracks", metavar="LIST", help="clean only these tracks, by position in the recording: 1,3-5")
@@ -264,10 +266,12 @@ def cleanup_options(args) -> tuple[clean.CleanSpec | None, clean.LoudSpec | None
         v = level(name)
         if v is not None:
             setattr(spec, name, v)
-    dehiss = number("dehiss", "8")
+    dehiss = number("dehiss", f"{clean.DEHISS_DEFAULT:g}")
     if dehiss is not None:
-        if not 3 <= dehiss <= 12:
-            raise LeadertapeError("--dehiss takes 3 to 12 dB; more than that dulls hats and cymbals.")
+        lo, hi = clean.DEHISS_DB
+        if not lo <= dehiss <= hi:
+            raise LeadertapeError(f"--dehiss takes {lo:g} to {hi:g} dB; more than {clean.DEHISS_DEFAULT:g} can dull hats "
+                                  "and cymbals, and make a fade sound underwater.")
         spec.dehiss = dehiss
     mono = number("mono_bass", "100")
     if mono is not None:

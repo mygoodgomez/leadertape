@@ -5,6 +5,7 @@ export type Status = "new" | "recording" | "recorded" | "queued" | "analysing" |
 export type Stage = "analyse" | "render";
 export type Preset = "none" | "light" | "standard" | "heavy";
 export type Level = "gentle" | "normal" | "strong";
+export type ClickLevel = "marked" | "gentle" | "normal" | "strong";
 export type Variant = "original" | "cleaned" | "removed";
 export type EventKind = "stage" | "step" | "log" | "warning" | "error" | "made";
 export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
@@ -77,7 +78,7 @@ export interface AppSettings {
 
 export interface CleanSettings {
   derumble: boolean;
-  declick: "gentle" | "normal" | "strong" | null;
+  declick: "marked" | "gentle" | "normal" | "strong" | null;
   decrackle: "gentle" | "normal" | "strong" | null;
   dehiss: number | null;
   mono_bass: number | null;
@@ -94,7 +95,7 @@ export interface CleanStats {
 
 export interface CleanupEdit {
   derumble?: boolean;
-  declick?: "gentle" | "normal" | "strong" | null;
+  declick?: "marked" | "gentle" | "normal" | "strong" | null;
   decrackle?: "gentle" | "normal" | "strong" | null;
   dehiss?: number | null;
   mono_bass?: number | null;
@@ -261,6 +262,12 @@ export interface Make {
   replace?: boolean;
 }
 
+/** A click marked on Review: where (s, recording), and the stretch to look for it in (s, recording), which the page works out from how it was marked. */
+export interface MarkEdit {
+  at: number;
+  search: number[];
+}
+
 /** A track on a release that isn't on the recording. */
 export interface MissingTrack {
   position: string;
@@ -359,6 +366,7 @@ export interface Plan {
   folder: string;
   folders: PlanFolder[];
   settings: PlanSettings;
+  marks: PlanMark[];
 }
 
 /** A thing to check: an uncertain split or a warning. */
@@ -380,11 +388,22 @@ export interface PlanEdit {
   wow?: boolean | null;
   output?: OutputEdit | null;
   covers?: Record<string, string | null>;
+  mark?: MarkEdit | null;
+  unmark?: number[];
 }
 
 export interface PlanFolder {
   path: string;
   file: string | null;
+}
+
+/** A click marked by hand. */
+export interface PlanMark {
+  at: number;
+  search: number[];
+  found: number | null;
+  track: number | null;
+  joined?: boolean;
 }
 
 export interface PlanRelease {

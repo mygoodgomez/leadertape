@@ -1,13 +1,16 @@
 """analyse → Plan → (save, load, edit) → render, on a synthetic TEST recording, offline (no lookups)."""
 
 import json
+import shutil
+import subprocess
 import threading
 import time
 
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, events, pipeline
+from leadertape import LeadertapeError, audio, events, paths, pipeline
+from leadertape.clean import CleanSpec
 from leadertape.plan import Plan
 
 from conftest import LONGER, longer, make_recording, offline
@@ -82,6 +85,48 @@ def test_edit_then_render(job, tmp_path):
     # A second render doesn't pile up warnings or reuse the first one's results.
     out2, _ = quiet(pipeline.render, plan)
     assert plan.report_file.read_text().count("Check these") == report.count("Check these")
+
+
+@pytest.mark.parametrize("cache", ["emptied", "in another place"])
+def test_a_saved_rip_can_be_changed_whatever_became_of_the_cache(job, tmp_path, monkeypatch, cache):
+    """macOS may empty ~/Library/Caches, and a Mac set up from a backup has none (Time Machine leaves it out). A
+    saved rip works out where its cached files are now, not where they were, and makes its analysis copy and
+    waveform again when they're needed: its tracks' starts and ends and its cleanup still change, as they would
+    have with the cache in place."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    path = tmp_path / "plan.json"
+    plan.save(path)
+    peaks = np.load(plan.peaks_file)
+
+    def edited(p):
+        p.set_trim(0, start=5.0, end=20.0)
+        p.set_cleanup(CleanSpec(derumble=True, declick="normal", dehiss=6.0), None)
+        return p
+
+    expected = edited(Plan.load(path))
+    if cache == "emptied":
+        shutil.rmtree(paths.cache())
+    else:
+        monkeypatch.setenv("LEADERTAPE_CACHE", str(tmp_path / "another cache"))
+    again = edited(Plan.load(path))
+    assert again.cache == paths.cache() / plan.cache.name
+    assert [it.segment for it in again.items] == [it.segment for it in expected.items]
+    assert again.stages == expected.stages and again.gap == expected.gap
+    assert again.analysis_file.exists() and np.array_equal(np.load(again.peaks()), peaks)
+
+
+def test_a_rip_whose_recording_and_cache_are_both_gone_says_so(job, tmp_path):
+    """With neither its recording nor its analysis copy, a rip can't work out where its tracks start and end:
+    it says the recording can't be found."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    path = tmp_path / "plan.json"
+    plan.save(path)
+    shutil.rmtree(paths.cache())
+    plan.recording.unlink()
+    again = Plan.load(path)
+    for change in (lambda: again.set_trim(0, start=5.0), again.peaks):
+        with pytest.raises(LeadertapeError, match="Can't find “TEST recording.aif”"):
+            change()
 
 
 def test_trim_sets_where_a_track_starts_and_ends(job, tmp_path):
@@ -183,6 +228,27 @@ def test_cancel_kills_a_child_process():
     threading.Timer(0.3, cancel.set).start()
     with events.listening(lambda e: None, cancel), pytest.raises(events.Cancelled):
         events.run(["sleep", "30"])
+
+
+@pytest.mark.cold_cache
+def test_the_hiss_is_learned_from_the_groove_under_a_loud_rumble(job):
+    """A side whose lead-in and run-out rumble far louder than they hiss, swelling once a turn as a warped record's
+    does: both are found whole, to learn the hiss from, as the tracks are ID'd and when dehiss is turned on after."""
+    sr, rng = 48000, np.random.default_rng(3)
+    t = np.arange(32 * sr) / sr
+    x = rng.normal(0, 0.0005, len(t)) + 0.03 * np.sin(2 * np.pi * 8 * t) * np.sin(np.pi * t / 1.8) ** 4
+    x[6 * sr:26 * sr] += 0.3 * np.sin(2 * np.pi * 220 * t[6 * sr:26 * sr])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0", "-ac", "2",
+                    "-c:a", "pcm_s24be", str(job.audio)], input=x.astype(np.float32).tobytes(), check=True)
+    job.tracklist_file.write_text("Only | TEST Artist | TEST EP | 0:20\n")
+    job.clean = CleanSpec(dehiss=6.0)
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    lead_in, run_out = sorted(plan.noise.stretches)
+    assert lead_in == pytest.approx((0.3, 5.85), abs=0.4) and run_out == pytest.approx((26.3, 31.7), abs=0.4)
+    plan.set_cleanup(None, None)
+    assert plan.noise is None
+    plan.set_cleanup(CleanSpec(dehiss=6.0), None)
+    assert sorted(plan.noise.stretches) == [lead_in, run_out]
 
 
 def test_previews(job, tmp_path):

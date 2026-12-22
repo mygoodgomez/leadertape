@@ -53,7 +53,8 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
     start, end = max(0.0, start), min(duration, end)
     if not 0 < end - start <= MAX_SECONDS:
         raise LeadertapeError(f"A preview must be between 0 and {MAX_SECONDS:g} s long.")
-    if variant == "removed" and not plan.stages:
+    marks = plan.marked()
+    if variant == "removed" and not plan.stages and not plan.options.clean:    # (Only marked: nothing, or its marks)
         raise LeadertapeError("This rip has no cleanup steps, so nothing is removed.")
     gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0
@@ -65,13 +66,8 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
             clean.cut(plan.recording, start, end, raw)
             body, a, b = raw, 0.0, end - start
         else:
-            if plan.stages or not warp:
-                cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [])
-                body, offset = cleaner.span(start, end)
-            else:                       # only the wow to correct: the recording, with room either side
-                offset = max(0.0, start - clean.MARGIN)
-                clean.cut(plan.recording, offset, min(duration, end + clean.MARGIN), raw)
-                body = raw
+            cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [], plan.noise, marks)
+            body, offset = cleaner.span(start, end)
             a, b = start - offset, end - offset
             if warp:
                 # After the cleanup, as a track is made: the stretch as the files have it, within a couple of

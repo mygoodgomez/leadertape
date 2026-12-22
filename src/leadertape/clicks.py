@@ -36,6 +36,12 @@ works the same at any sample rate, and blocks and frames are counted from the st
 recording cleaned a chunk at a time comes out as it would in one go.
 
 Decrackle runs after it, for the many smaller impulses: the two together find the most and leave the least.
+
+A click the person marks (`find_marked`, `repair_marked`) is looked for only in the short stretch around the mark,
+and kept off the music by the mark alone: none of step 2's tests, and a bar (MARK_K) far below declick's. The
+highest run there, by its two-sided error or its treble, is the click, and it's split from the music as in step 3.
+Marked clicks are repaired first, on the recording as it is, so the search finds the same click whatever else
+the cleanup does.
 """
 
 import math
@@ -77,6 +83,9 @@ SETTLED = 1e-3          # ...stopping once no sample's click part moves by this 
 ZERO = 2.0              # a click part under this many times the music's unpredictable level is none: the split
                         # can't tell it from the music, and the sample stays exactly as it was
 PASSES = 2
+MARK_VERSION = 1        # how a marked click is found and repaired: cleaned audio made before is made again
+MARK_K = 8.0            # a marked click: a run in the stretch searched whose peak stands this many times its level
+MARK_LEN = 8e-3         # ...at most this long
 CONTEXT = 0.3           # (s) what a chunk needs either side: the guard's reach, a block and the onset test, twice
 
 
@@ -142,13 +151,20 @@ def starts_a_sound(x: np.ndarray, sr: int, at: int = 0) -> np.ndarray:
     return crackle._onsets(mono, sr)[pad:]
 
 
+def _heights(y: np.ndarray, sr: int, at: int) -> tuple[np.ndarray, np.ndarray]:
+    """Per channel and sample of y (channels, n): the two-sided error over its level (z), and the treble over the
+    treble's level (t)."""
+    z = np.array([np.abs(m) / _level(m, sr, at) for m in (_two_sided(ch, sr, at) for ch in y)])
+    treble = sosfiltfilt(butter(4, TREBLE, "highpass", fs=sr, output="sos"), y, axis=1) if y.shape[1] > 64 else y
+    t = np.array([np.abs(h) / _level(h, sr, at, NEAR_TREBLE) for h in treble])
+    return z, t
+
+
 def _found(y: np.ndarray, sr: int, k: float, at: int) -> tuple[list[Click], np.ndarray]:
     """One pass of finding: the clicks to repair in y (channels, n), and each channel's z (the two-sided error
     over its level)."""
     n = y.shape[1]
-    z = np.array([np.abs(m) / _level(m, sr, at) for m in (_two_sided(ch, sr, at) for ch in y)])
-    treble = sosfiltfilt(butter(4, TREBLE, "highpass", fs=sr, output="sos"), y, axis=1) if n > 64 else y
-    t = np.array([np.abs(h) / _level(h, sr, at, NEAR_TREBLE) for h in treble])
+    z, t = _heights(y, sr, at)
     hole, longest = _samples(HOLE, sr), MAX_LEN * sr
     runs = []                                                # (start, end, channel, peak z)
     for ch, zc in enumerate(z):
@@ -292,3 +308,75 @@ def repair(x: np.ndarray, sr: int, k: float, at: int = 0) -> tuple[np.ndarray, l
         if not mended:
             break
     return y.astype(x.dtype), sorted(done, key=lambda c: c.start)
+
+
+# --- a click the person marks ---------------------------------------------------------------------------------
+
+@dataclass
+class Marked:
+    """The click found where one was marked: where it's split from the music (samples of the recording), where it
+    peaks, the channels it's in, and how high it stood (MARK_K is the bar)."""
+    start: int
+    end: int
+    peak: int
+    channels: tuple[int, ...]
+    height: float
+
+
+def _marked_runs(z: np.ndarray, t: np.ndarray, sr: int) -> list[tuple[int, int, dict[int, float]]]:
+    """Runs where a channel stands over K_LOW, by its two-sided error or its treble (counted as BIG times less, as
+    declick does), at most MARK_LEN long, with the channels in them joined: (start, end, {channel: peak})."""
+    h = np.maximum(z, t / BIG)
+    hole, longest = _samples(HOLE, sr), MARK_LEN * sr
+    runs = []
+    for ch, hc in enumerate(h):
+        idx = np.flatnonzero(hc > K_LOW)
+        if not len(idx):
+            continue
+        br = np.flatnonzero(np.diff(idx) > hole)
+        for s, e in zip(idx[np.r_[0, br + 1]], idx[np.r_[br, len(idx) - 1]] + 1):
+            if e - s <= longest:
+                runs.append((int(s), int(e), ch, float(hc[s:e].max())))
+    events: list[list] = []
+    join = _samples(JOIN, sr)
+    for s, e, ch, top in sorted(runs):
+        if events and s <= events[-1][1] + join:
+            events[-1][1] = max(events[-1][1], e)
+            events[-1][2][ch] = max(events[-1][2].get(ch, 0.0), top)
+        else:
+            events.append([s, e, {ch: top}])
+    return [(s, e, tops) for s, e, tops in events]
+
+
+def find_marked(x: np.ndarray, sr: int, at: int, stretch: tuple[int, int]) -> Marked | None:
+    """The click marked in `stretch` (samples of the recording), in x (channels, n): that stretch with at least
+    CONTEXT either side, x[:, 0] being sample `at` of the recording. The run there that stands highest, if it
+    reaches MARK_K, else None."""
+    y = x.astype(np.float64)
+    z, t = _heights(y, sr, at)
+    h = np.maximum(z, t / BIG)
+    a, b = stretch[0] - at, stretch[1] - at
+    best = None
+    for s, e, tops in _marked_runs(z, t, sr):
+        top = max(tops.values())
+        main = max(tops, key=tops.get)
+        peak = s + int(np.argmax(h[main, s:e]))
+        if a <= peak < b and top >= MARK_K and (best is None or top > best[3]):
+            best = (s, e, tops, top, peak)
+    if best is None:
+        return None
+    s, e, tops, top, peak = best
+    n, pre, post, edge = y.shape[1], _samples(PRE, sr), _samples(POST, sr), _samples(ORDER, sr)
+    w0, w1 = max(edge, s - pre), min(n - edge, e + post)
+    channels = tuple(sorted(ch for ch, v in tops.items() if v >= ALSO * MARK_K))
+    return Marked(at + w0, at + w1, at + peak, channels, round(top, 2))
+
+
+def repair_marked(x: np.ndarray, sr: int, at: int, click: Marked) -> np.ndarray:
+    """The marked click split from the music: x (channels, n) being the recording around it, with at least CONTEXT
+    either side (x[:, 0] is sample `at` of it), what its window (click.start to click.end) becomes."""
+    y = x.astype(np.float64)
+    z, t = _heights(y, sr, at)
+    c = Click(click.start - at, click.end - at, click.channels, click.height)
+    _mend(y, sr, c, np.maximum(z, t / BIG))       # (its treble flags a smooth pop's samples, as its error can't)
+    return y[:, c.start:c.end].astype(x.dtype)

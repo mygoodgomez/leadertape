@@ -33,6 +33,12 @@ now and then, so a few ticks are left in. It can't see a wave below 40 Hz, a not
 one that swells or fades by more than EVEN_DB within four cycles, or a glide fast enough to move an edge more
 than EVEN_TOL from its place from one cycle to the next.
 
+A rough synth (gritty, its cycles uneven in size, or its rate cut) has many edges that row test misses: on one
+record, three in ten. But where one plays, many of the spikes flagged are in such rows, where crackle's line up
+by chance only now and then. So where SYNTH_SHARE or more of the spikes within SYNTH_NEAR of a spike are in such a
+row, a synth is playing, and every spike there is left alone, crackle on it too. That's judged from the spikes gentle would flag, whatever the level, as a lower line
+flags more of plain crackle's small spikes, which line up by chance more often.
+
 Each channel is repaired on its own: crackle usually comes from one groove wall. Every sample that isn't
 repaired is left exactly as it was. Every size is a time, so it works the same at any sample rate.
 """
@@ -45,7 +51,7 @@ from scipy.linalg import solve_toeplitz
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, lfilter, sosfiltfilt
 
-VERSION = 3             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
+VERSION = 4             # raise when what it finds changes, so cleaned audio is made again (clean.chain_key)
 # Sizes are times (s), so it works the same at any rate. At 48 kHz they're whole samples: ORDER 32, EDGES 1 and
 # 2, MERGE and FRAME 4, AROUND 48.
 ORDER = 32 / 48000      # the AR model predicts each sample from this much audio before it
@@ -64,6 +70,9 @@ EVEN = (1e-3, 25e-3)    # evenly spaced spikes are a synth's edges, at a spacing
 EVEN_TOL = 60e-6        # ...each within this of its place...
 EVEN_DB = 6.0           # ...and within this many dB of its size, either way...
 EVEN_RUN = 4            # ...this many in a row, the spike anywhere among them
+SYNTH_NEAR = 0.25       # (s) either side: where at least SYNTH_SHARE of the spikes flagged this near are a synth's
+SYNTH_SHARE = 0.3       # edges (and SYNTH_MIN or more are flagged), a synth is playing, and every spike there is
+SYNTH_MIN = 4           # left alone: the rest of its edges, which the row test misses (see the module)
 
 
 @dataclass
@@ -165,6 +174,24 @@ def evenly_spaced(e: np.ndarray, line: np.ndarray | float, at: np.ndarray, sr: i
     return out
 
 
+def playing(e: np.ndarray, scale: np.ndarray, peaks: np.ndarray, sr: int) -> np.ndarray:
+    """For each spike at `peaks` (in order) in the residual e, whose level is `scale`: whether a synth plays there,
+    as SYNTH_SHARE or more of the spikes within SYNTH_NEAR of it (SYNTH_MIN at least) are its edges. Judged from
+    the spikes gentle would flag, at every level: a lower line flags more of plain crackle's small spikes, which
+    line up by chance more often, and would find a synth in dense crackle."""
+    if not len(peaks):
+        return np.zeros(0, bool)
+    line = LEVELS["gentle"] * scale
+    big = peaks[np.abs(e[peaks]) > line[peaks]]
+    synth = evenly_spaced(e, line, big, sr)
+    near = _samples(SYNTH_NEAR, sr)
+    lo = np.searchsorted(big, peaks - near, "left")
+    hi = np.searchsorted(big, peaks + near, "right")
+    edges = np.concatenate([[0], np.cumsum(synth)])
+    count, theirs = hi - lo, edges[hi] - edges[lo]
+    return (count >= SYNTH_MIN) & (theirs >= SYNTH_SHARE * count)
+
+
 def _scale(e: np.ndarray, sr: int) -> np.ndarray:
     """The residual's typical level around each sample: the larger of the medians just before and just
     after it (so an impulse doesn't raise its own scale, and the start of a noisy sound does)."""
@@ -216,7 +243,8 @@ def _repair_channel(y: np.ndarray, sr: int, k: float, protect: np.ndarray, chang
         coefs.append(coef)
         if coef is not None:
             e[s:s + block] = lfilter(coef, 1.0, seg)[s - lo:]
-    line = k * _scale(e, sr)
+    scale = _scale(e, sr)
+    line = k * scale
     hot = (np.abs(e) > line) & ~protect
     if not hot.any():
         return 0
@@ -226,6 +254,7 @@ def _repair_channel(y: np.ndarray, sr: int, k: float, protect: np.ndarray, chang
     starts, ends = idx[np.r_[0, breaks + 1]], idx[np.r_[breaks, len(idx) - 1]] + 1
     peaks = np.array([a + int(np.argmax(np.abs(e[a:b]))) for a, b in zip(starts, ends)])
     music = evenly_spaced(e, line, peaks, sr)              # a buzzy synth's edges
+    music |= playing(e, scale, peaks, sr)                  # and the rest of them, where it plays
     starts, ends = starts[~music], ends[~music]
     count = 0
     for a, b in zip(starts, ends):

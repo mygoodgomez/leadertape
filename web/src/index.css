@@ -112,6 +112,10 @@
     background-size: 16px 16px;
     background-position: 8px 8px;
   }
+  /* A page that fits the window doesn't move when scrolled (overscroll.ts). */
+  html[data-fits] {
+    overscroll-behavior: none;
+  }
   /* The same dots, moving (moving-paper.js), drawn on <html> instead while they move: not twice. */
   html.paper-moving body {
     background-image: none;

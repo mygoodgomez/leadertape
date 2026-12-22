@@ -82,7 +82,9 @@ class PreviewCache:
         # The wow's correction, for Cleaned: made again when it's switched on or off.
         warp = preview.time_map(plan, start) if variant == "cleaned" else None
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
-                                             plan.gap, gain, clean.clicks.VERSION]
+                                             plan.gap, plan.noise and dataclasses.asdict(plan.noise), gain,
+                                             clean.clicks.VERSION, clean.hiss.VERSION,
+                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]
                                             + ([dataclasses.asdict(warp.wow)] if warp else [])))
         return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
 
@@ -1003,7 +1005,15 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 if key not in plan.releases:
                     raise LeadertapeError("That release isn't in this rip.")
                 plan.set_cover(key, jobs.cover_file(job_id, name) if name else None)
-        return summarise(jobs.edit(job_id, change), job_id, files_folder.path)
+            for at in body.unmark:
+                plan.unmark(at)
+            if body.mark:
+                joined.append(plan.mark(body.mark.at, body.mark.search).at)
+        joined: list[float] = []
+        out = summarise(jobs.edit(job_id, change), job_id, files_folder.path)
+        if body.mark and joined and abs(joined[0] - body.mark.at) >= 5e-4:     # it found a click marked already
+            out["marks"] = [{**m, "joined": True} if abs(m["at"] - joined[0]) < 5e-4 else m for m in out["marks"]]
+        return out
 
     @app.get("/api/jobs/{job_id}/clicks")
     def find_clicks(job_id: str, start: float, end: float) -> schemas.Clicks:
@@ -1053,7 +1063,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
     def peaks(job_id: str):
         """The waveform: int8 (min, max) pairs, each a level in dB (see pipeline.waveform_for_page),
         PEAKS_PER_SECOND of them a second, from the start point; and the surface noise's peak level. Before the
-        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks)."""
+        tracks are found, the whole recording's, once it's in: made on the first ask (pipeline.recording_peaks).
+        After, the rip's, made again if the cache was emptied (Plan.peaks)."""
         job = job_or_404(job_id)
         plan = jobs.plan(job_id)
         import numpy as np
@@ -1063,12 +1074,10 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                 raise HTTPException(404, "No waveform yet.")
             offset = inputs.parse_time(job.settings.start)
             peaks_file, gaps = pipeline.recording_peaks(src, offset), []
-        elif plan.peaks_file and plan.peaks_file.exists():
+        else:
             segs = [it.segment for it in plan.items]
             gaps = [(a.music_end, b.music_start) for a, b in zip(segs, segs[1:]) if b.music_start - a.music_end > 0.5]
-            peaks_file, offset = plan.peaks_file, plan.offset
-        else:
-            raise HTTPException(404, "No waveform yet.")
+            peaks_file, offset = plan.peaks(), plan.offset     # (made again if the cache was emptied)
         data, noise = pipeline.waveform_for_page(np.load(peaks_file), gaps)
         return Response(data, media_type="application/octet-stream", headers={
             "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": str(offset),
@@ -1376,7 +1385,16 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "wow": {"on": plan.options.fix_wow, "sides": [r.side for r in plan.wow_sides()],
                     "why": None if plan.wow_sides() else NO_WOW},
         },
+        "marks": [plain_mark(plan, m) for m in plan.marks],
     }
+
+
+def plain_mark(plan: Plan, m) -> dict:
+    """A click marked by hand, as the page shows it."""
+    sr = plan.info["sample_rate"]
+    found = m.found.peak / sr if m.found else None
+    return {"at": m.at, "search": list(m.search), "found": round(found, 5) if found is not None else None,
+            "track": plan.track_at(found if found is not None else m.at)}
 
 
 def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
@@ -1428,7 +1446,7 @@ def split_info(plan: Plan, i: int) -> dict | None:
 
 def plain_cleanup(plan: Plan) -> list[str]:
     """The cleanup and loudness steps in plain words, for the page."""
-    out = []
+    out = ["Click repair (only the clicks marked by hand)"] if plan.options.clean and plan.options.clean.declick == "marked" else []
     for s in plan.stages:
         level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("k")), "")
         out.append({
