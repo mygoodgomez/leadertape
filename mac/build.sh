@@ -9,8 +9,8 @@
 # 2. A whole Python, from python-build-standalone (pinned, checked), with Leadertape and its dependencies installed in
 #    it: each dependency at the version and the very file mac/requirements.lock names, checked by its hash. What
 #    isn't needed is taken out (pip, Tk, IDLE, the headers, the dependencies' tests, scipy.odr and the GCC runtime
-#    libraries scipy carries for it), and every .py is compiled to its .pyc, never checked against the .py again
-#    (nothing may be written inside a signed app).
+#    libraries scipy carries for it). It ships compiled only: each .py is replaced by its .pyc, but for Leadertape's
+#    own, which stay beside theirs. Then check-modules.sh sees that every module the engine imports loads.
 # 3. ffmpeg and ffprobe, from mac/build-ffmpeg.sh.
 # 4. The shell (`swift build`), its icon (icon/make.sh, from icon/Leadertape.icon), and Info.plist from Info.plist.in:
 #    the version from pyproject.toml, and the build number made from it by build-number.sh (0.1.0 is 100). Sparkle
@@ -177,19 +177,17 @@ else
 fi
 rm -f "$SITE"/_sounddevice_data/portaudio-binaries/*.dll           # PortAudio for Windows
 find "$P" -name __pycache__ -type d -prune -exec rm -rf {} +
-"$PY" -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$P/lib/python3.13" >/dev/null
-# Every module of Leadertape's imports, in the app's Python as it is now, and the native parts of its dependencies.
-# (Not __main__, which would rip. And none of the person's own things: everything Leadertape keeps is pointed here.)
-T=$WORK/check
-PYTHONDONTWRITEBYTECODE=1 LEADERTAPE_HOME=$T LEADERTAPE_CACHE=$T/cache LEADERTAPE_ENV=$T/.env "$PY" -I -B - <<'PY'
-import importlib, pkgutil
-import leadertape
-mods = [m.name for m in pkgutil.walk_packages(leadertape.__path__, "leadertape.") if m.name != "leadertape.__main__"]
-for m in mods:
-    importlib.import_module(m)
-import numpy, scipy.signal, sounddevice, pydantic_core  # noqa: F401
-print(f"{len(mods)} of Leadertape's modules import; numpy {numpy.__version__}, PortAudio {sounddevice.get_portaudio_version()[1]}")
-PY
+# Everything compiled, and the source taken out, so the app doesn't hold it all twice (issue #153): each .pyc goes
+# where its .py was, the only place Python loads one from without the source. Leadertape's own .py stay (their .pyc in
+# __pycache__), so a traceback in engine.log shows its lines. No .pyc is ever checked against a .py or made again
+# (unchecked-hash): nothing may be written inside a signed app. A traceback through a module without its source gives
+# the file named in its .pyc: Leadertape.app/…, not where it was built (-s).
+compiled() { "$PY" -B -m compileall -q -f -j 0 --invalidation-mode unchecked-hash -s "${APP%/*}" "$@" >/dev/null; }
+compiled "$SITE/leadertape"
+compiled -b -x '/site-packages/leadertape/' "$P/lib/python3.13"
+find "$P" -name '*.py' -not -path "$SITE/leadertape/*" \
+  -exec bash -c 'for py; do [ ! -f "${py}c" ] || rm "$py"; done' _ {} +
+"$MAC/check-modules.sh" "$APP"
 
 say "ffmpeg and ffprobe"
 FFMPEG=$(MACOS=$MACOS BUILD_PYTHON="$BUILDER/python/bin/python3" "$MAC/build-ffmpeg.sh")

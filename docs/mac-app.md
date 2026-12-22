@@ -605,8 +605,8 @@ the data in a way an older one can't recognise and refuse, so there's a way back
 `mac/build.sh` makes `dist/Leadertape.app` from the checkout, the same way every time (its header says each step). From
 nothing it takes about two and a half minutes (two of them building ffmpeg); after that, about 30 s. Downloads and
 ffmpeg's build are kept in `mac/.cache` (clone it into a new worktree with `cp -cR` to skip them), the build's work in
-`mac/build`, the app in `dist/`, all git-ignored. The app is about 200 MB, 80 MB zipped: scipy 66 MB, numpy 18,
-ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
+`mac/build`, the app in `dist/`, all git-ignored. The app is about 166 MB, 66 MB zipped: scipy 51 MB, numpy 14,
+ffmpeg and ffprobe 47, the rest of Python and its packages about 47.
 
 - **The page** (`npm ci`, `npm run build`) and Leadertape's wheel. `server/webbuild.py` does nothing when there's no
   `web/` beside the package, so there's nothing to switch off in the bundle.
@@ -617,8 +617,13 @@ ffmpeg and ffprobe 45, the rest of Python and its packages about 70.
   sounddevice's PortAudio for Windows, and scipy.odr with the GCC runtime libraries scipy's wheel carries for it
   (libgfortran, libquadmath, libgcc_s), which nothing else links and Leadertape never loads: so no source of GCC's is
   owed beside a release. `mac/build.sh` refuses if anything else in scipy, or another package, comes to link them.
-  Every `.py` is compiled with `--invalidation-mode unchecked-hash`, so its `.pyc` is used without looking at the
-  `.py`, and the engine runs with `PYTHONDONTWRITEBYTECODE=1`: nothing may be written inside a signed app.
+  Everything is compiled, and shipped compiled only: each `.pyc` is where its `.py` was (`compileall -b`: without the
+  source, Python loads none from `__pycache__`), and the `.py` is taken out. Leadertape's own `.py` stay, so a
+  traceback in `engine.log` shows its lines; for the rest it gives the file, the line's number and the function. No
+  `.pyc` is ever checked against a `.py` (`--invalidation-mode unchecked-hash`), and the engine runs with
+  `PYTHONDONTWRITEBYTECODE=1`: nothing may be written inside a signed app. A dependency that reads its own source
+  can't be shipped so: `mac/check-modules.sh`, which each build runs, fails if it doesn't load
+  ([checking it](#checking-it)).
 - **ffmpeg** (`mac/build-ffmpeg.sh`): ffmpeg, LAME, soxr (so the better resampler is always there), and dav1d for AVIF
   covers. Static, LGPL (never `--enable-gpl` or `--enable-nonfree`), loading nothing but macOS's own libraries, and
   `ffmpeg -buildconf` doesn't name the folders it was built in. Each source is checked against its pinned hash. The
@@ -664,6 +669,11 @@ the page's `ready`; recording, stopping and the rip; the Mac kept awake; notific
 item; quitting while recording, with the window closed; the engine crashing; a folder refused; files from the Finder,
 the Dock and the window; a second copy handing over to the first; where it's running from; and an update from N to
 N+1 (releasing.md).
+
+**`mac/check-modules.sh`** sees that every module the engine imports loads in the app, by the app's own Python: each
+of Leadertape's, and everything their source imports, inside a function too, read from the source in the app rather
+than from a list. It needs no window, so it can be run by itself with the screen locked; `mac/build.sh` runs it on each
+app it makes, and `mac/check.sh` on the one it checks.
 
 **A launch for a check** is one with `LEADERTAPE_SHELL_INFO` set: the shell writes the port, the token, its pids, what
 it would have shown (notifications, the menu bar item, the Dock's bar, what it would show in the Finder) and what it
