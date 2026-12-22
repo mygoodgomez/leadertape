@@ -8,11 +8,11 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import numpy as np
-
 from . import LeadertapeError, events
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from .output import Format
 
 ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
@@ -80,8 +80,10 @@ def probe(path: Path) -> dict:
             "codec": info.get("codec_name", "")}
 
 
-def decode_mono(path: Path, start: float = 0.0, duration: float | None = None, sr: int = ANALYSIS_SR) -> np.ndarray:
+def decode_mono(path: Path, start: float = 0.0, duration: float | None = None, sr: int = ANALYSIS_SR) -> "np.ndarray":
     """Mono float32 at `sr` (ANALYSIS_SR unless asked), from `start` seconds on."""
+    import numpy as np          # (here alone: the rest of this is ffmpeg's, and is used without it)
+
     args = ["-v", "error", "-ss", f"{start:.3f}"]
     if duration is not None:
         args += ["-t", f"{duration:.3f}"]

@@ -8,10 +8,10 @@ the CLI (`render_report`), or given to the web page as it is, so the two always 
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clean, output
-from .clean import TrackCleanStats
+from . import output
 from .inputs import format_time
 from .plan import Plan, Report, relative
+from .sound_types import TrackCleanStats, limiter_name
 
 ALL_CLEAR = "Every track change had a clear gap, and nothing looks cut off or out of place."
 UNMODIFIED = "The original recording was not modified (checksum verified)."
@@ -104,7 +104,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             cleanup=it.clean_stats, lufs_before=it.lufs_before, lufs_after=it.out_lufs,
             gain=it.gain,
             limiting_db=it.limiting_db if it.limiter else None,
-            limiter=clean.limiter_name(it.limiter) if it.limiter else None,
+            limiter=limiter_name(it.limiter) if it.limiter else None,
             cap_hit=it.cap_hit, true_peak=it.out_peak))
     checks, splits = report.actionable(), report.uncertain
     return ReportData(

@@ -25,6 +25,8 @@ from pathlib import Path
 import numpy as np
 
 from . import LeadertapeError, audio, events
+from .sound_types import (WOW_STEADY, WOW_THRESHOLD, WOW_WARN, WowReading, cents,  # noqa: F401  (exported from here too)
+                          wow_warning as warning)
 
 # --- what's measured --------------------------------------------------------------------------------------------
 
@@ -53,56 +55,10 @@ GROWS = 3.0                  # over this many times its first third's (and a cen
 MIN_FRAMES_S = 30.0          # (s) a side's frames with a drift add up to this much at least...
 MIN_SHARE = 0.1              # ...and this share of it, or there's no reading (drums alone)
 IN_STEP = 0.4                # the music's beats repeat at the lap this strongly (correlation): a bar as long as a turn
-THRESHOLD = 0.0025           # ±0.25% (about ±4.3 cents) at the deepest: deep enough to correct
-WARN = 0.005                 # ±0.5% (about ±8.6 cents): deep enough to say to record the side again, or correct it
-STEADY = 1.0                 # (cents) under this, a side was steady
+THRESHOLD = WOW_THRESHOLD    # deep enough to correct
+WARN = WOW_WARN              # deep enough to say to record the side again, or correct it
+STEADY = WOW_STEADY          # (cents) under this, a side was steady
 HELPED = 0.5                 # a correction that leaves more than this share of the wow didn't help
-
-
-def cents(fraction: float) -> float:
-    """A speed swing of ±`fraction` in cents."""
-    return 1200 * math.log2(1 + fraction)
-
-
-@dataclass
-class WowReading:
-    """One side's once-a-turn wow. `coef` is the fit: for each harmonic of the lap rate (1st, 2nd), its cos and sin
-    terms, each a quadratic (1, u, u²) in u, the place in the side from 0 to 1 (`span`)."""
-    side: str                   # "A", "B", … or "" when the recording has one side
-    rpm: str                    # "33⅓" or "45": whose lap rate it fits
-    lap_hz: float               # the lap rate used (found here, by the scan)
-    coef: list[float]           # the fit: harmonics × (cos, sin) × (1, u, u²)
-    span: tuple[float, float]   # (s, recording time) the side it's fitted over
-    depth: tuple[float, float]  # ± fraction at the side's start and end, 1st harmonic
-    peak_cents: float           # the deepest it gets on the side, in cents
-    clear: float                # the fit at the lap rate over the scan's median: how sure
-    tracks_agree: bool          # each track's own fit agrees with the side's in phase
-    trusted: bool = False       # clear enough, the tracks agree, it doesn't fall towards the label, and if it's deep
-    #                             enough to correct, nothing else the music does near the lap rate comes close to it
-    covered: tuple[float, float] = (0.0, 1.0)    # the part of the side (u) with music to measure
-
-    @property
-    def name(self) -> str:
-        return f"Side {self.side}" if self.side else "The record"
-
-    @property
-    def peak(self) -> float:
-        """The deepest it gets, as a fraction."""
-        return 2 ** (self.peak_cents / 1200) - 1
-
-    @property
-    def steady(self) -> bool:
-        return self.peak_cents < STEADY
-
-    @property
-    def fixable(self) -> bool:
-        """Deep enough to correct, and sure enough to."""
-        return self.trusted and self.peak >= THRESHOLD
-
-    def phase(self, u: float = 0.5) -> float:
-        """The 1st harmonic's phase (degrees) at `u`."""
-        a, b = first(np.asarray(self.coef), u)
-        return float(np.degrees(np.arctan2(b, a)))
 
 
 def first(coef: np.ndarray, u) -> tuple:
@@ -488,18 +444,6 @@ def note(r: WowReading) -> str | None:
         return (f"{r.name} wobbles slightly once a turn ({depth_text(r)}): the record is a little off-centre, "
                 "which is normal." + (" Wow in Cleanup can correct it." if r.fixable else ""))
     return f"{r.name} wobbles once a turn ({depth_text(r)}): the record is off-centre."
-
-
-def warning(r: WowReading) -> str | None:
-    """Things to check, for a side deep enough to be worth recording again. One that can be corrected but isn't that
-    deep is only in Notes."""
-    if not r.fixable or r.peak < WARN:
-        return None
-    grows = r.depth[1] > 1.15 * r.depth[0]
-    whose = f"{r.name}'s record" if r.side else "The record"
-    return (f"{whose} is off-centre: held notes wobble ±{round(r.peak_cents)} cents once a turn"
-            + (" by the end of the side" if grows else "") + ". Re-centre it and record the side again, or turn on "
-            "Wow in Cleanup.")
 
 
 def describe(r: WowReading) -> str:

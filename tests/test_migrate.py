@@ -432,7 +432,7 @@ def test_the_plan_files_were_made_from_before_the_first_release_is_left_as_it_is
     """A rip from before the first release, edited since, has a plan of now and the one its files were made from as it
     was. Its review opens; its report says why it can't be had; finding its moved recording leaves that plan alone;
     and making the files again keeps it beside the new one."""
-    monkeypatch.setattr("leadertape.server.jobs.pipeline.recording_checksum", lambda p: "TEST checksum")
+    monkeypatch.setattr("leadertape.recording_cache.recording_checksum", lambda p: "TEST checksum")
     job = {**fixture("job-v7.json"), "status": "done", "recording": str(tmp_path / "gone.wav"),
            "checksum": "TEST checksum"}
     folder = put_rip(tmp_path / "home", "NOW-1", job, fixture("plan-v8.json"))

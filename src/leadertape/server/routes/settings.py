@@ -5,7 +5,8 @@ import os
 
 from fastapi import FastAPI, HTTPException
 
-from ... import LeadertapeError, clean, discogs, folders, output, settings
+from ... import LeadertapeError, discogs, folders, output, settings
+from ...sound_types import PRESETS, check_mono_bass
 from .. import schemas
 from ..shared import Shared
 
@@ -50,9 +51,9 @@ def add(app: FastAPI, shared: Shared) -> None:
             if "notify" in given:                # a switch not given stays as it is
                 given["notify"] = {**now["notify"], **body.notify.model_dump(exclude_unset=True)}
             d = schemas.Defaults(**{**now, **given})
-            if d.clean not in ("none", *clean.PRESETS):
+            if d.clean not in ("none", *PRESETS):
                 raise LeadertapeError("Unknown cleanup preset.")
-            clean.check_mono_bass(d.mono_bass)
+            check_mono_bass(d.mono_bass)
             if not -20 <= d.loud_target <= -5:
                 raise LeadertapeError("The loudness target must be between -20 and -5 LUFS.")
             if not 0 <= d.loud_max_gr_db <= 12:

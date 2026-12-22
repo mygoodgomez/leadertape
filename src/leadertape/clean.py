@@ -35,93 +35,10 @@ from pathlib import Path
 import numpy as np
 
 from . import LeadertapeError, audio, clicks, crackle, events, hiss, track_edges
-
-LEVELS = ("gentle", "normal", "strong")
-
-# Starting points, to be checked on a genuinely dirty record by listening to the "(removed)" files.
-# Declick's levels and decrackle's (how far above the music's unpredictable part) are in clicks.LEVELS and
-# crackle.LEVELS.
-DERUMBLE_HZ, DERUMBLE_ORDER = 20, 8                                # −3 dB at 20 Hz, 48 dB/octave below
-MONO_BASS_HZ = (40.0, 300.0)                                       # where mono bass can start
-# Dehiss: how far it can turn the hiss down (dB), and how far by default. Set by ear, blind, on dance records: where a
-# difference was heard (hats in a quiet intro, two long fades), 6 dB was best and 8 next every time; 10 and 12 last,
-# and alike; elsewhere all four sounded the same. On an orchestral record (4, 6, 8 and 10 dB, nine stretches) nothing
-# was wrong at 4 or 6, and 8 and 10 were each too strong in four.
-DEHISS_DB, DEHISS_DEFAULT = (3.0, 10.0), 6.0
-
-PRESETS = {
-    "light": {"derumble": True, "declick": "gentle"},
-    "standard": {"derumble": True, "declick": "normal"},
-    "heavy": {"derumble": True, "declick": "normal", "decrackle": "gentle", "dehiss": DEHISS_DEFAULT},
-}
-
-
-@dataclass
-class CleanSpec:
-    derumble: bool = False
-    declick: str | None = None          # gentle | normal | strong | marked (only the clicks marked by hand)
-    decrackle: str | None = None        # gentle | normal | strong
-    dehiss: float | None = None         # dB of reduction, DEHISS_DB
-    mono_bass: float | None = None      # Hz: below this, the side channel is removed
-    tracks: set[int] | None = None      # positions in the recording (1 = first); None = all
-
-    @property
-    def any(self) -> bool:
-        return bool(self.derumble or self.declick or self.decrackle or self.dehiss or self.mono_bass)
-
-
-def check_mono_bass(hz: float | None) -> None:
-    lo, hi = MONO_BASS_HZ
-    if hz is not None and not lo <= hz <= hi:
-        raise LeadertapeError(f"Mono bass takes {lo:g} to {hi:g} Hz.")
-
-
-@dataclass
-class EqSpec:
-    """A tone control for every track, applied before loudness and limiting: a low shelf, a bell and a high
-    shelf, each flat at 0 dB. They're ffmpeg's lowshelf and highshelf with a slope of 1 and its equalizer
-    with a Q, which are the browser's lowshelf, highshelf and peaking filters (the RBJ cookbook's), so the
-    page can play the EQ live."""
-    low_shelf_hz: float = 100.0
-    low_shelf_db: float = 0.0
-    bell_hz: float = 3000.0
-    bell_db: float = 0.0
-    bell_q: float = 1.0
-    high_shelf_hz: float = 6000.0
-    high_shelf_db: float = 0.0
-
-    def ffmpeg_filter(self) -> str:
-        bands = []
-        if self.low_shelf_db:
-            bands.append(f"lowshelf=f={self.low_shelf_hz:.1f}:g={self.low_shelf_db:.2f}:t=s:w=1")
-        if self.bell_db:
-            bands.append(f"equalizer=f={self.bell_hz:.1f}:g={self.bell_db:.2f}:t=q:w={self.bell_q:.3f}")
-        if self.high_shelf_db:
-            bands.append(f"highshelf=f={self.high_shelf_hz:.1f}:g={self.high_shelf_db:.2f}:t=s:w=1")
-        return ",".join(bands) or "anull"
-
-    def describe(self) -> str:
-        bands = []
-        if self.low_shelf_db:
-            bands.append(f"low shelf {self.low_shelf_db:+.1f} dB below {self.low_shelf_hz:.0f} Hz")
-        if self.bell_db:
-            bands.append(f"bell {self.bell_db:+.1f} dB at {hz_text(self.bell_hz)} (Q {self.bell_q:.1f})")
-        if self.high_shelf_db:
-            bands.append(f"high shelf {self.high_shelf_db:+.1f} dB above {self.high_shelf_hz / 1000:.1f} kHz")
-        return "EQ: " + (", ".join(bands) or "flat")
-
-
-def hz_text(hz: float) -> str:
-    return f"{hz / 1000:.1f} kHz" if hz >= 1000 else f"{hz:.0f} Hz"
-
-
-# Where each band can be, and how far it can cut or boost.
-LOW_SHELF_HZ = (20.0, 500.0)
-BELL_HZ = (100.0, 10000.0)
-BELL_Q = (0.3, 4.0)              # wide to narrow
-HIGH_SHELF_HZ = (1000.0, 16000.0)
-EQ_DB = (-6.0, 4.0)
-
+from .sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, DEHISS_DEFAULT, DERUMBLE_HZ,  # noqa: F401  (exported from here too)
+                          DERUMBLE_ORDER, EQ_DB, HIGH_SHELF_HZ, LEVELS, LIMITER_NAMES, LOW_SHELF_HZ, MONO_BASS_HZ,
+                          PRESETS, CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats, check_mono_bass, hz_text,
+                          limiter_name, plan_stages as plan, without_gap)
 
 def float_filters(*filters: str) -> str:
     """Filters joined for ffmpeg's -af, run in floating point. ffmpeg filters work in the sample format they're
@@ -134,49 +51,6 @@ def apply_eq(src: Path, start: float, end: float, dest: Path, eq: EqSpec) -> Non
     """src from start to end with the EQ, as a float WAV."""
     audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src),
                       "-af", float_filters(eq.ffmpeg_filter()), "-c:a", "pcm_f32le", str(dest)], length=end - start)
-
-
-@dataclass
-class LoudSpec:
-    target_lufs: float = -9.5
-    ceiling_dbtp: float = -1.0
-    max_gr_db: float = 4.0
-
-
-@dataclass
-class Stage:
-    step: str                           # declick | decrackle | derumble | mono_bass | dehiss
-    engine: str                         # targeted (declick) | crackle | fir (derumble, mono bass) | hiss (dehiss) |
-                                        # ffmpeg (dehiss with no stretch of groove noise to learn from)
-    params: dict = field(default_factory=dict)
-
-    def describe(self) -> str:
-        p = ", ".join(f"{k} {v}" for k, v in self.params.items())
-        engine = "ffmpeg" if self.engine == "ffmpeg" else "Leadertape"
-        return f"{self.step.replace('_', ' ')} ({engine}{': ' + p if p else ''})"
-
-
-def plan(spec: CleanSpec, notes: list[str]) -> list[Stage]:
-    """The stages to run, in order. (`notes` is for anything about them the report should say.)"""
-    stages: list[Stage] = []
-    if spec.declick in clicks.LEVELS:             # ("marked": only the clicks marked by hand, which aren't a stage)
-        stages.append(Stage("declick", "targeted", {"k": clicks.LEVELS[spec.declick]}))
-    dehiss_db = float(np.clip(spec.dehiss, *DEHISS_DB)) if spec.dehiss else None
-    if spec.decrackle:
-        stages.append(Stage("decrackle", "crackle", {"k": crackle.LEVELS[spec.decrackle]}))
-    if spec.derumble:
-        stages.append(Stage("derumble", "fir", {"cutoff_hz": DERUMBLE_HZ, "order": DERUMBLE_ORDER}))
-    if spec.mono_bass:
-        stages.append(Stage("mono_bass", "fir", {"below_hz": spec.mono_bass}))
-    if dehiss_db:
-        stages.append(Stage("dehiss", "hiss", {"nr": dehiss_db}))
-    return stages
-
-
-def without_gap(stage: Stage) -> Stage:
-    """Dehiss for a recording with no stretch of plain groove noise to learn from: ffmpeg's afftdn, with its
-    built-in vinyl noise profile."""
-    return Stage("dehiss", "ffmpeg", {"nr": stage.params["nr"], "gs": 8}) if stage.engine == "hiss" else stage
 
 
 def chain_key(stages: list[Stage], gap: tuple[float, float] | None, noise: "NoiseMap | None" = None) -> str:
@@ -348,25 +222,6 @@ def run_chunked(src: Path, dest: Path, info: dict, margin: int, process, chunk: 
 # --- the whole recording ------------------------------------------------------------------------------
 
 GAP_MAX = 10.0       # (s) of a stretch of groove noise used: plenty to learn the noise from
-
-
-@dataclass
-class NoiseMap:
-    """Where a recording's plain groove noise is (`stretches`, s in the recording, each at most GAP_MAX, the longest
-    first), which dehiss learns the hiss from, and where its sides change (`sides`: the needle off the record, s),
-    which it never blends across."""
-    stretches: list[tuple[float, float]]
-    sides: list[float] = field(default_factory=list)
-
-    def side(self, t: float | np.ndarray) -> int | np.ndarray:
-        """Which side (0, 1, …) a time is on."""
-        return np.searchsorted(np.asarray(self.sides, float), t, side="right")
-
-    @staticmethod
-    def of(d: "dict | NoiseMap | None") -> "NoiseMap | None":
-        if d is None or isinstance(d, NoiseMap):
-            return d
-        return NoiseMap([tuple(g) for g in d.get("stretches", [])], list(d.get("sides", [])))
 
 
 def noise_map(segments: list, offset: float, sound: np.ndarray) -> NoiseMap | None:
@@ -813,15 +668,6 @@ def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0
 
 # --- what the cleanup took out ------------------------------------------------------------------------
 
-@dataclass
-class TrackCleanStats:
-    removed_db: float       # level of what was taken out, relative to the track (dB)
-    repairs_per_min: float  # short bursts taken out above 1 kHz: mostly clicks and crackle
-    on_hits_pct: float      # share of those bursts that sit on a drum hit (rough)
-    hf_change_db: float     # change in 8–16 kHz energy
-    lf_change_db: float     # change in 40–60 Hz energy
-
-
 REPAIR_DB = -45.0           # a removed burst louder than this (above 1 kHz) counts as a repair
 FRAME = 0.002               # 2 ms frames for finding repairs and drum hits
 
@@ -927,15 +773,6 @@ def stat_warnings(s: TrackCleanStats) -> list[str]:
 # --- loudness -----------------------------------------------------------------------------------------
 
 LIMITER = "leadertape"           # what limits; "alimiter" only when it fails
-LIMITER_NAMES = {"leadertape": "Leadertape's true-peak limiter", "alimiter": "ffmpeg alimiter",
-                 "vinylrip": "Leadertape's true-peak limiter"}      # the same, in plans from before the app's new name
-
-
-def limiter_name(limiter: str) -> str:
-    """A limiter's name, as a report gives it: as a plan saved it, if it's one Leadertape no longer knows."""
-    return LIMITER_NAMES.get(limiter, limiter)
-
-
 def plan_gain(lufs: float, true_peak: float, spec: LoudSpec) -> tuple[float, bool, bool]:
     """(gain in dB, whether a limiter is needed, whether the gain-reduction cap stopped it short).
 

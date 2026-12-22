@@ -4,9 +4,10 @@ No server is needed to call them, so they can be tested on a saved plan (tests/t
 import dataclasses
 from pathlib import Path
 
-from .. import clean, folders, output, track_edges
+from .. import folders, output
 from ..inputs import format_time
 from ..plan import NO_WOW, Plan, relative
+from ..sound_types import CLICK_LEVELS, CRACKLE_LEVELS
 from .jobs import cover_url
 
 PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF
@@ -133,6 +134,7 @@ def plain_mark(plan: Plan, m) -> dict:
 
 def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
     """Up to three places worth listening to the cleanup, in recording time."""
+    from ..sound_code import track_edges      # (first: it loads numpy, one thread at a time)
     import numpy as np
     db = plan.level_db()
     fps = track_edges.FPS
@@ -182,10 +184,10 @@ def plain_cleanup(plan: Plan) -> list[str]:
     """The cleanup and loudness steps in plain words, for the page."""
     out = ["Click repair (only the clicks marked by hand)"] if plan.options.clean and plan.options.clean.declick == "marked" else []
     for s in plan.stages:
-        level = next((k for k, v in clean.clicks.LEVELS.items() if v == s.params.get("k")), "")
+        level = next((k for k, v in CLICK_LEVELS.items() if v == s.params.get("k")), "")
         out.append({
             "declick": f"Click repair ({level or 'custom'})",
-            "decrackle": f"Crackle repair ({next((k for k, v in clean.crackle.LEVELS.items() if v == s.params.get('k')), 'custom')})",
+            "decrackle": f"Crackle repair ({next((k for k, v in CRACKLE_LEVELS.items() if v == s.params.get('k')), 'custom')})",
             "derumble": "Rumble filter (below 20 Hz)",
             "mono_bass": f"Mono bass (below {s.params.get('below_hz', 100):g} Hz)",
             "dehiss": f"Hiss reduction ({s.params.get('nr', 0):g} dB)",
