@@ -313,7 +313,7 @@ ALL_LOOKS = re.compile(r"web/src/(ui|main)\.tsx|web/src/index\.css|web/[^/]+"
 
 def leave_out_looks(config, items):
     """For a pull request's checks (checks.sh): with LEADERTAPE_CHANGED_SINCE=<commit>, the tests marked `looks` run only
-    if one of their files in web/src has changed since it, or they have themselves. Unset, they all run, as on main."""
+    if one of their files in web/src has changed since it, or they have themselves. Unset, they all run, as before a release."""
     import os
     since = os.environ.get("LEADERTAPE_CHANGED_SINCE")
     if not since:

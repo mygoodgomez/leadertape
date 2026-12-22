@@ -120,6 +120,9 @@ From a checkout of `main`, with nothing uncommitted and the identities named:
 1. **Raise the version** in `pyproject.toml`, and write its entry in `CHANGELOG.md` (a `## <version>` heading, then a
    few plain lines for the person updating, under `### New`, `### Improved` and `### Fixed`): it's what the update
    window shows as what's new. Commit both.
+   Then run every test on that commit, those a pull request's checks left out too: the whole suite on this Mac
+   (`LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -n 8`), and, for a clean machine, the checks on GitHub (Actions, Checks,
+   Run workflow, on `main`). A run there whose jobs were only cancelled found no Mac free: it says nothing of the release.
 2. **`mac/release.sh`**, with `LEADERTAPE_APPCAST=https://leadertape.app/appcast.xml` once there's a release in the feed
    (unset for the first, which starts a new feed). Its header says each step. Before building it refuses a version
    tagged before (here or on origin), a build number not higher than the feed's newest (or, without a feed, the newest
