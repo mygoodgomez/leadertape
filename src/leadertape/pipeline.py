@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, checking, clean, encoding, events, inputs, output, paths, recorded,
-               recording_cache, release_info, speed, tagging, wow)
+               recording_cache, release_info, speed, tagging, track_edges, wow)
 from .events import log
 from .inputs import format_length, format_time
 from .plan import Item, Options, Plan, Report
@@ -63,14 +63,14 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     checksum = recording_cache.recording_checksum(src)
     cache = paths.cache_folder(checksum)
     cache.mkdir(parents=True, exist_ok=True)
-    # The level scan (for `checking.recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
+    # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
     scanning = events.meanwhile(recording_cache.recording_scan, src, info, cache, opts.refresh)
 
     # 2. Analysis copy
     log("Analysing the recording…", step="analyse")
     x, env_path, peaks_file = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh)
-    sound = audio.sound_db(x)           # for where tracks and the groove's noise are: without rumble, clicks and pops
-    upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
+    sound = track_edges.sound_db(x)      # for where tracks and the groove's noise are: without rumble, clicks and pops
+    upper = track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)    # and above the groove's rumble, for where fades end
     del x
 
     # 3. Which tracks were recorded
@@ -80,14 +80,14 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
             report.warn(text, kind, items.index(it))
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = audio.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start)
+    segments = track_edges.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start)
     for f in collect_flags(items, segments, sound):
         line = (f"Check the change from “{items[f['index']].title}” to “{items[f['index'] + 1].title}” at "
                 f"{format_length(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]) + ".")
         report.doubt(f["index"], line)
     for i, (it, seg) in enumerate(zip(items, segments)):
         it.segment = seg
-        warning = audio.cut_off_warning(seg)
+        warning = track_edges.cut_off_warning(seg)
         if warning:
             report.warn(f"“{it.title}” {warning}.", "cut_off", i)
             report.cut_off[i] = report.warnings[-1]
@@ -234,7 +234,8 @@ def render(plan: Plan) -> Path:
         warp = plan.time_map(pos - 1)
         with progress.part("encode", pos, cleaned=it.cleaned):
             heard = encoding.encode_track(it, source, start - offset, end - offset, info, opts,
-                                          cache / f"render-{pos:02d}.wav", report, pos - 1, tags, warp=warp, source_at=offset)
+                                          cache / f"render-{pos:02d}.wav", report, pos - 1, tags, warp=warp,
+                                          source_at=offset)
         if heard is not None:
             corrected.setdefault(id(warp.wow), (warp.wow, warp.speed, []))[2].append((start, heard))
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
@@ -350,7 +351,7 @@ class MakeProgress:
             self.took["encode"] += time.monotonic() - t0
 
 
-def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarray) -> list[dict]:
+def collect_flags(items: list[Item], segments: list[track_edges.Segment], db: np.ndarray) -> list[dict]:
     """Split points a person should look at."""
     flagged = []
     for i, (it, seg) in enumerate(zip(items[:-1], segments[:-1])):
@@ -359,7 +360,7 @@ def collect_flags(items: list[Item], segments: list[audio.Segment], db: np.ndarr
         for who, s in ((it, seg), (nxt, segments[i + 1])):
             if abs(s.file_diff) > 6:
                 reasons.append(f"“{who.title}” comes out {abs(s.file_diff):.0f} s {'longer' if s.file_diff > 0 else 'shorter'} "
-                               f"than the release says ({audio.length_vs_release(s)})")
+                               f"than the release says ({track_edges.length_vs_release(s)})")
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged

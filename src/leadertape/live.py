@@ -18,7 +18,7 @@ far under the loudest second so far (`GROOVE_UNDER_DB`). Neither noise is ever a
 `GROOVE_MAX_DB`): a take that starts in the music, or with digital silence (a digital source, such as another
 app's audio), has its music counted as music, and the silence as nothing playing. Hum as loud as the groove's noise makes
 the needle up and the groove sound alike: then gaps read as the needle up, but music is still told apart. A sound counts as music once it's lasted `CONFIRM_S`: a needle drop's thump, the arm
-settling or the needle lift (`audio.TURNTABLE_MAX`) is shorter. The silence before the needle drops, the lead-in
+settling or the needle lift (`track_edges.TURNTABLE_MAX`) is shorter. The silence before the needle drops, the lead-in
 groove and the gap while the record is flipped are never music, so they never make the recording "too quiet".
 **Playing** holds a moment after the music dips (`BETWEEN_HOLD_S`), so a fade doesn't flicker to Between tracks.
 After the music, 20 s of nothing but the groove's noise is the **Run-out** (`RUN_OUT_S`), and so is a locked
@@ -41,7 +41,7 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, sosfilt
 
-from . import audio, levels, macos, rig
+from . import audio, levels, macos, rig, track_edges
 from .inputs import format_length
 
 METER_S = 0.05              # (s) the meters' frames
@@ -55,8 +55,8 @@ STEADY_DB = 3.0             # a second whose 100 ms levels' middle half is withi
                             # music mostly isn't (the top and bottom quarters, left out, are its crackle and dips)
 GROOVE_UNDER_DB = 2 * MUSIC_DB    # once there's been music, the groove's noise is at least this under its loudest second
 LEAD_IN_MAX_S = 60.0        # (s) a "lead-in" longer than this, never far under anything, was steady music taken for it
-CONFIRM_S = audio.TURNTABLE_MAX   # (s) a sound that lasts this long is music, not the turntable
-DIP_S = audio.DIP_LOUD      # (s) the music dipping under its threshold for less than this carries on
+CONFIRM_S = track_edges.TURNTABLE_MAX   # (s) a sound that lasts this long is music, not the turntable
+DIP_S = track_edges.DIP_LOUD      # (s) the music dipping under its threshold for less than this carries on
 DOWN_S = 0.3                # (s) above the interface's noise this long: the needle's down
 UP_S = 1.0                  # (s) back down to it this long: the needle's up
 PLAYING_S = 0.5             # (s) music this long shows as Playing (it only counts as music once confirmed)
@@ -149,7 +149,7 @@ class Take:
         self.block = int(self.sr * BLOCK_S)
         self.frame = self.block // 10
         self.dt = self.block / self.sr        # a block's length (s): BLOCK_S, or within a sample of it
-        filters = {"hp": butter(4, audio.RUMBLE_HZ, "highpass", fs=self.sr, output="sos"),
+        filters = {"hp": butter(4, track_edges.RUMBLE_HZ, "highpass", fs=self.sr, output="sos"),
                    "click": butter(4, 1000.0, "highpass", fs=self.sr, output="sos"),
                    "bass": butter(2, levels.BASS_HZ, "bandpass", fs=self.sr, output="sos"),
                    "treble": butter(4, (2000.0, min(3500.0, 0.45 * self.sr)), "bandpass", fs=self.sr, output="sos")}

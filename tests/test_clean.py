@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError, audio, clean, cli, crackle
+from leadertape import LeadertapeError, audio, clean, cli, crackle, track_edges
 
 
 def parse(argv: list[str]):
@@ -274,10 +274,10 @@ def test_plan_gain(lufs, tp, expect):
 
 
 def test_find_gap_prefers_long_noisy_gap():
-    db = np.full(100 * audio.FPS, -20.0)
-    db[30 * audio.FPS:34 * audio.FPS] = -70.0   # surface noise
-    db[60 * audio.FPS:62 * audio.FPS] = -180.0  # digital silence
-    seg = lambda a, b: audio.Segment(a, b, a, b, None)
+    db = np.full(100 * track_edges.FPS, -20.0)
+    db[30 * track_edges.FPS:34 * track_edges.FPS] = -70.0   # surface noise
+    db[60 * track_edges.FPS:62 * track_edges.FPS] = -180.0  # digital silence
+    seg = lambda a, b: track_edges.Segment(a, b, a, b, None)
     segs = [seg(1, 30), seg(34, 60), seg(62, 99)]
     g = clean.find_gap(segs, 5.0, db)
     assert g == pytest.approx((35.15, 38.85))
@@ -621,7 +621,7 @@ def test_every_stretch_of_groove_noise_is_found_and_a_side_change_splits_its_gap
     """The lead-in, each gap, the run-out; a gap where the needle was off the record gives the run-out before the
     lift and the lead-in after the drop, and says where the side changes. The longest stretch comes first (the gap
     `find_gap` gives), and none is longer than GAP_MAX."""
-    fps = audio.FPS
+    fps = track_edges.FPS
     db = np.full(200 * fps, -20.0)                       # music
     db[0:5 * fps] = -62.0                                # lead-in of side A
     db[60 * fps:64 * fps] = -62.0                        # a gap between two tracks
@@ -629,7 +629,7 @@ def test_every_stretch_of_groove_noise_is_found_and_a_side_change_splits_its_gap
     db[116 * fps:121 * fps] = -100.0                     # ...the needle off the record...
     db[121 * fps:124 * fps] = -60.0                      # ...and side B's lead-in
     db[185 * fps:200 * fps] = -60.0                      # side B's run-out, 15 s
-    seg = lambda a, b: audio.Segment(a, b, a, b, None)
+    seg = lambda a, b: track_edges.Segment(a, b, a, b, None)
     found = clean.noise_map([seg(5, 60), seg(64, 110), seg(124, 185)], 2.0, db)
     assert found.sides == [118.0]                                # (in the needle-up stretch, 116-121 s + 2)
     # Starting 2 s into the recording: the lead-in from 0.3 s after the needle drop, each gap 0.15 s off the music,

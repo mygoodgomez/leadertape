@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from leadertape import audio
+from leadertape import track_edges
 from leadertape.plan import Plan
 from leadertape.server import schemas, views
 
@@ -69,11 +69,11 @@ def test_made_files_of_the_same_name_are_told_apart(plan, tmp_path):
 
 def test_the_places_to_listen(plan, monkeypatch):
     """The intro, then the quietest and the loudest 20 s of the music, never of the gap between the tracks."""
-    db = np.full(int(plan.info["duration"] * audio.FPS), -20.0)
+    db = np.full(int(plan.info["duration"] * track_edges.FPS), -20.0)
     second = plan.items[1].segment.music_start
-    db[int(61 * audio.FPS):int(second * audio.FPS)] = -80           # the gap: quieter than any music
-    db[int(10 * audio.FPS):int(30 * audio.FPS)] = -40
-    db[int((second + 10) * audio.FPS):int((second + 30) * audio.FPS)] = -5
+    db[int(61 * track_edges.FPS):int(second * track_edges.FPS)] = -80           # the gap: quieter than any music
+    db[int(10 * track_edges.FPS):int(30 * track_edges.FPS)] = -40
+    db[int((second + 10) * track_edges.FPS):int((second + 30) * track_edges.FPS)] = -5
     monkeypatch.setattr(Plan, "level_db", lambda self: db)
     spots = {s["label"]: s for s in views.listening_spots(plan)}
     assert list(spots) == ["The intro", "The quietest passage", "The loudest part"]

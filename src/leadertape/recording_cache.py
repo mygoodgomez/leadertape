@@ -1,6 +1,7 @@
-"""What's worked out from a recording once and kept: its checksum, which names its cache's folder (kept in memory, for this
-process); and in that folder, its analysis copy, its waveform's peaks and its level scan. The checksum, and the copy with
-its peaks, are made by one thread at a time (`one_at_a_time`): another that asks meanwhile waits, then finds them made.
+"""What's worked out from a recording once and kept: its checksum, which names its cache's folder (kept in memory, for
+this process); and in that folder, its analysis copy, its waveform's peaks and its level scan. The checksum, and the
+copy with its peaks, are made by one thread at a time (`one_at_a_time`): another that asks meanwhile waits, then finds
+them made.
 """
 
 import tempfile

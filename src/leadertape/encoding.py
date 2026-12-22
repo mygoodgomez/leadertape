@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clean, events, output, tagging, wow
+from . import LeadertapeError, audio, clean, events, output, tagging, track_edges, wow
 from .plan import Item, Options, Report
 
 
@@ -66,9 +66,9 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
                  duration=end - start)
     # An edge set by hand may be inside the music: fade it anyway, so the cut doesn't click.
     if it.trim_in is not None:
-        fades["fade_in"] = max(fades["fade_in"], audio.PAD)
+        fades["fade_in"] = max(fades["fade_in"], track_edges.PAD)
     if it.trim_out is not None:
-        fades["fade_out"] = max(fades["fade_out"], audio.PAD)
+        fades["fade_out"] = max(fades["fade_out"], track_edges.PAD)
     rate = output.lossless_rate(spec.rate, info["sample_rate"])
     metadata = tagging.ffmpeg_metadata(tags)
 

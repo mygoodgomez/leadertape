@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError, audio, links, musicbrainz, paths, recorded, recording_cache, release_info, search
+from . import LeadertapeError, links, musicbrainz, paths, recorded, recording_cache, release_info, search, track_edges
 from .events import log
 from .metadata import Release
 from .services import Services
@@ -59,7 +59,7 @@ def sound(recording: Path, start: float):
     cache = paths.cache_folder(recording_cache.recording_checksum(recording))
     cache.mkdir(parents=True, exist_ok=True)
     x, _, _ = recording_cache.analysis_copy(recording.resolve(), cache, start)
-    return audio.sound_db(x)
+    return track_edges.sound_db(x)
 
 
 def side(position: str) -> str:

@@ -1,5 +1,5 @@
-"""Finding the release for a tracklist: read from its link, or looked up in the catalogs (`services`), or, when none has it,
-made from the tracklist itself. Nothing here needs the recording.
+"""Finding the release for a tracklist: read from its link, or looked up in the catalogs (`services`), or, when none has
+it, made from the tracklist itself. Nothing here needs the recording.
 """
 
 import copy

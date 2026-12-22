@@ -4,7 +4,7 @@ No server is needed to call them, so they can be tested on a saved plan (tests/t
 import dataclasses
 from pathlib import Path
 
-from .. import audio, clean, folders, output
+from .. import clean, folders, output, track_edges
 from ..inputs import format_time
 from ..plan import NO_WOW, Plan, relative
 from .jobs import cover_url
@@ -135,7 +135,7 @@ def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
     """Up to three places worth listening to the cleanup, in recording time."""
     import numpy as np
     db = plan.level_db()
-    fps = audio.FPS
+    fps = track_edges.FPS
     out = []
     first = plan.items[0].segment
     out.append({"label": "The intro", "start": plan.offset + max(0.0, first.music_start - 1)})
