@@ -137,12 +137,15 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     cleanup = page.locator("#cleanup")
     inspector = page.get_by_role("complementary", name="Inspector")
     expect(cleanup).to_be_visible()
-    # A quick save doesn't blink the waveform's title bar to "Saving" and back. (The chip `analysed` waits for can
+    # A quick save doesn't blink the waveform's title bar to "Saving" and back: it's said only of one that has taken
+    # 0.4 s, as a busy machine's may (so how long each had taken by then is noted). (The chip `analysed` waits for can
     # come before the waveform's box, so the box is waited for too: the script needs its heading.)
     expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
-    page.evaluate("""() => { window.barSaw = [];
+    page.evaluate("""() => { window.barSaw = []; let sent = null;
+      const { fetch } = window;
+      window.fetch = (...asked) => { if (asked[1]?.method === 'PATCH') sent = performance.now(); return fetch(...asked); };
       const bar = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Recording').parentElement;
-      new MutationObserver(() => window.barSaw.push(bar.textContent)).observe(bar, { subtree: true, childList: true, characterData: true }); }""")
+      new MutationObserver(() => window.barSaw.push([bar.textContent, performance.now() - sent])).observe(bar, { subtree: true, childList: true, characterData: true }); }""")
     volume = cleanup.get_by_role("combobox", name="Volume")
     # Where the EQ's box is in the inspector, however far the inspector is scrolled.
     eq_at = lambda: page.locator("#eq").evaluate(
@@ -154,7 +157,8 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     pick(page, volume, "Loudness")
     lufs = cleanup.get_by_label("LUFS")
     expect(lufs).to_be_visible(timeout=10_000)
-    assert not [t for t in page.evaluate("window.barSaw") if "Saving" in t]
+    saw = page.evaluate("window.barSaw")
+    assert not [(t, after) for t, after in saw if "Saving" in t and after < 399], saw
     for width in widths:
         resize(page, width)
         assert inspector.bounding_box()["width"] == 300, width

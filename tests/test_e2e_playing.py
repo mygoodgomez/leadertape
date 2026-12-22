@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from e2e import AUDIO, AWAY, ON_A_RUNNER, RECORDING, analysed, choose, cursor, files_box, made, shoot
+from e2e import AUDIO, AWAY, FRAMES_BY_TIMER, ON_A_RUNNER, RECORDING, analysed, choose, cursor, files_box, made, shoot
 
 
 @pytest.mark.looks("Files.tsx", "Review.tsx")
@@ -208,6 +208,7 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
     sound sent from an <audio> element into the page's audio graph stopped for a quarter of a second, a third of a
     second into each stretch.) A second click, on a stretch of its own, the same."""
     from playwright.sync_api import expect
+    page.add_init_script(FRAMES_BY_TIMER)
     page.goto(server)
     choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
@@ -259,6 +260,7 @@ def test_a_made_file_plays_on_without_stopping_in_the_browser(server, page):
     still for a quarter of a second, a third of a second after it started: see the test before. A made file plays
     straight out.)"""
     from playwright.sync_api import expect
+    page.add_init_script(FRAMES_BY_TIMER)
     made(page, server)
     files = files_box(page)
 

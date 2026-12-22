@@ -457,20 +457,23 @@ const NOTICES: { kind: Exclude<keyof NotifySettings, "on">; label: string; examp
 function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: NotifySettings) => void }) {
   const flag = s.notify_off_by_flag;       // started with --no-notify: nothing here can be changed
   const on = s.notify.on;
-  const [test, setTest] = useState<{ sending: boolean; said: string | null }>({ sending: false, said: null });
+  const [test, setTest] = useState<{ sending: boolean; sent: boolean; problem: string | null }>({ sending: false, sent: false, problem: null });
   const [allowed, askPerson] = useNotificationsAllowed();
   // System Settings' Notifications, in the words of this Mac's macOS (systemSettings.ts); null on one that isn't a Mac.
   const where = useSystemSettings()?.notifications.words;
+  // (Worked out as it's drawn, not as it's sent: where to look may be known only after.)
+  const said = !test.sent ? test.problem
+    : !where ? "Sent."
+    : host.native ? `Sent. If nothing appeared, look in ${where} › Leadertape.`
+    : `Sent. If nothing appeared, look in ${where}: Leadertape's are listed under Script Editor.`;
 
   async function sendTest() {
-    setTest({ sending: true, said: null });
+    setTest({ sending: true, sent: false, problem: null });
     try {
       await api.testNotification();
-      setTest({ sending: false, said: !where ? "Sent."
-        : host.native ? `Sent. If nothing appeared, look in ${where} › Leadertape.`
-        : `Sent. If nothing appeared, look in ${where}: Leadertape's are listed under Script Editor.` });
+      setTest({ sending: false, sent: true, problem: null });
     } catch (e) {
-      setTest({ sending: false, said: problem(e) });
+      setTest({ sending: false, sent: false, problem: problem(e) });
     }
   }
 
@@ -503,7 +506,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
                 ))}
               </ul>
             </Row>
-            <Row label="Test" hint={test.said ?? (host.native
+            <Row label="Test" hint={said ?? (host.native
               ? "Sends one now, whichever are switched on and even with Leadertape in front, to check that macOS shows them."
               : "Sends one now, whichever are switched on, to check that macOS shows them.")}>
               <Button variant="secondary" busy={test.sending} disabled={test.sending} onClick={sendTest}>

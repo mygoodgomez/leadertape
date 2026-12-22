@@ -60,9 +60,12 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
         expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
         assert kept() is None
         page.get_by_role("combobox", name="Interface").click()
-        page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
-        expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
+        # Kept once the page's save is answered. ("Measure again" is there from before the choice: no sign of it.)
+        with page.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "PUT") as put:
+            page.get_by_role("option", name=re.compile(r"^Test input"), selected=True).click()
+        assert put.value.ok, put.value.text()
         assert kept() == "Test input"
+        expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # still listening
         page.goto(record_server + "#/rips")                       # left: it stops
         until_idle(page, record_server, 4)
 

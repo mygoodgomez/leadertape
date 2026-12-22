@@ -381,6 +381,9 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     with page.expect_response(is_edit, timeout=10_000):
         page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
     expect(listed).to_have_accessible_name("1 marked by hand")
+    # Listed with its × once the page has its answer (it's counted before): until then its flag, being looked for, has
+    # none, and the pointer has to move on the flag to show it.
+    expect(page.get_by_role("button", name=re.compile(r"^Remove the mark at \d+:\d\d\.\d\d$"))).to_be_visible()
     [m] = plan()["marks"]
     x = box["x"] + box["width"] * ((m["found"] if m["found"] is not None else m["at"]) - (end - 10)) / 20
     remove = page.get_by_role("button", name="Remove this mark")

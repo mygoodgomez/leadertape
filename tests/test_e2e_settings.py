@@ -80,8 +80,11 @@ def test_settings_and_offline(server, page):
     # With the server unreachable, a banner says so; it goes when the server answers again.
     page.route("**/api/**", lambda route: route.abort())
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
-    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
+    # Before the next click: the banner moves the page down as it comes, and a click it comes in the middle of (after
+    # the press, before the release) lands on nothing.
     expect(page.get_by_role("status").filter(has_text="isn't running")).to_be_visible(timeout=10_000)
+    page.get_by_role("navigation", name="Settings").get_by_role("link", name="Cleanup").click()
+    expect(page).to_have_url(re.compile(r"#/settings/cleanup$"))
     shoot(page, "6-offline")
     expect(page.get_by_text("Leadertape isn't running")).to_have_count(1)   # the banner, not the page too
     page.unroute("**/api/**")
