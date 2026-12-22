@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from ... import LeadertapeError, inputs, output, pipeline, reporting
+from ... import LeadertapeError, inputs, output, recording_cache, reporting, waveform
 from ...plan import Plan
 from .. import schemas
 from ..jobs import FilesThere, cover_url
@@ -76,19 +76,19 @@ def add(app: FastAPI, shared: Shared) -> None:
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
         track = [f for f in plan.items[i].files.values() if f.exists()]
-        peaks = pipeline.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
-        data, noise = pipeline.waveform_for_page(peaks, [])
+        peaks = waveform.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
+        data, noise = waveform.waveform_for_page(peaks, [])
         return Response(data, media_type="application/octet-stream", headers={
-            "X-Peaks-Per-Second": str(pipeline.PEAKS_PER_SECOND), "X-Peaks-Offset": "0",
-            "X-Peaks-Range-Db": str(pipeline.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
+            "X-Peaks-Per-Second": str(recording_cache.PEAKS_PER_SECOND), "X-Peaks-Offset": "0",
+            "X-Peaks-Range-Db": str(waveform.PEAK_DB_RANGE), "X-Peaks-Noise-Db": str(noise),
             "Cache-Control": "no-cache"})
 
     def levels_of(job_id: str, plan: Plan, i: int, p: Path, track: list[Path]) -> Response:
-        """A made file's levels for its play button's meter (pipeline.meter_levels): int8 dB, low, mid and high,
+        """A made file's levels for its play button's meter (waveform.meter_levels): int8 dB, low, mid and high,
         X-Levels-Per-Second frames a second from the file's start. Kept as its peaks are, one for a track's formats."""
-        levels = pipeline.made_levels(p, track, plan.cache / f"made-levels-{job_id}-{i:03d}.npz")
+        levels = waveform.made_levels(p, track, plan.cache / f"made-levels-{job_id}-{i:03d}.npz")
         return Response(levels.tobytes(), media_type="application/octet-stream", headers={
-            "X-Levels-Per-Second": str(pipeline.METER_PER_SECOND), "Cache-Control": "no-cache"})
+            "X-Levels-Per-Second": str(waveform.METER_PER_SECOND), "Cache-Control": "no-cache"})
 
     @app.get("/api/jobs/{job_id}/files/{name}/levels")
     def job_file_levels(job_id: str, name: str):

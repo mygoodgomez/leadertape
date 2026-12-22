@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import (LeadertapeError, archive, art, audio, clean, events, fitting, folders, inputs, links, metadata, migrate,
-               paths, pipeline)
+               paths, pipeline, recording_cache)
 from .. import tracklist as leadertape_tracklist
 from ..clean import CleanSpec, LoudSpec
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
@@ -524,10 +524,10 @@ class JobManager:
     def _read_checksum(self, job_id: str, recording: Path) -> None:
         """Read the recording's checksum, in a thread of its own (a recording can be gigabytes), and keep it on the
         rip, if it still has that recording by then. ID'ing tracks needs it too, and waits for this read rather than
-        reading the file again (`pipeline.recording_checksum`)."""
+        reading the file again (`recording_cache.recording_checksum`)."""
         def read() -> None:
             try:
-                checksum = pipeline.recording_checksum(recording)
+                checksum = recording_cache.recording_checksum(recording)
             except OSError:                 # gone already: the rip says so (`missing`)
                 return
             with self.lock:
@@ -794,7 +794,7 @@ class JobManager:
         with allowed(found.parent, self.files.app):
             if not found.is_file():
                 raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
-            checksum = pipeline.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
+            checksum = recording_cache.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
         if known and checksum != known:
             # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
             # recording went before it was read: then it's taken as it is.

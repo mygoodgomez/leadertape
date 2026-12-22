@@ -59,7 +59,7 @@ def cache_folder(checksum: str) -> Path:
 
 def analysis_files(cache: Path, start: float) -> tuple[Path, Path]:
     """A recording's analysis copy from `start`, and its waveform's peaks, in its `cache` folder (see
-    `pipeline.analysis_copy`)."""
+    `recording_cache.analysis_copy`)."""
     return cache / f"analysis-{start:.3f}.npy", cache / f"peaks-{start:.3f}.npy"
 
 

@@ -291,12 +291,12 @@ class Plan:
         return self._cached(peaks_only=True)[2]
 
     def _cached(self, peaks_only: bool):
-        from . import pipeline
+        from . import recording_cache             # (only when it's asked for: reading a plan doesn't need it)
         wanted = self.peaks_file if peaks_only else self.analysis_file
         if not (wanted and wanted.exists()) and not self.recording.is_file():
             raise LeadertapeError(f"Can't find “{self.recording.name}”.")
         self.cache.mkdir(parents=True, exist_ok=True)
-        return pipeline.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
+        return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
 
     def level_db(self) -> np.ndarray:
         return audio.level_db(self.analysis())

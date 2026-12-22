@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import LeadertapeError, audio, links, musicbrainz, paths, pipeline, recorded, search
+from . import LeadertapeError, audio, links, musicbrainz, paths, pipeline, recorded, recording_cache, search
 from .events import log
 from .metadata import Release
 from .services import Services
@@ -56,9 +56,9 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
 
 def sound(recording: Path, start: float):
     """The recording's level, as ID tracks reads it (its analysis copy, kept in the cache for ID tracks too)."""
-    cache = paths.cache_folder(pipeline.recording_checksum(recording))
+    cache = paths.cache_folder(recording_cache.recording_checksum(recording))
     cache.mkdir(parents=True, exist_ok=True)
-    x, _, _ = pipeline.analysis_copy(recording.resolve(), cache, start)
+    x, _, _ = recording_cache.analysis_copy(recording.resolve(), cache, start)
     return audio.sound_db(x)
 
 

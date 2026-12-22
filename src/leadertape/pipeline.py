@@ -7,10 +7,7 @@ the web app shows the plan for review in between.
 
 import contextlib
 import copy
-import json
 import re
-import tempfile
-import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,14 +17,13 @@ from pathlib import Path
 import numpy as np
 
 from . import (LeadertapeError, archive, art, audio, clean, discogs, events, genres, inputs, levels, links, metadata,
-               output, paths, recorded, rig, speed, tagging, tracklist, wow)
+               output, paths, recorded, recording_cache, rig, speed, tagging, tracklist, wow)
 from .events import log
 from .inputs import format_length, format_time
 from .plan import NO_GENRE, Item, Options, Plan, Report
 from .reporting import render_report
 from .services import Services  # noqa: F401  (Options is part of this module's API)
 
-PEAKS_PER_SECOND = 100
 RESULT_FIELDS = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter",
                  "limiting_db", "cap_hit")      # an Item's fields that render fills in
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
@@ -88,15 +84,15 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     # (Under the checksum's step, so the release's step keeps saying where the release was found.)
     log("Checksumming the recording…", step="checksum")
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
-    checksum = recording_checksum(src)
+    checksum = recording_cache.recording_checksum(src)
     cache = paths.cache_folder(checksum)
     cache.mkdir(parents=True, exist_ok=True)
     # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
-    scanning = events.meanwhile(recording_scan, src, info, cache, opts.refresh)
+    scanning = events.meanwhile(recording_cache.recording_scan, src, info, cache, opts.refresh)
 
     # 2. Analysis copy
     log("Analysing the recording…", step="analyse")
-    x, env_path, peaks_file = analysis_copy(src, cache, opts.start, opts.refresh)
+    x, env_path, peaks_file = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh)
     sound = audio.sound_db(x)           # for where tracks and the groove's noise are: without rumble, clicks and pops
     upper = audio.sound_db(x, cutoff=audio.FADE_HZ)    # and above the groove's rumble, for where fades end
     del x
@@ -148,17 +144,6 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         log(f"  {text}")
         report.notes.append(text)
     return plan
-
-
-def recording_scan(src: Path, info: dict, cache: Path, refresh: bool = False) -> levels.Levels:
-    """The recording's level scan (`levels.scan`), kept in its `cache` (or kept there already, as the recorder
-    keeps a take's)."""
-    path = cache / "levels.npz"
-    lv = levels.Levels.load(path) if path.exists() and not refresh else None
-    if lv is None:
-        lv = levels.scan(src, info["sample_rate"], info["channels"])
-        lv.save(path)
-    return lv
 
 
 def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,
@@ -357,171 +342,6 @@ def recorded_tracks(items: list[Item], groups: list[Group], db: np.ndarray, repo
 
 def label(it: Item) -> str:
     return f"{it.track.position} {it.title}" if it.track and it.track.position else f"“{it.title}”"
-
-
-_checksums: dict[tuple[Path, int, int], str] = {}     # (recording, size, mtime) → its checksum, in this process
-_busy: dict[Path, threading.Lock] = {}                 # a recording or analysis copy being read or made → its lock
-_busy_lock = threading.Lock()
-
-
-@contextmanager
-def one_at_a_time(key: Path) -> Iterator[None]:
-    """Only one thread at a time works on `key`: the others wait, then find its result made."""
-    with _busy_lock:
-        lock = _busy.setdefault(key, threading.Lock())
-    with lock:
-        yield
-
-
-def recording_checksum(src: Path) -> str:
-    """The recording's sha256, which names its cache. Read once while it stays the same size and age, so asking
-    for its waveform before Find tracks, and Find tracks after, don't each read the whole file."""
-    src = src.resolve()
-    with one_at_a_time(src):
-        st = src.stat()
-        key = (src, st.st_size, st.st_mtime_ns)
-        if key not in _checksums:
-            _checksums[key] = inputs.sha256(src)
-        return _checksums[key]
-
-
-def save_whole(path: Path, write) -> None:
-    """`write(f)` into a file that becomes `path` only once it's all written: a reader never finds half a file."""
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as f:
-        tmp = Path(f.name)
-        try:
-            write(f)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-    tmp.replace(path)
-
-
-def save_array(path: Path, x: np.ndarray) -> None:
-    """np.save, all at once (see save_whole)."""
-    save_whole(path, lambda f: np.save(f, x))
-
-
-def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
-                  peaks_only: bool = False) -> tuple[np.ndarray | None, Path, Path]:
-    """The recording's analysis copy (mono, ANALYSIS_SR, from `start`) and its waveform's peaks, made from it,
-    kept in its `cache`: (the copy, its file, the peaks' file). Made once, one at a time, so the waveform asked
-    for before Find tracks is the one Find tracks keeps, and isn't made twice. `peaks_only`: the copy isn't
-    wanted (None), only the peaks' file, made if it isn't there."""
-    env_path, peaks_file = paths.analysis_files(cache, start)
-    with one_at_a_time(env_path):
-        if peaks_only and peaks_file.exists() and not refresh:
-            return None, env_path, peaks_file
-        if env_path.exists() and not refresh:
-            x = np.load(env_path)
-        else:
-            x = audio.decode_mono(src, start=start)
-            save_array(env_path, x)
-        if not peaks_file.exists() or refresh:
-            save_array(peaks_file, waveform_peaks(x))
-    return x, env_path, peaks_file
-
-
-def recording_peaks(src: Path, start: float = 0.0) -> Path:
-    """The file of the waveform's peaks of a recording whose tracks aren't found yet: the ones `analyse` keeps,
-    made by it the same way and kept in the same place, so the waveform doesn't change when the tracks are found
-    and Find tracks doesn't make them again. Made on the first ask, which for a long recording takes a while."""
-    cache = paths.cache_folder(recording_checksum(src))
-    cache.mkdir(parents=True, exist_ok=True)
-    return analysis_copy(src.resolve(), cache, start, peaks_only=True)[2]
-
-
-def made_peaks(src: Path, track: list[Path], kept: Path) -> np.ndarray:
-    """The waveform's peaks of `src`, a made file, kept in `kept` (see `made_kept`)."""
-    return made_kept(track, kept, lambda: waveform_peaks(audio.decode_mono(src)))
-
-
-def made_levels(src: Path, track: list[Path], kept: Path) -> np.ndarray:
-    """The meter's levels of `src`, a made file, kept in `kept` (see `made_kept` and `meter_levels`)."""
-    return made_kept(track, kept, lambda: meter_levels(audio.decode_mono(src, sr=METER_SR), METER_SR))
-
-
-def made_kept(track: list[Path], kept: Path, work_out) -> np.ndarray:
-    """What `work_out()` works out from a made file, kept in `kept` with a stamp of every file of its track
-    (`track`) as they are now: a track's formats share it, and a file made again (a new time) has it worked out
-    again. The stamp is taken before the file is read, so a file read while it was still being written is read
-    again."""
-    stamp = inputs.sha256_text(json.dumps(sorted((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in track)))
-    with one_at_a_time(kept):
-        if kept.exists():
-            with contextlib.suppress(OSError, ValueError, KeyError), np.load(kept) as saved:
-                if str(saved["stamp"]) == stamp:
-                    return saved["data"]
-        data = work_out()
-        kept.parent.mkdir(parents=True, exist_ok=True)
-        save_whole(kept, lambda f: np.savez(f, data=data, stamp=np.array(stamp)))
-        return data
-
-
-def waveform_peaks(x: np.ndarray, sr: int = audio.ANALYSIS_SR) -> np.ndarray:
-    """(n, 2) float16 min and max per 1/PEAKS_PER_SECOND s, for drawing the waveform."""
-    hop = sr // PEAKS_PER_SECOND
-    n = len(x) // hop
-    frames = x[: n * hop].reshape(n, hop)
-    return np.stack([frames.min(axis=1), frames.max(axis=1)], axis=1).astype(np.float16)
-
-
-PEAK_DB_RANGE = 96.0     # the page gets each peak as a level in dB, down to this far below full scale
-
-
-def waveform_for_page(peaks: np.ndarray, gaps: list[tuple[float, float]]) -> tuple[bytes, float]:
-    """The peaks as the page draws them: int8 (min, max) pairs, each a level in dB (0 is −96 dB or
-    less, ±127 full scale, with the sample's sign), so a fade keeps its shape down to the noise. And the
-    surface noise's peak level (dB): the median in `gaps` (s, analysed audio; the stretches between
-    tracks' music), else the quietest half-second that isn't digital silence."""
-    p = peaks.astype(np.float32)
-    db = 20 * np.log10(np.maximum(np.abs(p), 1e-9))
-    code = np.sign(p) * np.round(127 * np.clip((db + PEAK_DB_RANGE) / PEAK_DB_RANGE, 0, 1))
-    level = db.max(axis=1)
-    quiet = np.concatenate([level[int(a * PEAKS_PER_SECOND):int(b * PEAKS_PER_SECOND)] for a, b in gaps] or [np.empty(0)])
-    quiet = quiet[quiet > -PEAK_DB_RANGE]
-    if len(quiet) >= PEAKS_PER_SECOND // 2:
-        noise = float(np.median(quiet))
-    else:
-        half = PEAKS_PER_SECOND // 2
-        smooth = np.convolve(level, np.ones(half) / half, mode="valid") if len(level) >= half else level
-        audible = smooth[smooth > -PEAK_DB_RANGE]
-        noise = float(audible.min()) if len(audible) else -PEAK_DB_RANGE
-    return code.astype(np.int8).tobytes(), round(noise, 1)
-
-
-# A made file's play button is a meter of it (the page's Meter.tsx): three bars, low, mid and high, each the energy of
-# its band of an AnalyserNode's spectrum. A made file plays on an <audio> element of its own, outside the page's
-# audio graph (in WebKit an element sent into the graph stands still for a moment a third of a second after it
-# starts), so the page has no analyser of it: the spectrum is worked out here instead, as an analyser has it, a
-# frame every 1/METER_PER_SECOND s, and the page shows the frame where the file has got to.
-METER_BANDS = ((40, 250), (250, 2000), (2000, 12000))      # Hz: Meter.tsx's
-METER_SR = 44100                                           # the rate the file's read at: room above the top band
-METER_FFT = 2048                                           # the page's analysers' size
-METER_PER_SECOND = 20
-
-
-def meter_levels(x: np.ndarray, sr: int) -> np.ndarray:
-    """(n, 3) int8: each band's energy in dB, rounded, from 0 down to −127 (−127 is that or quieter), at every
-    1/METER_PER_SECOND s of `x` (mono) from its start: frame i is at i/METER_PER_SECOND s. As Meter.tsx sums an
-    AnalyserNode's bins (Web Audio's definition: the METER_FFT samples up to then, under a Blackman window,
-    transformed and divided by their number), without the analyser's smoothing from one look to the next. A frame
-    near the start counts the silence before it."""
-    n, hop = METER_FFT, sr // METER_PER_SECOND
-    k = np.arange(n)
-    window = 0.42 - 0.5 * np.cos(2 * np.pi * k / n) + 0.08 * np.cos(4 * np.pi * k / n)
-    per_bin = sr / n
-    bins = [(int(np.ceil(lo / per_bin)), int(min(hi / per_bin, n // 2 - 1))) for lo, hi in METER_BANDS]
-    frames = len(x) // hop + 1
-    padded = np.concatenate([np.zeros(n, np.float32), x.astype(np.float32)])
-    out = np.empty((frames, len(METER_BANDS)), np.int8)
-    for first in range(0, frames, 1000):                        # a thousand frames at a time: a long file's fine
-        ends = np.arange(first, min(first + 1000, frames)) * hop + n
-        chunk = padded[ends[:, None] - n + k[None, :]] * window
-        power = np.abs(np.fft.rfft(chunk, axis=1) / n) ** 2
-        db = 10 * np.log10(np.maximum(np.stack([power[:, a:b + 1].sum(axis=1) for a, b in bins], axis=1), 1e-30))
-        out[first:first + len(ends)] = np.clip(np.round(db), -127, 0).astype(np.int8)
-    return out
 
 
 def render(plan: Plan) -> Path:
