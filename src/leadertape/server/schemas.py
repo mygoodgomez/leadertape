@@ -16,6 +16,7 @@ Status = Literal["new", "recording", "recorded", "queued", "analysing", "review"
 Stage = Literal["analyse", "render"]
 Preset = Literal["none", "light", "standard", "heavy"]
 Level = Literal["gentle", "normal", "strong"]
+ClickLevel = Literal["marked", "gentle", "normal", "strong"]     # "marked": only the clicks marked by hand
 Variant = Literal["original", "cleaned", "removed"]
 EventKind = Literal["stage", "step", "log", "warning", "error", "made"]
 Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
@@ -36,15 +37,16 @@ class Out(BaseModel):
 
 class CleanupEdit(BaseModel):
     derumble: bool = False
-    declick: Level | None = None
+    declick: ClickLevel | None = None
     decrackle: Level | None = None
-    dehiss: float | None = None                 # dB, 3–12
+    dehiss: float | None = None                 # dB, clean.DEHISS_DB
     mono_bass: float | None = None              # Hz, 40–300
     tracks: list[int] | None = None             # positions to clean (1 = first); None = all
 
     def spec(self) -> clean.CleanSpec | None:
-        if self.dehiss is not None and not 3 <= self.dehiss <= 12:
-            raise LeadertapeError("Hiss reduction takes 3 to 12 dB.")
+        lo, hi = clean.DEHISS_DB
+        if self.dehiss is not None and not lo <= self.dehiss <= hi:
+            raise LeadertapeError(f"Hiss reduction takes {lo:g} to {hi:g} dB.")
         clean.check_mono_bass(self.mono_bass)
         spec = clean.CleanSpec(derumble=self.derumble, declick=self.declick, decrackle=self.decrackle,
                                dehiss=self.dehiss, mono_bass=self.mono_bass,
@@ -111,6 +113,13 @@ class TrimEdit(BaseModel):
     end: float | None = None
 
 
+class MarkEdit(BaseModel):
+    """A click marked on Review: where (s, recording), and the stretch to look for it in (s, recording), which the
+    page works out from how it was marked."""
+    at: float
+    search: list[float] = Field(min_length=2, max_length=2)
+
+
 class PlanEdit(BaseModel):
     splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
@@ -123,6 +132,8 @@ class PlanEdit(BaseModel):
     speed: bool | None = None                   # given: correct the turntable's speed (refused when it was right)
     output: OutputEdit | None = None            # given: the new formats, level and names
     covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
+    mark: MarkEdit | None = None                # a click marked by hand, to look for and clean
+    unmark: list[float] = []                    # marks to take off, by where they were made (s, recording)
 
 
 class NotifyEdit(BaseModel):
@@ -739,7 +750,7 @@ class PlanRelease(Out):
 
 class CleanSettings(Out):
     derumble: bool
-    declick: Level | None
+    declick: ClickLevel | None
     decrackle: Level | None
     dehiss: float | None
     mono_bass: float | None
@@ -794,6 +805,15 @@ class PlanFolder(Out):
     file: str | None                 # the first of its files still there, as PlanTrack.file names them
 
 
+class PlanMark(Out):
+    """A click marked by hand."""
+    at: float                        # where it was marked (s, recording)
+    search: list[float]              # the stretch it was looked for in (s, recording): from, to
+    found: float | None              # where the click found there peaks (s, recording); null: nothing stood out
+    track: int | None                # the track it's in (index); null: outside the tracks
+    joined: bool = False             # (on the edit that made it) it found a click another mark had: none was added
+
+
 class Plan(Out):
     """What the page shows about a rip's plan (and, after rendering, the results)."""
     recording: str
@@ -816,6 +836,7 @@ class Plan(Out):
     folder: str                      # where the files go, or went when they were made
     folders: list[PlanFolder]        # the folders in it, when the releases have one each; else just `folder`
     settings: PlanSettings
+    marks: list[PlanMark]            # clicks marked by hand, in order
 
 
 class ReportRelease(Out):

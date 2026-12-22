@@ -239,3 +239,110 @@ def test_kick_attacks_and_hats_are_left_alone(sr):
             assert not changed, f"kicks at {changed} s (stretch {seed}, {level}) had their first millisecond changed"
             hit = [j / sr for j in hats if not np.array_equal(y[:, j:j + int(0.04 * sr)], x[:, j:j + int(0.04 * sr)])]
             assert not hit, f"hats at {hit} s (stretch {seed}, {level}) were changed"
+
+
+# --- a click the person marks -------------------------------------------------------------------------------
+
+def kicks_and_tones(sr: int, seed: int) -> tuple[np.ndarray, list[int]]:
+    """Decrackle's tones and groove noise (test_crackle.groove_music) with a kick every half second: a sine falling
+    from 460 to 60 Hz in about 20 ms that fades out, with no beater click. And where each starts."""
+    from test_crackle import groove_music
+    x, _, _ = groove_music(sr, seed, drums=False)
+    drums, starts = np.zeros(x.shape[1]), []
+    for o in np.arange(0.5, 7.4, 0.5):
+        i, k = int(o * sr), int(0.3 * sr)
+        tt = np.arange(k) / sr
+        envelope = np.exp(-tt / 0.08) * np.minimum(1, (0.3 - tt) / 0.05)
+        drums[i:i + k] += 0.5 * np.sin(2 * np.pi * np.cumsum(60 + 400 * np.exp(-tt / 0.008)) / sr) * envelope
+        starts.append(i)
+    return x + drums, starts
+
+
+def marked(dirty: np.ndarray, sr: int, search: tuple[int, int]) -> tuple[np.ndarray, clicks.Marked | None]:
+    """dirty with the click marked in `search` (samples) found and repaired, as the cleanup does it: found in the
+    stretch with CONTEXT either side, repaired from its window with CONTEXT either side."""
+    ctx = int(clicks.CONTEXT * sr)
+    lo = max(0, search[0] - ctx)
+    found = clicks.find_marked(dirty[:, lo:search[1] + ctx], sr, lo, search)
+    if found is None:
+        return dirty, None
+    out = dirty.copy()
+    a = found.start - ctx
+    out[:, found.start:found.end] = clicks.repair_marked(dirty[:, a:found.end + ctx], sr, a, found)
+    return out, found
+
+
+def down_db(before: np.ndarray, after: np.ndarray, clean: np.ndarray, at: slice) -> float:
+    """How far what was added to `clean` at `at` came down (dB)."""
+    return float(10 * np.log10(np.sum((before[:, at] - clean[:, at]) ** 2) / np.sum((after[:, at] - clean[:, at]) ** 2)))
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_big_pop_on_a_kick_is_left_by_declick_and_cleaned_by_a_mark(sr):
+    """A big pop 1 to 3 ms into a kick: declick leaves it, keeping off the kick. Marked with a key press 0.25 s after
+    it, it's found (within a millisecond of it) and taken down, at least 12 dB from 2 ms in and 5 dB at 1 ms, where
+    the window it's split in reaches the kick's start; the kick's first millisecond changes by 25 dB under its own
+    level at most."""
+    for seed in (0, 10, 20, 30):
+        x, kicks = kicks_and_tones(sr, seed)
+        for offset_ms, least in ((1, 5), (2, 12), (3, 12)):
+            k = kicks[4]
+            at = k + int(offset_ms / 1000 * sr)
+            pop = big_pop(sr, seed)
+            dirty = x.copy()
+            dirty[0, at:at + len(pop)] += pop
+            dirty[1, at:at + len(pop)] += 0.8 * pop
+            near = slice(at - int(0.002 * sr), at + int(0.006 * sr))
+            if seed == 0:
+                y, _ = clicks.repair(dirty.astype(np.float32), sr, clicks.LEVELS["normal"])
+                assert down_db(dirty, y.astype(np.float64), x, near) < 0.5, f"declick took the pop {offset_ms} ms in"
+            press = at + int(0.25 * sr)
+            y, found = marked(dirty, sr, (press - int(0.6 * sr), press + int(0.1 * sr)))
+            assert found and abs(found.peak - at) < 0.001 * sr, (seed, offset_ms)
+            assert down_db(dirty, y, x, near) >= least, (seed, offset_ms)
+            attack = slice(k, k + int(0.001 * sr))
+            change = np.sum((y[:, attack] - x[:, attack]) ** 2) / np.sum(x[:, attack] ** 2)
+            assert change == 0 or 10 * np.log10(change) <= -25, (seed, offset_ms)
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_smooth_pop_is_found_by_a_precise_mark_and_taken_down(sr):
+    """A smooth pop, which declick only half takes out: a right-click within 12 ms of it finds it, and at least 9 dB of
+    it comes out, as it does from a key press 0.25 s after it."""
+    for seed in range(4):
+        x = 0.3 * tone_and_noise(sr, 2.0, seed=seed)
+        dirty = x.copy()
+        w = smooth_pop(sr)
+        dirty[0, sr:sr + len(w)] += w
+        dirty[1, sr:sr + len(w)] += 0.9 * w
+        near = slice(sr - int(0.002 * sr), sr + int(0.006 * sr))
+        for search in ((sr - int(0.012 * sr), sr + int(0.012 * sr)), (sr - int(0.35 * sr), sr + int(0.35 * sr))):
+            y, found = marked(dirty, sr, search)
+            assert found and abs(found.peak - sr) < 0.001 * sr, (seed, search)
+            assert down_db(dirty, y, x, near) >= 9, (seed, search)
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_a_mark_on_held_tones_with_no_click_finds_nothing(sr):
+    """Held tones and a little noise, with nothing in them: a key press's whole stretch finds nothing, and the audio
+    is as it was."""
+    for seed in range(4):
+        x = 0.3 * tone_and_noise(sr, 2.0, seed=seed)
+        y, found = marked(x, sr, (int(0.65 * sr), int(1.35 * sr)))
+        assert found is None and np.array_equal(y, x)
+
+
+def test_a_marked_click_is_found_in_the_same_place_at_every_rate():
+    """The same pop, in the same music, at 44.1, 48 and 96 kHz: found at the same moment, to a tenth of a millisecond,
+    in the same channels."""
+    places = []
+    for sr in RATES:
+        x = 0.3 * tone_and_noise(sr, 2.0, seed=7)
+        w = big_pop(sr, 3)
+        x[0, sr:sr + len(w)] += w
+        x[1, sr:sr + len(w)] += 0.6 * w
+        _, found = marked(x, sr, (int(0.65 * sr), int(1.35 * sr)))
+        assert found
+        places.append((found.peak / sr, found.channels))
+    assert max(p for p, _ in places) - min(p for p, _ in places) < 1e-4
+    assert len({c for _, c in places}) == 1

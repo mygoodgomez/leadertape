@@ -66,7 +66,8 @@ def test_not_found_is_tagged_from_the_tracklist():
     (g,), report = groups(TYPED, offline(catalogs=[Catalog("musicbrainz")]))
     assert g.release.source == "tracklist" and "wasn't found on TEST musicbrainz" in report.warnings[0]
     # Discogs can't be asked (no key, no token), so its links aren't suggested, and a token is.
-    assert "Add its Bandcamp or MusicBrainz link" in report.warnings[0]
+    assert report.warnings[0].endswith(
+        "so it is tagged from the tracklist alone. A Bandcamp or MusicBrainz link fills in the rest.")
     assert any("Discogs token" in n for n in report.notes)
 
 

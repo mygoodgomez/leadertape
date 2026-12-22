@@ -68,7 +68,7 @@ const RATES: { value: OutputSettings["rate"]; label: string }[] = [
 ];
 const ARCHIVE_TIP = "Also writes a cue sheet of the tracks next to the recording, for players and editors that open one, and a file with exactly where each track starts and ends. The recording itself isn't copied or changed.";
 // A line of the inspector: its name, and a pop-up list as wide as the cleanup's.
-const LINE = "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-x-3";
+const LINE = "grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-3";
 
 /** The formats and the rest, one component in two layouts. `rows`, for new rips in Settings: a row each, with
  * buttons to choose from; `labels` sizes the column of row names, as the page around it does. `inspector`, for a
