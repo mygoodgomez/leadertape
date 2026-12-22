@@ -12,7 +12,8 @@
 # First, what the bundle holds for the Dock and About: the icon Info.plist names, with its sizes (and with Liquid
 # Glass, in Assets.car), the licences About's "Acknowledgements" opens, and the build number mac/build-number.sh makes;
 # and that Info.plist doesn't set LSMultipleInstancesProhibited, so another user account can open Leadertape while this
-# one has it open.
+# one has it open. And that every module the engine imports loads in the app, whose Python is compiled only: that's
+# mac/check-modules.sh, which needs no window, so it can be run by itself with the screen locked.
 #
 # It launches the app on a pretend interface (a made-up side, played in real time), with everything Leadertape keeps
 # (rips, settings, cache, token, both folders) and the app's logs in a temporary folder, never the person's own.
@@ -237,6 +238,9 @@ done
 ok "the icon: $(basename "$ICON"), named by Info.plist, $(set -- $sizes; echo "$1") to $(( ${sizes##* } * 2 )) px$glass"
 [ -s "$APP/Contents/Resources/licences/README.txt" ] || fail "no licences, with their README.txt, for About's Acknowledgements"
 ok "the licences, for About's Acknowledgements: $(ls "$APP/Contents/Resources/licences" | wc -l | tr -d ' ') in Contents/Resources/licences"
+# Every module the engine imports, in the app's own Python, which ships compiled only (issue #153).
+modules=$(./check-modules.sh "$APP" 2>&1) || fail "the engine's modules in the app: $modules"
+ok "the engine's modules: $modules"
 # The version, and the build number Sparkle compares: the one build-number.sh makes from it, never one from git.
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
