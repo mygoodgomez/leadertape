@@ -1,7 +1,8 @@
 """Short listening previews: any stretch of the recording as it is, cleaned, or what the cleanup removes.
 
 Only the requested window (plus a little context) is processed, so a preview takes seconds. It's cleaned
-as the make cleans each track (clean.Cleaner), so it sounds as the files will. The planned gain for the track the window starts in is
+as the make cleans each track (clean.Cleaner), so it sounds as the files will, and with the off-centre wow corrected
+when that's on (wow.py): Cleaned, not Removed, which is what the cleanup alone took out. The planned gain for the track the window starts in is
 applied (with the limiter, for --loud), so it sounds roughly like the MP3 will. The limiter's make-up
 gain isn't repeated here, so a limited track's preview can be a few tenths of a dB quieter.
 """
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import LeadertapeError, audio, clean, events
+from . import LeadertapeError, audio, clean, events, wow
 from .plan import Plan
 
 MAX_SECONDS = 60.0
@@ -57,6 +58,7 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
         raise LeadertapeError("This rip has no cleanup steps, so nothing is removed.")
     gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0
+    warp = time_map(plan, start) if variant == "cleaned" else None
     with tempfile.TemporaryDirectory(prefix="leadertape-preview-") as tmp:
         work = Path(tmp)
         raw = work / "raw.wav"
@@ -67,6 +69,12 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
             cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [], plan.noise, marks)
             body, offset = cleaner.span(start, end)
             a, b = start - offset, end - offset
+            if warp:
+                # After the cleanup, as a track is made: the stretch as the files have it, within a couple of
+                # milliseconds of the recording's time, so Original and Cleaned stay in place.
+                warped = work / "wow.wav"
+                length = wow.render(body, offset, start, end, warp, warped, audio.probe(body))
+                body, a, b = warped, 0.0, length
         events.checkpoint()
         if variant == "removed":
             info = audio.probe(body)
@@ -84,3 +92,8 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
             audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{a:.6f}", "-to", f"{b:.6f}", "-i", str(body),
                               "-af", f"volume={gain:.3f}dB", "-c:a", "pcm_s16le", str(dest)])
     return dest
+
+
+def time_map(plan: Plan, t: float) -> wow.TimeMap | None:
+    """The time map Cleaned plays the stretch from `t` (s, recording) through: its track's, as it's made."""
+    return plan.time_map(track_at(plan, t)) if plan.items and plan.options.fix_wow else None

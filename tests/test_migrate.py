@@ -192,6 +192,16 @@ def test_a_plan_from_before_leadertapes_own_dehiss_uses_it():
     assert "dehiss (ffmpeg: nr 6.0, gs 8)" in plan.report.chain
 
 
+def test_a_plan_from_before_the_wow_was_measured_has_no_readings_and_doesnt_correct_it():
+    for name in ("plan-v3.json", "plan-v4.json", "plan-v6.json"):
+        plan = Plan.from_dict(fixture(name))
+        assert plan.wow == [] and not plan.options.fix_wow and plan.time_map(0) is None
+    now = Plan.from_dict(fixture("plan-v7.json"))
+    (side,) = now.wow
+    assert side.side == "A" and side.fixable and now.options.fix_wow
+    assert now.time_map(0).wow == side and now.to_dict()["wow"] == fixture("plan-v7.json")["wow"]
+
+
 def test_a_rip_from_before_its_checksum_was_kept_has_none():
     """Version 7 keeps the recording's checksum on the rip, for "Locate…". An older rip has none (its plan's is
     used, once its tracks are ID'd); a current one loads as saved."""

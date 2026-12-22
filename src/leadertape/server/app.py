@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import (LeadertapeError, art, audio, clean, coreaudio, discogs, folders, inputs, links, macos, metadata, migrate,
                 musicbrainz, output, paths, pipeline, reporting, search, settings, tracklist)
 from ..inputs import format_time
-from ..plan import Plan, relative
+from ..plan import NO_WOW, Plan, relative
 from ..record_worker import FAKE_NAME
 from ..services import Services
 from . import schemas
@@ -79,10 +79,13 @@ class PreviewCache:
             gain = preview.planned_gain(plan, i)
             with self.lock:
                 self.gains[gkey] = gain
+        # The wow's correction, for Cleaned: made again when it's switched on or off.
+        warp = preview.time_map(plan, start) if variant == "cleaned" else None
         key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
                                              plan.gap, plan.noise and dataclasses.asdict(plan.noise), gain,
                                              clean.clicks.VERSION, clean.hiss.VERSION,
-                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]))
+                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]
+                                            + ([dataclasses.asdict(warp.wow)] if warp else [])))
         return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
 
     def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
@@ -994,6 +997,8 @@ def create_app(recordings: Path | None = None, files: Path | None = None, *, hom
                                  loud if "loud" in body.model_fields_set else plan.options.loud)
             if "eq" in body.model_fields_set:
                 plan.set_eq(body.eq.spec() if body.eq else None)
+            if body.wow is not None:
+                plan.set_wow(body.wow)
             if body.output is not None:
                 plan.set_output(body.output.spec())
             for key, name in body.covers.items():
@@ -1377,6 +1382,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "loud": dataclasses.asdict(plan.options.loud) if plan.options.loud else None,
             "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
             "output": dataclasses.asdict(plan.options.output),
+            "wow": {"on": plan.options.fix_wow, "sides": [r.side for r in plan.wow_sides()],
+                    "why": None if plan.wow_sides() else NO_WOW},
         },
         "marks": [plain_mark(plan, m) for m in plan.marks],
     }
@@ -1454,4 +1461,6 @@ def plain_cleanup(plan: Plan) -> list[str]:
         out.append(f"Loudness towards {loud.target_lufs:g} LUFS, at most {loud.max_gr_db:g} dB of limiting")
     if plan.options.eq:
         out.append(plan.options.eq.describe())
+    if plan.options.fix_wow and (fixed := plan.wow_sides()):
+        out.append("Off-centre wow corrected" + (f" on side {', '.join(r.side for r in fixed)}" if fixed[0].side else ""))
     return out

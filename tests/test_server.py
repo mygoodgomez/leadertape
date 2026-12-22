@@ -884,6 +884,99 @@ def test_settings_written_at_once_each_have_their_own_temporary_file(tmp_path):
         list(pool.map(lambda n: settings.write(path, {"clean": "light", "n": n}), range(64)))
     assert settings.read(path)["clean"] == "light" and [p.name for p in tmp_path.iterdir()] == ["settings.json"]
 
+def deep_wow(client, job_id):
+    """Give a rip's recording a side whose once-a-turn wow is deep enough to correct, ±1% (the TEST recording's
+    tones are steady)."""
+    from leadertape.wow import LAPS, WowReading
+    jobs = client.app.state.jobs
+    plan = jobs.plan(job_id)
+    plan.wow = [WowReading("", "33⅓", LAPS["33⅓"], [0.01] + [0.0] * 11, (0.0, plan.info["duration"]), (0.01, 0.01),
+                           17.2, 20.0, True, True)]
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+
+
+def test_the_wow_switch_is_only_for_a_side_that_needs_it(client):
+    """Wow can't be turned on when no side wobbles enough (the server refuses it), and can when
+    one does. It's the rip's own: not a default for the next."""
+    from leadertape.plan import NO_WOW
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert plan["settings"]["wow"] == {"on": False, "sides": [], "why": NO_WOW}
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True})
+    assert r.status_code == 400 and r.json()["detail"] == NO_WOW
+    deep_wow(client, job_id)
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["wow"] == {"on": False, "sides": [""], "why": None}
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True}).json()
+    assert plan["settings"]["wow"]["on"] and plan["cleanup"] == ["Off-centre wow corrected"]
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {}}).json()["settings"]["wow"]["on"]   # it stays
+    assert "wow" not in client.get("/api/settings").json()
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": False}).json()
+    assert not plan["settings"]["wow"]["on"] and plan["cleanup"] == []
+
+
+def test_the_wows_thing_to_check_goes_while_wow_is_on(client):
+    """A side's wow is a thing to check until Wow is turned on, which deals with it; turned off, it's one again.
+    What was measured stays in Notes either way."""
+    from leadertape import wow as W
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    deep_wow(client, job_id)
+    jobs = client.app.state.jobs
+    plan = jobs.plan(job_id)
+    text = W.warning(plan.wow[0])
+    plan.report.warn(text, "wow")
+    plan.report.notes.append(W.note(plan.wow[0]))
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+    checks = lambda p: [c["text"] for c in p["checks"]]          # noqa: E731
+    assert text in checks(client.get(f"/api/jobs/{job_id}/plan").json())
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True}).json()
+    assert text not in checks(plan) and W.note(jobs.plan(job_id).wow[0]) in plan["notes"]
+    plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": False}).json()
+    assert text in checks(plan)
+
+
+def test_cleaned_has_the_wow_corrected_and_removed_doesnt(client, monkeypatch):
+    """With the switch on, Cleaned is the stretch as the files will have it, the wow corrected (here, a steady tone
+    made to swing by the ±1% said to be there): it can be heard with no other cleanup, and a Cleaned stretch already
+    made is made again when the switch changes. Removed is what the cleanup takes out, the same with the switch on
+    or off."""
+    from leadertape import preview
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    deep_wow(client, job_id)
+    made, real = [], preview.preview
+    monkeypatch.setattr(preview, "preview", lambda plan, a, b, v, dest, **kw: (made.append(v), real(plan, a, b, v, dest, **kw))[1])
+    hear = lambda v: client.get(f"/api/jobs/{job_id}/audio", params={"start": 10, "end": 16, "variant": v})
+    client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True})
+    wow_only = hear("cleaned")
+    assert wow_only.status_code == 200 and wow_only.content[:4] == b"RIFF"
+    assert pitch_swing(wow_only.content) > 0.015 > 0.002 > pitch_swing(hear("original").content)
+    client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"declick": "normal"}})
+    on = {v: hear(v).content for v in ("cleaned", "removed")}
+    client.patch(f"/api/jobs/{job_id}/plan", json={"wow": False})
+    off = {v: hear(v).content for v in ("cleaned", "removed")}
+    assert on["removed"] == off["removed"]
+    assert pitch_swing(on["cleaned"]) > 0.015 > 0.002 > pitch_swing(off["cleaned"])
+    client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True})
+    assert hear("cleaned").content == on["cleaned"]             # (kept from before)
+    assert made.count("cleaned") == 3 and made.count("removed") == 1
+
+
+def pitch_swing(wav: bytes) -> float:
+    """How far the TEST recording's 220 Hz tone swings in pitch in a WAV, peak to peak, as a share: its frequency
+    in each quarter second, to 1/16 Hz."""
+    import io
+    import wave
+    with wave.open(io.BytesIO(wav)) as w:
+        sr = w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, w.getnchannels())[:, 0] / 32768
+    n = sr // 4
+    found = [np.argmax(np.abs(np.fft.rfft(x[i:i + n] * np.hanning(n), 16 * sr))[:16 * 400]) / 16
+             for i in range(0, len(x) - n, n)]
+    return float(np.ptp(found)) / 220
+
+
 def cleanup_of(client, job_id):
     """A rip's cleanup once its tracks are found: the settings, and the steps in words."""
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"

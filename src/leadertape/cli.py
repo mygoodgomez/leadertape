@@ -7,6 +7,9 @@ from . import LeadertapeError, clean, folders, inputs, links, output, paths
 from .pipeline import Options, notify, run
 
 
+FIXES = ("wow",)       # what --fix corrects
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="leadertape",
@@ -66,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--clean-tracks", metavar="LIST", help="clean only these tracks, by position in the recording: 1,3-5")
     cl.add_argument("--keep-removed", action="store_true",
                     help="save what the cleanup took out of each track, in a removed/ folder, to listen to")
+    cl.add_argument("--fix", action="append", choices=FIXES, default=[], metavar="WHAT",
+                    help="wow: correct the once-a-turn wow of an off-centre record, on the sides where it's deep "
+                         "enough to correct (--dry-run says what each side measures)")
     cl.add_argument("--loud", nargs="?", const="-9.5", metavar="LUFS",
                     help="raise each track towards LUFS (default -9.5) with a true-peak limiter at -1 dBTP")
     cl.add_argument("--max-limiting", type=float, default=4.0, metavar="DB",
@@ -125,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             tracklist_text=text, start=inputs.parse_time(args.start), out_root=made.path if args.dry_run else made.ready(),
             dry_run=args.dry_run, notify=not args.no_notify,
             refresh=args.refresh, clean=clean_spec, loud=loud_spec, keep_removed=args.keep_removed,
-            output=out_spec,
+            output=out_spec, fix_wow="wow" in args.fix,
         )
         run(opts)
     except LeadertapeError as e:

@@ -118,8 +118,14 @@ def _plan_6(d: dict) -> dict:
     return {**d, "marks": []}
 
 
-PLAN_VERSION = 6
-PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5, 5: _plan_6}   # version n → a function from n to n + 1
+def _plan_7(d: dict) -> dict:
+    """7: each side's once-a-turn wow is measured (wow.py), and can be corrected. A plan from before has no readings,
+    and the correction off."""
+    return {**d, "wow": [], "options": {**d.get("options", {}), "fix_wow": False}}
+
+
+PLAN_VERSION = 7
+PLAN: Migrations = {1: _plan_2, 2: _plan_3, 3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7}   # version n → a function from n to n + 1
 
 
 def _job_6(d: dict) -> dict:

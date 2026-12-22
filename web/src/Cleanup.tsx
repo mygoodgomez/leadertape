@@ -28,7 +28,21 @@ const HISS = ["off", "4", "6", "8", "10"] as const;
  * (the original is the same, however many are marked). */
 export function cleanupKey(plan: Plan, variant: Variant = "cleaned") {
   return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level,
-    ...(variant === "original" ? [] : [plan.marks.map((m) => [m.found, m.track])])]);
+    ...(variant === "original" ? [] : [plan.settings.wow.on, plan.marks.map((m) => [m.found, m.track])])]);
+}
+
+/** What Wow does, said by its name whatever this recording's wow: what the switch is for. */
+export const WOW_TIP = "Corrects off-centre wow: when a record's hole isn't at the centre of its grooves, held notes rise "
+  + "and fall in pitch once a turn, more towards the label. Measured from the music, it's undone as each file is made. "
+  + "It can only be turned on for a side that wobbles enough to correct. Re-centring the record and recording the side "
+  + "again is better, when you can.";
+
+/** What the Wow switch says of this recording: on which sides it corrects, or why it can't be turned on. */
+export function wowTip(plan: Plan) {
+  const { sides, why } = plan.settings.wow;
+  if (!sides.length) return why ?? "No side of this recording wobbles enough to need correction";
+  const where = sides[0] ? `side${sides.length > 1 ? "s" : ""} ${sides.join(" and ")}` : "the record";
+  return `Corrects the wow on ${where}. Listen with Cleaned to a held note near the end of the side.`;
 }
 
 /** The cleanup as an edit would send it, with every step spelled out. */
@@ -102,6 +116,13 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
           <Tip tip={`Makes the bass below ${current.mono_bass || 100} Hz mono. A warped record moves the stylus up and down, which comes out as `
             + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass</Tip>
           <Switch label="Mono bass" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
+        </label>
+        <label className="flex min-h-7 items-center justify-between gap-3">
+          <Tip tip={WOW_TIP}>Wow</Tip>
+          <span {...help(wowTip(plan))}>
+            <Switch label="Wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
+              onChange={(v) => onEdit({ wow: v })} />
+          </span>
         </label>
         <div className={row}>
           <Tip tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>Volume</Tip>
