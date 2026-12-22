@@ -17,8 +17,7 @@ again in Caches (which macOS may empty; everything in it is made again when it's
 The last two are the person's, theirs to choose: see folders.py. Until they were, recordings were kept in a
 to-process folder, where the rips from then still read theirs (`to_process`).
 
-data/, .env, recordings/, to-process/ and output/ are git-ignored. Nothing is moved from where an installed copy
-kept its own things before (~/Music/vinylrip/data and ~/Music/vinylrip/.env, under the app's old name): there was no such copy to move.
+data/, .env, recordings/, to-process/ and output/ are git-ignored.
 """
 
 import os

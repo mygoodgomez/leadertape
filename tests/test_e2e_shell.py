@@ -221,6 +221,7 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     from playwright.sync_api import expect
     made(page, server)
+    expect(page).to_have_title("Leadertape: rip vinyl into tagged tracks")
     # The rip is under Recent, with its chip, and counted; it's done, so it doesn't wait on you.
     sidebar = page.get_by_role("navigation", name="Sidebar")
     recent = sidebar.get_by_role("list", name="Recent").get_by_role("link",
@@ -554,24 +555,6 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
     expect(long).to_have_attribute("data-tip", title)
     expect(page.get_by_role("tooltip")).to_have_text(title)
-
-
-def test_what_the_browser_kept_under_the_old_name_in_the_browser(server, page):
-    """The app was called vinylrip until December 2026. What a browser kept then (the theme, the sidebar, a rip's EQ)
-    is carried over the first time the page opens, before it's drawn; and the page has its new name."""
-    from playwright.sync_api import expect
-    page.goto(server)
-    expect(page).to_have_title("Leadertape: rip vinyl into tagged tracks")
-    expect(page.locator("html")).to_have_attribute("data-theme", "light")
-    page.evaluate("""() => { localStorage.clear();
-        for (const [k, v] of [["vinylrip-theme", "dark"], ["vinylrip.sidebar", "collapsed"], ["vinylrip.eq.TEST", "{}"],
-                              ["another-app", "vinylrip-theme"]]) localStorage.setItem(k, v); }""")
-    page.reload()
-    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-    expect(page.get_by_role("button", name="Sidebar", exact=True)).to_have_attribute("aria-pressed", "false")
-    assert page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") == {
-        "leadertape-theme": "dark", "leadertape.sidebar": "collapsed", "leadertape.eq.TEST": "{}",
-        "another-app": "vinylrip-theme"}
 
 
 @pytest.fixture

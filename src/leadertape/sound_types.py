@@ -166,8 +166,7 @@ class LoudSpec:
     max_gr_db: float = 4.0
 
 
-LIMITER_NAMES = {"leadertape": "Leadertape's true-peak limiter", "alimiter": "ffmpeg alimiter",
-                 "vinylrip": "Leadertape's true-peak limiter"}      # the same, in plans from before the app's new name
+LIMITER_NAMES = {"leadertape": "Leadertape's true-peak limiter", "alimiter": "ffmpeg alimiter"}
 
 
 def limiter_name(limiter: str) -> str:
