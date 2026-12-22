@@ -5,6 +5,24 @@ into the update feed. An entry is a `## <version>` heading, then a few plain lin
 under `### New` (what they can do now), `### Improved` (what works better) and `### Fixed` (what went wrong and
 doesn't now), leaving out a group with nothing in it. No dates or commit names: the feed has the date.
 
+## 1.3.0
+
+A smaller app that opens faster, and a better way of keeping your edits (no user-facing changes).
+
+### Improved
+
+- Leadertape takes up a third less space: 135 MB, down from 200. Its download is 37 MB, down from 54.
+- It opens a little faster.
+- The things you set by hand (e.g. a track's start and end, its details and the warnings you've dismissed) are kept with that track.
+- Rips are saved in a new format. Rips from earlier versions open as they were, but one you change or make in this version can't be opened in an older Leadertape.
+
+### Fixed
+
+- Two tracks with the same title each keep their own warnings, and choosing a cover settles only its own release's.
+- A recording with a cover picture Leadertape can't read no longer stops its files being made.
+- Progress bars fill one block at a time, even when progress comes in quickly.
+- "Send a test notification" always says where to look if you don't see one.
+
 ## 1.2.0
 
 Improvements to every aspect of audio restoration, and new fixes for turntable speed and record wow.
