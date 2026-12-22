@@ -292,6 +292,7 @@ def test_the_cue_sheet_goes_beside_the_recording(job):
     frames = int((plan.offset + seg.cut_start) * 75)
     assert f'TITLE "Second"\n    PERFORMER "TEST Artist"\n    INDEX 01 {frames // 4500:02d}:{frames // 75 % 60:02d}:{frames % 75:02d}' in cue
     splits = json.loads(splits_file.read_text())
+    assert next(iter(splits.items())) == ("format", 1) and [t["track"] for t in splits["tracks"]] == [1, 2]
     assert splits["recording"] == "TEST recording.aif" and splits["checksum"] == plan.checksum and splits["bits"] == 24
     assert splits["tracks"][1]["in"] == pytest.approx(plan.offset + seg.cut_start, abs=1e-6)
     assert splits["tracks"][1]["files"] == ["TEST Artist - Second.mp3"]
@@ -301,6 +302,12 @@ def test_the_cue_sheet_goes_beside_the_recording(job):
     pipeline.render(plan)
     assert 'TITLE "TEST LP"' in cue_file.read_text() and json.loads(splits_file.read_text())["tracks"][0]["album"] == "TEST LP"
     assert archive.written(plan.recording) == [cue_file, splits_file]
+    # Splits from before they said their format are Leadertape's too: known, and written over.
+    before = {k: v for k, v in json.loads(splits_file.read_text()).items() if k != "format"}
+    splits_file.write_text(json.dumps({**before, "leadertape": "1.2.0"}))
+    assert archive.written(plan.recording) == [cue_file, splits_file]
+    pipeline.render(plan)
+    assert json.loads(splits_file.read_text())["format"] == 1
 
 
 def test_a_cue_sheet_leadertape_didnt_write_is_left_alone(job):
