@@ -1,4 +1,5 @@
-"""checks.sh's choosing: what a change runs (`./checks.sh --what FILE...`), and that what it names by hand is there."""
+"""checks.sh: what a change runs (`./checks.sh --what FILE...`), what it says of each step, and that what it names by hand is
+there."""
 
 import ast
 import re
@@ -69,6 +70,39 @@ def test_what_a_step_says(tmp_path, log, counts, names):
         function = re.search(rf"^{name}\(\) {{.*?^}}$", script, re.M | re.S)[0]
         got = subprocess.run(["bash", "-c", f'{function}\n{name} "$1"', "-", said], check=True, capture_output=True, text=True)
         assert got.stdout.strip() == says
+
+
+@pytest.mark.parametrize("last, passes", [
+    ("true", True),
+    ("false", False),
+    ("exit 3", False),
+    ("./not-there", False),
+    ("kill -KILL 0", False),                 # its whole process group, so it says nothing of how it went
+])
+def test_a_step_that_fails_after_the_rest_is_said_to(tmp_path, last, passes):
+    """mac/check.sh runs last, once the rest have been gathered, so it's numbered from 0 again, as the app's build was: how
+    that went isn't taken for how this did. One that didn't pass isn't kept as passed, or it would never run again."""
+    script = (ROOT / "checks.sh").read_text()
+    functions = "\n".join(re.search(rf"^{name}\(\) {{.*?^}}$", script, re.M | re.S)[0]
+                          for name in ("counts", "names", "beside", "gather"))
+    run = f"""set -euo pipefail
+WORK=$1 PASSED=$1/passed STEPS=() NAMES=() COMMANDS=() results=() failures=() failed=0
+took() {{ echo 0:00; }}
+{functions}
+beside "app and swift" true
+beside "suite" bash -c "exit 1"
+gather
+beside "mac/check.sh" bash -c "$2"
+gather
+printf 'ok %s\\n' "${{results[@]}}"
+printf 'failed %s\\n' "${{failures[@]}}"
+"""
+    got = subprocess.run(["/bin/bash", "-c", run, "-", tmp_path, last], check=True, capture_output=True, text=True).stdout
+    said = [line for line in got.splitlines() if line.startswith(("ok ", "failed "))]
+    assert said == (["ok app and swift: ok", "ok mac/check.sh: ok", "failed suite: FAILED"] if passes else
+                    ["ok app and swift: ok", "failed suite: FAILED", "failed mac/check.sh: FAILED"])
+    kept = [line.split("\t")[0] for line in (tmp_path / "passed").read_text().splitlines()]
+    assert kept == ["app and swift"] + ["mac/check.sh"] * passes
 
 
 def test_what_is_named_by_hand_is_there():
