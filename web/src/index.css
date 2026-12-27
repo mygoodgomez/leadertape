@@ -10,8 +10,10 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* Monochrome and digital: ink on a dotted page, hairlines (solid, dashed, dotted), square corners, one
- * monospaced face, and one colour, signal orange, for what's live or needs attention (and red for a meter's clip light). */
-:root {
+ * monospaced face, and one colour, signal orange, for what's live or needs attention (and red for a meter's clip light).
+ * A box turned over (`turned`: the Recording page's panel, when a side's over) has the other theme's ink and paper: in dark
+ * these, in light dark's, below. (site/check.sh finds each theme's colours by its last selector.) */
+:root[data-theme="dark"] .turned, :root {
   --paper: #f2f2f0;          /* the page, under its dots */
   --panel: #fafaf9;          /* boxes on it */
   --ink: #111111;
@@ -36,9 +38,8 @@
   --clip: #e0001b;           /* a meter's clip light, and nothing else: red, as on any meter */
   color-scheme: light;
 }
-/* Dark: set by index.html's script and theme.ts, from the Theme setting (System follows the OS). And a box turned over
- * (`turned`: the Recording page's panel, when a side's over): in light, dark's ink and paper; in dark, light's (below). */
-:root[data-theme="dark"], .turned {
+/* Dark: set by index.html's script and theme.ts, from the Theme setting (System follows the OS). */
+.turned, :root[data-theme="dark"] {
   --paper: #0b0b0b;
   --panel: #121212;
   --ink: #ececea;
@@ -59,21 +60,6 @@
   --tape-dark: #0b0b0b;
   --clip: #ff2b40;
   color-scheme: dark;
-}
-:root[data-theme="dark"] .turned {
-  --paper: #f2f2f0;
-  --panel: #fafaf9;
-  --ink: #111111;
-  --ink-2: #3d3d3d;
-  --mute: #6b6b6b;
-  --faint: #8a8a87;
-  --line: #cfcfcc;
-  --accent: #ff4f00;
-  --accent-ink: #c43600;
-  --accent-soft: rgb(255 79 0 / 0.1);
-  --hover: rgb(17 17 17 / 0.06);
-  --clip: #e0001b;
-  color-scheme: light;
 }
 .turned { background: var(--panel); color: var(--ink); }
 
