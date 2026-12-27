@@ -246,7 +246,7 @@ def test_covers_are_dithered_in_the_browser(server, tmp_path, new_context):
     assert [s["step"] for s in page.evaluate("() => window.revealSteps")] == ["image", "dither"]
     page.emulate_media(reduced_motion="no-preference")
     # Focused with the keyboard: the image too.
-    page.locator("#release-0").get_by_role("button", name="Edit release info").focus()
+    page.locator("#release-0").get_by_role("button").nth(1).focus()              # the one after it
     page.keyboard.press(BACK_TAB)
     expect(header).to_be_focused()
     assert header.evaluate("(el) => el.matches(':focus-visible')")

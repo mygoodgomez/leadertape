@@ -11,13 +11,14 @@ import { refreshActivity, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { host } from "./host";
 import { makesText } from "./makes";
+import { filesText } from "./tracks";
 import { ripName } from "./names";
 import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
 import {
   BRACKETED, Brackets, Button, Callout, cx, duration, fileName, help, Icon, Modal, PathButton, pathText,
-  ProgressBar, Section, showAndFlash, Spinner, useConfirmDelete, Warn,
+  ProgressBar, Section, Spinner, useConfirmDelete, Warn,
 } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
@@ -104,7 +105,6 @@ export function JobPage({ id }: { id: string }) {
   }, [id, setPlan, setJob]);
   const editor = usePlanEdits(id, onPlan);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose details are open in Review
   // A make that stopped: where it got to, or its review. Done: the success screen, the first time it's seen
   // after a make, and the review after that (null: as the rip says, before the page has chosen).
   const [view, setView] = useState<"files" | "review" | null>(null);
@@ -194,12 +194,6 @@ export function JobPage({ id }: { id: string }) {
     : rendering ? plan && job.status !== "failed" && makesText(plan.settings.output, plan.sample_rate)
     : job.status === "new" || job.status === "recording" ? !job.tracklist && "No release info yet"
     : job.length && `${duration(job.length)} recorded`;
-  /** Open release `n`'s details under its heading in the tracks (or, `open` false, only go to it), scrolled
-   * to and outlined for a moment: from a thing to check about the release. */
-  const showRelease = (n: number, open = true) => {
-    if (open && plan) setEditingRelease(plan.releases[n].id);
-    setTimeout(() => showAndFlash(document.getElementById(`release-${n}`)), 0);
-  };
   // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
   // the person says so (asked now, on disk; not about those the stopped make wrote itself).
   const start = (name: string, request: typeof api.render, replace = false) =>
@@ -215,7 +209,8 @@ export function JobPage({ id }: { id: string }) {
   const remove = () => confirmDelete.ask(ripName(job), job, () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
-  const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {files} <span aria-hidden>→</span></> : "Try again";
+  const count = plan ? filesText(plan.tracks, plan.settings.output.formats.length, files) : files;    // "4 MP3s"
+  const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {count} <span aria-hidden>→</span></> : "Try again";
 
   return (
     <div key={found} className="[&>:first-child]:mt-0">
@@ -239,7 +234,7 @@ export function JobPage({ id }: { id: string }) {
 
       {rendering && plan && rows && !reviewing && (
         <>
-          {stopped && <div className="mt-5"><StoppedNote job={job} made={rows.count} total={plan.tracks.length} /></div>}
+          {stopped && <div className="mt-5"><StoppedNote job={job} made={rows.count} total={rows.rows.length} /></div>}
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} />
             : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
@@ -263,13 +258,12 @@ export function JobPage({ id }: { id: string }) {
         onShow={() => act("reveal", () => api.revealAll(id), () => {})} />}
       <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
-      {/* The review has its own bar: playing it, then Delete rip and what's next. */}
-      {reviewing && <Review job={job} plan={plan} editor={editor} editingRelease={editingRelease}
-        onEditRelease={setEditingRelease} onShowRelease={showRelease} bar={{
+      {/* The review has its own bar: Delete rip, what's left to check and what's next. */}
+      {reviewing && <Review job={job} plan={plan} editor={editor} bar={{
           deleting: busy === "delete", onDelete: remove,
           // A make that stopped: back to where it got to, and on with it.
           onBack: madeStop ? () => setView("files") : undefined,
-          next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${files}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
+          next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${count}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
             : madeStop ? { label: again, busy: busy === "retry", run: retry }
             : undefined,
         }} />}

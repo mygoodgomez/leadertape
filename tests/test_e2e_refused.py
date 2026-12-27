@@ -190,7 +190,7 @@ def test_making_files_where_leadertape_isnt_allowed_in_the_browser(server, tmp_p
     page.goto(f"{server}#/rip/{job}")
     expect(in_review(page)).to_be_visible()
     with refusing(out, 0o500):
-        page.get_by_role("button", name="Make MP3s").click()
+        page.get_by_role("button", name="Make 2 MP3s").click()
         expect(page.get_by_text(f"Leadertape isn't allowed to use {shown(out)}.", exact=True)).to_be_visible()
     shoot(page, "b8-make-refused-in-a-browser")
 

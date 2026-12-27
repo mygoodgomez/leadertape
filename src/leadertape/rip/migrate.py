@@ -1,7 +1,7 @@
 """Upgrades for what Leadertape saves (a rip's plan.json and job.json, and settings.json), so a newer Leadertape
 still opens older rips and settings, and an older one that meets a newer one's says so (`Newer`) and leaves them as
 they are, rather than guessing at them. Each saved document has a `version`. To change a format: bump its version
-and add a function that turns the previous version into the new one, e.g. `PLAN[9] = lambda d: {**d, "new_field":
+and add a function that turns the previous version into the new one, e.g. `PLAN[10] = lambda d: {**d, "new_field":
 ...}`. tests/fixtures/ holds a document of each version, which the tests load (tests/test_migrate.py), with a rip
 and settings of each version as an older Leadertape left them.
 
@@ -12,6 +12,7 @@ holds it to that).
 The oldest formats read are the ones the first release, 0.5.0, wrote. A rip from before it is refused in words
 (`Older`), and left as it is too."""
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -158,6 +159,25 @@ def _plan_9(d: dict) -> dict:
             "report": result and {"checks": made, "notes": result.get("notes", []), "chain": result.get("chain", []),
                                   "cleanup_notes": result.get("cleanup_notes", [])},
         } if result or any(it.get("files") for it in items) else None}
+
+
+def _plan_10(d: dict) -> dict:
+    """10: what's decided has which tracks are left out (`make`, by the track's id, false for one that is): none
+    before. A check that a track is cut off or too long says by how much in whole seconds, and no longer repeats the two
+    lengths beside it."""
+    derived, decided = d["derived"], d["decided"]
+    lengths = {}
+    for t in d["measured"]["tracks"]:
+        seg = derived["segments"].get(t["id"]) or {}
+        lengths[t["id"]] = seg.get("reference") and int(seg["cut_end"] - seg["cut_start"]) - int(seg["reference"])
+    cut_off = []
+    for c in derived["cut_off"]:
+        off, title = lengths.get(c["track"]), re.match(r"“.*”(?= (?:may be|is \d|stops))", c["text"])
+        if title and off:
+            abrupt = "stops abruptly, " if "it stops abruptly" in c["text"] else ""
+            c = {**c, "text": f"{title[0]}: {abrupt}{abs(off)} s {'shorter' if off < 0 else 'longer'} than the release."}
+        cut_off.append(c)
+    return {**d, "decided": {**decided, "make": {}}, "derived": {**derived, "cut_off": cut_off}}
 
 
 # What a track had from the last make of its files, in version 8.
@@ -307,9 +327,9 @@ def _job_8(d: dict) -> dict:
 
 
 # Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).
-PLAN_VERSION, PLAN_OLDEST = 9, 3
+PLAN_VERSION, PLAN_OLDEST = 10, 3
 PLAN: Migrations = {3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7,
-                    7: _plan_8, 8: _plan_9}                     # version n → a function from version n to n + 1
+                    7: _plan_8, 8: _plan_9, 9: _plan_10}        # version n → a function from version n to n + 1
 
 JOB_VERSION, JOB_OLDEST = 8, 7
 JOB: Migrations = {7: _job_8}

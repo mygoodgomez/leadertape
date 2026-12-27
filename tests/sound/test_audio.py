@@ -75,13 +75,35 @@ def test_too_short_recording_is_an_error():
 
 def test_cut_off_warning():
     seg = track_edges.Segment(music_start=0.2, music_end=380, cut_start=0, cut_end=380.2, reference=390, abrupt_end=True)
-    assert track_edges.cut_off_warning(seg) == ("may be cut off: it stops abruptly and is 9.8 s shorter than the release "
-                                          "(6:20 against 6:30)")
+    assert track_edges.cut_off_warning(seg) == "stops abruptly, 10 s shorter than the release"
     seg.abrupt_end = False
     assert track_edges.cut_off_warning(seg) is None
     seg.music_end, seg.cut_end = 400, 400.2
-    assert track_edges.cut_off_warning(seg) == ("is 10.2 s longer than the release (6:40 against 6:30); "
-                                          "it may include part of another track")
+    assert track_edges.cut_off_warning(seg) == "10 s longer than the release"
+    seg.music_end, seg.cut_end = 370.8, 371
+    assert track_edges.cut_off_warning(seg) == "19 s shorter than the release"
+    seg.reference, seg.abrupt_end = None, True
+    assert track_edges.cut_off_warning(seg) == "stops abruptly, so check it isn't cut off"
+
+
+def test_a_length_difference_is_the_two_lengths_as_they_re_shown():
+    """In whole seconds, from the lengths cut to the second, as a track's row has them: 6:26 against 5:14 is 72 s, though
+    it's 72.8. With the turntable's speed corrected, it's from the file's length as it's made."""
+    seg = track_edges.Segment(music_start=0.2, music_end=386.7, cut_start=0, cut_end=386.9, reference=314.1)
+    assert track_edges.cut_off_warning(seg) == "72 s longer than the release"
+    assert track_edges.cut_off_warning(seg, 386.9 * 1.004) == "74 s longer than the release"
+
+
+def test_the_last_track_has_the_quiet_spots_it_could_end_at():
+    """The last track has no change after it, so its own tail is looked through: a gap near where the release has it end,
+    when something more is recorded after it, is one of its quiet spots."""
+    db = synth_db([(1, -80), (200, -10), (3, -80), (150, -12), (2, -80), (40, -14), (5, -80)])
+    segs = track_edges.find_segments(db, [202, 152])
+    assert segs[1].split_after is None and segs[1].file_diff > 30
+    gap = min(segs[1].candidates, key=lambda c: c.level)
+    assert 354 < gap.time < 356 and gap.level < -60
+    # With nothing to go by, there's nowhere to look.
+    assert track_edges.find_segments(db, [None, None])[1].candidates == []
 
 
 def test_cut_off_warning_measures_the_file_as_the_track_list_does():

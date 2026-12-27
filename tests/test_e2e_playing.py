@@ -7,7 +7,7 @@ import pytest
 from e2e import AUDIO, AWAY, FRAMES_BY_TIMER, ON_A_RUNNER, RECORDING, analysed, choose, cursor, files_box, made, shoot
 
 
-@pytest.mark.looks("Files.tsx", "Review.tsx")
+@pytest.mark.looks("Files.tsx", "Review.tsx", "ReviewTracks.tsx", "playhead.ts")
 def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
     """Over a play or pause button the pointer's a hand, whichever it is now: on Done and in the review; as over any
     other button."""
@@ -25,7 +25,7 @@ def test_play_and_pause_have_the_pointing_hand_in_the_browser(server, page):
     assert cursor(play) == "pointer"
     play.click()
     assert cursor(page.get_by_role("button", name="Pause", exact=True)) == "pointer"
-    assert cursor(page.get_by_role("button", name="Make MP3s")) == "pointer"
+    assert cursor(page.get_by_role("button", name="Make 2 MP3s")) == "pointer"
 
 
 def test_playing_a_made_file_in_the_browser(server, page):
@@ -201,7 +201,7 @@ def plays_on(page, where: str) -> None:
     assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
 
 
-@pytest.mark.looks("player.ts", "RecordingBox.tsx", "Review.tsx", "Waveform.tsx")
+@pytest.mark.looks("player.ts", "playhead.ts", "RecordingBox.tsx", "Review.tsx", "ReviewTracks.tsx", "Waveform.tsx")
 def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
     """A click in a waveform plays from there, and it plays on: the playhead doesn't stop a moment after it starts and
     then carry on, in the Recording box nor in the review's zoomed view. (In WebKit, the engine of the Mac app's window,

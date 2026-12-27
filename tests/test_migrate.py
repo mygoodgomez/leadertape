@@ -240,11 +240,22 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
 
     def told(plan: Plan) -> dict:
         page = json.loads(json.dumps(summarise(plan, "TEST", Path("/TEST/out")), default=sorted))
-        for c in page["checks"]:
-            assert c.pop("id")
+        for c in page["checks"]:                       # what a page is told now that it wasn't then
+            assert c.pop("id") and {"release", "about"} <= set(c)
+            del c["release"], c["about"]
+        for t in page["tracks"]:
+            assert t.pop("make") and t.pop("gap", None) is None
+        for r in page["releases"]:
+            r.pop("genre_ideas")
         return page
 
     page = was["page"]
+    # But for how far off the third track's length is: said in whole seconds now, without its two lengths again.
+    old = "“Third” may be cut off: it stops abruptly and is 6.7 s shorter than the release (0:23 against 0:30)."
+    new = "“Third”: stops abruptly, 7 s shorter than the release."
+    (cut,), third = [c for c in page["checks"] if c["kind"] == "cut_off"], page["tracks"][2]
+    assert cut["text"] == third["cut_off"] == old and third["checks"] == [old]
+    cut["text"], third["cut_off"], third["checks"] = new, new, [new]
     if name == "reviewed-1.0.1.json":       # what its page was told that it isn't now (previews), or not yet, and its
         for t in page["tracks"]:            # declick, which plan version 4 changed: not this version's doing
             del t["found_by_preview"], t["has_preview"]
@@ -290,6 +301,36 @@ def test_version_9_keeps_what_was_set_by_hand_by_id():
     assert (side["wow"], side["speed"], side["id"]) == (d["wow"][0], d["speed_readings"][0], "A")
     assert [t["side"] for t in new["measured"]["tracks"]] == ["A", "A"]
     assert "/TEST/cache" not in json.dumps(new)
+
+
+def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
+    """A plan saved before a track could be left out has every one ticked. A check on a track's length says how far off it
+    is in whole seconds, as its row has the two lengths; nothing else about it changes, its id least of all."""
+    d = fixture("plan-v9.json")
+    first, second = (t["id"] for t in d["measured"]["tracks"])
+    segments = d["derived"]["segments"]
+    segments[first] |= {"cut_start": 1.0, "cut_end": 387.9, "reference": 314.1}
+    segments[second] |= {"cut_start": 400.0, "cut_end": 500.0, "reference": 119.5}
+    check = {"kind": "cut_off", "at": None, "about": "", "release": None, "made": False}
+    d["derived"]["cut_off"] = [
+        {"place": 0, "id": f"cut_off:{first}", "track": first, **check, "text":
+         "“First” is 72.8 s longer than the release (6:27 against 5:14); it may include part of another track."},
+        {"place": 1, "id": f"cut_off:{second}", "track": second, **check, "text":
+         "“Second” may be cut off: it stops abruptly and is 19.5 s shorter than the release (1:40 against 2:00)."}]
+    was = json.loads(json.dumps(d))
+    new = upgraded(d, 10)
+    assert new["decided"] == {**was["decided"], "make": {}}
+    assert [c.pop("text") for c in new["derived"]["cut_off"]] == [
+        "“First”: 72 s longer than the release.", "“Second”: stops abruptly, 19 s shorter than the release."]
+    for c in was["derived"]["cut_off"]:
+        del c["text"]
+    assert new["derived"] == was["derived"] and new["measured"] == was["measured"] and new["made"] == was["made"]
+    plan = Plan.from_dict(fixture("plan-v9.json"))
+    assert [it.make for it in plan.items] == [True, True]
+    plan.set_make(1, False)
+    saved = json.loads(json.dumps(plan.to_dict()))
+    assert saved["decided"]["make"] == {second: False}
+    assert [it.make for it in Plan.from_dict(saved).items] == [True, False]
 
 
 def test_an_edit_that_fits_no_track_lands_on_none():
@@ -454,7 +495,7 @@ OLD_RIPS = {"OLD-0": ("job-v7.json", None, "recorded"), "OLD-3": ("job-v7.json",
             "OLD-33": ("job-v7.json", "plan-v3.json", "done"), "OLD-4": ("job-v7.json", "plan-v4.json", "review"),
             "OLD-5": ("job-v7.json", "plan-v5.json", "review"), "OLD-6": ("job-v7.json", "plan-v6.json", "done"),
             "OLD-7": ("job-v7.json", "plan-v7.json", "review"), "OLD-8": ("job-v7.json", "plan-v8.json", "review"),
-            "OLD-9": ("job-v8.json", "plan-v9.json", "review")}
+            "OLD-9": ("job-v8.json", "plan-v9.json", "review"), "OLD-10": ("job-v8.json", "plan-v10.json", "review")}
 SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape to open it."
 
 
@@ -514,7 +555,7 @@ def test_a_rip_of_every_version_opens(tmp_path):
             r = c.get(f"/api/jobs/{rip}/plan")
             assert r.status_code == (200 if plan else 404), (rip, r.text)
             if plan:
-                first = "First (Edit)" if plan == "plan-v9.json" else "First"        # (that one has been reviewed)
+                first = "First (Edit)" if plan in ("plan-v9.json", "plan-v10.json") else "First"     # (those are reviewed)
                 assert [t["title"] for t in r.json()["tracks"]] == [first, "Second"]
 
 

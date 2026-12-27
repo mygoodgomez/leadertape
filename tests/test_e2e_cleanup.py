@@ -11,13 +11,22 @@ def test_cleanup_in_the_browser(server, page):
     """Click repair and what it removes, hiss reduction, and a switch of what to hear while a stretch is loading."""
     from playwright.sync_api import expect
     analysed(page, server)
-    # Cleanup: with none yet there's only the original to hear; turn on click repair, hear what it
-    # removes, then add hiss reduction.
+    # Cleanup: with none yet there's only the original to hear, which Removed says, with a way to turn some on; hear
+    # what it removes, then add hiss reduction.
     removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
-    expect(removed).to_be_disabled()
-    pick(page, page.get_by_role("combobox", name="Click repair"), "Normal")
-    expect(removed).to_be_enabled(timeout=10_000)
+    off = page.get_by_text("It's off.")
+    expect(off).to_have_count(0)
     removed.click()
+    expect(off).to_be_visible()
+    with page.expect_request(lambda r: "/audio?" in r.url and "variant=original" in r.url, timeout=5_000):
+        page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    page.get_by_role("button", name="Try Normal").click()
+    expect(off).to_have_count(0, timeout=10_000)
+    expect(page.get_by_role("combobox", name="Click repair")).to_have_text("Normal")
+    expect(page.get_by_role("switch", name="Rumble filter")).to_have_attribute("aria-checked", "true")
+    expect(removed).to_have_attribute("aria-checked", "true")
     page.get_by_role("button", name="Play", exact=True).click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=30_000)
     page.keyboard.press("Space")
@@ -53,7 +62,8 @@ def test_cleanup_in_the_browser(server, page):
 
 def test_the_wow_switch_in_the_browser(server, page):
     """Wow can't be turned on, and its switch says why, until a side wobbles enough to need it; its name says what it
-    does, either way. Then it can, and with it alone on, Cleaned can be heard (the stretch with the wow corrected)."""
+    does, either way. Then it can, and with it alone on there's something to hear on Cleaned (the stretch with the wow
+    corrected)."""
     from playwright.sync_api import expect
     from leadertape.sound.wow import LAPS, WowReading
     plan_url = analysed(page, server)
@@ -63,7 +73,9 @@ def test_the_wow_switch_in_the_browser(server, page):
     expect(switch.locator("..")).to_have_attribute("aria-description", "No side of this recording wobbles enough to need correction.")
     name = page.locator("[data-tip]", has_text=re.compile(r"^Wow$"))
     expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects off-centre wow: "))
-    expect(cleaned).to_be_disabled()
+    off = page.get_by_text("It's off.")
+    cleaned.click()
+    expect(off).to_be_visible()
     # The TEST recording's tones are steady: the rip is given a side that wobbles ±1%, as if it had been measured.
     job_id = plan_url.split("/")[-2]
     jobs = live_jobs(server)
@@ -79,17 +91,15 @@ def test_the_wow_switch_in_the_browser(server, page):
     switch.click()
     expect(switch).to_have_attribute("aria-checked", "true", timeout=10_000)
     assert page.request.get(plan_url).json()["settings"]["wow"]["on"]
-    expect(cleaned).to_be_enabled()
     cleaned.click()
+    expect(off).to_have_count(0)
     page.get_by_role("button", name="Play", exact=True).click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=30_000)
     page.keyboard.press("Space")
     # Switched off again, there's nothing but the original to hear.
     switch.click()
     expect(switch).to_have_attribute("aria-checked", "false", timeout=10_000)
-    expect(cleaned).to_be_disabled()
-    expect(page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Original")).to_have_attribute(
-        "aria-checked", "true")
+    expect(off).to_be_visible()
 
 
 def test_the_speed_switch_in_the_browser(server, page):
@@ -127,7 +137,7 @@ def test_the_speed_switch_in_the_browser(server, page):
     expect(switch).to_have_attribute("aria-checked", "false", timeout=10_000)
 
 
-@pytest.mark.looks("Cleanup.tsx", "Review.tsx", "Eq.tsx")
+@pytest.mark.looks("Cleanup.tsx", "Review.tsx", "ReviewTracks.tsx", "Eq.tsx")
 def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
     """The Cleanup box is in the inspector, 300 px wide whatever the window: Loudness's fields stay inside it, on
     one line under the choice, and nothing in the inspector is wider than it, at each width. The box keeps its

@@ -90,6 +90,8 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
     peaked = "mp3" if "mp3" in spec.formats else spec.formats[0]     # whose true peak the tracks give
     tracks = []
     for i, (it, files) in enumerate(zip(plan.items, planned)):
+        if not it.make:
+            continue
         seg = it.segment
         folder = plan.folder_of(it)
         tracks.append(ReportTrack(
@@ -106,6 +108,8 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             limiting_db=it.limiting_db if it.limiter else None,
             limiter=limiter_name(it.limiter) if it.limiter else None,
             cap_hit=it.cap_hit, true_peak=it.out_peak))
+    left_out = [f"{it.track.position} {it.out_title}" if it.track and it.track.position else f"“{it.out_title}”"
+                for it in plan.items if not it.make]
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
         recording=plan.recordings[0].named, dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
@@ -118,7 +122,8 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             peak_format=output.FORMATS[peaked].name,
             measured=any(it.out_peak is not None for it in plan.items)) if report.chain else None,
         eq=opts.eq.describe() if opts.eq else None,
-        to_check=checks, splits_to_check=list(splits), notes=plan.notes(report), unrecorded=plan.unrecorded,
+        to_check=checks, splits_to_check=list(splits), unrecorded=plan.unrecorded,
+        notes=plan.notes(report) + ([f"Left out, so not made: {', '.join(left_out)}."] if left_out else []),
         all_clear=None if checks or splits else ALL_CLEAR,
         closing=([f"Started at {format_time(opts.start)}; everything before it was ignored."] if opts.start else [])
         + [UNMODIFIED])

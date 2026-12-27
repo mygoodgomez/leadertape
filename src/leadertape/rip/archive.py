@@ -111,7 +111,7 @@ def cue_sheet(plan: Plan) -> str:
 def splits_doc(plan: Plan) -> dict:
     """Where each track is in the recording (s), exactly: its file's in and out points, and its music's; and, when
     the turntable's speed was corrected as it was made, by how much (`speed`, 1.004 being 0.4% fast, so its file is
-    0.4% longer than from its in point to its out point)."""
+    0.4% longer than from its in point to its out point). One that was left out has no `files`."""
     tracks = []
     for n, it in enumerate(plan.items, 1):
         seg = it.segment
@@ -122,7 +122,7 @@ def splits_doc(plan: Plan) -> dict:
             "in": round(plan.offset + seg.cut_start, 6), "out": round(plan.offset + seg.cut_end, 6),
             "music_start": round(plan.offset + seg.music_start, 6), "music_end": round(plan.offset + seg.music_end, 6),
             "files": [relative(p, plan.folder) for p in it.files.values()],
-            **({"speed": round(fix, 6)} if (fix := plan.speed_fix(n - 1)) else {}),
+            **({"speed": round(fix, 6)} if it.make and (fix := plan.speed_fix(n - 1)) else {}),
         })
     return {"format": FORMAT, "leadertape": leadertape_version(), "recording": plan.recording.name,
             "checksum": plan.checksum, "sample_rate": plan.info["sample_rate"],
