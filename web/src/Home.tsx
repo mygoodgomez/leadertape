@@ -143,12 +143,12 @@ export function NewRipPage() {
         <RecordItNow tracklistText={given ? text : null} tracklistProblem={tracklistProblem}
           onRecording={(id) => go(`/rip/${id}`)} />
         <div aria-hidden className="flex w-11 flex-col items-center">
-          <span className="w-px flex-1 border-l border-dashed border-line-strong" />
+          <span className="w-px flex-1 border-l border-line-strong" />
           <span className="caps py-2 text-mute">or</span>
-          <span className="w-px flex-1 border-l border-dashed border-line-strong" />
+          <span className="w-px flex-1 border-l border-line-strong" />
         </div>
         <Section title="Use a file">
-          {error && <div className="mb-4"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+          {error && <div className="mb-4"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
           {notice && <p className="mb-4 text-xs text-ink-2">{notice}</p>}
           <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-label="Choose a file"
             onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />

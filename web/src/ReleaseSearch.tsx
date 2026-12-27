@@ -5,7 +5,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, type AlbumFound, type FitCheck, type Pressing, type SearchAnswer } from "./api";
-import { Brackets, Button, Callout, Cover, Icon, Label, Spinner, cx } from "./ui";
+import {
+  Brackets, Button, Callout, Cover, cx, Icon, Label, Spinner, Warn,
+} from "./ui";
 
 export const SEARCH_FROM = 4;              // characters: a shorter line isn't searched
 const WAIT = 1000;                         // (ms) after the last key
@@ -125,7 +127,7 @@ function Found({ answer, late, onPick }: { answer: SearchAnswer; late: boolean; 
   if (!total) {
     const failed = answer.failed.length === answer.asked.length;
     return (
-      <div className="border border-dashed border-line-strong px-4 py-3">
+      <div className="border border-faint px-4 py-3">
         <p className="text-sm font-bold">{failed ? "Couldn't search just now." : `Nothing found for “${answer.line}”`}</p>
         <p className="mt-1 text-mute">{failed ? "A link or the tracks typed out still work."
           : "Try fewer words, or the catalogue number on the spine. A link to the release, or the tracks typed out, work as always."}</p>
@@ -195,7 +197,7 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
           <Label className="truncate">{[first.label, first.year].filter(Boolean).join(", ")} // {count(pressings.length, "pressing")}</Label>
         </div>
       </div>
-      <ul className="mt-2 border-t border-dashed border-line-strong">
+      <ul className="mt-2 border-t border-line">
         {rows.map((p) => <PressingRow key={p.link} pressing={p} shared={shared(p)} onPick={() => onPick(p)} />)}
       </ul>
       {!open && more > 0 && (
@@ -255,7 +257,7 @@ function PressingRow({ pressing: p, album, shared, onPick }: {
   pressing: Pressing; album?: AlbumFound; shared?: Set<string>; onPick: () => void;
 }) {
   return (
-    <li className={cx("@container border-b border-dashed border-line-strong py-1.5", !album && "pl-6")}>
+    <li className={cx("@container border-b border-line py-1.5", !album && "pl-6")}>
       <div className="flex flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-4">
         <button type="button" onClick={onPick}
           className={cx("group grid min-w-0 flex-1 grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 py-0.5 text-left focus-visible:outline-accent",
@@ -386,14 +388,13 @@ export function FitWarning({ fit, onBack, backLabel = "Back to the results", onK
     }
   }
   return (
-    <Callout title={fit.speed ? "Part of the recording may be at the wrong speed" : "This pressing may not be the one you recorded"}>
+    <Callout title={fit.speed ? "Part of the recording may be at the wrong speed" : "This pressing may not be the one you recorded"} actions={<>
+      <Button variant="quiet" onClick={keep} busy={busy}>Keep it</Button>
+      <Button onClick={onBack}>{backLabel}</Button>
+    </>}>
       <p className="text-sm leading-relaxed">{fit.says}</p>
       <p className="text-sm leading-relaxed">ID tracks waits until you choose.</p>
-      {error && <p className="mt-2 text-accent-ink">{error}</p>}
-      <div className="mt-3 flex flex-wrap items-center gap-4">
-        <Button onClick={onBack}>{backLabel}</Button>
-        <Button variant="quiet" onClick={keep} busy={busy}>Keep it</Button>
-      </div>
+      {error && <Warn className="mt-2">{error}</Warn>}
     </Callout>
   );
 }

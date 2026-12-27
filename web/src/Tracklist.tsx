@@ -6,7 +6,9 @@ import { api, problem, type FitCheck, type Job, type ReleaseRead, type Tracklist
 import { everyWhileShown } from "./activity";
 import { useDiscogs } from "./discogs";
 import { FitLine, FitWarning, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useSearch } from "./ReleaseSearch";
-import { Button, Callout, Cover, Icon, Label, Modal, Part, cx } from "./ui";
+import {
+  Button, Callout, Cover, cx, Icon, Label, Modal, Part, Warn,
+} from "./ui";
 
 /** "Format": the release info's forms, in a modal, for anyone who'd rather read than guess. */
 function FormatHelp({ label = "Format" }: { label?: string }) {
@@ -251,7 +253,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
           <div className="grid grid-cols-2 gap-6">
             <Callout title={question.ask}>
               <p>{question.why}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-2.5 flex flex-wrap gap-2">
                 {question.answers.map((a) => (
                   <Button key={a.label} disabled={disabled} onClick={() => onText(a.text)}>{a.label}</Button>
                 ))}
@@ -259,7 +261,7 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
             </Callout>
             <Tracks check={now!} />
           </div>
-        ) : problem ? <p className="text-accent-ink">{problem}</p>
+        ) : problem ? <Warn>{problem}</Warn>
         : read ? (
           <>
             {/* The tracks at the right; with none listed (a link on its own), what was read takes the whole width. */}
@@ -309,9 +311,9 @@ function Release({ release: r, cover }: { release: ReleaseRead; cover: string | 
 function Tracks({ check }: { check: TracklistCheck }) {
   if (!check.listed.length) return <div />;
   return (
-    <ol aria-label="Tracks" className="self-start border-y border-dashed border-line-strong text-sm">
+    <ol aria-label="Tracks" className="self-start border-y border-line text-sm">
       {check.listed.map((t, i) => (
-        <li key={i} className="flex items-baseline gap-4 border-dashed border-line-strong py-1.5 [&+&]:border-t">
+        <li key={i} className="flex items-baseline gap-4 border-line py-1.5 [&+&]:border-t">
           <span className="tabular w-8 shrink-0 text-mute">{t.position}</span>
           <span className="min-w-0 flex-1 truncate">{t.artist ? `${t.artist} – ${t.title}` : t.title}</span>
           <span className="tabular shrink-0 text-mute">{t.time}</span>

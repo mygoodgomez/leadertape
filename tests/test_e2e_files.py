@@ -8,12 +8,13 @@ from pathlib import Path
 import pytest
 
 from e2e import (ASKED, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
-                 in_review, live_jobs, made, made_seen, resize, shoot, shown_in_finder, until, until_idle)
+                 in_review, live_jobs, made, made_seen, notice_look, resize, shoot, shown_in_finder, until,
+                 until_idle)
 
 
 def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
-    """Make MP3s pressed while a record plays: the "Making files" box warns that the make waits for the recording
-    to stop, in place of its line under the bar and above the tracks. The warning goes by itself once the recording
+    """Make MP3s pressed while a record plays: the "Making files" box says that the make waits for the recording
+    to stop, in place of its line under the bar and above the tracks. The notice goes by itself once the recording
     stops and the make starts. (The Trash is macOS's: the take thrown away is deleted.)"""
     from playwright.sync_api import expect
     monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
@@ -27,8 +28,9 @@ def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypat
     try:
         page.get_by_role("button", name="Make MP3s").click()
         expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
-        # A warning: held up by the recording, and why (the amber Callout, found by its words: it has no role).
+        # Held up by the recording, and why: nothing is wrong, so it's a plain notice.
         expect(title).to_be_visible()
+        assert notice_look(title) == {"kind": "plain", "tape": False, "sign": None, "orange": 0}
         expect(making.get_by_text("Nothing else runs while a record plays. Making the files starts by itself when "
                                   "the recording stops.", exact=True)).to_be_visible()
         expect(making.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
@@ -249,7 +251,10 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     # And as if it had failed there.
     jobs.update(job, status="failed", error="the disk filled up")
     page.reload()
-    expect(page.get_by_text("Making the files failed: the disk filled up")).to_be_visible()
+    failed = page.get_by_text("Making the files failed: the disk filled up")
+    expect(failed).to_be_visible()
+    look = notice_look(failed)                                                       # hazard tape over a sign
+    assert (look["kind"], look["tape"], look["sign"]) == ("failed", True, "look")
     expect(page.get_by_role("button", name="Hide details")).to_be_visible()          # the log, open
     box = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()

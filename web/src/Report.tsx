@@ -4,7 +4,10 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Modal, Part, Spinner, Tip, VsRelease, cx, num, signed, help, pathText } from "./ui";
+import {
+  BRACKETED, Brackets, Button, Callout, Cover, cx, help, Icon, Modal, num, Part, pathText, signed, Spinner, Tip,
+  VsRelease, Warn,
+} from "./ui";
 
 /** The report, over the page. */
 export function ReportModal({ jobId, open, onClose }: { jobId: string; open: boolean; onClose: () => void }) {
@@ -30,7 +33,7 @@ function ReportBody({ jobId }: { jobId: string }) {
     api.report(jobId).then((r) => live && setReport(r)).catch((e) => live && setError(problem(e) ?? "The report couldn't be loaded."));
     return () => { live = false; };
   }, [jobId]);
-  if (error) return <p className="text-sm text-accent-ink">{error} The Markdown file can still be downloaded.</p>;
+  if (error) return <Warn>{error} The Markdown file can still be downloaded.</Warn>;
   if (!report) return <p className="flex items-center gap-2 text-sm text-mute"><Spinner /> Loading the report…</p>;
   return <ReportView report={report} />;
 }
@@ -75,7 +78,7 @@ function ReportView({ report: r }: { report: Report }) {
         <Part title="Tracks on these releases that weren't recorded"><List items={r.unrecorded} /></Part>
       )}
 
-      <footer className="space-y-1 border-t border-dotted border-line-strong pt-3 text-xs text-mute">
+      <footer className="space-y-1 border-t border-line pt-3 text-xs text-mute">
         {r.closing.map((line) => <p key={line}>{line}</p>)}
       </footer>
     </div>
@@ -94,11 +97,11 @@ function List({ items }: { items: string[] }) {
   );
 }
 
-/** A small word in a dashed box: a format, "not cleaned". */
+/** A small word in a quiet box: a format, "not cleaned"; `accent`, one to notice. */
 function Chip({ children, accent = false }: { children: ReactNode; accent?: boolean }) {
   return (
-    <span className={cx("inline-block shrink-0 border border-dashed px-1 text-scale leading-4 whitespace-nowrap",
-      accent ? "border-accent text-accent-ink" : "border-line-strong text-mute")}>
+    <span className={cx("inline-block shrink-0 border px-1 text-scale leading-4 whitespace-nowrap",
+      accent ? "border-ink text-ink" : "border-faint text-mute")}>
       {children}
     </span>
   );
@@ -168,7 +171,7 @@ function Tracks({ report: r }: { report: Report }) {
                 </td>
               </tr>
             )}
-            <tr className="border-t border-dotted border-line-strong">
+            <tr className="border-t border-line">
               <td className={cx(TD, FIRST)}><FileName t={t} /></td>
               <td className={cx(TD, "tabular text-mute")}>
                 {t.position && <span className="text-ink">{t.position} </span>}
@@ -215,7 +218,7 @@ function Cleanup({ cleanup: c, tracks }: { cleanup: ReportCleanup; tracks: Repor
           <Th right tip={`The true peak of the ${c.peak_format} file`}>{c.peak_format} true peak</Th>
         </>}>
           {tracks.map((t, i) => (
-            <tr key={i} className="border-t border-dotted border-line-strong">
+            <tr key={i} className="border-t border-line">
               <td className={cx(TD, FIRST)}><FileName t={t} bare /></td>
               {c.cleaned && (t.cleanup ? <>
                 <td className={cx(TD, "tabular text-right")}>{num(t.cleanup.removed_db, 0)} dB</td>

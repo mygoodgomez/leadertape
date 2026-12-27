@@ -239,7 +239,7 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
         page.goto(f"{record_server}#/rip/{job}")
         expect(page.get_by_role("main").get_by_text("Waiting", exact=True).first).to_be_visible()
         expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
-        # A warning: held up by the recording, and why (the amber Callout, found by its words: it has no role).
+        # Held up by the recording, and why.
         expect(page.get_by_text("Waiting for the recording to stop", exact=True)).to_be_visible()
         expect(page.get_by_text("Nothing else runs while a record plays. “ID tracks” starts by itself when the "
                                 "recording stops.", exact=True)).to_be_visible()

@@ -23,7 +23,10 @@ import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willReco
 import { host, useHostEvent, type TitleBarPlace } from "./host";
 import { Ticker, useReducedMotion } from "./Ticker";
 import { go, type Route } from "./nav";
-import { Brackets, BRACKETED, Cover, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Spinner, StatusChip, Stripes, cx, duration, help } from "./ui";
+import {
+  BRACKETED, Brackets, Cover, cx, duration, help, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Sign,
+  Spinner, StatusChip, Stripes, Warn,
+} from "./ui";
 
 /** ⌃⌘S makes the sidebar full or collapses it; ⌘, opens Settings. In the Mac app its menus have those keys, and
  * send the page `toggleSidebar` and `navigate` instead: taken here too, they'd happen twice. */
@@ -186,12 +189,9 @@ function Health() {
   const said = [...(system && !system.ffmpeg ? ["ffmpeg isn't installed (brew install ffmpeg)"] : []), ...left];
   if (!said.length) return null;
   return (
-    <div role="status" className="flex shrink-0 flex-col gap-1 border-b border-ink bg-panel px-4 py-1.5 text-xs text-accent-ink">
+    <div role="status" className="flex shrink-0 flex-col gap-1 border-b border-ink bg-panel px-4 py-1.5 text-xs">
       {said.map((line) => (
-        <p key={line} className="flex items-start gap-2">
-          <span aria-hidden className="mt-1 size-2 shrink-0 bg-accent" />
-          {line}
-        </p>
+        <Warn key={line} small>{line}</Warn>
       ))}
     </div>
   );
@@ -207,8 +207,9 @@ function OfflineBanner() {
   }, [up]);
   if (up) return null;
   return (
-    <div role="status" className="shrink-0 border-b border-ink bg-accent px-5 py-2 text-center text-sm text-white">
-      Leadertape isn't running. Start it again with <code className="font-mono">leadertape serve</code>; this page reconnects by itself.
+    <div role="status" className="flex shrink-0 items-center gap-3 border-b border-ink bg-panel pr-5 text-sm">
+      <Sign kind="look" />
+      <p><span className="font-bold">Leadertape isn't running.</span> Start it again with <code className="font-mono">leadertape serve</code>; this page reconnects by itself.</p>
     </div>
   );
 }
@@ -324,12 +325,12 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
           <RecentRip key={r.id} rip={r} saving={r.id === savingRip} current={route.page === "rip" && route.id === r.id} />
         ))}
       </ul>
-      <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-hover"
+      <a href="#/settings/recording" className="block shrink-0 border-t border-line px-3 pt-3 pb-2.5 hover:bg-hover"
         {...help("The interface used to record from. Change it in Settings or on a “New rip”.", true)}>
         <Label className="mb-1.5">Interface</Label>
         {/* (Two lines, as an interface's name and detail are, so the rips above don't move as it's found.) */}
         {iface === null ? <><LoadingInterfaces /><span aria-hidden className="block text-xs">&nbsp;</span></> : iface.name === null ? (
-          <span className="text-sm text-accent-ink">None found</span>
+          <span className="flex items-center gap-2 text-sm"><Icon name="alert" className="size-3.5 shrink-0 text-accent-ink" />None found</span>
         ) : (
           <>
             <span className="block truncate text-sm">{iface.name}</span>

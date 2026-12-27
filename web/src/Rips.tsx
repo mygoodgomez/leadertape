@@ -56,7 +56,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
   return (
     <div className="[&>:first-child]:mt-0 [&>section+section]:mt-5">
       {confirmDelete.element}
-      {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+      {error && <div className="mb-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
       {turn && <YourTurn key={turn.id} job={turn} onNext={() => next(turn)} />}
       {only === "review" ? (
         <Section title="To review" aside={count(waiting.length)} bodyClassName="px-4 pb-5">
@@ -64,7 +64,7 @@ export function RipsPage({ only }: { only: "review" | null }) {
             <p className="pt-5 text-sm text-mute">Nothing needs you. Everything else is done, or working by itself.</p>
           ) : (
             <>
-              <ul className="mt-4 border-y border-dashed border-line-strong">
+              <ul className="mt-4 border-y border-line">
                 {waiting.map((j) => <RipRow key={j.id} job={j} onNext={() => next(j)} onDelete={() => remove(j)} />)}
               </ul>
               <p className="pt-4 text-sm text-mute">Everything else is done, or working by itself.</p>
@@ -120,11 +120,11 @@ function names(j: Job): { name: string; by: string | null } {
 /** What's known of a rip, in a few words between //: "4 tracks ID'd // 1 thing to check". */
 function known(j: Job): ReactNode[] {
   if (j.status !== "review" && j.status !== "done") {
-    return [j.length ? recorded(j.length) : null, j.take_problem && <span className="text-accent-ink">{j.take_problem}</span>];
+    return [j.length ? recorded(j.length) : null, j.take_problem && <span className="text-ink">{j.take_problem}</span>];
   }
   return [
     j.tracks ? `${j.tracks} track${j.tracks === 1 ? "" : "s"} ID'd` : null,
-    j.to_check ? <span className="text-accent-ink">{j.to_check} thing{j.to_check === 1 ? "" : "s"} to check</span> : null,
+    j.to_check ? <span className="text-ink">{j.to_check} thing{j.to_check === 1 ? "" : "s"} to check</span> : null,
   ];
 }
 
@@ -222,7 +222,7 @@ function RipRow({ job: j, onNext, onDelete }: { job: Job; onNext: () => void; on
   const lower = day.charAt(0).toLowerCase() + day.slice(1);
   const details = j.album ? [by, lower, ...known(j)] : j.title ? [lower, ...known(j)] : known(j);
   return (
-    <li className="group flex items-center gap-3 border-t border-dashed border-line-strong py-3 first:border-t-0">
+    <li className="group flex items-center gap-3 border-t border-line py-3 first:border-t-0">
       <a href={`#/rip/${j.id}`} className="flex min-w-0 flex-1 items-center gap-4" {...help(ripName(j))}>
         <Cover url={j.art_url} className="size-12" />
         <span className="min-w-0 flex-1">

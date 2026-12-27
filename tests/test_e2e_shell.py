@@ -110,6 +110,22 @@ def test_each_status_label_has_a_shape_of_its_own_in_the_browser(server, page):
     assert {x["words"] for x in (live, working, done, failed)} == {INK}
 
 
+@pytest.mark.looks("ui.tsx", "index.css")
+def test_a_window_over_the_page_closes_where_a_box_has_its_square_in_the_browser(server, page):
+    """The close button of a question or a report is at the left of its title, outlined in ink, where a box on the
+    page has its square: a cross only ever means Close."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    page.get_by_role("button", name="Delete rip").locator("[data-brackets]").click()
+    ask = page.get_by_role("dialog", name="Delete rip")
+    close = ask.get_by_role("button", name="Close", exact=True)
+    expect(close).to_have_css("border-top-color", INK)
+    assert close.bounding_box()["x"] < ask.bounding_box()["x"] + 12
+    assert close.bounding_box()["width"] == close.bounding_box()["height"] == 24
+    close.click()
+    expect(ask).to_be_hidden()
+
+
 # Every element filled with the accent that has words or an icon of its own in it, and their colour.
 ON_ACCENT = """(accent) => [...document.querySelectorAll('body *')].filter((e) => {
     const own = [...e.childNodes].some((n) => (n.nodeType === 3 && n.data.trim()) || n.nodeName === 'svg');
@@ -128,7 +144,9 @@ def test_nothing_dark_is_on_orange_in_the_browser(server, page):
     """What sits on the accent is white, a word or an icon, on every page there is with nothing recording."""
     from playwright.sync_api import expect
     page.goto(server)
-    expect(page.get_by_role("button", name="Record", exact=True)).to_have_css("background-color", ACCENT)
+    record = page.get_by_role("button", name="Record", exact=True)
+    expect(record).to_be_enabled()
+    expect(record).to_have_css("background-color", ACCENT)
     seen = page.evaluate(ON_ACCENT, ACCENT)
     assert [w for w, _ in seen] == ["Record"]                              # it finds what there is to find
     job = analysed(page, server).split("/")[-2]

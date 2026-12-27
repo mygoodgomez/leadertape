@@ -24,12 +24,12 @@ export function useWaitingFor(): "recording" | "rip" {
 /** The plain words for a rip waiting for the rip before it. */
 export const WAITING_FOR_RIP = "Waiting for the rip before it to finish…";
 
-/** A rip held up while a record plays: a warning, so it's clear at a glance that nothing is happening yet, and
- * why. It goes by itself once the recording stops and the rip starts. */
+/** A rip held up while a record plays, and why. Nothing is wrong, so it's a plain notice. It goes by itself once the
+ * recording stops and the rip starts. */
 export function WaitingForRecording({ stage }: { stage: Job["stage"] }) {
   const what = stage === "render" ? "Making the files" : "“ID tracks”";
   return (
-    <Callout title="Waiting for the recording to stop">
+    <Callout kind="plain" spinner title="Waiting for the recording to stop">
       {`Nothing else runs while a record plays. ${what} starts by itself when the recording stops.`}
     </Callout>
   );
@@ -196,7 +196,7 @@ function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined, ban
 }
 
 const LINE = "flex min-h-10 items-center gap-3 py-1.5";
-const ROW = cx(LINE, "border-b border-dashed border-line-strong text-sm");
+const ROW = cx(LINE, "border-b border-line text-sm");
 
 /** The make, a track at a time: while the files are made, and as it was left when it stopped. `title`: the
  * box's ("Making files", or "Where it got to" once stopped). Made tracks can be played while the rest are made. */
@@ -229,7 +229,7 @@ export function MakingBox({ job, plan, events, title }: {
           {left && <span>{left}</span>}
         </div>
       )}
-      <ol className={cx("border-t border-dashed border-line-strong", job.status !== "cancelled" && "mt-3")}>
+      <ol className={cx("border-t border-line", job.status !== "cancelled" && "mt-3")}>
         {plan.tracks.map((t, i) => {
           const r = rows[i];
           const detail = r.state === "made" ? madeLine(t.length_text, r.made)
@@ -239,7 +239,7 @@ export function MakingBox({ job, plan, events, title }: {
             <li key={i} className={ROW}>
               <RowMark state={r.state} />
               <span className="tabular w-8 shrink-0 text-mute">{t.position || String(i + 1).padStart(2, "0")}</span>
-              <span className={cx("w-[38%] min-w-0 shrink-0 truncate", r.state === "current" && "font-medium text-accent-ink")}>{t.title}</span>
+              <span className={cx("w-[38%] min-w-0 shrink-0 truncate", r.state === "current" && "font-medium")}>{t.title}</span>
               <span className="flex min-w-0 flex-1 items-center gap-3 text-mute">
                 <span className="truncate">{detail}</span>
                 {r.state === "current" && <TrackBar job={job} />}
@@ -280,12 +280,12 @@ function TrackBar({ job }: { job: Job }) {
 }
 
 /** What happened to a make (or an ID'ing) that didn't finish, above where it got to: a callout when it failed, a
- * dashed note when it was stopped or Leadertape was quit. */
+ * quiet note when it was stopped or Leadertape was quit. */
 export function StoppedNote({ job, made, total }: { job: Job; made: number; total: number }) {
   const render = job.stage === "render";
   if (job.status === "failed") {
     return (
-      <Callout tone="red" title={`${render ? "Making the files" : "ID'ing tracks"} failed: ${job.error ?? "something went wrong"}`}>
+      <Callout kind="failed" title={`${render ? "Making the files" : "ID'ing tracks"} failed: ${job.error ?? "something went wrong"}`}>
         <p>{render && made
           ? `${made} of ${total} were finished. “Try again” uses whatever was already worked out, so it's quicker.`
           : "Nothing was written. “Try again” uses whatever was already worked out, so it's quicker."}</p>
@@ -400,7 +400,7 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
     <>
       <Made plan={plan} />
       <Section title="Files" aside={<span className="tabular">{aside}</span>} className="mt-5">
-        <ol className="border-t border-dashed border-line-strong">
+        <ol className="border-t border-line">
           {plan.tracks.map((t, i) => {
             const stem = t.file ? t.file.replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
             const names = formats.length === 1 && t.file ? t.file : `${stem} ${formats.map((f) => EXTENSIONS[f] ?? f).join(" ")}`;
@@ -414,7 +414,7 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
                   <span className="min-w-0 flex-1 truncate" {...help(names)}>{names}</span>
                   <span className={cx("tabular w-16 shrink-0 text-right", !opened && "text-ink-2")}>{t.length_text}</span>
                   <span className={cx("tabular w-28 shrink-0 text-right", !opened && "text-ink-2")}>
-                    {!t.file ? <span className="text-accent-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
+                    {!t.file ? <span className="text-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                   </span>
                 </>}
                 below={opened && (
@@ -455,7 +455,7 @@ function FileRow({ title, file, onReveal, line, below, className, lineClassName 
   const menu = useMenu(`“${title}”`, file ? [{ label: "Show in Finder", run: () => onReveal(file) }] : []);
   const has = !!file;
   return (
-    <li className={cx("group/row border-b border-dashed border-line-strong text-sm", className)}
+    <li className={cx("group/row border-b border-line text-sm", className)}
       onContextMenu={has ? menu.onContextMenu : undefined}>
       <div className={cx(LINE, lineClassName)}>
         {line}

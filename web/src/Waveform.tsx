@@ -652,7 +652,7 @@ export function Waveform(props: Props) {
             <button type="button" aria-label="Remove this mark" {...help("Remove the mark")} aria-hidden={!flagHover.open}
               tabIndex={-1}
               className={cx("grid size-full place-items-center border transition-transform duration-150 ease-out motion-reduce:transition-none",
-                hovered.found !== null ? "border-accent bg-accent text-white" : "border-mute bg-panel text-mute",
+                hovered.found !== null ? "border-accent bg-accent text-on-accent" : "border-mute bg-panel text-mute",
                 "hover:border-ink hover:bg-ink hover:text-paper", flagHover.open ? "translate-x-0" : "-translate-x-full")}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); setFlagHover(null); props.onRemoveMark?.(hovered); }}>

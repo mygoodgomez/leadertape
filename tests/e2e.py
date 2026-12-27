@@ -486,6 +486,21 @@ def cursor(button) -> str:
 AWAY = (300, 18)
 
 
+def notice_look(words) -> dict:
+    """The notice (`Callout` in ui.tsx) these words are in, as it's drawn: its kind, whether it has hazard tape, the
+    sign it has, and how many of its parts are filled with the accent."""
+    return words.evaluate("""(w) => {
+        const box = w.closest('[data-notice]'), parts = [box, ...box.querySelectorAll('*')];
+        const probe = document.createElement('i');
+        probe.style.color = 'var(--accent)';
+        box.append(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return { kind: box.dataset.notice, tape: !!box.querySelector('.tape'),
+                 sign: box.querySelector('[data-sign]')?.dataset.sign ?? null,
+                 orange: parts.filter((e) => getComputedStyle(e).backgroundColor === accent).length }; }""")
+
+
 def tail_at(page) -> float:
     """Where the showing help balloon's tail points, across the window (px): its tip is the tail's left edge."""
     return page.get_by_role("tooltip").locator("svg").bounding_box()["x"]

@@ -4,7 +4,9 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
-import { BRACKETED, Brackets, Group, Label, Row, Segmented, Select, Switch, Tip, cx, help, pathText } from "./ui";
+import {
+  BRACKETED, Brackets, cx, Group, help, Label, pathText, Row, Segmented, Select, Switch, Tip, Warn,
+} from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -91,7 +93,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
   const bits = choice("Bit depth", String(value.bits) as "16" | "24", BITS, (v) => set({ bits: Number(v) as 16 | 24 }));
   const rate = choice("Sample rate", value.rate, RATES, (v) => set({ rate: v }));
   const wav = value.formats.includes("wav")
-    && <p className={cx("text-xs text-accent-ink", !inspector && "mt-1.5")}>{WAV_WARNING}</p>;
+    && <Warn small className={inspector ? undefined : "mt-1.5"}>{WAV_WARNING}</Warn>;
 
   if (inspector) {
     return (
@@ -118,7 +120,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
           </div>
           {making && <p className="text-xs text-mute">Makes: <span className="text-ink-2">{making}</span></p>}
         </div>
-        <div className="mt-4 border-t border-dotted border-line-strong pt-3">
+        <div className="mt-4 border-t border-line pt-3">
           <Names value={value} onChange={onChange} stacked made={made} />
           {children && <div className="-mx-1.5 mt-3 flex flex-wrap gap-x-1.5 gap-y-1 text-sm">{children}</div>}
         </div>
@@ -186,7 +188,7 @@ export function Names({ value, onChange, stacked = false, made, where }: {
           <Label className="mb-1.5"><Tip tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>Folder</Tip></Label>
           <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
         </label>
-        <p className={cx("text-xs break-words", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite">
+        <p className={cx("text-xs break-words", example?.problem ? "text-ink" : "text-mute")} aria-live="polite">
           {example?.problem || (typed || !made
             ? example && <>For example: <span {...help(example.path)}>{pathText(example.path)}</span></>
             : <>First file: <span {...help(made)}>{pathText(made)}</span></>)}
@@ -201,7 +203,7 @@ export function Names({ value, onChange, stacked = false, made, where }: {
       </Row>
       <Row label="Folder" tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>
         <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
-        <p className={cx("mt-1.5 text-xs break-words", example?.problem ? "text-accent-ink" : "text-mute")} aria-live="polite">
+        <p className={cx("mt-1.5 text-xs break-words", example?.problem ? "text-ink" : "text-mute")} aria-live="polite">
           {example?.problem || (example && <>For example: <span {...help(example.path)}>{pathText(example.path)}</span></>)}
         </p>
       </Row>

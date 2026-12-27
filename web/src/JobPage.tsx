@@ -14,7 +14,10 @@ import { go } from "./nav";
 import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, StageStrip, beforeTracks } from "./RipStages";
 import { RecordedSoFar } from "./Record";
-import { BRACKETED, Brackets, Button, Callout, Cover, Icon, Label, Modal, PathButton, ProgressBar, Section, Spinner, StatusChip, cx, duration, fileName, pathText, showAndFlash, useConfirmDelete, when, help } from "./ui";
+import {
+  BRACKETED, Brackets, Button, Callout, Cover, cx, duration, fileName, help, Icon, Label, Modal, PathButton,
+  pathText, ProgressBar, Section, showAndFlash, Spinner, StatusChip, useConfirmDelete, Warn, when,
+} from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",
@@ -218,7 +221,7 @@ export function JobPage({ id }: { id: string }) {
         saving={activity?.take?.job === id && (activity.take.phase === "stopping" || activity.take.phase === "saving")} />}
       {!rendering && !reviewing && !toReview && job.status !== "recording" && <StageStrip job={job} />}
 
-      {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout tone="red" title={actionError} /></div>}
+      {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout kind="failed" title={actionError} /></div>}
       {job.missing && job.recording && (
         <div className={reviewing ? "mb-4" : "mt-6"}>
           <MissingRecording job={job} onFound={(j) => { setJob(j); setFound((n) => n + 1); reconnect(); }} />
@@ -454,7 +457,7 @@ function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
   return (
     <Section title="Progress" className="mt-5">
       <ProgressBar fraction={fraction} label="How far it's got" />
-      <ol className="mt-4 border-b border-dashed border-line-strong">
+      <ol className="mt-4 border-b border-line">
         {list.map((s) => (
           <Check key={s.key} state={s.state} label={s.label} title={s.detail} aside={s.detail && s.state !== "pending" && (
             s.url ? (
@@ -477,7 +480,7 @@ function Check({ state, label, title, aside }: {
   state: StepState["state"]; label: string; title?: string; aside?: React.ReactNode;
 }) {
   return (
-    <li className="flex min-h-9 items-center gap-3 border-t border-dashed border-line-strong py-1.5 text-sm">
+    <li className="flex min-h-9 items-center gap-3 border-t border-line py-1.5 text-sm">
       <span className={cx("grid w-4 shrink-0 place-items-center", state === "current" ? "text-accent-ink" : "text-faint")}>
         {state === "done" ? <Icon name="check" className="size-3.5 text-ink" /> : state === "current" ? <Spinner /> : <span aria-hidden>·</span>}
       </span>
@@ -512,8 +515,7 @@ function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen
       {open && (
         <div className="mt-2 max-h-80 overflow-auto border border-line bg-paper p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
           {lines.map((e, i) => (
-            <div key={i} className={cx(e.kind === "warning" && "text-accent-ink",
-              e.kind === "error" && "bg-accent-soft text-accent-ink")}>
+            <div key={i} className={cx(e.kind === "warning" && "font-medium", e.kind === "error" && "bg-hover font-bold")}>
               <span aria-hidden className="mr-2 text-mute select-none">{String(i + 1).padStart(3, "0")}</span>
               {linkify(e.kind === "warning" ? `! ${e.text}` : e.text)}
             </div>
@@ -562,7 +564,8 @@ function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => v
     }
   }
   return (
-    <Callout title={`Can't find “${fileName(recording)}”.`}>
+    <Callout title={`Can't find “${fileName(recording)}”.`}
+      actions={host.native && <Button onClick={locate} busy={busy}>Locate…</Button>}>
       <p className="flex flex-wrap items-center gap-x-1.5 text-ink-2">
         It was in <span className="font-mono text-xs text-ink" {...help(folder)}>{pathText(folder)}</span>.
       </p>
@@ -571,12 +574,7 @@ function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => v
           ? <>If it's been moved or renamed, “Locate…” finds it. If it's on a disk that isn't plugged in, plug it in.</>
           : <>Put it back there, or plug in the disk it's on, to hear it, ID its tracks or make its files.</>}
       </p>
-      {host.native && (
-        <div className="mt-3 flex items-center gap-3">
-          <Button onClick={locate} busy={busy}>Locate…</Button>
-          {error && <span role="alert" className="text-xs text-accent-ink">{error}</span>}
-        </div>
-      )}
+      {error && <Warn small alert className="mt-2">{error}</Warn>}
     </Callout>
   );
 }
@@ -585,13 +583,7 @@ function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => v
  * and in the app, System Settings, where it can be allowed. Allowed, the box goes by itself (the activity says so). */
 function NotAllowed({ sentence }: { sentence: string }) {
   return (
-    <Callout title={sentence}>
-      {host.native && (
-        <div className="mt-1 flex items-center gap-3">
-          <Button onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
-        </div>
-      )}
-    </Callout>
+    <Callout title={sentence} actions={host.native && <Button onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>} />
   );
 }
 
@@ -649,14 +641,14 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
         {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already
         in {there && <ShownPath path={there.path} onShow={() => show()} className="font-medium">{pathText(there.path)}</ShownPath>}. Replace {n === 1 ? "it" : "them"}?
       </p>
-      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-t border-dashed border-line-strong py-1.5 text-xs text-ink-2">
+      <ul aria-label="Files already there" className="mt-3 max-h-48 overflow-y-auto border-t border-line py-1.5 text-xs text-ink-2">
         {there?.files.map((f) => (
           <li key={f} className="flex">
             <ShownPath path={`${there.path}/${f}`} onShow={() => show(f)} className="min-w-0 truncate py-0.5">{f}</ShownPath>
           </li>
         ))}
       </ul>
-      {error && <p role="alert" className="mt-3 text-sm text-accent-ink">{error}</p>}
+      {error && <Warn alert className="mt-3">{error}</Warn>}
     </Modal>
   );
 }
