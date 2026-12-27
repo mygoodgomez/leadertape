@@ -200,7 +200,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
         {devices === null || !status ? <LoadingInterfaces className="h-control" />
           : devices.length === 0 || !choice ? (
             <Callout title="No audio interface found" actions={
-              <Button variant="quiet" small onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
+              <Button variant="quiet" small className="-mr-1.5" onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
                 <Icon name="reset" className="size-3.5" />
               </Button>
             }>
@@ -453,7 +453,7 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
         </button>
       </span>
       {line.refused && host.native && (
-        <Button variant="quiet" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
+        <Button variant="quiet" className="-ml-1.5" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
       )}
     </p>
   ) || (now?.synced && <p className={cx("mt-2", HINT)}>{now.synced}</p>);
@@ -532,11 +532,10 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
         </label>
         {flag && <p className="mt-2 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
         {allowed === "denied" && all !== false && (
-          <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <Icon name="alert" className="-mr-1 size-3.5 shrink-0 text-accent-ink" />
+          <Warn small className="mt-2"><span className="flex flex-wrap items-center gap-x-4 gap-y-1">
             Notifications are switched off for Leadertape in {where ?? "System Settings"}.
-            <Button variant="quiet" onClick={host.openNotificationSettings}>Open System Settings</Button>
-          </p>
+            <Button variant="quiet" className="-mx-1.5 -my-1" onClick={host.openNotificationSettings}>Open System Settings</Button>
+          </span></Warn>
         )}
       </div>
       <ul>

@@ -278,8 +278,8 @@ function PressingRow({ pressing: p, label, shared, onPick }: {
             {p.label && p.label !== label && <span className="block truncate text-xs text-mute">{p.label}</span>}
           </span>
           <span className="block truncate text-ink-2 @max-2xl:text-xs">{formatWords(p, shared).join(", ")}</span>
-          <span className="truncate text-ink-2 @max-2xl:mr-3 @max-2xl:text-xs">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
-          <span className="truncate text-ink-2 @max-2xl:text-xs">{[medium(p), tracks].filter(Boolean).join(" · ")}</span>
+          <span className="truncate text-ink-2 @max-2xl:mr-3 @max-2xl:inline-block @max-2xl:max-w-full @max-2xl:align-bottom @max-2xl:text-xs">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
+          <span className="truncate text-ink-2 @max-2xl:inline-block @max-2xl:max-w-full @max-2xl:align-bottom @max-2xl:text-xs">{[medium(p), tracks].filter(Boolean).join(" · ")}</span>
         </span>
         <span className="mr-2.5 inline-flex h-control items-center border border-ink bg-panel px-2.5 transition-colors group-hover/row:bg-ink group-hover/row:text-paper group-focus-visible/row:bg-ink group-focus-visible/row:text-paper">
           Select

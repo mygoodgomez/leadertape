@@ -145,7 +145,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
           </Button>
         </>}
         right={<>
-          {hint && <p className="min-w-0 text-right text-sm text-mute">{hint}</p>}
+          {hint && <p className="min-w-0 flex-1 text-right text-sm leading-snug text-mute">{hint}</p>}
           <span {...help(why ?? "Works out where each track starts and ends, and names the files")}>
             <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || misfit || busy !== null}>
               {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")

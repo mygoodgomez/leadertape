@@ -283,7 +283,7 @@ function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => v
   return (
     <Callout title={`Can't find “${fileName(recording)}”.`}
       actions={host.native && <Button onClick={locate} busy={busy}>Locate…</Button>}>
-      <p className="flex flex-wrap items-center gap-x-2 text-ink-2">
+      <p className="text-ink-2">
         It was in <span className="font-mono text-xs text-ink" {...help(folder)}>{pathText(folder)}</span>.
       </p>
       <p className="mt-2 text-ink-2">
@@ -324,15 +324,21 @@ function MadeLine({ folder, onShow, onReport }: { folder: string; onShow: () => 
 }
 
 /** A file or folder named in a sentence or a list, which shows it in the Finder when pressed (as `PathButton`, for
- * a folder on a line of its own). */
+ * a folder on a line of its own). Not a `button`: one is a box, so a long folder's would be on lines of its own, and
+ * the sentence's full stop alone under it. */
 function ShownPath({ path, onShow, className, children }: {
   path: string; onShow: () => void; className?: string; children: string;
 }) {
   return (
-    <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
-      className={cx("text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
+    <span role="button" tabIndex={0} onClick={onShow} {...help(`Show in Finder\n${path}`)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onShow();
+      }}
+      className={cx("cursor-pointer underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
       {children}
-    </button>
+    </span>
   );
 }
 
