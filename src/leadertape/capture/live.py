@@ -29,6 +29,10 @@ updated in place. It stays until it's dismissed, except what's about the recordi
 signal), which goes away if the take later shows otherwise, and what's only about now (the run-out, the needle
 up a long time), which goes once that's over.
 
+**What the page makes the sides from** (`drops`, `Drop`): each time the needle's dropped, when the music started after
+it and after each gap since, when it last played, and whether the needle's got to the run-out. Which side that is, which
+track, and how long is left need the release info, so the page works those out (web/src/sides.ts).
+
 **Auto-stop** (`stop_at_end`): the take stops by itself once there's been no music for `stop_after_s` since the
 music ended, with the needle left in the run-out groove or lifted. Music starting again (the record flipped)
 carries it on; a locked groove's click isn't music, as a click doesn't count.
@@ -123,6 +127,17 @@ class Message:
     level: str              # RESTART, FIX or INFO
     text: str
     at: float               # (s, take time) when it first came
+    title: str = ""         # of a RESTART, what's wrong and what to do about it, short enough to read from the turntable
+    fix: str = ""
+
+
+@dataclass
+class Drop:
+    """The needle dropped, and what's played since, until it's dropped again (s, take time)."""
+    at: float
+    starts: list[float]     # when the music started: the first, and after each gap (Between tracks) in it
+    until: float | None     # when there was last music
+    ended: bool             # the needle's in the run-out, or was when it was lifted
 
 
 class Take:
@@ -178,6 +193,7 @@ class Take:
         self.spans: list[tuple[float, float]] = []    # confirmed music (s, take time); the last can be open
         self.open_confirmed = False
         self.side_music = False               # music since the needle last dropped
+        self.drops: list[Drop] = []
         self.music_ended: float | None = None
         self.locked = False                   # a locked groove's been heard since the music ended
         self.up_since = 0.0
@@ -327,6 +343,7 @@ class Take:
                 self.dropped, self.side_music, self.music_ended, self.locked = True, False, None, False
                 self.side_groove = False          # another side (or record) has its own noise
                 self.down_since = t - DOWN_S
+                self.drops.append(Drop(max(self.down_since, 0.0), [], None, False))
             elif not self.needle_up and self.run * self.dt >= UP_S:
                 self.needle_up, self.run = True, 0
                 self.up_since = t - UP_S
@@ -344,8 +361,11 @@ class Take:
                 self.open_confirmed = True
                 self.spans.append((self.music_open * self.dt, (self.music_last + 1) * self.dt))
                 self.side_music = True
+                self._started(self.spans[-1][0])
             elif self.open_confirmed:
                 self.spans[-1] = (self.spans[-1][0], (self.music_last + 1) * self.dt)
+            if self.open_confirmed and self.drops:
+                self.drops[-1].until = self.spans[-1][1]
         if self.open_confirmed and label == "music":
             self.bass_power += float(np.mean(bass ** 2))
             self.treble_power += float(np.mean(treble ** 2))
@@ -394,6 +414,15 @@ class Take:
             self.locked = False
         self.music_open, self.open_confirmed = None, False
 
+    def _started(self, at: float) -> None:
+        """Music has started (or carried on, after a dip too short to be a gap)."""
+        if not self.drops:                    # playing before the needle was heard to drop
+            self.drops.append(Drop(at, [], None, False))
+        drop = self.drops[-1]
+        if drop.until is None or at - drop.until >= BETWEEN_HOLD_S:
+            drop.starts.append(at)
+        drop.ended = False                    # what sounded like the run-out was a quiet passage
+
     def _keep_run(self) -> None:
         kind, blocks = self.current_run
         self.current_run = None
@@ -417,6 +446,8 @@ class Take:
         if not self.locked and self._locked_groove():
             self.locked = True
         if self.locked or t - self.music_ended >= RUN_OUT_S:
+            if self.drops:
+                self.drops[-1].ended = True
             return "run_out"
         return "between"
 
@@ -481,15 +512,15 @@ class Take:
 
     # --- advice --------------------------------------------------------------------------------------
 
-    def _say(self, mid: str, level: str, text: str) -> None:
+    def _say(self, mid: str, level: str, text: str, *, title: str = "", fix: str = "") -> None:
         if mid in self.dismissed:
             return
         old = self.messages.get(mid)
         if old is None:
-            self.messages[mid] = Message(mid, level, text, round(self.seconds, 1))
+            self.messages[mid] = Message(mid, level, text, round(self.seconds, 1), title, fix)
             self.changed = True
         elif old.text != text:
-            old.text = text
+            old.text, old.title, old.fix = text, title, fix
             self.changed = True
 
     def _unsay(self, mid: str) -> None:
@@ -508,16 +539,21 @@ class Take:
         t = self.seconds
         playing = self.state == "playing"
         if t >= NO_SIGNAL_S and not self.signal:
-            self._say("no_signal", RESTART, no_signal(macos.place("microphone")))
+            said = no_signal(macos.place("microphone"))
+            title, _, fix = said.partition(". ")
+            self._say("no_signal", RESTART, said, title=title + ".", fix=fix)
         elif self.signal:
             self._unsay("no_signal")
         # Gone silent: a live input always has some noise, so a run of exact zeros is the interface unplugged,
         # switched off or muted (or, if it doesn't stop sending, the recorder stops by itself: record_worker).
         zeros = self.scanner.zeros
         if self.signal and zeros.open is not None and self.scanner.done - zeros.open >= SILENT_S * self.rate:
+            at = format_length(zeros.open / self.rate)
             self._say("silent", RESTART,
-                      f"The interface went silent at {format_length(zeros.open / self.rate)}: every sample since is 0. "
-                      "Check the interface is plugged in, on and not muted, then start the side again.")
+                      f"The interface went silent at {at}: every sample since is 0. "
+                      "Check the interface is plugged in, on and not muted, then start the side again.",
+                      title=f"The interface went silent at {at}.",
+                      fix="Check it's plugged in, on and not muted, then start this side again.")
 
         spans = self.spans
         music = self.music_seconds()
@@ -529,9 +565,12 @@ class Take:
         if overs and (playing or "clipping" in self.messages):
             down = max(round((lv.ceiling_db or 0.0) - AIM_DB), 3)
             n = len(overs)
+            times = "once" if n == 1 else f"{n:,} times"
             self._say("clipping", RESTART,
-                      f"Clipped {'once' if n == 1 else f'{n:,} times'}, first at {format_length(overs[0])}. Turn the "
-                      f"gain down by about {down} dB and start the side again: clipping can't be undone.")
+                      f"Clipped {times}, first at {format_length(overs[0])}. Turn the "
+                      f"gain down by about {down} dB and start the side again: clipping can't be undone.",
+                      title=f"Too loud: it clipped {times}.",
+                      fix=f"Turn the gain down about {down} dB, then start this side again.")
 
         # Too quiet: only on the music, once there's enough of it to go by.
         changes = len(spans) - 1
@@ -559,10 +598,12 @@ class Take:
 
     def _dropouts(self) -> None:
         n = len(self.overflows)
+        times = "once" if n == 1 else f"{n:,} times"
         self._say("dropouts", RESTART,
-                  f"The computer missed audio {'once' if n == 1 else f'{n:,} times'}, first at "
+                  f"The computer missed audio {times}, first at "
                   f"{format_length(self.overflows[0])}. Close other apps and start the side again; the recorder "
-                  "already uses a large buffer.")
+                  "already uses a large buffer.",
+                  title=f"The computer missed audio {times}.", fix="Close other apps, then start this side again.")
 
     def _channels(self, lv: levels.Levels, spans, music: float, loudest: float | None, playing: bool) -> None:
         frames = np.concatenate([np.arange(*lv.frames(a, b).indices(len(lv.power))) for a, b in spans])
@@ -575,7 +616,9 @@ class Take:
             quiet, loud = ("right", "left") if diff > 0 else ("left", "right")
             if abs(diff) >= rig.DEAD_DB and (playing or "dead" in self.messages):
                 self._say("dead", RESTART, f"The {quiet} channel is next to silent, {abs(diff):.0f} dB under the "
-                                           f"{loud}. Check its cable and the cartridge's leads, and start the side again.")
+                                           f"{loud}. Check its cable and the cartridge's leads, and start the side again.",
+                          title=f"The {quiet} channel is next to silent.",
+                          fix="Check its cable and the cartridge's leads, then start this side again.")
                 return
         # The wrong way round: the channels' bass cancelling, over enough music with bass in it.
         if len(lv.bass) and loudest is not None:
@@ -660,6 +703,12 @@ class Take:
         if p < LOW_DB:
             return f"Too quiet. Turn the interface's gain up about {max(round(AIM_DB - p), 1)} dB."
         return "The level's right."
+
+    def sides(self) -> dict:
+        """What the page makes the sides from: each needle drop, and whether the needle's going round a locked groove."""
+        return {"drops": [{"at": round(d.at, 1), "starts": [round(s, 1) for s in d.starts],
+                           "until": None if d.until is None else round(d.until, 1), "ended": d.ended} for d in self.drops],
+                "locked": self.locked}
 
     def summary(self) -> dict:
         return {"state": self.state, "seconds": round(self.seconds, 2), "music_seconds": round(self.music_seconds(), 1),

@@ -533,12 +533,22 @@ export interface QuitQuestion {
   quit: string;
 }
 
+/** The needle dropped, and what's played since, until it's dropped again (s, take time). */
+export interface RecordDrop {
+  at: number;
+  starts: number[];
+  until: number | null;
+  ended: boolean;
+}
+
 /** Advice while recording (see leadertape.capture.live): restart (start the side again), fix (before the next record) or info (nothing wrong). */
 export interface RecordMessage {
   id: string;
   level: "restart" | "fix" | "info";
   text: string;
   at: number;
+  title: string;
+  fix: string;
 }
 
 /** /api/record/events, as `messages`: the advice, and what's happening. */
@@ -546,6 +556,8 @@ export interface RecordMessages {
   messages: RecordMessage[];
   state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
   status_line: string | null;
+  drops: RecordDrop[];
+  locked: boolean;
 }
 
 /** The meters since the last (/api/record/events, as `meter`): each channel's peak (dBFS) per 50 ms, and whether each reached the top in them. */
@@ -573,6 +585,8 @@ export interface RecordSnapshot {
   seconds: number;
   state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
   status_line: string | null;
+  drops: RecordDrop[];
+  locked: boolean;
   messages: RecordMessage[];
   dropouts: number;
   disk_seconds: number | null;
@@ -620,6 +634,8 @@ export interface RecordStatus {
   seconds: number;
   state: "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up" | null;
   status_line: string | null;
+  drops: RecordDrop[];
+  locked: boolean;
   messages: RecordMessage[];
   dropouts: number;
   disk_seconds: number | null;
@@ -655,6 +671,7 @@ export interface RecordingInfo {
 export interface ReleaseLength {
   tracks: number;
   seconds: number | null;
+  listed: ListedTrack[];
 }
 
 /** A release as the release info gives it, before anything is looked up. */

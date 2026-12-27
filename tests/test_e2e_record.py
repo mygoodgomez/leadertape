@@ -127,31 +127,46 @@ def test_record_in_the_browser(record_server, page):
     expect(bar.get_by_role("heading", name=TODAY, level=1)).to_be_visible()
     expect(bar.get_by_text("No release info yet", exact=True)).to_be_visible()
     expect(bar.locator("[aria-current=step]")).to_have_text("Recording")
-    again = page.get_by_text("Start the side again", exact=True)
+    # Too loud: at the top, in few enough words to read from the turntable, with the button that starts the side again
+    # in it, and Carry on. When it first clipped is in its balloon.
+    again = page.get_by_text(re.compile(r"^Too loud: it clipped [\d,]+ times\.$"))
     expect(again).to_be_visible(timeout=20_000)
     look = notice_look(again)
-    assert (look["kind"], look["tape"], look["sign"]) == ("look", False, "look")
+    assert (look["kind"], look["sign"]) == ("look", "look")
+    warning = again.locator("xpath=ancestor::*[@data-notice][1]")
+    expect(warning.get_by_role("listitem")).to_have_text(re.compile(r"times\.\s*Turn the gain down about \d+ dB, then start this side again\.$"))
+    expect(warning.get_by_role("button")).to_have_text(["Start side A again", "[Carry on]"])
+    expect(warning.locator(".tape")).to_have_count(1)                      # only the button's, which throws the side away
+    expect(warning.get_by_role("button", name="Start side A again").locator(".tape")).to_have_count(1)
+    expect(warning.get_by_role("listitem")).to_have_attribute("aria-description", re.compile(r"^Clipped [\d,]+ times, first at 0:1"))
     # The sign runs down the whole side of the notice, and only it is orange: the words beside it are ink.
     sign = again.locator("xpath=ancestor::*[@data-notice][1]/*[@data-sign]")
     box, notice = sign.bounding_box(), sign.locator("xpath=..").bounding_box()
-    assert box["width"] == 40 and box["height"] == notice["height"] - 2                   # inside its edges
+    assert box["width"] == 40 and box["height"] == notice["height"] - 1                   # to the line under it
     expect(again).to_have_css("color", "rgb(17, 17, 17)")
-    expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
     expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
+    expect(page.get_by_text("To fix before the next record")).to_have_count(0)               # (once this one's over)
     expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
     shoot(page, "8-recording")
-    page.get_by_role("button", name="Dismiss").first.click()
-    expect(page.get_by_text("Start the side again", exact=True)).to_be_hidden(timeout=5_000)
-    # Release info takes 70% of the width, Notes 30%; what happens next is said in the bar at the
-    # bottom (when the rip was started is in the title bar and the sidebar), once there's release info to go on.
+    expect(page.get_by_text("Release info would say which track, and how long is left.")).to_be_visible()
+    warning.get_by_role("button", name="Carry on").click()
+    expect(again).to_be_hidden(timeout=5_000)
+    # Release info takes two thirds of the width, Notes a third; what happens next is said in the bar at the bottom.
     section = lambda name: page.get_by_role("heading", name=name, exact=True).locator("xpath=ancestor::section[1]")  # noqa: E731
     info, notes = section("Release info").bounding_box(), section("Notes").bounding_box()
-    assert 0.28 < notes["width"] / (info["width"] + notes["width"]) < 0.32
+    assert 0.32 < notes["width"] / (info["width"] + notes["width"]) < 0.35
+    expect(section("Notes").get_by_role("link", name="Auto-stop settings")).to_have_attribute("href", "#/settings/recording")
+    # “Stop” is alone at the right, with what it'll do; “Start again” is at the other end.
+    asks = page.get_by_text("At “Stop”, the rip asks for its release info.")
+    stop, start_again = page.get_by_role("button", name="Stop", exact=True), page.get_by_role("button", name="Start again")
+    expect(asks.locator("xpath=..").get_by_role("button")).to_have_text(["Stop"])
+    assert start_again.bounding_box()["x"] + 300 < asks.bounding_box()["x"] < stop.bounding_box()["x"]
     next_step = page.get_by_text("When recording stops, the app will ID the tracks.")
     expect(next_step).to_have_count(0)
     expect(page.get_by_text(re.compile(r"^Recording // ", re.I))).to_have_count(0)
     page.get_by_label("Release info").fill(PAGE)
     expect(next_step).to_be_visible()
+    expect(asks).to_have_count(0)
     expect(page.get_by_text("TEST EP", exact=True)).to_be_visible()
     expect(next_step.locator("xpath=..").get_by_role("button", name="Stop", exact=True)).to_be_visible()   # in the bar
     page.get_by_label("Release info").fill("")
@@ -181,6 +196,95 @@ def test_record_in_the_browser(record_server, page):
     shoot(page, "9b-rip-record-box-listening")
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
     until_idle(page, record_server, 5)                         # left: it stops
+
+
+@pytest.fixture
+def two_sides_server(tmp_path, monkeypatch):
+    """A server whose recorder records a made-up record with two tracks a side, eight times faster than real time: each
+    side ends in a locked groove, and the needle's lifted, and dropped on the other side."""
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
+    import subprocess
+    import takes as T
+    side = lambda one, two, seed: [T.thump(), T.groove(5, seed=seed), T.music(one, seed=seed + 1), T.groove(5, seed=seed + 2),  # noqa: E731
+                                   T.music(two, seed=seed + 3), T.locked(56, seed=seed + 4)]
+    x = T.take(T.up(6), *side(40, 60, 20), T.up(28), *side(45, 50, 40))
+    take = tmp_path / "take.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(T.SR), "-ac", "2", "-i", "pipe:0",
+                    "-c:a", "pcm_f32le", str(take)], input=x.astype("float32").tobytes(), check=True)
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": str(take), "speed": 8})
+    yield from serve(app)
+
+
+LONG = "Long Way Round (The Extended Version, As It Was Played On The Night, With An Intro)"      # over 80 letters
+TWO_SIDES = f"""Halden Ross – Night Shift EP
+A1  Tannoy  0:40
+A2  {LONG}  1:00
+B1  Quiet Hours  0:45
+B2  Night Shift  0:50
+"""
+
+
+def test_what_the_record_is_doing_side_by_side_in_the_browser(two_sides_server, page):
+    """With release info, the Recording page says which track is playing and about how long is left of the side; that a
+    side has ended, the panel turned over, and to flip it; what's next, on side B; and at the last side's end that it's
+    the whole record. A long title is cut short, never how long is left, and nothing on the page moves as what's
+    happening changes."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(two_sides_server)
+    page.get_by_label("Release info").fill(TWO_SIDES)
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    box = page.get_by_role("heading", name="Recording", exact=True).locator("xpath=ancestor::section[1]")
+    says = lambda words: expect(box.get_by_text(words, exact=True))                                # noqa: E731
+    strip = lambda side: box.get_by_role("list", name=f"Side {side}'s tracks")                     # noqa: E731
+    says("Drop the needle").to_be_visible(timeout=STARTS)
+    says("On the smooth edge, before the music starts.").to_be_visible()
+    expect(strip("A").get_by_role("listitem")).to_have_text([re.compile(r"^A1Tannoy0:40$"), re.compile(r"^A2Long Way.*1:00$")])
+    places = lambda: [box.bounding_box(), box.get_by_label("The recording's waveform").bounding_box(),      # noqa: E731
+                      box.get_by_role("button", name="Monitor").bounding_box(), box.get_by_text(re.compile(r"^\d\d:\d\d$")).bounding_box()]
+    at = places()
+
+    says("Playing").to_be_visible(timeout=20_000)
+    says("A1 Tannoy").to_be_visible()
+    says(", about 2 min left on side A").to_be_visible()
+    expect(strip("A").locator("[aria-current]")).to_have_text(re.compile("^A1"))
+    assert places() == at
+    title, left = box.get_by_text(f"A2 {LONG}", exact=True), box.get_by_text(re.compile(r"^, .+ left on side A$"))
+    expect(title).to_be_visible(timeout=20_000)
+    expect(strip("A").locator("[aria-current]")).to_have_text(re.compile("^A2"))
+    # The title's cut short, and how long is left is whole, beside it on its one line.
+    assert title.evaluate("(t) => t.scrollWidth > t.clientWidth") and left.evaluate("(l) => l.scrollWidth <= l.clientWidth")
+    assert left.bounding_box()["x"] >= title.bounding_box()["x"] + title.bounding_box()["width"] - 1
+    assert left.bounding_box()["height"] == title.bounding_box()["height"] == 20
+    assert places() == at
+
+    says("That was the last track on side A.").to_be_visible(timeout=20_000)
+    says("Side A has ended").to_be_visible(timeout=20_000)
+    says("Flip the record. It keeps recording, so there's nothing to press.").to_be_visible()
+    expect(box.get_by_text("Next, side B", exact=True)).to_be_visible()
+    expect(strip("B").get_by_role("listitem")).to_have_count(2)
+    panel = box.locator("[data-turned]")
+    expect(panel).to_have_css("background-color", "rgb(18, 18, 18)")
+    expect(panel.get_by_text("Side A has ended")).to_have_css("color", "rgb(236, 236, 234)")
+    assert places() == at
+    expect(page.get_by_text("Flip the record when this side ends.")).to_have_count(0)             # (in Notes: it has)
+    stop = page.get_by_role("button", name="Stop", exact=True)
+    expect(stop).to_have_css("outline-style", "none")
+    says("Needle's up").to_be_visible(timeout=20_000)
+    says("Drop it on side B.").to_be_visible()
+
+    says("B1 Quiet Hours").to_be_visible(timeout=30_000)
+    expect(panel).to_have_count(0)
+    says("Side B has ended").to_be_visible(timeout=40_000)
+    says("That's the whole record. Press “Stop”.").to_be_visible()
+    expect(stop).to_have_css("outline-style", "solid")                                             # the one to press now
+    expect(page.get_by_text("The record has ended")).to_have_count(0)
+    assert places() == at
+    shoot(page, "8-recording-side-b-ended")
+    stop.click()
+    expect(page.get_by_role("list", name="Stages").locator("[aria-current=step]")).not_to_have_text("Recording", timeout=20_000)
 
 
 # What the waveform's canvas shows, in its own pixels: the Now line (the column in light mode's accent, near the top),

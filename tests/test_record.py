@@ -63,6 +63,11 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     result = status["result"]
     assert status["error"] is None and result["reason"] == "end"         # the fake input's end
     assert [m["id"] for m in status["messages"]] == ["dropouts"] and status["dropouts"] == 1
+    assert status["messages"][0]["title"] == "The computer missed audio once."
+    # The needle dropped once, with two tracks heard from it, and no locked groove.
+    (drop,) = status["drops"]
+    assert len(drop["starts"]) == 2 and drop["at"] < drop["starts"][0] < drop["starts"][1] < drop["until"]
+    assert not status["locked"]
     # The file: a 24-bit WAV named with its date, all of the take, nothing left hidden.
     f = server.inbox / result["file"]
     assert inputs.recording_date(f) in (today, time.strftime("%Y-%m-%d"))
@@ -551,6 +556,9 @@ def test_events_say_what_happened_since_a_page_last_looked(server, tmp_path):
     lines = [d["status_line"] for _, name, d in new if name in ("status", "messages")]
     assert {"Waiting for the needle", "Playing", "Saving the recording"} <= set(lines), lines
     assert rec.status()["status_line"] is None                                 # saved: nothing recording
+    # And where the needle was dropped and the music started, for the side it's on.
+    drops = [d["drops"] for _, name, d in new if name in ("status", "messages")]
+    assert drops[0] == [] and [len(d["starts"]) for d in drops[-1]] == [1]
 
 
 def test_the_status_line_is_the_engines():

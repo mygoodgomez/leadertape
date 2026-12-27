@@ -366,9 +366,9 @@ def run(job: dict, commands: "queue.Queue") -> None:
                 send_meters(take)
             if now - last_status >= STATUS_EVERY:
                 last_status = now
-                send(t="status", **take.summary(), disk_seconds=take.disk_left)
+                send(t="status", **take.summary(), **take.sides(), disk_seconds=take.disk_left)
             if take.take_changes():
-                send(t="messages", messages=take.message_list(), state=take.state)
+                send(t="messages", messages=take.message_list(), state=take.state, **take.sides())
             if writer and now - last_sync >= SYNC_EVERY:
                 last_sync = now
                 writer.sync()
@@ -378,7 +378,7 @@ def run(job: dict, commands: "queue.Queue") -> None:
                 take.disk(left)
                 if left < DISK_STOP_S:
                     ending, reason = "stop", "disk"
-                    send(t="messages", messages=take.message_list(), state=take.state)
+                    send(t="messages", messages=take.message_list(), state=take.state, **take.sides())
     finally:
         source.close()
     if reason == "input_lost" and source.slept() != slept_before:
@@ -400,8 +400,8 @@ def run(job: dict, commands: "queue.Queue") -> None:
     writer.close()
     send_meters(take)                                       # the last of it, so the page has the whole take
     if take.take_changes():
-        send(t="messages", messages=take.message_list(), state=take.state)
-    send(t="status", **take.summary(), disk_seconds=take.disk_left)
+        send(t="messages", messages=take.message_list(), state=take.state, **take.sides())
+    send(t="status", **take.summary(), **take.sides(), disk_seconds=take.disk_left)
     if ending == "discard":                                  # the server puts it in the Trash, under its name
         send(t="discarded", partial=str(writer.path), name=job["name"])
         return

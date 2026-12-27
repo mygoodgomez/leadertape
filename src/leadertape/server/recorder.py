@@ -142,6 +142,8 @@ class Recorder:
         self.file: str | None = None         # its name there
         self.seconds = 0.0
         self.state: str | None = None
+        self.drops: list[dict] = []          # each needle drop, and what's played since (live.Take.sides)
+        self.locked = False
         self.messages: list[dict] = []
         self.dropouts = 0
         self.disk_seconds: float | None = None
@@ -164,7 +166,7 @@ class Recorder:
         with self.lock:
             return {"phase": self.phase, "mode": self.mode, "device": self.device, "rate": self.rate,
                     "channels": self.channels, "file": self.file, "seconds": self.seconds, "state": self.state,
-                    "status_line": self._line(),
+                    "status_line": self._line(), "drops": self.drops, "locked": self.locked,
                     "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
                     "free_bytes": free_bytes(self.folder if self.busy else self.recordings.path),
                     "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
@@ -176,6 +178,11 @@ class Recorder:
 
     def _line(self) -> str | None:
         return status_line(self.phase, self.state) if self.mode == "record" else None
+
+    def _told(self) -> dict:
+        """The advice, and what's happening (schemas.RecordMessages)."""
+        return {"messages": self.messages, "state": self.state, "status_line": self._line(), "drops": self.drops,
+                "locked": self.locked}
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -363,7 +370,7 @@ class Recorder:
         with self.lock:
             self.messages = [m for m in self.messages if m["id"] != mid]
             self._command("dismiss", id=mid)
-            self._event("messages", {"messages": self.messages, "state": self.state})
+            self._event("messages", self._told())
 
     def reset_hold(self) -> None:
         with self.lock:
@@ -562,11 +569,12 @@ class Recorder:
                 self.seconds, self.state, self.dropouts = msg["seconds"], msg["state"], msg["dropouts"]
                 self.disk_seconds, self.peak_hold = msg.get("disk_seconds"), msg.get("peak_hold")
                 self.gain_advice = msg.get("gain_advice")
+                self.drops, self.locked = msg.get("drops", []), msg.get("locked", False)
                 self._event("status", self.status())
             elif t == "messages":
                 self.messages, self.state = msg["messages"], msg["state"]
-                self._event("messages", {"messages": self.messages, "state": self.state,
-                                         "status_line": self._line()})
+                self.drops, self.locked = msg.get("drops", []), msg.get("locked", False)
+                self._event("messages", self._told())
             elif t == "saving":
                 self.phase, self.file, self.seconds = "saving", msg["file"], msg["seconds"]
                 self._event("status", self.status())

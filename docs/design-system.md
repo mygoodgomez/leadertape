@@ -404,4 +404,4 @@ JetBrains Mono.
 | A big white cross on orange is too much | Every sign is 36px, and bad news gets the warning triangle. See Sign |
 | White on orange is fine for Record | It stays in the bright orange, at 3.3:1 in light and 3.1:1 in dark. A word this size usually wants 4.5:1, so `on-accent` is marked “hard to read”. Leave it: a deeper orange looks rusty |
 | The keyboard’s orange outline stays as it is | It’s 2.9:1 on bare paper in light, just under 3:1. On a window or a bar, where most controls are, it’s 3.2:1 |
-| The recording clock stays as it is in the new pictures | 32px, the same size as what’s happening. The app’s is 72px today |
+| The recording clock is as it is in the new pictures | 32px, the same size as what’s happening. It was 72px |

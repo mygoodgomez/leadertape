@@ -36,8 +36,9 @@
   --clip: #e0001b;           /* a meter's clip light, and nothing else: red, as on any meter */
   color-scheme: light;
 }
-/* Dark: set by index.html's script and theme.ts, from the Theme setting (System follows the OS). */
-:root[data-theme="dark"] {
+/* Dark: set by index.html's script and theme.ts, from the Theme setting (System follows the OS). And a box turned over
+ * (`turned`: the Recording page's panel, when a side's over): in light, dark's ink and paper; in dark, light's (below). */
+:root[data-theme="dark"], .turned {
   --paper: #0b0b0b;
   --panel: #121212;
   --ink: #ececea;
@@ -59,6 +60,22 @@
   --clip: #ff2b40;
   color-scheme: dark;
 }
+:root[data-theme="dark"] .turned {
+  --paper: #f2f2f0;
+  --panel: #fafaf9;
+  --ink: #111111;
+  --ink-2: #3d3d3d;
+  --mute: #6b6b6b;
+  --faint: #8a8a87;
+  --line: #cfcfcc;
+  --accent: #ff4f00;
+  --accent-ink: #c43600;
+  --accent-soft: rgb(255 79 0 / 0.1);
+  --hover: rgb(17 17 17 / 0.06);
+  --clip: #e0001b;
+  color-scheme: light;
+}
+.turned { background: var(--panel); color: var(--ink); }
 
 @theme inline {
   --font-sans: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
@@ -110,7 +127,7 @@
   --text-2xl: 24px;                       /* a rip's name, where a page is about one */
   --text-2xl--line-height: 32px;
   --text-2xl--font-weight: 700;
-  --text-readout: 32px;                   /* the recording's clock, read from the turntable */
+  --text-readout: 32px;                   /* what the recording's doing and its clock, read from the turntable */
   --text-readout--line-height: 40px;
   --text-readout--font-weight: 700;
   --text-readout--letter-spacing: -0.03em;
