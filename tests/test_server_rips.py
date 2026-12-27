@@ -32,7 +32,7 @@ def test_activity_counts_the_rips_and_lists_the_newest_eight(client):
     listed = [j["id"] for j in client.get("/api/jobs").json()]
     assert [r["id"] for r in now["recent"]] == listed[:8] and set(listed) == set(ids)
     assert set(now["recent"][0]) == {"id", "created", "title", "art_url", "status", "tracklist", "take_problem",
-                                     "recorded"}
+                                     "recorded", "artist", "album", "length"}
     jobs = client.app.state.jobs
     jobs.update(ids[0], status="done")
     jobs.update(ids[1], status="review")
@@ -225,10 +225,11 @@ def test_worker_survives_anything(client, catalogs):
     assert wait(client, start(client), ("review", "failed"))["status"] == "review"     # the next job still runs
 
 
-def test_a_recording_brought_in_is_named_by_when_it_was_made(client, tmp_path):
+def test_a_recording_brought_in_is_named_by_when_it_was_made(client, tmp_path, monkeypatch):
     """A rip with no release yet is named by when its recording was made, not when the rip was: by the time in the file's name, as Leadertape names its takes (and
     some recorders their files), or else by the file's own time."""
     import datetime as dt
+    monkeypatch.setattr("leadertape.clock.region", lambda: "en_GB")
     inbox = tmp_path / "inbox"
     stamped = "TEST 1-Audio 0002 [2026-12-03 121950].aif"
     shutil.copy(inbox / "TEST recording.aif", inbox / stamped)
@@ -237,8 +238,8 @@ def test_a_recording_brought_in_is_named_by_when_it_was_made(client, tmp_path):
     a, b = rip_of(client, stamped), rip_of(client, "TEST recording.aif")
     assert [j["id"] for j in client.get("/api/jobs").json()] == [b, a]      # newest first, even in one second
     jobs = client.app.state.jobs
-    assert jobs.get(a).recorded == "2026-12-03T12:19:50" and jobs.name(a) == "Recording, 3 Dec at 12:19"
-    assert jobs.get(b).recorded == "2025-03-07T22:10:30" and jobs.name(b) == "Recording, 7 Mar at 22:10"
+    assert jobs.get(a).recorded == "2026-12-03T12:19:50" and jobs.name(a) in ("3 Dec, 12:19", "3 Dec 2026, 12:19")
+    assert jobs.get(b).recorded == "2025-03-07T22:10:30" and jobs.name(b) == "7 Mar 2025, 22:10"
     recent = {r["id"]: r["recorded"] for r in client.get("/api/activity").json()["recent"]}
     assert recent == {a: "2026-12-03T12:19:50", b: "2025-03-07T22:10:30"}
     # A name with a date and no time, or a time that isn't one: the file's own time.

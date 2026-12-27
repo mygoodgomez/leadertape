@@ -645,7 +645,7 @@ api POST /api/record "{\"device\": \"$DEVICE\", \"hostapi\": \"Test\", \"rate\":
 ENDED=$(field "$T/answer.json" job)
 until_said "$T/shell.json" notified.1.kind take_end 40
 BODY=$(field "$T/shell.json" notified.1.body)
-case $BODY in "Needle's up: Recording, "*", 0:20 recorded") ;; *) fail "the notification said: $BODY" ;; esac
+case $BODY in "Needle's up: Today, "*", 0:20 recorded"|"Needle's up: Yesterday, "*", 0:20 recorded") ;; *) fail "the notification said: $BODY" ;; esac
 [ "$(field "$T/shell.json" notified.1.rip)|$(field "$T/shell.json" notified.1.hash)" = "$ENDED|#/rip/$ENDED" ] ||
   fail "the notification is about $(field "$T/shell.json" notified.1.rip), going to $(field "$T/shell.json" notified.1.hash)"
 ok "a recording to the end of the side: “${BODY}”, going to rip $ENDED"

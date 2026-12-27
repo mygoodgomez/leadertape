@@ -12,6 +12,8 @@ from leadertape.server.app import create_app
 from conftest import offline
 from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, serve, served, shoot, until_idle
 
+TODAY = re.compile(r"^Today, \d{1,2}:\d\d [AP]M")       # what a rip with no release info is called: when it was started
+
 
 @pytest.fixture
 def unplugged_server(tmp_path):
@@ -98,8 +100,13 @@ def test_record_in_the_browser(record_server, page):
     banner = page.get_by_role("banner")
     expect(banner.get_by_text("REC", exact=True)).to_be_visible()                # what's running, on every page
     sidebar = page.get_by_role("navigation", name="Sidebar")
-    expect(sidebar.get_by_role("list", name="Recent").get_by_role("link", name=re.compile(r"^Recording, Today at "))
-           ).to_contain_text("Recording")                                         # its chip, under Recent
+    # Under Recent: when it was started, and its label. How much there is of it isn't known until it stops.
+    expect(sidebar.get_by_role("list", name="Recent").get_by_role("link", name=TODAY)).to_have_text(
+        re.compile(TODAY.pattern + "Recording$"))
+    bar = page.get_by_test_id("rip-bar")
+    expect(bar.get_by_role("heading", name=TODAY, level=1)).to_be_visible()
+    expect(bar.get_by_text("No release info yet", exact=True)).to_be_visible()
+    expect(bar.locator("[aria-current=step]")).to_have_text("Recording")
     again = page.get_by_text("Start the side again", exact=True)
     expect(again).to_be_visible(timeout=20_000)
     look = notice_look(again)
@@ -144,9 +151,8 @@ def test_record_in_the_browser(record_server, page):
     shoot(page, "9-rip-after-recording")
 
     page.get_by_role("button", name="Start again").click()          # the take to the Trash; the rip stays
-    expect(page.get_by_text("Waiting for its recording")).to_be_visible()
+    expect(stages.locator("[aria-current=step]")).to_have_text("Recording")
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
-    expect(stages.locator("[aria-current=step]")).to_have_text("Record")
     # Waiting for its take, the rip's own Record box listens, as New rip does, with the same line under its meter.
     expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible()
@@ -219,8 +225,8 @@ WHERE = """els => Promise.all(els.map(async (el) => { const [a] = el.getAnimatio
 
 @pytest.mark.looks("ReleaseCover.tsx", "Record.tsx", "Rips.tsx", "Shell.tsx")
 def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
-    """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar,
-    in its page's header and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
+    """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar
+    and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
     stays at the angle it reached, not jumping back to the start."""
     from playwright.sync_api import expect
     page.goto(record_server)
@@ -230,9 +236,9 @@ def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     turning = page.locator(".disc-turn")
     recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
     expect(recent.get_by_role("link").first.locator(".disc-turn")).to_have_count(1)     # the sidebar's
-    expect(turning).to_have_count(2)                                                       # and the header's
+    expect(turning).to_have_count(1)                                                       # and no other on its page
     one_turn = [["disc-turn", "running", 1800, "steps(12)", float("inf")]]
-    assert turning.evaluate_all(TURNS) == [one_turn, one_turn]
+    assert turning.evaluate_all(TURNS) == [one_turn]
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
     expect(page.get_by_role("main").get_by_role("listitem").locator(".disc-turn")).to_have_count(1)  # its tile on Rips
     expect(turning).to_have_count(2)
@@ -242,13 +248,13 @@ def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     page.emulate_media(reduced_motion="no-preference")
 
     page.goto(rip_page)
-    expect(turning).to_have_count(2)
+    expect(turning).to_have_count(1)
     page.wait_for_timeout(400)                           # a few steps round
     page.get_by_role("button", name="Stop", exact=True).click()
     # Dead still at Stop, while it saves and after, where it got to: its turn paused, not gone (which would put it
     # back at the start), and not moving on.
     stopped = turning.and_(page.locator(".disc-stopped"))
-    expect(stopped).to_have_count(2)
+    expect(stopped).to_have_count(1)
     where = stopped.evaluate_all(WHERE)
     assert all(state == "paused" and at > 0 for state, at, _ in where), where
     page.wait_for_timeout(400)
@@ -366,7 +372,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     page.mouse.move(*AWAY)
     shoot(page, "8d-recording-monitor-stopped")
     page.get_by_role("button", name="Start again").click()
-    expect(page.get_by_text("Waiting for its recording")).to_be_visible()
+    expect(page.get_by_test_id("rip-bar").get_by_text("No release info yet")).to_be_visible()
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     expect(monitor).to_have_attribute("aria-pressed", "true")                      # the next starts with it on
     expect(page.get_by_text("Monitoring stopped unexpectedly.")).to_have_count(0)
@@ -505,7 +511,8 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
     expect(page.get_by_text("What was recorded is kept.")).to_be_visible(timeout=30_000)
-    expect(page.get_by_role("main").get_by_text("Check the recording")).to_be_visible()
+    expect(page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_text("Check the recording")
+           ).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
     expect(page.get_by_role("button", name="ID tracks anyway", exact=True)).to_be_enabled()   # not started: look first
     shoot(page, "8b-record-unplugged")

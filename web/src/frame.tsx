@@ -7,16 +7,27 @@ import { createPortal } from "react-dom";
 
 // --- the action bar and the inspector -----------------------------------------------------------------
 
-/** Where a page's action bar and inspector go: elements of the frame's, given to the page by the frame. */
-export const Slots = createContext<{ bar: HTMLElement | null; inspector: HTMLElement | null }>({ bar: null, inspector: null });
+/** Where a page's bars and inspector go: elements of the frame's, given to the page by the frame. */
+export const Slots = createContext<{ top: HTMLElement | null; bar: HTMLElement | null; inspector: HTMLElement | null }>(
+  { top: null, bar: null, inspector: null });
 
-/** The page's action bar, at the foot of the frame. Quiet text or a danger link go first, on the left
- * (`mr-auto` on the last of them); then buttons, on the right, the main one last. A page without one has none. */
-export function ActionBar({ children }: { children: ReactNode }) {
+/** What stays over the page while it scrolls (a rip's bar): as wide as the page, not the inspector beside it. */
+export function TopBar({ children }: { children: ReactNode }) {
+  const slot = useContext(Slots).top;
+  return slot ? createPortal(children, slot) : null;
+}
+
+/** The page's action bar, at the foot of the frame. At the `left`, what backs out or takes something away: Cancel, Start
+ * again, Delete rip. At the `right`, what goes on, quietest first and the main button last, after at most one short line
+ * about it. A page without one has none. */
+export function ActionBar({ left, right }: { left?: ReactNode; right?: ReactNode }) {
   const slot = useContext(Slots).bar;
   if (!slot) return null;
   return createPortal(
-    <div className="flex min-h-[52px] flex-wrap items-center justify-end gap-x-3 gap-y-2 px-5 py-2">{children}</div>,
+    <div className="flex min-h-[52px] items-center justify-between gap-x-4 px-5 py-2">
+      <div className="-ml-1.5 flex shrink-0 items-center gap-x-2">{left}</div>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">{right}</div>
+    </div>,
     slot,
   );
 }

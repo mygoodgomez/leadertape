@@ -4,17 +4,18 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
+import { FORMAT_NAMES } from "./makes";
 import {
   BRACKETED, Brackets, cx, Group, help, Label, pathText, Row, Segmented, Select, Switch, Tip, Warn,
 } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
-  { value: "aiff", label: "AIFF", lossless: true, hint: "Lossless. rekordbox, Serato and Traktor all read its tags and cover: the obvious lossless choice for DJs on a Mac." },
-  { value: "wav", label: "WAV", lossless: true, hint: "Lossless. Apps read WAV tags inconsistently: AIFF holds the same audio with tags every DJ app reads." },
-  { value: "flac", label: "FLAC", lossless: true, hint: "The smallest lossless file. Music.app doesn't import it." },
-  { value: "alac", label: "ALAC", lossless: true, hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
-  { value: "mp3", label: "MP3", lossless: false, hint: "Plays everywhere. At most 48 kHz." },
+  { value: "aiff", label: FORMAT_NAMES.aiff, lossless: true, hint: "Lossless. rekordbox, Serato and Traktor all read its tags and cover: the obvious lossless choice for DJs on a Mac." },
+  { value: "wav", label: FORMAT_NAMES.wav, lossless: true, hint: "Lossless. Apps read WAV tags inconsistently: AIFF holds the same audio with tags every DJ app reads." },
+  { value: "flac", label: FORMAT_NAMES.flac, lossless: true, hint: "The smallest lossless file. Music.app doesn't import it." },
+  { value: "alac", label: FORMAT_NAMES.alac, lossless: true, hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
+  { value: "mp3", label: FORMAT_NAMES.mp3, lossless: false, hint: "Plays everywhere. At most 48 kHz." },
 ];
 const FIELDS = ["artist", "title", "album", "album_artist", "label", "catno", "year", "genre", "position", "number", "total", "date"];
 const FIELDS_TIP = "Fields: " + FIELDS.map((f) => `{${f}}`).join(" ")
@@ -23,7 +24,7 @@ const FIELDS_TIP = "Fields: " + FIELDS.map((f) => `{${f}}`).join(" ")
 
 /** A format's name for people: "AIFF". */
 export function formatName(format: Format) {
-  return FORMATS.find((f) => f.value === format)!.label;
+  return FORMAT_NAMES[format];
 }
 
 /** A rip's output, in its review's inspector, edited in place: the format and what goes with it, a line each;

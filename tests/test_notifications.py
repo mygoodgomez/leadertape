@@ -2,6 +2,7 @@
 none under --no-notify. `inputs.notify` (osascript) is swapped for a list of what would have been shown."""
 
 import json
+import re
 import shutil
 import time
 
@@ -109,7 +110,7 @@ def test_a_rip_that_fails_notifies_and_one_stopped_doesnt(client, sent, monkeypa
     monkeypatch.setattr("leadertape.rip.pipeline.analyse", broken)
     job = wait(client, start(client), ("failed",))
     assert job["error"] == "TEST broken"
-    assert len(heard(sent)) == 1 and sent[0].startswith("ID'ing tracks failed: Recording, ")     # no title before the tracks
+    assert len(heard(sent)) == 1 and sent[0].startswith("ID'ing tracks failed: Today, ")     # no title before the tracks
 
     def bug(*a, **k):
         raise ZeroDivisionError("TEST bug")
@@ -271,7 +272,7 @@ def test_a_take_that_stops_at_the_end_of_the_record_notifies(client, sent, tmp_p
     result = client.recorder.wait(120)["result"]
     assert result["reason"] == "end"
     assert result["seconds"] < len(take) / T.SR - 60                # a minute after the music, not the file's end
-    assert len(heard(sent)) == 1 and sent[0].startswith("Needle's up: Recording, ") and sent[0].endswith(" recorded")
+    assert len(heard(sent)) == 1 and sent[0].startswith("Needle's up: Today, ") and sent[0].endswith(" recorded")
 
 
 def test_a_take_stopped_with_stop_doesnt_notify(client, sent, tmp_path):
@@ -299,7 +300,7 @@ def test_a_recorder_that_dies_mid_take_notifies(client, sent, tmp_path, monkeypa
     script.chmod(0o755)
     monkeypatch.setattr("leadertape.server.recorder.sys.executable", str(script))
     rip = client.post("/api/record", json={}).json()["job"]
-    assert len(heard(sent)) == 1 and sent[0].startswith("Recording stopped unexpectedly at 0:00: Recording, ")
+    assert len(heard(sent)) == 1 and sent[0].startswith("Recording stopped unexpectedly at 0:00: Today, ")
     assert "Nothing of the recording was saved" in client.get(f"/api/jobs/{rip}").json()["take_problem"]
 
 
@@ -318,23 +319,48 @@ def test_a_recorder_stuck_after_stop_doesnt_notify(client, sent, tmp_path, monke
     assert heard(sent, timeout=2) == []
 
 
+def dt_now() -> str:
+    import datetime as dt
+    return dt.datetime.now().isoformat()
+
+
 def _name(created: str) -> str:
     from leadertape.server.notices import rip_name
     return rip_name(None, created)
 
 
-def test_a_rip_with_no_release_is_named_after_when_it_was_recorded():
-    """As the page names it: "Recording, Today at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at
-    21:06"; a title, once there is one, wins."""
+@pytest.mark.parametrize(("region", "time", "december"), [("en_US", "9:06 PM", "Dec 7"), ("en_GB", "21:06", "7 Dec")])
+def test_a_rip_with_no_release_is_named_after_when_it_was_recorded(monkeypatch, region, time, december):
+    """As the page names it, the time and the day written as the Mac's region writes them: "Today, 9:06 PM" and "Dec 7,
+    9:06 PM" in the United States, "Today, 21:06" and "7 Dec, 21:06" in Britain; a title, once there is one, wins."""
     import datetime as dt
+
+    from leadertape import clock
     from leadertape.server.notices import rip_name
-    now = dt.datetime.now().replace(hour=21, minute=6, second=0, microsecond=0)
-    assert rip_name(None, now.isoformat()) == "Recording, Today at 21:06"
-    assert rip_name(None, (now - dt.timedelta(days=1)).isoformat()) == "Recording, Yesterday at 21:06"
-    old = now - dt.timedelta(days=30)
-    assert rip_name(None, old.isoformat()) == f"Recording, {old.day} {old:%b} at 21:06"
+
+    class Today(dt.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 20)
+    monkeypatch.setattr(clock, "region", lambda: region)
+    monkeypatch.setattr(clock.dt, "date", Today)
+    now = dt.datetime(2026, 12, 20, 21, 6)
+    assert rip_name(None, now.isoformat()) == f"Today, {time}"
+    assert rip_name(None, (now - dt.timedelta(days=1)).isoformat()) == f"Yesterday, {time}"
+    assert rip_name(None, "2026-12-07T21:06:00") == f"{december}, {time}"
+    year = f"{december}, 2025" if region == "en_US" else f"{december} 2025"
+    assert rip_name(None, "2025-12-07T21:06:00") == f"{year}, {time}"
     assert rip_name("TEST Artist – TEST EP", now.isoformat()) == "TEST Artist – TEST EP"
     assert rip_name(None, "not a time") == "A recording"
+
+
+def test_a_computer_that_isnt_a_mac_names_a_rip_all_the_same(monkeypatch):
+    """Without macOS to write the time, it's the 24-hour one and the day before the month."""
+    from leadertape import clock
+    monkeypatch.setattr(clock, "_core_foundation", lambda: None)
+    assert clock.region() is None
+    assert re.fullmatch(r"Today, \d\d:\d\d", _name(dt_now()))
+    assert _name("2025-12-07T21:06:00") == "7 Dec 2025, 21:06"
 
 
 def test_any_text_reaches_osascript_as_it_is(monkeypatch):
