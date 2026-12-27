@@ -391,6 +391,17 @@ class Cleaner:
         if self.hiss:
             self.reached.append(self.hiss)
 
+    def counted(self, clicks: int = 0, marked: int = 0) -> dict:
+        """What was counted in the stretch last cleaned, `clicks` and `marked` before it: for `count`, in another make."""
+        return {"clicks": self.clicks - clicks, "marked": self.marked - marked, "hiss": self.hiss and asdict(self.hiss)}
+
+    def count(self, counted: dict) -> None:
+        """A stretch cleaned before, by a make this one goes on with: it counts as if it had been cleaned here."""
+        self.clicks += counted["clicks"]
+        self.marked += counted["marked"]
+        self.hiss = HissCheck(**counted["hiss"]) if counted["hiss"] else None
+        self._reached()
+
     def note_clicks(self) -> None:
         """The report's notes on what was repaired: declick's clicks and the clicks marked by hand, and how far dehiss
         turned the hiss down."""

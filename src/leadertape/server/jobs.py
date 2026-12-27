@@ -14,7 +14,7 @@ too, so that if the file is moved, "Locate…" can tell it from any other (`loca
 see leadertape.rip.output) go to the Processed files folder (folders.py), as with the CLI; `plan-made.json` is the plan
 they were made from, for the report. Once made, the files are the person's: nothing here looks at them again (see `render` for the
 one time it does, to ask before replacing them). While they're being made, and after a make that stopped,
-`written.json` says which files that make wrote, so trying it again doesn't ask about its own.
+`written.json` says which files that make wrote, so trying it again doesn't make those or ask about its own.
 """
 
 import contextlib
@@ -892,7 +892,7 @@ class JobManager:
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
             if not replace:
                 self._refuse_if_there(job_id, {})
-            (self.folder(job_id) / WRITTEN).unlink(missing_ok=True)
+            self._forget_written(job_id)
             self._queue(job_id, "render")
             return self.get(job_id)
 
@@ -922,27 +922,64 @@ class JobManager:
             tracks.append(files)
         return tracks, plan.report_file
 
-    # A make that stopped left files of its own: the tracks it finished, and the one it was on, part-written.
-    # Trying it again replaces those without asking, and asks about any others. `written.json` tells them
-    # apart: `made`, the finished ones, as they were left (one changed since is the person's, and asked about);
-    # and `tracks`, what was at each name when the make started, so the one it was on can be told from a file it
-    # hadn't got to.
+    # A make that stopped left files of its own: the tracks it finished (and, if Leadertape was quit, the one it was on,
+    # part-written). Trying it again makes only the others (`finished_tracks`), replaces its own without asking, and asks about any
+    # others. `written.json` tells them apart: `made`, the finished ones, as they were left (one changed since is the
+    # person's, and asked about); `tracks`, what was at each name when the make started, so the one it was on can be told
+    # from a file it hadn't got to; `figures`, what the report needs of each finished track, by its id
+    # (rip/finished.py); and `plan`, what they were made from (`Plan.fingerprint`).
 
-    def _save_written(self, job_id: str, made: dict, tracks: "list[dict]") -> None:
-        (self.folder(job_id) / WRITTEN).write_text(json.dumps({"made": made, "tracks": tracks}))
+    def _save_written(self, job_id: str, made: dict, tracks: "list[dict]", figures: dict, plan: str | None) -> None:
+        (self.folder(job_id) / WRITTEN).write_text(json.dumps({"made": made, "tracks": tracks, "figures": figures, "plan": plan}))
+
+    def _written(self, job_id: str) -> dict:
+        """`written.json`, or empty: no make has stopped, or one did before Leadertape kept it."""
+        try:
+            return json.loads((self.folder(job_id) / WRITTEN).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _forget_written(self, job_id: str) -> None:
+        from ..rip import finished
+        (self.folder(job_id) / WRITTEN).unlink(missing_ok=True)
+        finished.forget(self.folder(job_id))
+
+    def finished_tracks(self, job_id: str, plan: Plan | None = None) -> dict:
+        """The tracks the rip's make had finished when it stopped that trying it again doesn't make again, by id, each
+        with what the report needs of it: their files are all as it left them, and nothing they're made from has changed
+        (`plan`: the rip's, as a make would go by it now)."""
+        from ..rip.finished import Finished, Kept
+        written = self._written(job_id)
+        plan = plan or self.plan_to_make(job_id)
+        if not written.get("figures") or plan is None or written.get("plan") != plan.fingerprint():
+            return {}
+        store, out = Kept(self.folder(job_id)), {}
+        for it, files in zip(plan.items, self.would_write(plan)[0]):
+            one = written["figures"].get(it.id)
+            if it.make and one and files and all((was := written["made"].get(str(f))) and stamp(f) == was for f in files):
+                if store.whole(one := Finished.from_dict(one)):
+                    out[it.id] = one
+        return out
+
+    def _drop_part_written(self, job_id: str, tracks: "list[dict]") -> None:
+        """A make that stopped: the files of the track it was on go, as they're part-written, or one of several."""
+        on = self.get(job_id).track
+        for f, before in (tracks[on - 1] if on and on <= len(tracks) else {}).items():
+            if (now := stamp(Path(f))) and now != before:
+                with contextlib.suppress(OSError):
+                    Path(f).unlink()
 
     def _own(self, job: Job) -> "dict[str, list[int]]":
         """The files the rip's stopped make wrote, as it left them."""
-        try:
-            written = json.loads((self.folder(job.id) / WRITTEN).read_text())
-        except (OSError, ValueError):            # a make stopped before this was kept: asked about them all
+        written = self._written(job.id)
+        if not written:                          # a make stopped before this was kept: asked about them all
             return {}
         on = written["tracks"][job.track - 1] if job.track and job.track <= len(written["tracks"]) else {}
         return written["made"] | {f: now for f, before in on.items() if (now := stamp(Path(f))) and now != before}
 
     def retry(self, job_id: str, replace: bool = False) -> Job:
-        """Do again what failed or was stopped. A make asks before replacing files, as `render` does, but not
-        about those it wrote itself before it stopped."""
+        """Do again what failed or was stopped. A make makes the tracks it hadn't finished (see `finished_tracks`), and asks before
+        replacing files, as `render` does, but not about those it wrote itself before it stopped."""
         with self.lock:
             job = self.get(job_id)
             if job.status not in STOPPED:
@@ -953,7 +990,9 @@ class JobManager:
                 own = self._own(job)
                 if not replace:
                     self._refuse_if_there(job_id, own)
-                self._save_written(job_id, own, [])      # (kept should this one stop before it gets to them)
+                was = self._written(job_id)
+                # (kept should this one stop before it gets to them)
+                self._save_written(job_id, own, [], was.get("figures", {}), was.get("plan"))
             self._queue(job_id, job.stage)
             return self.get(job_id)
 
@@ -1067,6 +1106,11 @@ class JobManager:
 
         said = 0.0              # when progress was last saved
         made, tracks = self._own(job), []      # a make's files (see _own), filled in as it starts
+        kept, plan_made = None, None           # and its finished tracks (rip/finished.py), and what they're made from
+
+        def save_written() -> None:
+            figures = {i: one.to_dict() for i, one in kept.tracks.items()} if kept else {}
+            self._save_written(job.id, made, tracks, figures, plan_made)
 
         def sink(e: events.Event) -> None:
             nonlocal said
@@ -1084,7 +1128,7 @@ class JobManager:
             elif e.kind == "made" and e.track:
                 made.update({f: now for f in tracks[e.track - 1] if (now := stamp(Path(f)))})
                 tracks[e.track - 1] = {}
-                self._save_written(job.id, made, tracks)
+                save_written()
             elif e.fraction is not None:
                 self.update(job.id, fraction=e.fraction)
 
@@ -1092,6 +1136,7 @@ class JobManager:
         try:
             with events.listening(sink, cancel):
                 self.recording_there(job)        # (it may have gone while the rip waited its turn)
+                from ..rip import finished
                 from ..rip.sound_code import pipeline
                 if job.stage == "analyse":
                     opts = self.options(job)
@@ -1106,23 +1151,26 @@ class JobManager:
                     self.files.ready()               # (it may have waited its turn for a while)
                     plan = self.plan_to_make(job.id)
                     tracks += [{str(f): stamp(f) for f in files} for files in self.would_write(plan)[0]]
-                    self._save_written(job.id, made, tracks)
-                    out = pipeline.render(plan)
+                    kept, plan_made = finished.Kept(self.folder(job.id), self.finished_tracks(job.id, plan)), plan.fingerprint()
+                    save_written()
+                    out = pipeline.render(plan, kept)
                     plan.save(self.folder(job.id) / "plan.json")
                     self.write_plan(plan, self.folder(job.id) / MADE)     # (the same, also all at once)
                     report = plan.report_file
                     if report.exists():
                         shutil.copy2(report, self.folder(job.id) / "report.md")
-                    (self.folder(job.id) / WRITTEN).unlink(missing_ok=True)      # the person's now
+                    self._forget_written(job.id)                 # the person's now
                     self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None,
                                 out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
                     self.notify("made", f"Files made: {self.name(job.id)}", job.id)
         except events.Cancelled:
+            self._drop_part_written(job.id, tracks)
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
             self.update(job.id, status=self._stopped(job), error=None, **cleared)
             sink(events.Event("log", "Stopped."))
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
+            self._drop_part_written(job.id, tracks)
             said = self.disk_gone(e, job) or (e if isinstance(e, LeadertapeError) else self.refusal(e, job))
             if said:
                 self.update(job.id, status="failed", error=str(said))

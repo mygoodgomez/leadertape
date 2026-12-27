@@ -242,7 +242,7 @@ def test_making_the_files_says_so(server):
         assert r.status_code == 400 and r.json() == {"detail": sentence, "refused": True}
     real = pipeline.render
 
-    def refused_inside(plan):
+    def refused_inside(plan, kept):
         raise PermissionError(errno.EPERM, "Operation not permitted", str(made / "TEST Artist"))
     pipeline.render = refused_inside
     try:
@@ -412,9 +412,9 @@ def test_a_make_whose_disk_is_ejected_partway_says_so(server, volumes, monkeypat
     assert wait(server, rip, ("review", "failed"))["status"] == "review"
     real, out = pipeline.render, contextlib.ExitStack()
 
-    def ejected_partway(plan):
+    def ejected_partway(plan, kept):
         out.enter_context(ejected(volumes))
-        return real(plan)
+        return real(plan, kept)
     monkeypatch.setattr(pipeline, "render", ejected_partway)
     with out:
         assert server.post(f"/api/jobs/{rip}/render").status_code == 200

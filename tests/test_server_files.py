@@ -16,9 +16,10 @@ from api_client import TRACKLIST, start, wait
 
 
 def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeypatch):
-    """A make stopped half-way leaves files of its own: the track it finished, and the one it was on, part-written.
-    Trying it again replaces those without asking, but asks about any other file of those names: one it hadn't
-    got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written anew."""
+    """A make stopped half-way leaves the track it finished; the one it was on, part-written, goes. (One that Leadertape
+    was quit in leaves that too.) Trying it again doesn't ask about those, but asks about any other file of those names:
+    one it hadn't got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written
+    anew."""
     from leadertape import events
     from leadertape.rip import encoding
     real, hold = encoding.encode_track, threading.Event()
@@ -50,6 +51,7 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
             time.sleep(0.02)
         client.post(f"/api/jobs/{job_id}/cancel")
         assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
+        assert not on.exists()                                                   # only what's finished is left
 
     def retry(**body):
         return client.post(f"/api/jobs/{job_id}/retry", json=body)
@@ -74,8 +76,9 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     with first.open("ab") as f:
         f.write(b"tagged again")
     assert retry().json()["files"] == [first.name]
-    # As if Leadertape had been quit there: the same.
+    # As if Leadertape had been quit there, the second part-written: the same, and nothing about that one.
     jobs.update(job_id, status="interrupted")
+    second.write_bytes(b"part-written")
     assert retry().json()["files"] == [first.name]
 
     # Replace: made again, and stopped at the same place. Its own two files aren't asked about, and nor are they
@@ -96,6 +99,121 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     assert report.read_text() != "the person's own"                               # written anew, unasked
     # Made to the end, they're the person's: Make files asks about them all.
     assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [first.name, second.name]
+
+
+@pytest.fixture
+def stopped_make(client, monkeypatch):
+    """A make stopped once its first track (of two) is made: the client, the rip's id, its tracks' files, and which
+    tracks have been encoded since, by title (a list, filled in as they are)."""
+    from leadertape import events
+    from leadertape.rip import encoding
+    real, go_on, encoded = encoding.encode_track, threading.Event(), []
+
+    def held(it, *a, **k):
+        deadline = time.monotonic() + 60
+        while it.out_title.startswith("Second") and not go_on.wait(0.02) and time.monotonic() < deadline:
+            events.checkpoint()
+        encoded.append(it.out_title)
+        return real(it, *a, **k)
+    monkeypatch.setattr(encoding, "encode_track", held)
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert (now := wait(client, job_id, ("review", "failed")))["status"] == "review", now["error"]
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"declick": "normal", "dehiss": 6},
+                                                           "output": {"formats": ["mp3", "flac"]}})
+    assert r.status_code == 200, r.text
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    deadline = time.monotonic() + 60
+    while (now := jobs.get(job_id)).track != 2 or now.step != "encode":
+        assert now.status in ("queued", "rendering") and time.monotonic() < deadline, now
+        time.sleep(0.02)
+    client.post(f"/api/jobs/{job_id}/cancel")
+    assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
+    go_on.set()
+    encoded.clear()
+    return client, job_id, jobs.would_write(jobs.plan_to_make(job_id))[0], encoded
+
+
+def made_as(client, job_id) -> dict:
+    """The report of the rip's files as they're made, without what's different each time."""
+    report = client.get(f"/api/jobs/{job_id}/report/data").json()
+    return {k: v for k, v in report.items() if k not in ("made", "took")}
+
+
+def test_a_stopped_make_goes_on_with_the_tracks_left(stopped_make):
+    """The rest: only the track that wasn't made is, the first's files are the ones that were there, and the report has
+    both, as it does when they're made in one go."""
+    from leadertape.server.jobs import stamp
+    client, job_id, (first, second), encoded = stopped_make
+    jobs = client.app.state.jobs
+    assert [f.exists() for f in (*first, *second)] == [True, True, False, False]       # what "Stop, keep 2 files" says
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["kept"] == [0]
+    were = [stamp(f) for f in first]
+    assert client.post(f"/api/jobs/{job_id}/retry").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert encoded == ["Second"] and [stamp(f) for f in first] == were and all(f.exists() for f in second)
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["kept"] == []
+    assert not (jobs.folder(job_id) / "written.json").exists()
+    # The page follows a make by its events: both said to be made, the first at once, with its figures.
+    said = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
+    last = said[len(said) - [e["kind"] for e in reversed(said)].index("stage"):]
+    made = [e for e in last if e["kind"] == "made"]
+    assert [e["track"] for e in made] == [1, 2] and made[0]["lufs"] is not None and made[0]["clicks"] is not None
+    assert last.index(made[0]) < next(i for i, e in enumerate(last) if e["track"] == 2)
+
+    # Made in one go, the report says the same: every track's figures, the clicks counted over both, and the hiss.
+    rest = made_as(client, job_id)
+    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert encoded == ["Second", "First", "Second"]
+    assert made_as(client, job_id) == rest
+
+
+@pytest.mark.parametrize("change", [
+    {"tags": {"0": {"title": "First (Edit)"}}}, {"tags": {"1": {"title": "Second (Edit)"}}}, {"eq": {"bell_db": 2.0}},
+    {"trims": {"1": {"start": 39.5}}}, {"output": {"formats": ["mp3", "flac"], "mp3": "256"}},
+], ids=["its title", "the other's title", "the EQ", "a start", "the bitrate"])
+def test_a_stopped_make_is_made_whole_once_the_review_changes(stopped_make, change):
+    client, job_id, _, encoded = stopped_make
+    r = client.patch(f"/api/jobs/{job_id}/plan", json=change)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept"] == []
+    assert client.post(f"/api/jobs/{job_id}/retry").status_code == 200              # (its own files: not asked about)
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert len(encoded) == 2
+
+
+def test_a_check_dismissed_changes_nothing_a_stopped_make_has_made(stopped_make):
+    client, job_id, _, encoded = stopped_make
+    jobs = client.app.state.jobs
+    jobs.edit(job_id, lambda plan: plan.report.settled.add("speed"))
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["kept"] == [0]
+
+
+def test_a_made_file_changed_since_the_stop_is_asked_about_and_made_again(stopped_make):
+    """One of its two files changed (tagged again, say): the track isn't kept, and that file's asked about. One of them
+    gone: made again, with nothing to ask."""
+    client, job_id, (first, _), encoded = stopped_make
+    was = first[1].read_bytes()
+    first[1].write_bytes(was + b"tagged again")
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["kept"] == []
+    r = client.post(f"/api/jobs/{job_id}/retry")
+    assert r.status_code == 409 and r.json()["files"] == ["FLAC/TEST Artist - First.flac"] and encoded == []
+    first[1].unlink()
+    assert client.post(f"/api/jobs/{job_id}/retry").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert encoded == ["First", "Second"]
+
+
+def test_a_make_stopped_by_an_older_leadertape_is_made_whole(stopped_make):
+    """1.3.0 kept which files were finished, not what the report needs of them."""
+    client, job_id, _, encoded = stopped_make
+    path = client.app.state.jobs.folder(job_id) / "written.json"
+    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k in ("made", "tracks")}))
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["kept"] == []
+    assert client.post(f"/api/jobs/{job_id}/retry").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert encoded == ["First", "Second"]
 
 
 def test_output_settings_and_names(client):

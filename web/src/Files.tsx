@@ -4,9 +4,8 @@
 // across the dots.
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { lastRun } from "./progress";
-import { Waiting } from "./Running";
-import { api, type Job, type Levels, type Peaks, type Plan, type PlanTrack, type ProgressEvent } from "./api";
+import { doneBefore, lastRun, rowsOf, stoppedWords, timeLeft, type Row } from "./progress";
+import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
 import { MeterBars, useMeter, type Bands } from "./Meter";
 import { flourish, pickFlourish } from "./Paper";
 import { player, usePlayer } from "./player";
@@ -16,40 +15,6 @@ import { filesText } from "./tracks";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host, useHostEvent } from "./host";
 import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, Stripes, colours, cx, duration, num, pathText, size, help, useMenu } from "./ui";
-
-/** One track of a make: its "made" event once it's made (with its loudness and clicks, when the make said). */
-type Row = { track: PlanTrack; state: "made" | "current" | "waiting"; made?: ProgressEvent };
-
-/** Which tracks are made, which is being made, and which wait. A make
- * says when each track is made (a "made" event); a rip made before that only says which track it was on. */
-export function rowsOf(job: Job, plan: Plan, events: ProgressEvent[]) {
-  const made = new Map<number, ProgressEvent>();
-  for (const e of lastRun(events)) if (e.kind === "made" && e.track) made.set(e.track, e);
-  const done = job.status === "done";
-  const running = job.status === "rendering";
-  const on = running ? job.track : null;                   // the track being cleaned or made (1 = first)
-  const reached = job.track ? job.track - 1 : 0;           // the tracks before the one it's on are made
-  // (A track that's left out isn't one of them; the events go by a track's place in the whole list.)
-  const rows: Row[] = plan.tracks.flatMap((track, i) => (!track.make ? [] : [{
-    track, state: done || made.has(i + 1) || i < reached ? "made" : on === i + 1 ? "current" : "waiting",
-    made: made.get(i + 1),
-  }]));
-  const at = rows.findIndex((r) => r.track.index + 1 === on);
-  return { rows, count: rows.filter((r) => r.state === "made").length, on: at < 0 ? null : at + 1 };      // (on: which of them)
-}
-
-/** "About 2 minutes left", from how far the make is and how long it's taken so far; null until that's known. */
-function timeLeft(job: Job, events: ProgressEvent[]): string | null {
-  const stage = [...events].reverse().find((e) => e.kind === "stage");
-  const overall = job.overall;
-  if (!stage || overall === null || overall < 0.03) return null;
-  const took = Date.now() / 1000 - stage.at;
-  if (took < 3) return null;
-  const left = (took * (1 - overall)) / overall;
-  if (left < 45) return "Less than a minute left";
-  if (left < 90) return "About a minute left";
-  return `About ${Math.round(left / 60)} minutes left`;
-}
 
 /** What's being done to the track being cleaned, in a few words: "clicks, rumble, hiss". */
 function cleaning(plan: Plan): string {
@@ -173,56 +138,58 @@ function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined, ban
 }
 
 const LINE = "flex min-h-10 items-center gap-3 py-1.5";
-const ROW = cx(LINE, "border-b border-line text-sm");
 
-/** The make, a track at a time: while the files are made, and as it was left when it stopped. `title`: the
- * box's ("Making files", or "Where it got to" once stopped). Made tracks can be played while the rest are made. */
-export function MakingBox({ job, plan, events, title }: {
-  job: Job; plan: Plan; events: ProgressEvent[]; title: string;
-}) {
+/** The make, a track at a time: while the files are made, and as it was left when it stopped. Made tracks can be played
+ * while the rest are made. Stopped by the person, it's the files as they are, with no bar: nothing's under way, and
+ * nothing went wrong. */
+export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events: ProgressEvent[] }) {
   const player = useFilePlayer();
   const { rows, count, on } = rowsOf(job, plan, events);
   const n = rows.length;
   const running = job.status === "rendering";
   const queued = job.status === "queued";
-  const stopped = !running && !queued;
-  const aside = queued ? "waiting" : running ? `${on ?? 1} of ${n}`
-    : job.status === "failed" ? `stopped at ${count} of ${n}`
-    : job.status === "cancelled" ? `${count} of ${n} made` : `${count} of ${n}`;
-  const left = running ? timeLeft(job, events) : null;
+  const stopped = job.status === "cancelled";
+  const aside = stopped ? undefined : queued ? "waiting" : job.status === "failed" ? `stopped at ${count} of ${n}` : `${count} of ${n}`;
+  const started = lastRun(events).length < events.length ? events.filter((e) => e.kind === "stage").at(-1)!.at : null;
+  const left = running && started ? timeLeft(job.overall, doneBefore(plan.tracks, events), Date.now() / 1000 - started) : null;
   const firstWaiting = rows.findIndex((r) => r.state === "waiting");
   return (
-    <Section title={title} aside={aside} className="mt-5">
-      {job.status !== "cancelled" && (
-        <ProgressBar label="Files made" stopped={stopped}
-          fraction={stopped || queued ? (job.overall ?? count / n) : (job.overall ?? 0)} />
-      )}
-      {queued ? <div className="mt-3"><Waiting job={job} /></div> : running && (
-        <div className="mt-2 flex justify-between gap-3 caps text-mute">
-          <span>{`Track ${on ?? 1} of ${n}`}</span>
-          {left && <span>{left}</span>}
+    <Section title={stopped ? "Files" : "Making files"} aside={aside} className="mt-5" bodyClassName="">
+      {!stopped && (
+        <div className="border-b border-line px-[18px] pt-[14px] pb-2.5">
+          <ProgressBar label="Files made" stopped={!running && !queued}
+            fraction={running ? (job.overall ?? 0) : (job.overall ?? count / n)} />
+          {running && (
+            <div className="mt-2 flex justify-between gap-3 caps text-mute">
+              <span>{`Track ${on ?? Math.min(count + 1, n)} of ${n}`}</span>
+              {left && <span>{left}</span>}
+            </div>
+          )}
         </div>
       )}
-      <ol className={cx("border-t border-line", job.status !== "cancelled" && "mt-3")}>
+      <ol className="px-[18px] py-1">
         {rows.map((r, i) => {
           const t = r.track;
           const detail = r.state === "made" ? madeLine(t.length_text, r.made)
             : r.state === "current" ? (job.step === "clean" ? cleaning(plan) : `making the ${plan.files_word === "files" ? "files" : "file"}`)
-            : job.status === "cancelled" ? "not made" : job.status === "failed" && i === firstWaiting ? "stopped here" : "";
+            : job.status === "failed" && i === firstWaiting ? "stopped here" : "";
+          const not = stopped && r.state !== "made";
           return (
-            <li key={t.index} className={ROW}>
+            <li key={t.index} className="flex min-h-[38px] items-center gap-3 border-b border-line py-1 text-sm last:border-b-0">
               <RowMark state={r.state} />
-              <span className="tabular w-8 shrink-0 text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
-              <span className={cx("w-[38%] min-w-0 shrink-0 truncate", r.state === "current" && "font-medium")}>{t.title}</span>
-              <span className="flex min-w-0 flex-1 items-center gap-3 text-mute">
+              <span className="tabular w-6 shrink-0 text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
+              <span className={cx("min-w-0 flex-1 truncate font-medium", not && "text-mute")} {...help(t.title, true)}>{t.title}</span>
+              <span className="flex min-w-0 shrink items-center justify-end gap-3 text-mute">
                 <span className="truncate">{detail}</span>
                 {r.state === "current" && <TrackBar job={job} />}
               </span>
-              {r.state === "made" && (job.status === "rendering" || job.status === "queued") && (
+              {r.state === "made" && (running || queued) && (
                 <PlayButton beside playing={player.playing === String(t.index)} title={t.title}
                   onClick={() => player.toggle(String(t.index), api.madeUrl(job.id, t.index))} audio={player.audio} bands={player.bands} />
               )}
-              <RowChip state={r.state} step={job.step} />
+              <span className="flex w-[104px] shrink-0 justify-end">
+                {not ? <span className="text-mute">not made</span> : <RowChip state={r.state} step={job.step} />}
+              </span>
             </li>
           );
         })}
@@ -236,7 +203,7 @@ function RowMark({ state }: { state: Row["state"] }) {
   return (
     <span aria-hidden className="grid w-4 shrink-0 place-items-center">
       {state === "made" ? <Icon name="check" className="size-3.5" />
-        : state === "current" ? <Spinner className="text-accent-ink" /> : <span className="text-faint">·</span>}
+        : state === "current" && <Spinner />}
     </span>
   );
 }
@@ -250,13 +217,18 @@ function RowChip({ state, step }: { state: Row["state"]; step: string | null }) 
 /** How far the track being made has got: cleaning and making it together, so it fills once. */
 function TrackBar({ job }: { job: Job }) {
   const label = job.step === "clean" ? "Cleaning" : "Making the file";
-  return <LineBar fraction={job.fraction} label={label} className="w-24 shrink-0" />;
+  return <LineBar fraction={job.fraction} label={label} className="w-[130px] shrink-0" />;
 }
 
-/** What happened to a make (or an ID'ing) that didn't finish, above where it got to: a callout when it failed, a
- * quiet note when it was stopped or Leadertape was quit. */
-export function StoppedNote({ job, made, total }: { job: Job; made: number; total: number }) {
+/** What happened to a make (or an ID'ing) that didn't finish, above where it got to: a callout when it failed, a plain
+ * notice of what's kept when the person stopped it, a quiet note when Leadertape was quit. `rows`: the make's. */
+export function StoppedNote({ job, rows = [] }: { job: Job; rows?: Row[] }) {
   const render = job.stage === "render";
+  const total = rows.length, done = rows.filter((r) => r.state === "made"), made = done.length;
+  if (render && job.status === "cancelled") {
+    const [title, words] = stoppedWords(done.map((r) => r.track.title), total);
+    return <Callout kind="plain" title={title}>{words}</Callout>;
+  }
   if (job.status === "failed") {
     return (
       <Callout kind="failed" title={`${render ? "Making the files" : "ID'ing tracks"} failed: ${job.error ?? "something went wrong"}`}>
@@ -270,9 +242,7 @@ export function StoppedNote({ job, made, total }: { job: Job; made: number; tota
     ? render
       ? ["Leadertape was quit while the files were being made.", `${made} of ${total} were finished. “Carry on” picks up where things left off.`]
       : ["Leadertape was quit while the tracks were being ID'd.", "“Carry on” starts that again."]
-    : render
-      ? ["You stopped the file creation.", `The recording, its release info, and your review are kept${made ? " along with the already generated files" : ""}.`]
-      : ["You stopped the ID'ing.", "The recording and its release info are kept."];
+    : ["You stopped the ID'ing.", "The recording and its release info are kept."];
   return <Note><span className="font-bold">{lead}</span> {rest}</Note>;
 }
 

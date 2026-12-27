@@ -24,16 +24,18 @@ def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypat
     r = page.request.post(server + "api/record", headers=headers, data={"device": "Test input", "hostapi": "Test"})
     assert r.ok, r.text()
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
-    title = making.get_by_text("Waiting for the recording to stop", exact=True)
+    main = page.get_by_role("main")
+    title = main.get_by_text("Waiting for the recording to stop", exact=True)
     try:
         page.get_by_role("button", name="Make 2 MP3s").click()
         expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
         # Held up by the recording, and why: nothing is wrong, so it's a plain notice.
         expect(title).to_be_visible()
         assert notice_look(title) == {"kind": "plain", "tape": False, "sign": None, "orange": 0}
-        expect(making.get_by_text("Nothing else runs while a record plays. Making the files starts by itself when "
+        expect(main.get_by_text("Nothing else runs while a record plays. Making the files starts by itself when "
                                   "the recording stops.", exact=True)).to_be_visible()
-        expect(making.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
+        expect(main.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
+        expect(page.get_by_role("button", name="Stop", exact=True)).to_be_visible()             # (nothing's made yet)
         tracks = making.get_by_role("listitem")
         expect(tracks).to_have_count(2)
         assert title.bounding_box()["y"] < tracks.first.bounding_box()["y"]       # above the tracks
@@ -188,27 +190,71 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     expect(ask).to_be_hidden()
 
 
-def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
-    """Stopped while the second track is made: where it got to, the first track made with its loudness and
-    clicks; then made again. And the same rip as if Leadertape had been quit there, or the make had failed."""
+def second_held(monkeypatch):
+    """The second track waits to be made until the event is set, or the make is stopped (or a while has gone by)."""
     import threading
-    from playwright.sync_api import expect
     from leadertape import events
     from leadertape.rip import encoding
-    # The second track waits to be made until the make is stopped (or a while has gone by), so it's stopped there.
     go_on = threading.Event()
     encode = encoding.encode_track
 
     def held(it, *a, **k):
-        if it.out_title == "Second":
+        if it.out_title.startswith("Second"):
             deadline = time.monotonic() + 60           # (should the test fail before it lets go)
             while not go_on.wait(0.05) and time.monotonic() < deadline:
                 events.checkpoint()
         return encode(it, *a, **k)
 
     monkeypatch.setattr(encoding, "encode_track", held)
+    return go_on
+
+
+def test_going_on_with_a_stopped_make_in_the_browser(server, page, monkeypatch):
+    """“Make the other one” makes only that: the first track shows as made, with its figures and to play, from the start.
+    With the review changed since, the button says it makes them all again, and it does."""
+    from playwright.sync_api import expect
+    go_on = second_held(monkeypatch)
+    plan_url = analysed(page, server)
+    job = plan_url.split("/")[-2]
+    first = live_jobs(server).would_write(live_jobs(server).plan_to_make(job))[0][0][0]
+    making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    rows = making.get_by_role("listitem")
+
+    def stop():
+        expect(rows.nth(1)).to_contain_text("Making", timeout=60_000)
+        page.get_by_role("button", name="Stop, keep 1 file", exact=True).click()
+        expect(page.get_by_text("Stopped. 1 of 2 is made and kept.")).to_be_visible(timeout=10_000)
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    stop()
+    was = first.stat().st_mtime_ns
+    page.get_by_role("button", name="Make the other one").click()
+    expect(rows.first).to_contain_text(re.compile(r"LUFS.*Made"), timeout=10_000)
+    expect(rows.first.get_by_role("button", name="Play “First”")).to_be_visible()
+    stop()
+    assert first.stat().st_mtime_ns == was                                       # left as it was
+    # The other's title changed: its file's another, and so the first is made again too.
+    page.get_by_role("button", name="Back to review").click()
+    page.get_by_role("button", name="Track 2: Second").click()
+    page.get_by_label("Title").fill("Second (Edit)")
+    page.get_by_label("Title").press("Enter")
+    page.get_by_role("button", name="Make all 2 again").click()
+    stop()
+    assert first.stat().st_mtime_ns != was
+    page.get_by_role("button", name="Make the other one").click()
+    go_on.set()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=60_000)
+    expect(files_box(page)).to_contain_text("Second (Edit)")
+
+
+def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
+    """While the second track is made, Stop says it keeps the first's file, and does: the first track's made, with its
+    loudness and clicks, nothing looks wrong, and going on makes the other one. And the same rip as if Leadertape had
+    been quit there, or the make had failed."""
+    from playwright.sync_api import expect
+    go_on = second_held(monkeypatch)
     plan_url = analysed(page, server, cleanup={"declick": "normal"})
     job = plan_url.split("/")[-2]
+    tracks = [files[0] for files in live_jobs(server).would_write(live_jobs(server).plan_to_make(job))[0]]
     page.get_by_role("button", name="Make 2 MP3s").click()
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     first, second = making.get_by_role("listitem").first, making.get_by_role("listitem").nth(1)
@@ -221,21 +267,28 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
         page.wait_for_timeout(100)
     expect(second).to_contain_text("Making")
     expect(making.get_by_text("Track 2 of 2")).to_be_visible()
+    expect(making.get_by_text("1 of 2", exact=True)).to_be_visible()                  # made, in the title bar
     play = first.get_by_role("button", name="Play “First”").bounding_box()
     chip = first.locator("span.border", has_text="Made").bounding_box()
     assert play["height"] == play["width"] == chip["height"] and play["y"] == chip["y"]      # the button as tall as the chip
     shoot(page, "3m-making")
-    page.get_by_role("button", name="Stop", exact=True).click()
-    expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
-    got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
-    expect(got.get_by_text("1 of 2 made")).to_be_visible()
+    page.get_by_role("button", name="Stop, keep 1 file", exact=True).click()
+    title = page.get_by_text("Stopped. 1 of 2 is made and kept.", exact=True)
+    expect(title).to_be_visible(timeout=10_000)
+    assert [t.exists() for t in tracks] == [True, False]                              # what the button said
+    expect(page.get_by_text("First. The recording and your review are as you left them.", exact=True)).to_be_visible()
+    assert notice_look(title) == {"kind": "plain", "tape": False, "sign": None, "orange": 0}
+    got = page.locator("section", has=page.get_by_role("heading", name="Files", exact=True))
+    expect(got.get_by_role("progressbar")).to_have_count(0)
     expect(got.get_by_role("listitem").first).to_contain_text(re.compile(r"LUFS // \d+ clicks? repaired"))
     expect(got.get_by_role("listitem").nth(1)).to_contain_text("not made")
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
     shoot(page, "3s-stopped")
+    expect(page.get_by_role("button", name="Make the other one")).to_be_visible()
     # “Back to review” shows the review, and back.
     page.get_by_role("button", name="Back to review").click()
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Make the other one")).to_be_visible()
     page.get_by_role("button", name="Back to where it got to").click()
     expect(got).to_be_visible()
 
@@ -497,10 +550,11 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
         expect(page.get_by_text("You can close this page. It keeps going")).to_be_visible()
         shoot(page, "3w-waiting")
         page.get_by_role("button", name="Stop", exact=True).click()
-        expect(page.get_by_text("You stopped the file creation.")).to_be_visible(timeout=10_000)
-        got = page.locator("section", has=page.get_by_role("heading", name="Where it got to"))
-        expect(got.get_by_text("0 of 2 made")).to_be_visible()
+        expect(page.get_by_text("Stopped. No files were made.")).to_be_visible(timeout=10_000)
+        got = page.locator("section", has=page.get_by_role("heading", name="Files", exact=True))
+        expect(got.get_by_text("not made", exact=True)).to_have_count(2)
         expect(got.get_by_text("Made", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Make 2 MP3s")).to_be_visible()
         jobs.update(job, status="interrupted", error="Leadertape stopped while this was running.")
         page.reload()
         expect(page.get_by_text("0 of 2 were finished.", exact=False)).to_be_visible()

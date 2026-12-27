@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ProgressEvent } from "./api";
-import { foundTracks, idingLine, keepsGoing, landed, plainDetail, queueWords, steps } from "./progress";
+import type { PlanTrack, ProgressEvent } from "./api";
+import { doneBefore, foundTracks, goOnLabel, idingLine, keepsGoing, landed, plainDetail, queueWords, rowsOf, steps, stopLabel, stoppedWords, timeLeft } from "./progress";
 
 const event = (kind: string, text = "", more: Partial<ProgressEvent> = {}) =>
   ({ kind, text, step: null, fraction: null, at: 1, track: null, overall: null, lufs: null, clicks: null, tracks: null, ...more }) as ProgressEvent;
@@ -75,5 +75,61 @@ describe("a rip waiting its turn", () => {
   it("promises a notification only when one will be sent", () => {
     expect(keepsGoing(true)).toBe("You can close this page. It keeps going, and you'll get a notification.");
     expect(keepsGoing(false)).toBe("You can close this page. It keeps going.");
+  });
+});
+
+describe("a make", () => {
+  const track = (index: number, length: number, make = true) => ({ index, title: `Track ${index + 1}`, make, starts_at: index * 1000, ends_at: index * 1000 + length }) as PlanTrack;
+  const tracks = [track(0, 300), track(1, 100, false), track(2, 100), track(3, 200)];
+  const made = (n: number, lufs = -14) => event("made", "  TEST", { track: n, lufs });
+  const on = (n: number) => event("step", "…", { step: "encode", track: n });
+  const states = (r: ReturnType<typeof rowsOf>) => r.rows.map((x) => `${x.track.index} ${x.state}`);
+
+  it("has a row for each track that's made, by what the make has said", () => {
+    const r = rowsOf({ status: "rendering", track: 3 }, { tracks, kept: [] }, [event("stage"), on(1), made(1), on(3)]);
+    expect(states(r)).toEqual(["0 made", "2 current", "3 waiting"]);
+    expect([r.count, r.on]).toEqual([1, 2]);
+  });
+  it("has those kept as made from the start, with their figures, while it waits to go on", () => {
+    const before = [event("stage"), on(1), made(1, -9.5), on(3), event("log", "Stopped.")];
+    const r = rowsOf({ status: "queued", track: null }, { tracks, kept: [0] }, [...before, event("stage")]);
+    expect(states(r)).toEqual(["0 made", "2 waiting", "3 waiting"]);
+    expect(r.rows[0].made?.lufs).toBe(-9.5);
+    // Not kept (the review changed): it's made again.
+    expect(states(rowsOf({ status: "queued", track: null }, { tracks, kept: [] }, [...before, event("stage")]))[0]).toBe("0 waiting");
+  });
+  it("counts what was made before it started, each track for its length", () => {
+    expect(doneBefore(tracks, [event("stage"), on(1), made(1), on(3)])).toBe(0);
+    expect(doneBefore(tracks, [event("stage"), made(1), event("step", "…", { step: "encode" }), made(3), on(4)])).toBeCloseTo(400 / 600);
+    expect(doneBefore([], [event("stage")])).toBe(0);
+  });
+  it("says how long is left, by how fast it has gone since it started", () => {
+    expect(timeLeft(null, 0, 60)).toBeNull();
+    expect(timeLeft(0.02, 0, 60)).toBeNull();                       // too little done to tell
+    expect(timeLeft(0.5, 0, 2)).toBeNull();
+    expect(timeLeft(0.5, 0, 24)).toBe("About 25 seconds left");
+    expect(timeLeft(0.75, 0.5, 24)).toBe("About 25 seconds left");  // half was made before
+    expect(timeLeft(0.5, 0, 70)).toBe("About a minute left");
+    expect(timeLeft(0.1, 0, 60)).toBe("About 9 minutes left");
+    expect(timeLeft(0.98, 0, 60)).toBe("Nearly done");
+    expect(timeLeft(1, 0, 60)).toBe("Nearly done");
+  });
+  it("says on Stop what stopping keeps", () => {
+    expect([0, 1, 2].map(stopLabel)).toEqual(["Stop", "Stop, keep 1 file", "Stop, keep 2 files"]);
+  });
+  it("says what's made once it's stopped, by name", () => {
+    const rest = "The recording and your review are as you left them.";
+    expect(stoppedWords(["Tannoy", "Long Way Round"], 4)).toEqual(["Stopped. 2 of 4 are made and kept.", `Tannoy and Long Way Round. ${rest}`]);
+    expect(stoppedWords(["Tannoy"], 4)).toEqual(["Stopped. 1 of 4 is made and kept.", `Tannoy. ${rest}`]);
+    expect(stoppedWords(["A", "B", "C", "D", "E"], 9)[1]).toBe(`A, B, C and 2 more. ${rest}`);
+    expect(stoppedWords([], 4)).toEqual(["Stopped. No files were made.", rest]);
+  });
+  it("offers to make the others, or says it makes them all again", () => {
+    expect(goOnLabel(2, 2, 4, "4 MP3s")).toBe("Make the other 2");
+    expect(goOnLabel(3, 3, 4, "4 MP3s")).toBe("Make the other one");
+    expect(goOnLabel(2, 0, 4, "4 MP3s")).toBe("Make all 4 again");
+    expect(goOnLabel(2, 1, 4, "4 MP3s")).toBe("Make the other 3");
+    expect(goOnLabel(1, 0, 1, "1 MP3")).toBe("Make it again");
+    expect(goOnLabel(0, 0, 4, "4 MP3s")).toBe("Make 4 MP3s");
   });
 });
