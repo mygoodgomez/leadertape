@@ -7,14 +7,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Preset } from "./api";
 import { homePath, pathText } from "./format";
 import { host, useHostEvent, type AppSwitch, type NotificationsAllowed } from "./host";
-import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
+import { choiceKept, keptIsHere, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import { LEVEL_NAMES, takesOut } from "./levels";
 import { useLiveCheck } from "./listening";
 import { Names } from "./NameFields";
 import { allOn, isOn, NOTICES, switchAll, switchOne } from "./notifications";
 import { LEVEL_OPTIONS, levelOf, OutputFields, type LevelChoice } from "./Output";
-import { useInputs } from "./Record";
-import { CheckLine, InputPicker, Meters, MonitorButton } from "./RecordParts";
+import { InputPicker, LiveLevel } from "./RecordParts";
 import { Select } from "./Select";
 import { useSystemSettings } from "./systemSettings";
 import { discogsUsable } from "./discogs";
@@ -173,7 +172,7 @@ const STOP_AFTER = [
  * default), with its live meter and Monitor while this pane is open (see listening.ts), and auto-stop. (The Monitor
  * button is its only control: there's no row for it here.) */
 function Recording({ s, save }: { s: AppSettings; save: Save }) {
-  const { devices, why, reload } = useInputs();
+  const { devices, why, reload } = useInterfaces({ fresh: true });
   const { status, meters, setStatus, resetClips } = useTake();
   const kept = savedChoice(s);
   const will = devices ? willRecordFrom(devices, kept) : null;
@@ -204,7 +203,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             </Callout>
           ) : (
             <div className="space-y-5">
-              <Row label="Interface" wide hint="It records at the sample rate the interface is set to (in Audio MIDI Setup, or the interface's own app), always as a 24-bit WAV.">
+              <Row label="Interface" wide hint="It records at the sample rate the interface is set to (in Audio MIDI Setup, or the interface's own app), always at 24 bits.">
                 <div className={cx("flex items-start gap-2", WIDE)}>
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
@@ -222,18 +221,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
               </Row>
               <Row label="Level" wide hint="Leadertape can't change the interface's gain: turn its knob.">
                 <div className={WIDE}>
-                  <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev?.channels ?? 2)}
-                    meters={live.ours ? meters : []} onResetClips={resetClips} />
-                  <div className="mt-3 flex items-start gap-3">
-                    <div className="min-w-0 flex-1">
-                      <CheckLine status={status} live={live} onMeasureAgain={() => {
-                        resetClips();
-                        api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                      }} />
-                    </div>
-                    <MonitorButton status={status} setStatus={setStatus}
-                      microphone={!!dev?.microphone || (live.ours && status.microphone)} />
-                  </div>
+                  <LiveLevel status={status} setStatus={setStatus} meters={meters} resetClips={resetClips} live={live} dev={dev} />
                 </div>
               </Row>
             </div>

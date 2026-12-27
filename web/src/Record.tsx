@@ -1,29 +1,25 @@
-// Recording: from the audio interface, a whole record side after side, into the Recordings folder, with advice
-// while it records. Set up and Record on New rip (or on a rip waiting for its take); the take then shows on its
-// rip. The recording happens in the server (see src/leadertape/server/recorder.py), so it carries on if this page
+// Setting up and pressing Record: on New rip, and on a rip waiting for its recording. The recording then shows on its rip
+// (RecordingStage.tsx). It happens in the server (see src/leadertape/server/recorder.py), so it carries on if this page
 // is closed.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { refreshActivity, useActivity } from "./activity";
 import { host, useHostEvent, type MicrophoneAllowed } from "./host";
 import { useLiveCheck } from "./listening";
-import { choiceKept, findDevice, keptIsHere, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
-import { api, problem, type InputDevice, type Job } from "./api";
-import { CheckLine, DiskLeft, InputPicker, LINK, Meters, MonitorButton } from "./RecordParts";
+import {
+  choiceKept, findDevice, keptIsHere, savedChoice, useInterfaces, willRecordFrom, type InputChoice,
+} from "./interfaces";
+import { api, problem } from "./api";
+import { DiskLeft, InputPicker, LINK, LiveLevel } from "./RecordParts";
 import { useSystemSettings } from "./systemSettings";
 import type { RipChoices } from "./choices";
 import { BYTES_PER_SAMPLE, useTake } from "./take";
-import { Button, Callout, cx, help, Icon, Label, LoadingInterfaces, Section, Spinner, Warn } from "./ui";
-
-/** The interfaces there are now (asked afresh, so an interface just plugged in shows; see interfaces.ts). */
-export function useInputs() {
-  return useInterfaces({ fresh: true });
-}
+import { Button, Callout, cx, help, Icon, LoadingInterfaces, Section } from "./ui";
 
 /** The input to record from: the one last recorded from (kept in Settings), or the Mac's default input if that
  * isn't plugged in now. */
 function useInputChoice() {
-  const { devices, why, reload } = useInputs();
+  const { devices, why, reload } = useInterfaces({ fresh: true });
   const [choice, setChoice] = useState<InputChoice | null>(null);
   const [kept, setKept] = useState<InputChoice | null>(null);       // as Settings keeps it
   useEffect(() => {
@@ -46,139 +42,14 @@ function useInputChoice() {
   return { devices, why, reload, choice, setChoice, choose, kept, dev };
 }
 
-/** "Scarlett 2i2 · inputs 1–2 · 48 kHz" */
-function inputLine(dev: InputDevice, c: InputChoice) {
-  return [dev.name, dev.channels > 2 && `inputs ${c.first}–${c.first + 1}`, khz(dev.default_rate)].filter(Boolean).join(" · ");
-}
-
-/** Set up and press Record, for a rip waiting for its take (New rip has RecordItNow, below), with the same live meter
- * (see listening.ts). (`rip` not given: a new rip, as New rip was before its live meter.) `tracklist` is the
- * tracklist's field; a new rip's text goes with Record. Record waits while a rip's files are made (the two never run
- * at once), or another take records. */
-export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, onRecording }: {
-  rip?: Job; tracklist: ReactNode; tracklistText: string | null; tracklistProblem: string | null;
-  onRecording: (job: string) => void;
-}) {
-  const { status, meters, setStatus, resetClips } = useTake();
-  const { devices, why, reload, choice, setChoice, dev } = useInputChoice();
-  const recordPressed = useRef(false);
-  const live = useLiveCheck({ status, setStatus, devices, choice, dev, recordPressed });
-  const activity = useActivity();
-  const [changing, setChanging] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const record = async () => {
-    recordPressed.current = true;
-    setBusy("record");
-    setError(null);
-    try {
-      const s = await api.record({
-        mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-        job: rip?.id ?? null,     // auto-stop: as Settings says
-        tracklist_text: !rip ? tracklistText : null,
-      });
-      setStatus(s);
-      if (s.job) {
-        refreshActivity();
-        onRecording(s.job);
-      }
-    } catch (e) {
-      setError(problem(e));
-      recordPressed.current = false;
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
-
-  const phase = status.phase;
-  // (Not its own, in the moment before its page shows.)
-  const elsewhere = status.mode === "record" && phase !== "idle" && !recordPressed.current ? status.job : undefined;
-  const making = activity?.running?.status === "rendering" ? activity.running : null;
-  const waitFor = elsewhere !== undefined ? "Another rip is recording."
-    : making ? "Recording waits while the files are made."
-    : !dev ? "Choose the audio interface first." : tracklistProblem;
-  const rate = dev?.default_rate ?? 48000;
-  const diskLeft = status.free_bytes / (rate * Math.min(2, dev?.channels ?? 2) * BYTES_PER_SAMPLE);
-
-  return (
-    <Section title="Record" aside={<DiskLeft seconds={diskLeft} />}>
-      {error && <div className="mb-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
-      {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
-          the meter says). */}
-      {status.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
-        <div className="mb-5"><Callout kind="failed" title={status.error} onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
-      )}
-      <div className="space-y-6">
-        <div>
-          <Label className="mb-2">Interface</Label>
-          {devices === null || choice === null ? <LoadingInterfaces className="h-control" />
-            : devices.length === 0 ? (
-              <Warn>{why ?? "No audio interface found. Plug it in, then"} <Button variant="quiet" small onClick={reload}>Look again</Button></Warn>
-            ) : changing || !dev ? (
-              <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={busy === "record"} /></div>
-                <Button variant="quiet" small onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
-                {dev && <Button variant="quiet" small onClick={() => setChanging(false)}>Done</Button>}
-              </div>
-            ) : (
-              <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                <span className="font-medium">{inputLine(dev, choice)}</span>
-                <button type="button" className={cx(LINK, "text-xs text-mute")} onClick={() => setChanging(true)}>Change</button>
-              </p>
-            )}
-          {dev && (
-            <>
-              <div className="mt-4">
-                <Meters aim channels={live.ours ? status.channels ?? 2 : Math.min(2, dev.channels)} meters={live.ours ? meters : []}
-                  onResetClips={resetClips} />
-              </div>
-              <div className="mt-3 flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <CheckLine status={status} live={live} onMeasureAgain={() => {
-                    resetClips();
-                    api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                  }} />
-                </div>
-                <MonitorButton status={status} setStatus={setStatus} microphone={dev.microphone || (live.ours && status.microphone)} />
-              </div>
-            </>
-          )}
-        </div>
-
-        <div>
-          <Label className="mb-2">Release info <span className="font-normal normal-case tracking-normal">· optional: given now (or while it records), “ID tracks” starts at “Stop”</span></Label>
-          {tracklist}
-        </div>
-      </div>
-
-      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4">
-        <span {...help(waitFor ?? undefined)}>
-          <Button variant="primary" onClick={record} busy={busy === "record"}
-            disabled={!!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
-            <span aria-hidden className="size-2.5 bg-clip" /> Record
-          </Button>
-        </span>
-        <p className="min-w-0 flex-1 text-xs text-mute">
-          {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-            : waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music."}
-        </p>
-      </div>
-    </Section>
-  );
-}
-
-// --- New rip: the live meter and Record -------------------------------------------------------------
-
-/** New rip's "Record it now": the interface, its inputs and rate (a change is kept in Settings at once), the live meter
- * (see listening.ts), and "Record", with what to do beside it. The release info typed below goes with Record
- * (`tracklistText`, unless it can't be read: `tracklistProblem`), and so does what the rip will make (`makes`: what
- * isn't as Settings says). Record waits while a rip's files are made, or another rip records. */
-export function RecordItNow({ tracklistText, tracklistProblem, makes, onRecording, className }: {
-  tracklistText: string | null; tracklistProblem: string | null; makes: RipChoices; onRecording: (job: string) => void;
-  className?: string;
+/** The box to record from: the interface, its inputs and rate (a change is kept in Settings at once), the live meter
+ * (see listening.ts), and "Record", with what to do beside it. `job`: the rip that's waiting for this recording; without
+ * one, Record starts a new rip, which is given the release info typed on the page (`tracklistText`, unless it can't be
+ * read: `tracklistProblem`) and what it will make (`makes`: what isn't as Settings says). Record waits while a rip's
+ * files are made (the two never run at once), or another rip records. */
+export function RecordBox({ title, job = null, tracklistText = null, tracklistProblem = null, makes = {}, onRecording, className }: {
+  title: string; job?: string | null; tracklistText?: string | null; tracklistProblem?: string | null; makes?: RipChoices;
+  onRecording: (job: string) => void; className?: string;
 }) {
   const { status, meters, setStatus, resetClips } = useTake();
   const { devices, why, reload, choice, choose, kept, dev } = useInputChoice();
@@ -195,7 +66,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, makes, onRecordin
     try {
       const s = await api.record({
         mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-        job: null, tracklist_text: tracklistText, ...makes,       // auto-stop: as Settings says
+        job, tracklist_text: tracklistText, ...makes,             // auto-stop: as Settings says
       });
       setStatus(s);
       if (s.job) {
@@ -224,85 +95,65 @@ export function RecordItNow({ tracklistText, tracklistProblem, makes, onRecordin
   const listed = status !== null && devices !== null && choice !== null;
 
   return (
-    <>
-      <Section title="Record it now" aside={diskLeft !== null && <DiskLeft seconds={diskLeft} />} className={className}>
-        {error && <div className="mb-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
-        {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
-            the meter says). */}
-        {status?.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
-          <div className="mb-5"><Callout kind="failed" title={status.error}
-            onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
-        )}
-        {/* (While the interfaces are asked for, everything's in its place but the interface, so the box doesn't jump
-            as the app opens.) */}
-        {devices?.length === 0 ? (
-            <Callout title="No audio interface found">
-              {why && <p className="mb-2 text-mute">{why}</p>}
-              <p className="flex flex-wrap items-center gap-x-2">
-                Plug the interface in, then refresh the list
-                <Button variant="quiet" small onClick={reload} aria-label="Refresh the list"
-                  {...help("List the interfaces again")}>
-                  <Icon name="reset" className="size-3.5" />
-                </Button>
-              </p>
-            </Callout>
-          ) : (
-            <>
-              <div className="flex items-start gap-1">
-                <div className="min-w-0 flex-1">
-                  {listed ? <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
-                    fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-control" />}
-                </div>
-                {/* (Its room is there before it is, so the picker comes in at the width it stays at.) */}
-                <span className="size-control shrink-0">
-                  {listed && (
-                    <button type="button" onClick={reload} aria-label="Refresh the list"
-                      {...help("List the interfaces again (one just plugged in)")}
-                      className="grid size-control place-items-center text-mute transition-colors hover:text-ink">
-                      <Icon name="reset" className="size-3.5" />
-                    </button>
-                  )}
-                </span>
-              </div>
-              <div className="h-1.5" />
-              <Meters aim channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
-                onResetClips={resetClips} />
-              {/* (As tall as the longest advice, from before there's any: two lines, or three in a narrow box. It changes
-                  with the level, and Record under it mustn't move. What's beside Record takes two lines there too.) */}
-              <div className="@container mt-3">
-                <div className="flex min-h-[3.25rem] items-start gap-3 @max-[510px]:min-h-[4.75rem]">
-                  {listed && (
-                    <>
-                      <div className="min-w-0 flex-1">
-                        <CheckLine status={status} live={live} onMeasureAgain={() => {
-                          resetClips();
-                          api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                        }} />
-                      </div>
-                      <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
-                    </>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-        <div className="@container mt-4">
-          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4 @max-[510px]:min-h-[64px]">
-            <MicrophoneRefused />
-            <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
-              {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-                : waitFor ?? "Press “Record”, then drop the needle."}
-            </p>
-            <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
-              <Button variant="record" onClick={record} busy={busy}
-                disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
-                {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+    <Section title={title} aside={diskLeft !== null && <DiskLeft seconds={diskLeft} />} className={className}>
+      {error && <div className="mb-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
+      {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
+          the meter says). */}
+      {status?.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
+        <div className="mb-5"><Callout kind="failed" title={status.error}
+          onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
+      )}
+      {/* (While the interfaces are asked for, everything's in its place but the interface, so the box doesn't jump
+          as the app opens.) */}
+      {devices?.length === 0 ? (
+          <Callout title="No audio interface found">
+            {why && <p className="mb-2 text-mute">{why}</p>}
+            <p className="flex flex-wrap items-center gap-x-2">
+              Plug the interface in, then refresh the list
+              <Button variant="quiet" small onClick={reload} aria-label="Refresh the list"
+                {...help("List the interfaces again")}>
+                <Icon name="reset" className="size-3.5" />
               </Button>
-            </span>
-          </div>
+            </p>
+          </Callout>
+        ) : (
+          <>
+            <div className="flex items-start gap-1">
+              <div className="min-w-0 flex-1">
+                {listed ? <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
+                  fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-control" />}
+              </div>
+              {/* (Its room is there before it is, so the picker comes in at the width it stays at.) */}
+              <span className="size-control shrink-0">
+                {listed && (
+                  <button type="button" onClick={reload} aria-label="Refresh the list"
+                    {...help("List the interfaces again (one just plugged in)")}
+                    className="grid size-control place-items-center text-mute transition-colors hover:text-ink">
+                    <Icon name="reset" className="size-3.5" />
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className="h-1.5" />
+            <LiveLevel aim status={listed ? status : null} setStatus={setStatus} meters={meters} resetClips={resetClips} live={live} dev={dev} />
+          </>
+        )}
+      <div className="@container mt-4">
+        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4 @max-[510px]:min-h-[64px]">
+          <MicrophoneRefused />
+          <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
+            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+              : waitFor ?? "Press “Record”, then drop the needle."}
+          </p>
+          <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
+            <Button variant="record" onClick={record} busy={busy}
+              disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
+              {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+            </Button>
+          </span>
         </div>
-      </Section>
-    </>
+      </div>
+    </Section>
   );
 }
 

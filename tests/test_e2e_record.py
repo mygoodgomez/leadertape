@@ -189,7 +189,9 @@ def test_record_in_the_browser(record_server, page):
     page.get_by_role("button", name="Start again").click()          # the take to the Trash; the rip stays
     expect(stages.locator("[aria-current=step]")).to_have_text("Recording")
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
-    # Waiting for its take, the rip's own Record box listens, as New rip does, with the same line under its meter.
+    # Waiting for its take, the rip has New rip's own Record box: the orange button, and it listens, with the same line
+    # under its meter.
+    expect(page.get_by_role("button", name="Record", exact=True)).to_have_css("background-color", "rgb(255, 79, 0)")
     expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible()
     expect(page.get_by_role("button", name="Check level")).to_have_count(0)

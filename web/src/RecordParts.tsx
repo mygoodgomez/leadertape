@@ -110,9 +110,9 @@ export function Meters({ channels, meters, onResetClips, aim = false }: {
 
 export const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
 
-/** What the live meter says under it (New rip, a rip's own Record box, Settings › Recording): the advice for the
- * loudest peak held, or why it isn't listening. It listens all the time (see listening.ts). */
-export function CheckLine({ status, live, onMeasureAgain }: {
+/** What the live meter says under it: the advice for the loudest peak held, or why it isn't listening. It listens all the
+ * time (see listening.ts). */
+function CheckLine({ status, live, onMeasureAgain }: {
   status: RecordStatus; live: Listening; onMeasureAgain: () => void;
 }) {
   const quiet = "text-mute";
@@ -190,5 +190,35 @@ export function DiskLeft({ seconds }: { seconds: number }) {
       {...help("How long it can record before the disk is full (24-bit). It stops before then, keeping what's recorded.", true)}>
       {h >= 10 ? `${h} hours` : h ? `${h} h ${m} min` : `${m} min`} of disk space
     </span>
+  );
+}
+
+/** The level, live (listening.ts), on New rip, on a rip waiting for its recording and in Settings › Recording: the meters,
+ * what they say of it, and Monitor. `status` null: the interface isn't known yet, and what's under the meters has only its
+ * room, which is always as tall as the longest advice: two lines, or three in a narrow box. The advice changes with the
+ * level, and what's under this (Record) mustn't move. */
+export function LiveLevel({ status, setStatus, meters, resetClips, live, dev, aim = false }: {
+  status: RecordStatus | null; setStatus: (s: RecordStatus) => void; meters: Channel[]; resetClips: () => void;
+  live: Listening; dev: InputDevice | undefined; aim?: boolean;
+}) {
+  const measureAgain = () => {
+    resetClips();
+    api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+  };
+  return (
+    <>
+      <Meters aim={aim} channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
+        onResetClips={resetClips} />
+      <div className="@container mt-3">
+        <div className="flex min-h-[3.25rem] items-start gap-3 @max-[510px]:min-h-[4.75rem]">
+          {status && (
+            <>
+              <div className="min-w-0 flex-1"><CheckLine status={status} live={live} onMeasureAgain={measureAgain} /></div>
+              <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
+            </>
+          )}
+        </div>
+      </div>
+    </>
   );
 }

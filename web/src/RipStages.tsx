@@ -8,7 +8,7 @@ import { useConfirmDelete, whatGoes } from "./DeleteRip";
 import { ActionBar, TopBar } from "./frame";
 import { ripName } from "./names";
 import { go } from "./nav";
-import { RecordPanel } from "./Record";
+import { RecordBox } from "./Record";
 import { RecordingStage } from "./RecordingStage";
 import { ripSteps } from "./steps";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
@@ -63,10 +63,10 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
 
   if (job.status === "new") {
     return (
-      <div className="space-y-6">
+      <div className="mt-6 space-y-5 [&>section]:mt-0">
         {job.take_problem && <Callout title={job.take_problem} />}
-        <RecordPanel rip={job} tracklist={field()} tracklistText={null} tracklistProblem={null}
-          onRecording={() => { tracklist.flush(); onChanged(); }} />
+        <RecordBox title="Record" job={job.id} onRecording={() => { tracklist.flush(); onChanged(); }} />
+        <Section title="Release info" aside="now, while it records, or after">{field()}</Section>
       </div>
     );
   }
