@@ -276,17 +276,17 @@ export function JobPage({ id }: { id: string }) {
       {job.status !== "recording" && !reviewing && !toReview && !(before && job.status !== "new") && <ActionBar>
         {job.status === "rendering" && <p className="mr-auto text-sm text-mute">Recording waits while the files are made.</p>}
         {active && job.stage === "render" && (
-          <Button variant="danger" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
+          <Button variant="secondary" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
         )}
         {/* ID'ing, or waiting to: Cancel puts the rip back as it was before “ID tracks”. */}
         {active && job.stage === "analyse" && (
-          <Button variant="danger" className="mr-auto -ml-1.5" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
+          <Button variant="quiet" className="mr-auto -ml-1.5" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
             {...help("Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.")}>
             Cancel
           </Button>
         )}
         {!active && (
-          <Button variant="danger" className="mr-auto -ml-3" busy={busy === "delete"}
+          <Button variant="away" className="mr-auto -ml-1.5" busy={busy === "delete"}
             {...help(`The rip and its recording go to the Trash; any files made stay where they are.`)}
             onClick={remove}>
             Delete rip
@@ -294,7 +294,7 @@ export function JobPage({ id }: { id: string }) {
         )}
         {/* A make that stopped: where it got to, and its review. */}
         {madeStop && plan && (
-          <Button variant={job.status === "cancelled" ? "secondary" : "ghost"} onClick={() => setView("review")}>
+          <Button variant={job.status === "cancelled" ? "secondary" : "quiet"} onClick={() => setView("review")}>
             Back to review
           </Button>
         )}
@@ -305,7 +305,7 @@ export function JobPage({ id }: { id: string }) {
           <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}`}</Button>
         )}
         {job.status === "done" && <>
-          <Button variant="ghost" onClick={() => setView("review")}>Back to review</Button>
+          <Button variant="quiet" onClick={() => setView("review")}>Back to review</Button>
           <Button onClick={() => setReport(true)}>View report</Button>
         </>}
       </ActionBar>}
@@ -506,7 +506,7 @@ function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen
   if (!lines.length) return null;
   return (
     <div className="mt-4">
-      <Button variant="ghost" className="-ml-1.5 h-7 text-xs" onClick={() => setOpen(!open)}>
+      <Button variant="quiet" small className="-ml-1.5" onClick={() => setOpen(!open)}>
         {open ? "Hide details" : "Show details"}
       </Button>
       {open && (
@@ -514,7 +514,7 @@ function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen
           {lines.map((e, i) => (
             <div key={i} className={cx(e.kind === "warning" && "text-accent-ink",
               e.kind === "error" && "bg-accent-soft text-accent-ink")}>
-              <span aria-hidden className="mr-2 text-faint select-none">{String(i + 1).padStart(3, "0")}</span>
+              <span aria-hidden className="mr-2 text-mute select-none">{String(i + 1).padStart(3, "0")}</span>
               {linkify(e.kind === "warning" ? `! ${e.text}` : e.text)}
             </div>
           ))}
@@ -642,8 +642,8 @@ function ReplaceFiles({ jobId, there, files, onCancel, onReplace }: {
   return (
     <Modal open={there !== null} onClose={onCancel} title={`Replace ${n === 1 ? "file" : "files"}`} width="medium" footer={<>
       <p className="mr-auto text-xs text-mute">This writes new {files} from the rip's current settings.</p>
-      <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-      <Button variant="danger" onClick={onReplace}>Replace</Button>
+      <Button variant="quiet" onClick={onCancel}>Cancel</Button>
+      <Button variant="sure" onClick={onReplace}>Replace</Button>
     </>}>
       <p className="text-sm leading-relaxed">
         {n === 1 ? "1 file with this name is" : `${n} files with these names are`} already

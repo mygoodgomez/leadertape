@@ -39,7 +39,7 @@ const OPTIONAL_LINES: [string, string][] = [
 /** Discogs links only where they can be read (useDiscogs): a copied Discogs page is read with or without. */
 function FormatGuide() {
   const discogs = useDiscogs();
-  const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-[13px] leading-relaxed whitespace-pre";
+  const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-sm leading-relaxed whitespace-pre";
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
       <Part title="A search">
@@ -76,7 +76,7 @@ B1  Another One      4:30`}</div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
           {OPTIONAL_LINES.map(([line, what]) => (
             <div key={line} className="contents">
-              <dt className="font-mono text-[13px] whitespace-nowrap">{line}</dt>
+              <dt className="font-mono text-sm whitespace-nowrap">{line}</dt>
               <dd className="text-ink-2">{what}</dd>
             </div>
           ))}
@@ -213,15 +213,15 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
         <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
           aria-label="Release info" placeholder="Artist and album, or the catalogue number"
           // (Dragged no shorter than one line: its borders, padding and a line of its text.)
-          className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-[13px] leading-relaxed",
-            "placeholder:text-faint focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60")} />
+          className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-sm leading-relaxed",
+            "placeholder:text-mute focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute")} />
       </div>
       <div className="mt-4 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
           <div className="grid gap-4 @xl:grid-cols-3 @xl:gap-6">
             {hints(discogs).map(([title, what, example]) => (
               <div key={title}>
-                <div className="mb-1 flex items-baseline justify-between gap-4 text-[0.68rem] font-medium tracking-[0.15em] uppercase">
+                <div className="mb-1 flex items-baseline justify-between gap-4 caps">
                   {title}
                   {/* (The guide to typing it, by the way that's typed.) */}
                   {example?.includes("\n") && <span className="shrink-0 font-normal text-mute [&>button]:uppercase"><FormatHelp /></span>}

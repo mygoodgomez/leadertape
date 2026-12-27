@@ -61,7 +61,7 @@ function Running() {
     <div className="flex min-w-0 shrink items-stretch" aria-live="polite">
       {take && (
         <a href={take.job ? `#/rip/${take.job}` : "#/"} {...help("The recording: open its rip")}
-          className="flex shrink-0 items-center gap-2 border-l border-ink px-3 text-xs font-medium tracking-[0.14em] whitespace-nowrap hover:bg-ink/[0.07]">
+          className="flex shrink-0 items-center gap-2 border-l border-ink px-3 caps whitespace-nowrap hover:bg-hover">
           {take.phase === "starting" || take.phase === "recording" ? (
             <><span aria-hidden className="rec-light size-2 rounded-full bg-accent" /><span>REC</span> <span className="tabular tracking-normal">{duration(seconds ?? 0)}</span></>
           ) : <><Spinner /><span>SAVING</span></>}
@@ -69,7 +69,7 @@ function Running() {
       )}
       {job && (
         <a href={`#/rip/${job.id}`} {...help(ripName(job))}
-          className="relative flex min-w-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-ink/[0.07]">
+          className="relative flex min-w-0 items-center gap-2 border-l border-ink px-3 text-xs hover:bg-hover">
           <Spinner /><span className="truncate">{doing(job)}</span>
           {job.status === "rendering" && job.overall !== null && <MadeBar fraction={job.overall} />}
         </a>
@@ -216,7 +216,7 @@ function OfflineBanner() {
 // --- the sidebar ---------------------------------------------------------------------------------------
 
 const ITEM = "flex h-[31px] shrink-0 items-center justify-between gap-2 border-b border-line px-3 text-sm transition-colors";
-const itemLook = (on: boolean) => cx(ITEM, on ? "bg-ink text-paper" : "hover:bg-ink/[0.05]");
+const itemLook = (on: boolean) => cx(ITEM, on ? "bg-ink text-paper" : "hover:bg-hover");
 
 function Count({ n }: { n: number | undefined }) {
   return <span className="tabular text-xs">{n ?? ""}</span>;
@@ -237,7 +237,7 @@ function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean;
         onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
         onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
         className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",
-          current ? "bg-ink/[0.07]" : "hover:bg-ink/[0.05]")}>
+          current ? "bg-chosen" : "hover:bg-hover")}>
         <Cover url={rip.art_url} className="size-9" turning={turning} />
         <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
           <Ticker text={name} running={pointed || focused} className="w-full text-sm" />
@@ -324,7 +324,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
           <RecentRip key={r.id} rip={r} saving={r.id === savingRip} current={route.page === "rip" && route.id === r.id} />
         ))}
       </ul>
-      <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-ink/[0.05]"
+      <a href="#/settings/recording" className="block shrink-0 border-t border-dashed border-line-strong px-3 pt-3 pb-2.5 hover:bg-hover"
         {...help("The interface used to record from. Change it in Settings or on a “New rip”.", true)}>
         <Label className="mb-1.5">Interface</Label>
         {/* (Two lines, as an interface's name and detail are, so the rips above don't move as it's found.) */}
@@ -346,7 +346,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
 }
 
 const CELL = "relative flex h-[31px] shrink-0 items-center justify-center border-b border-line transition-colors";
-const cellLook = (on: boolean) => cx(CELL, on ? "bg-ink text-paper" : "hover:bg-ink/[0.05]");
+const cellLook = (on: boolean) => cx(CELL, on ? "bg-ink text-paper" : "hover:bg-hover");
 
 /** The sidebar collapsed: each of its links a square of an icon, the recent rips their covers. The interface
  * isn't shown (Settings has it). Each says what it is when pointed at, and to a screen reader by its name. */
@@ -378,7 +378,7 @@ function Rail({ route }: { route: Route }) {
           return (
             <li key={r.id}>
               <a href={`#/rip/${r.id}`} aria-label={ripName(r)} {...help(ripName(r))} aria-current={current ? "page" : undefined}
-                className={cx(CELL, current ? "bg-ink/[0.12]" : "hover:bg-ink/[0.05]")}>
+                className={cx(CELL, current ? "bg-chosen" : "hover:bg-hover")}>
                 <Cover url={r.art_url} className="size-[22px]" />
               </a>
             </li>

@@ -42,6 +42,80 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     expect(page.get_by_role("button", name="Done", exact=True)).to_have_attribute("aria-expanded", "true")
 
 
+INK, PANEL, ACCENT = "rgb(17, 17, 17)", "rgb(250, 250, 249)", "rgb(255, 79, 0)"      # light (index.css)
+FAINT = "rgb(138, 138, 135)"
+
+
+@pytest.mark.looks("ui.tsx", "index.css")
+def test_buttons_turn_over_under_the_pointer_and_never_go_orange_in_the_browser(server, page):
+    """Under the pointer a solid button turns over, ink to panel; a bracketed one keeps still, and only its brackets go
+    from faint to ink; and one that takes something away gets hazard tape under it. Nothing turns orange."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    page.mouse.move(*AWAY)
+    make = page.get_by_role("button", name="Make MP3s")
+    expect(make).to_have_css("background-color", INK)
+    make.hover()
+    expect(make).to_have_css("background-color", PANEL)
+    expect(make).to_have_css("color", INK)
+    edit = page.locator("#release-0").get_by_role("button", name="Edit release info")
+    bracket = edit.locator("[data-brackets] > span").first
+    expect(bracket).to_have_css("color", FAINT)
+    edit.locator("[data-brackets]").hover()
+    expect(bracket).to_have_css("color", INK)
+    expect(edit).to_have_css("color", INK)
+    delete = page.get_by_role("button", name="Delete rip")
+    tape = """(b) => getComputedStyle(b.querySelector('[data-brackets]'), '::after').backgroundImage"""
+    assert "gradient" not in delete.evaluate(tape)
+    delete.locator("[data-brackets]").hover()
+    assert "repeating-linear-gradient" in delete.evaluate(tape)
+    expect(delete).to_have_css("color", INK)
+
+
+@pytest.mark.looks("ui.tsx", "index.css")
+def test_recording_and_failed_are_told_apart_without_colour_in_the_browser(server, page):
+    """Each label's shape says what it means. Recording has a dot on orange at its left, Failed has hazard tape: never
+    the same box in the same orange."""
+    analysed(page, server)
+    looks = page.evaluate("""() => {
+      const rules = [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.cssText).join(' ');
+      return { tape: rules.includes('.tape'), dark: getComputedStyle(document.documentElement).getPropertyValue('--tape') }; }""")
+    assert looks["tape"] and "repeating-linear-gradient" in looks["dark"]
+    chip = page.locator("nav [data-look], aside [data-look]").first
+    assert chip.get_attribute("data-look") == "turn"                       # Ready to review: solid ink
+    assert chip.evaluate("(c) => getComputedStyle(c).backgroundColor") == INK
+
+
+# Every element filled with the accent that has words or an icon of its own in it, and their colour.
+ON_ACCENT = """(accent) => [...document.querySelectorAll('body *')].filter((e) => {
+    const own = [...e.childNodes].some((n) => (n.nodeType === 3 && n.data.trim()) || n.nodeName === 'svg');
+    if (!own || !e.getClientRects().length) return false;
+    for (let b = e; b; b = b.parentElement) {
+      const back = getComputedStyle(b).backgroundColor;
+      if (back === accent) return true;
+      if (!/, 0\\)$|transparent/.test(back)) return false;
+    }
+    return false;
+}).map((e) => [e.textContent.trim().slice(0, 40), getComputedStyle(e).color])"""
+
+
+@pytest.mark.looks("ui.tsx", "index.css")
+def test_nothing_dark_is_on_orange_in_the_browser(server, page):
+    """What sits on the accent is white, a word or an icon, on every page there is with nothing recording."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    expect(page.get_by_role("button", name="Record", exact=True)).to_have_css("background-color", ACCENT)
+    seen = page.evaluate(ON_ACCENT, ACCENT)
+    assert [w for w, _ in seen] == ["Record"]                              # it finds what there is to find
+    job = analysed(page, server).split("/")[-2]
+    for address in ("", "#/rips", "#/rips/review", f"#/rip/{job}", "#/settings/general", "#/settings/recording",
+                    "#/settings/cleanup", "#/settings/files", "#/settings/notifications"):
+        page.goto(f"{server}{address}")
+        page.get_by_role("heading").first.wait_for()
+        for words, colour in page.evaluate(ON_ACCENT, ACCENT):
+            assert colour == "rgb(255, 255, 255)", (address, words, colour)
+
+
 # Times, by the page's clock, when the pointer came onto a label with a help balloon and when a balloon opened.
 BALLOON_TIMES = """() => { window.balloonTimes = {};
     document.addEventListener('pointerenter', (e) => {

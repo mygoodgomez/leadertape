@@ -144,7 +144,7 @@ export function NewRipPage() {
           onRecording={(id) => go(`/rip/${id}`)} />
         <div aria-hidden className="flex w-11 flex-col items-center">
           <span className="w-px flex-1 border-l border-dashed border-line-strong" />
-          <span className="py-2 text-[0.62rem] tracking-[0.18em] text-mute uppercase">or</span>
+          <span className="caps py-2 text-mute">or</span>
           <span className="w-px flex-1 border-l border-dashed border-line-strong" />
         </div>
         <Section title="Use a file">
@@ -157,7 +157,7 @@ export function NewRipPage() {
             <p className="mt-2.5 text-sm font-medium">Drop a recording you already have</p>
             <p className="mt-1.5 text-xs leading-relaxed text-mute">WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.</p>
             {upload === null ? (
-              <Button variant="ghost" className="mt-2.5" onClick={chooseFile}>Choose a file</Button>
+              <Button variant="quiet" className="mt-2.5" onClick={chooseFile}>Choose a file</Button>
             ) : (
               <div className="mt-3 w-full max-w-xs text-left">
                 <div className="flex justify-between text-xs"><span>Adding the recording<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>

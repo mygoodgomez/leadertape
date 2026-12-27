@@ -142,7 +142,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
         </Row>
       )}
       <Row label="Cue sheet" tip={ARCHIVE_TIP}>
-        <label className="flex min-h-8 items-center gap-2 text-sm">
+        <label className="flex min-h-control items-center gap-2 text-sm">
           <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
           Write a cue sheet beside the recording
         </label>
@@ -215,7 +215,7 @@ function Template({ label, value, onChange, onCommit }: {
   return (
     <input value={value} onChange={(e) => onChange(e.target.value)} onBlur={onCommit} aria-label={label} spellCheck={false}
       onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      className="h-8 w-full max-w-md border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
+      className="h-control w-full max-w-md border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
   );
 }
 

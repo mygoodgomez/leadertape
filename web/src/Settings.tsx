@@ -179,13 +179,13 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
   return (
     <>
       <Section title="Recording">
-        {devices === null || !status ? <LoadingInterfaces className="h-8" />
+        {devices === null || !status ? <LoadingInterfaces className="h-control" />
           : devices.length === 0 || !choice ? (
             <Callout title="No audio interface found">
               {why && <p className="mb-2 text-mute">{why}</p>}
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
-                <Button variant="ghost" className="h-6" onClick={reload} aria-label="Refresh the list"
+                <Button variant="quiet" small onClick={reload} aria-label="Refresh the list"
                   {...help("List the interfaces again")}>
                   <Icon name="reset" className="size-3.5" />
                 </Button>
@@ -199,7 +199,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                     fallback={!keptIsHere(devices, kept)} /></div>
                   <button type="button" onClick={reload} aria-label="Refresh the list"
                     {...help("List the interfaces again (one just plugged in)")}
-                    className="grid size-8 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
+                    className="grid size-control shrink-0 place-items-center text-mute transition-colors hover:text-ink">
                     <Icon name="reset" className="size-3.5" />
                   </button>
                 </div>
@@ -239,7 +239,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             <div className="flex items-center gap-3">
               <Select label="Auto-stop after" className="w-40" value={s.record_stop_after_s} options={stopAfter}
                 disabled={!s.record_stop_at_end} onChange={(v) => save({ record_stop_after_s: v })} />
-              <span className={cx("text-sm text-ink-2", !s.record_stop_at_end && "opacity-50")}>of run-out groove</span>
+              <span className={cx("text-sm", s.record_stop_at_end ? "text-ink-2" : "text-mute")}>of run-out groove</span>
             </div>
           </Row>
         </div>
@@ -407,7 +407,7 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
         </button>
       </span>
       {line.refused && host.native && (
-        <Button variant="ghost" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
+        <Button variant="quiet" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
       )}
     </p>
   ) || (now?.synced && <p className="mt-1.5 max-w-xl text-xs text-mute">{now.synced}</p>);
@@ -432,9 +432,9 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
             if (e.key === "Escape") left.current = true;
             if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur();
           }}
-          className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
+          className="h-control min-w-0 flex-1 border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
         {host.native && (
-          <Button variant="ghost" className="shrink-0" onClick={choose} aria-label={`Change the ${label.toLowerCase()}`}>Change…</Button>
+          <Button variant="quiet" className="shrink-0" onClick={choose} aria-label={`Change the ${label.toLowerCase()}`}>Change…</Button>
         )}
       </div>
       {said}
@@ -487,7 +487,7 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
           {allowed === "denied" && on && !flag && (
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
               Notifications are switched off for Leadertape in {where ?? "System Settings"}.
-              <Button variant="ghost" onClick={host.openNotificationSettings}>Open System Settings</Button>
+              <Button variant="quiet" onClick={host.openNotificationSettings}>Open System Settings</Button>
             </p>
           )}
         </Row>
@@ -556,7 +556,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
   ) : (
     <div className="flex items-center gap-3 pt-0.5">
       <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
-      <Button variant="ghost" className="h-8 text-xs" onClick={() => save({ discogs_token: "" })}>Remove</Button>
+      <Button variant="quiet" onClick={() => save({ discogs_token: "" })}>Remove</Button>
     </div>
   );
   const hint = s.discogs_key === "yes"
@@ -571,7 +571,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
           <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste your token" autoComplete="off"
               aria-label="Discogs token"
-              className="h-8 min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-faint focus:bg-paper focus:outline-none" />
+              className="h-control min-w-0 flex-1 border border-ink bg-panel px-2.5 text-sm placeholder:text-mute focus:bg-paper focus:outline-none" />
             <Button type="submit" variant="secondary" disabled={!token.trim()}>Save</Button>
           </form>
         )}
@@ -592,7 +592,7 @@ const WIDE_HINT = "max-w-[100ch]";
 function Row({ label, hint, wide = false, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2">
-      <div className="pt-2 text-xs tracking-[0.15em] text-mute uppercase">{label}</div>
+      <div className="caps pt-2 text-mute">{label}</div>
       <div className="min-w-0">
         {children}
         {hint && <p className={cx("mt-1.5 text-xs text-mute", wide ? WIDE_HINT : "max-w-xl")}>{hint}</p>}
@@ -606,7 +606,7 @@ function SwitchLine({ label, checked, onChange, disabled, title, tight = false }
   label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string; tight?: boolean;
 }) {
   return (
-    <label className={cx("flex items-center gap-2.5 text-sm", tight ? "min-h-6" : "min-h-8", disabled && "text-mute")}
+    <label className={cx("flex items-center gap-2.5 text-sm", tight ? "min-h-6" : "min-h-control", disabled && "text-mute")}
       {...help(title, true)}>
       <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
       {/* Dotted, as a label with an explanation is everywhere. */}
@@ -619,7 +619,7 @@ function NumberField({ label, value, min, max, onCommit }: {
   label: string; value: number; min: number; max: number; onCommit: (v: number) => void;
 }) {
   return (
-    <label className="flex h-8 items-stretch border border-ink text-xs">
+    <label className="flex h-control items-stretch border border-ink text-xs">
       <input type="number" step={0.5} min={min} max={max} defaultValue={value} key={value} aria-label={label}
         onBlur={(e) => {
           const v = Number(e.target.value);

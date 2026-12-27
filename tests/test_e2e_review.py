@@ -228,7 +228,7 @@ def test_a_release_length_that_differs_reads_on_the_selected_row_in_the_browser(
     release = row.get_by_text("0:35", exact=True)
     expect(release).to_be_visible()
     page.mouse.move(*AWAY)
-    for scheme, colour, least in (("light", "rgb(255, 123, 71)", 4.5), ("dark", "rgb(214, 60, 0)", 3.9)):
+    for scheme, colour, least in (("light", "rgb(255, 123, 71)", 4.5), ("dark", "rgb(196, 54, 0)", 3.9)):
         page.emulate_media(color_scheme=scheme)
         expect(release).to_have_css("color", colour)
         assert page.evaluate(CONTRAST, [release.element_handle(), row.element_handle()]) >= least, scheme

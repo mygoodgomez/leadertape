@@ -17,15 +17,22 @@
   --ink: #111111;
   --ink-2: #3d3d3d;
   --mute: #6b6b6b;           /* secondary text */
-  --faint: #a6a6a6;          /* tertiary text, disabled */
-  --line: #d9d9d6;           /* hairlines */
-  --line-strong: #9e9e9b;    /* dashed and dotted borders */
+  --faint: #8a8a87;          /* drawn, never read: brackets, slashes, dashed edges, hatching */
+  --line: #cfcfcc;           /* the hairline between two rows */
+  --line-strong: var(--faint);   /* dashed edges, and the edge of a quiet box */
   --dot: rgb(0 0 0 / 0.14);
   --dot-loud: rgb(0 0 0 / 0.2688); /* a dot at its brightest as the dots move (moving-paper.js): 1.92 times --dot */
   --accent: #ff4f00;
-  --accent-ink: #d63c00;     /* the accent as text, dark enough to read */
-  --accent-on-ink: #ff7b47;  /* the accent as text on ink (a selected row): dark mode's accent as text */
-  --accent-soft: rgb(255 79 0 / 0.07);
+  --on-accent: #ffffff;      /* what sits on the accent, a sign or the word Record: white, never black */
+  --accent-ink: #c43600;     /* the accent as a figure or a small icon in text, dark enough to read */
+  --accent-on-ink: #ff7b47;  /* the same on ink (a selected row): dark mode's */
+  --mute-on-ink: #8e8e8c;    /* secondary text on ink: dark mode's */
+  --accent-soft: rgb(255 79 0 / 0.1);     /* a stretch of a scale: where levels should land */
+  --hover: rgb(17 17 17 / 0.06);          /* a row, a tab or a menu's edge under the pointer */
+  --chosen: rgb(17 17 17 / 0.1);          /* the row that's open, in a list where solid ink means something else */
+  --tape-dark: #111;         /* hazard tape's dark stripe */
+  /* Hazard tape: this failed, or pressing this takes something away. Every stripe of it is drawn from here. */
+  --tape: repeating-linear-gradient(-45deg, var(--accent) 0 4px, var(--tape-dark) 4px 8px);
   --clip: #e0001b;           /* a meter's clip light, and nothing else: red, as on any meter */
   color-scheme: light;
 }
@@ -36,15 +43,18 @@
   --ink: #ececea;
   --ink-2: #c2c2c0;
   --mute: #8e8e8c;
-  --faint: #5a5a58;
-  --line: #2a2a29;
-  --line-strong: #5b5b59;
+  --faint: #6a6a68;
+  --line: #323231;
   --dot: rgb(255 255 255 / 0.09);
   --dot-loud: rgb(255 255 255 / 0.1728);
   --accent: #ff5a1a;
   --accent-ink: #ff7b47;
-  --accent-on-ink: #d63c00;  /* on ink, light here: light mode's accent as text */
-  --accent-soft: rgb(255 90 26 / 0.12);
+  --accent-on-ink: #c43600;  /* on ink, light here: light mode's accent as text */
+  --mute-on-ink: #636361;
+  --accent-soft: rgb(255 90 26 / 0.18);
+  --hover: rgb(236 236 234 / 0.07);
+  --chosen: rgb(236 236 234 / 0.13);
+  --tape-dark: #0b0b0b;
   --clip: #ff2b40;
   color-scheme: dark;
 }
@@ -64,6 +74,10 @@
   --color-accent-ink: var(--accent-ink);
   --color-accent-on-ink: var(--accent-on-ink);
   --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-mute-on-ink: var(--mute-on-ink);
+  --color-hover: var(--hover);
+  --color-chosen: var(--chosen);
   --color-clip: var(--clip);
 }
 
@@ -78,6 +92,49 @@
 .disc-turn { animation: disc-turn 1.8s steps(12) infinite; }
 .disc-stopped { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .disc-turn { animation: none; } }
+
+/* The sizes text comes in, line heights with them, and no others: Tailwind's own are taken out. (`caps`, below, is
+ * the seventh: labels in capitals.) In px, as they're drawn on whole ones; the page's root is 15px. */
+@theme {
+  --text-*: initial;
+  --text-scale: 10px;                     /* figures on a meter or under a waveform, nowhere else */
+  --text-scale--line-height: 12px;
+  --text-xs: 11px;                        /* hints and details */
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;                        /* most things */
+  --text-sm--line-height: 20px;
+  --text-lg: 16px;                        /* the one line on a page that matters most */
+  --text-lg--line-height: 24px;
+  --text-lg--font-weight: 700;
+  --text-2xl: 24px;                       /* a rip's name, where a page is about one */
+  --text-2xl--line-height: 32px;
+  --text-2xl--font-weight: 700;
+  --text-readout: 32px;                   /* the recording's clock, read from the turntable */
+  --text-readout--line-height: 40px;
+  --text-readout--font-weight: 700;
+  --text-readout--letter-spacing: -0.03em;
+
+  /* How tall a control is (h-control, size-small): exact, not in the root's rem. */
+  --spacing-small: 24px;                  /* a button in a row or a box's title, a label */
+  --spacing-control: 32px;                /* a button, a field, a menu, a box's title bar */
+  --spacing-record: 40px;                 /* Record */
+}
+
+/* A label in capitals: a status, a setting's name, a column's heading. And a box's title, between its stripes. */
+@utility caps {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+@utility caps-wide {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
 
 /* No rounded corners anywhere. */
 @theme {
@@ -127,7 +184,7 @@
     @apply outline-1 outline-offset-2 outline-accent;
   }
   ::selection {
-    @apply bg-accent text-white;
+    @apply bg-accent text-on-accent;
   }
   input[type="number"] {
     -moz-appearance: textfield;
@@ -136,6 +193,19 @@
   input[type="number"]::-webkit-outer-spin-button {
     -webkit-appearance: none;
   }
+}
+
+/* Hazard tape along an edge: down the side of the button that really does it, and of a Failed label. */
+.tape {
+  background-image: var(--tape);
+}
+/* A button that takes something away has it come up under its words, pointed at or with the keyboard on it. */
+[data-away]:enabled:is(:hover, :focus-visible) > [data-brackets]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -5px;
+  height: 4px;
+  background-image: var(--tape);
 }
 
 .tabular {
@@ -216,7 +286,7 @@
 
 /* A chip's new words coming out of braille noise (Decode, ui.tsx), drawn over the real words, which are see-through
  * meanwhile. The braille isn't in JetBrains Mono, so it comes from another font, of another width: each character
- * gets a cell as wide as one of the chip's own (1ch and the chips' 0.14em of tracking), so nothing shifts as the
+ * gets a cell as wide as one of the chip's own (1ch and the chips' 0.12em of tracking), so nothing shifts as the
  * letters lock in, and the chip keeps the real words' width. The characters are pseudo-elements' content, which
  * isn't the page's text: nothing reads or matches the noise. */
 .decode {
@@ -231,7 +301,7 @@
 }
 .decode > span {
   flex: none;
-  width: calc(1ch + 0.14em);
+  width: calc(1ch + 0.12em);
   overflow: hidden;
 }
 .decode > span::before {

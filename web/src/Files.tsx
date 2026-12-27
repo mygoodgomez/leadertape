@@ -170,7 +170,7 @@ function PlayButton({ playing, title, onClick, audio, bands, beside = false }: {
   const bars = useFileMeter(playing ? audio : undefined, bands ?? null);
   return (
     <button type="button" aria-label={`${playing ? "Pause" : "Play"} “${title}”`} onClick={onClick}
-      className={cx("group grid shrink-0 place-items-center border border-ink transition-colors", beside ? "size-6" : "size-7",
+      className={cx("group grid shrink-0 place-items-center border border-ink transition-colors", beside ? "size-small" : "size-7",
         playing ? "bg-ink text-paper" : "bg-panel hover:bg-ink hover:text-paper")}>
       {bars ? <MeterBars bars={bars} /> : <Icon name={playing ? "pause" : "play"} className="size-3" />}
     </button>
@@ -224,7 +224,7 @@ export function MakingBox({ job, plan, events, title }: {
       {queued && waitingFor === "recording" ? (
         <div className="mt-3"><WaitingForRecording stage={job.stage} /></div>
       ) : (running || queued) && (
-        <div className="mt-2 flex justify-between gap-3 text-[0.68rem] tracking-[0.18em] text-mute uppercase">
+        <div className="mt-2 flex justify-between gap-3 caps text-mute">
           <span>{queued ? WAITING_FOR_RIP : `Track ${on ?? 1} of ${n}`}</span>
           {left && <span>{left}</span>}
         </div>
@@ -347,7 +347,7 @@ function Made({ plan }: { plan: Plan }) {
         <Icon name="check" className="size-7" />
       </span>
       <div className="min-w-0 shrink-0">
-        <h2 className="text-xl font-bold">{plan.files_word[0].toUpperCase() + plan.files_word.slice(1)} made</h2>
+        <h2 className="text-lg">{plan.files_word[0].toUpperCase() + plan.files_word.slice(1)} made</h2>
         <p className="tabular mt-0.5 text-sm text-mute">
           {[`${files} ${files === 1 ? one : plan.files_word}`, duration(length), bytes ? size(bytes) : null].filter(Boolean).join(" // ")}
         </p>

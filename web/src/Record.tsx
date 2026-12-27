@@ -142,7 +142,7 @@ export function InputPicker({ devices, value, onChange, disabled = false, fallba
         <Select label="Inputs" disabled={disabled || !dev} value={dev ? value.first : null} options={inputs}
           onChange={(first) => onChange({ ...value, first })} />
         {/* Text, not a box: there's nothing to choose (Leadertape doesn't set the rate). */}
-        <p aria-label="Sample rate" className={cx("flex h-8 items-center px-1 text-sm whitespace-nowrap", (disabled || !dev) && "opacity-50")}>
+        <p aria-label="Sample rate" className={cx("flex h-control items-center px-1 text-sm whitespace-nowrap", (disabled || !dev) && "text-mute")}>
           {dev ? <Tip tip={RATE_TIP}>{khz(dev.default_rate)}</Tip> : null}
         </p>
       </div>
@@ -184,13 +184,13 @@ function Scale() {
   return (
     <div className="flex items-center gap-2" aria-hidden>
       <span className="w-3" />
-      <div className="relative h-3 flex-1 text-[0.6rem] text-mute">
+      <div className="relative h-3 flex-1 text-scale text-mute">
         {marks.map((m) => (
           <span key={m} className={cx("tabular absolute -translate-x-1/2", TARGET.includes(m) && "font-bold text-accent-ink")}
             style={{ left: `${pos(m) * 100}%` }}>{m === 0 ? "0" : num(m, 0)}</span>
         ))}
       </div>
-      <span className="w-12 text-[0.6rem] tracking-[0.1em] text-mute">dBFS</span><span className="size-4" />
+      <span className="w-12 text-scale text-mute">dBFS</span><span className="size-4" />
     </div>
   );
 }
@@ -236,7 +236,7 @@ export function MonitorButton({ status, microphone, setStatus }: {
       <span {...help(tip)}>
         <button type="button" aria-pressed={on} disabled={microphone} onClick={press}
           className={cx("inline-flex h-7 items-center gap-1.5 border px-2 text-xs transition-colors select-none",
-            "disabled:cursor-not-allowed disabled:opacity-50",
+            "disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute",
             on ? "border-ink bg-ink text-paper"
               : "border-ink bg-panel text-ink enabled:hover:bg-ink enabled:hover:text-paper")}>
           <Icon name="headphones" className="size-3.5" /> Monitor
@@ -347,10 +347,10 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
   return (
     <div ref={box} className="relative">
       <canvas ref={ref} className="block" aria-label="The recording's waveform" style={{ height: height + AXIS_H }} />
-      <span ref={pressedLabel} hidden className="absolute bottom-[30px] px-2 text-[0.62rem] tracking-[0.15em] whitespace-nowrap text-ink-2 uppercase">
+      <span ref={pressedLabel} hidden className="absolute bottom-[30px] caps px-2 whitespace-nowrap text-ink-2">
         Start
       </span>
-      <span className="absolute top-2 pl-2 text-[0.62rem] font-medium tracking-[0.15em] text-accent-ink uppercase" style={{ left: now }}>
+      <span className="absolute top-2 caps pl-2 text-accent-ink" style={{ left: now }}>
         {ended ? "End" : "Now"}
       </span>
     </div>
@@ -368,7 +368,7 @@ function autoStop(status: RecordStatus) {
 function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => void }) {
   return (
     <button type="button" onClick={() => onDismiss(id)} aria-label="Dismiss" {...help("Dismiss")}
-      className="grid size-5 shrink-0 place-items-center text-faint hover:text-accent-ink"><Icon name="close" className="size-3" /></button>
+      className="grid size-5 shrink-0 place-items-center text-mute hover:text-ink"><Icon name="close" className="size-3" /></button>
   );
 }
 
@@ -386,14 +386,14 @@ function Alerts({ status, onDismiss, onStop }: {
         <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)}>
           <p>{runOut.text}</p>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            <Button variant="ghost" className="-ml-1.5 h-6" onClick={onStop}>Stop now</Button>
+            <Button variant="quiet" small className="-ml-1.5" onClick={onStop}>Stop now</Button>
             <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
           </p>
         </Callout>
       )}
       {restart.length > 0 && (
         <div className="border border-accent bg-panel">
-          <div className="flex items-center gap-2 border-b border-dashed border-accent px-3 py-1.5 text-xs font-medium tracking-[0.15em] text-accent-ink uppercase">
+          <div className="flex items-center gap-2 border-b border-dashed border-accent caps px-3 py-1.5 text-accent-ink">
             <Icon name="alert" className="size-3.5" /> Start the side again
           </div>
           <ul className="space-y-2 px-3 py-2.5 text-sm text-accent-ink">
@@ -422,7 +422,7 @@ function Notes({ status, recording, onDismiss, onStop }: {
     <li key={m.id} className="flex items-start gap-2">
       <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">{m.text}</span>
-      {m.id === "needle_up" && recording && <Button variant="ghost" className="-my-1 h-6 text-xs" onClick={onStop}>Stop now</Button>}
+      {m.id === "needle_up" && recording && <Button variant="quiet" small className="-my-1" onClick={onStop}>Stop now</Button>}
       <Dismiss id={m.id} onDismiss={onDismiss} />
     </li>
   );
@@ -542,14 +542,14 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
       <div className="space-y-6">
         <div>
           <Label className="mb-2">Interface</Label>
-          {devices === null || choice === null ? <LoadingInterfaces className="h-8" />
+          {devices === null || choice === null ? <LoadingInterfaces className="h-control" />
             : devices.length === 0 ? (
-              <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="ghost" className="h-6 text-xs" onClick={reload}>Look again</Button></p>
+              <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="quiet" small onClick={reload}>Look again</Button></p>
             ) : changing || !dev ? (
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={busy === "record"} /></div>
-                <Button variant="ghost" className="text-xs" onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
-                {dev && <Button variant="ghost" className="text-xs" onClick={() => setChanging(false)}>Done</Button>}
+                <Button variant="quiet" small onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again (one just plugged in)")}><Icon name="reset" className="size-3.5" /></Button>
+                {dev && <Button variant="quiet" small onClick={() => setChanging(false)}>Done</Button>}
               </div>
             ) : (
               <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
@@ -577,7 +577,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </div>
 
         <div>
-          <Label className="mb-2">Release info <span className="normal-case tracking-normal text-faint">· optional: given now (or while it records), “ID tracks” starts at “Stop”</span></Label>
+          <Label className="mb-2">Release info <span className="font-normal normal-case tracking-normal">· optional: given now (or while it records), “ID tracks” starts at “Stop”</span></Label>
           {tracklist}
         </div>
       </div>
@@ -698,7 +698,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               {why && <p className="mb-2 text-mute">{why}</p>}
               <p className="flex flex-wrap items-center gap-x-2">
                 Plug the interface in, then refresh the list
-                <Button variant="ghost" className="h-6" onClick={reload} aria-label="Refresh the list"
+                <Button variant="quiet" small onClick={reload} aria-label="Refresh the list"
                   {...help("List the interfaces again")}>
                   <Icon name="reset" className="size-3.5" />
                 </Button>
@@ -711,13 +711,13 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
                 {listed && (
                   <button type="button" onClick={reload} aria-label="Refresh the list"
                     {...help("List the interfaces again (one just plugged in)")}
-                    className="-my-1 grid size-6 place-items-center text-faint transition-colors hover:bg-ink/[0.06] hover:text-accent-ink">
+                    className="-my-1 grid size-6 place-items-center text-mute transition-colors hover:text-ink">
                     <Icon name="reset" className="size-3.5" />
                   </button>
                 )}
               </div>
               {listed ? <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
-                fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-8" />}
+                fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-control" />}
               <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
               <Meters channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />
@@ -745,7 +745,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
               : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
           </p>
           <span {...help(waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
-            <Button variant="accent" onClick={record} busy={busy}
+            <Button variant="record" onClick={record} busy={busy}
               disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
               {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
             </Button>
@@ -772,14 +772,14 @@ function MicrophoneRefused() {
     <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-sm text-accent-ink">
       Leadertape isn't allowed to record from your interface.
       {allowed === "denied" ? (
-        <Button variant="ghost" onClick={host.askForMicrophone}
+        <Button variant="quiet" onClick={host.askForMicrophone}
           {...help(`macOS asks again whether Leadertape may record. Where it can't, ${otherwise}`)}>
           Ask for permission again
         </Button>
       ) : allowed === "reopen" ? (
         <>
           <span>macOS will ask when Leadertape opens again.</span>
-          <Button variant="ghost" onClick={host.openAgain}
+          <Button variant="quiet" onClick={host.openAgain}
             {...help("Leadertape quits and opens again. If something's running, it asks first, as quitting does.")}>
             Open Leadertape again
           </Button>
@@ -819,11 +819,11 @@ function clock(seconds: number) {
   return t.length === 4 ? `0${t}` : t;
 }
 
-/** REC, filled from the needle dropping until the side has finished, outlined while it waits for the needle, sits in
+/** REC, with a recording's dot from the needle dropping until the side has finished, dashed while it waits for the needle, sits in
  * the run-out or is lifted (still recording). */
 function RecLight({ state }: { state: LiveState | null }) {
   const down = !!state && ["lead_in", "playing", "between"].includes(state);
-  return <Chip look={down ? "live" : "waiting"}>{down && <span aria-hidden className="size-1.5 rounded-full bg-current" />}REC</Chip>;
+  return <Chip look={down ? "live" : "waiting"}>REC</Chip>;
 }
 
 /** The rip's take as it records: the time, what's happening, the meters, the last six minutes of waveform, its
@@ -873,7 +873,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         {recording && <Alerts status={status} onStop={stop} onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} />}
         <div className="flex items-center gap-x-10 gap-y-4 px-5 py-4">
           <div className="shrink-0">
-            <div className={cx("tabular text-7xl leading-none font-medium tracking-tight", saving && "text-mute")}>{clock(seconds)}</div>
+            <div className={cx("tabular text-readout", saving && "text-mute")}>{clock(seconds)}</div>
             <div className="mt-4 flex items-center gap-3 text-sm" aria-live="polite">
               {saving ? <StatusChip job={rip} saving /> : <RecLight state={status.state} />}
               {/* the engine's words, as the Mac's menu bar item says them too (recorder.status_line) */}
@@ -909,10 +909,10 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         <p className="mr-auto min-w-0 truncate text-sm text-mute">
           {given && (saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks.")}
         </p>
-        <Button variant="danger" disabled={!recording} busy={busy === "discard"}
+        <Button variant="away" disabled={!recording} busy={busy === "discard"}
           {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}
           onClick={() => act("discard", api.discardTake)}>Start again</Button>
-        <Button variant="accent" onClick={stop} busy={busy === "stop"} disabled={!recording}
+        <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={!recording}
           {...help(given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}>
           {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
         </Button>

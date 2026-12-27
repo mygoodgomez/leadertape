@@ -52,7 +52,7 @@ export function StageStrip({ job }: { job: Job }) {
             {i > 0 && <span aria-hidden className="text-faint">→</span>}
             <span aria-current={current ? "step" : undefined}
               className={cx("inline-flex items-center gap-1",
-                done ? "text-ink" : current ? cx("font-medium", stopped ? "text-mute line-through" : "text-accent-ink") : "text-faint")}>
+                done ? "text-ink" : current ? cx("font-medium", stopped ? "text-mute line-through" : "text-accent-ink") : "text-mute")}>
               {done && <Icon name="check" className="size-3" />}{label}
             </span>
           </li>
@@ -154,12 +154,12 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
       <ActionBar>
         <div className="mr-auto -ml-1.5 flex min-w-0 items-center gap-2">
           {job.recorded_here && (
-            <Button variant="danger" onClick={again} busy={busy === "again"} disabled={busy !== null}
+            <Button variant="away" onClick={again} busy={busy === "again"} disabled={busy !== null}
               {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}>
               Start again
             </Button>
           )}
-          <Button variant="danger" onClick={remove} busy={busy === "delete"} disabled={busy !== null}
+          <Button variant="away" onClick={remove} busy={busy === "delete"} disabled={busy !== null}
             {...help(`${whatGoes(job)} Any files made stay where they are.`)}>
             Delete rip
           </Button>
