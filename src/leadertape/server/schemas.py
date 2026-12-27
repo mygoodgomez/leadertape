@@ -21,7 +21,7 @@ Preset = Literal["none", "light", "standard", "heavy"]
 Level = Literal["gentle", "normal", "strong"]
 ClickLevel = Literal["marked", "gentle", "normal", "strong"]     # "marked": only the clicks marked by hand
 Variant = Literal["original", "cleaned", "removed"]
-EventKind = Literal["stage", "step", "log", "warning", "error", "made"]
+EventKind = Literal["stage", "step", "log", "warning", "error", "made", "found"]
 Format = Literal["mp3", "aiff", "wav", "flac", "alac"]
 Mp3Quality = Literal["320", "256", "192", "v0"]
 SampleRate = Literal["source", "44100", "48000", "max48"]
@@ -666,6 +666,12 @@ class QuitQuestion(Out):
     quit: str                        # the one that does: "Stop and quit"
 
 
+class Notices(Out):
+    """Which of a rip's own notifications would be sent now (Settings › Notifications): what the page promises by."""
+    review: bool                     # its tracks are ID'd
+    made: bool                       # its files are made
+
+
 class Activity(Out):
     """What's happening anywhere, for the title bar and the sidebar: one request for both."""
     take: TakeNow | None             # a recording being made (or stopping, or being saved)
@@ -674,6 +680,8 @@ class Activity(Out):
     to_review: int                   # rips waiting on you: recorded (release info, a look) or ready to review
     recent: list[RipSummary]         # the newest rips, as Rips lists them (newest first)
     open: Job | None                 # the rip asked after (the one on screen); null if there's none by that id
+    ahead: int                       # the rips waiting that start before that one does, if it's waiting too (0: it's next)
+    notices: Notices                 # whether a notification will say it, when the rip running is done
     # For the Mac app; a browser has no use for them:
     busy: str | None                 # a recording, an ID or a make running, in a few words ("Recording"): the app
                                      # keeps the Mac awake while it isn't null
@@ -684,6 +692,14 @@ class Activity(Out):
     # a newer Leadertape saved, rips from before the first release, or settings, a rip or a rip's tracks that can't
     # be read (settings.py, JobManager.scan). Empty: none.
     left_alone: list[str]
+
+
+class FoundTrack(Out):
+    """One track, where ID'ing has just found it: said before the plan is saved, with the starts and ends it'll have."""
+    position: str                    # "A1"; "" when the release doesn't say
+    title: str
+    start: float                     # in the recording (s)
+    end: float
 
 
 class ProgressEvent(Out):
@@ -697,6 +713,7 @@ class ProgressEvent(Out):
     overall: float | None = None     # (only for how far a make is, which isn't in the stream: null)
     lufs: float | None = None        # kind "made" (a track's file is made, `track`): the file's loudness...
     clicks: int | None = None        # ...and the clicks repaired in it, when click or crackle repair is on
+    tracks: list[FoundTrack] | None = None       # kind "found" (where the tracks are): every one, in order
 
 
 class Split(Out):

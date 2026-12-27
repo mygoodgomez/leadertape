@@ -40,6 +40,28 @@ def test_activity_counts_the_rips_and_lists_the_newest_eight(client):
     assert client.get("/api/activity").json()["to_review"] == 7
 
 
+def test_how_many_rips_start_before_one_waiting(client, monkeypatch):
+    """/api/activity says how many of the rips waiting start before the one asked after: not one cancelled meanwhile,
+    nor for a rip that isn't waiting."""
+    from e2e import analysis_held
+    go_on = analysis_held(monkeypatch)
+    try:
+        ids = [start(client) for _ in range(4)]
+        deadline = time.monotonic() + 10
+        while client.get(f"/api/jobs/{ids[0]}").json()["status"] != "analysing" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        ahead = lambda: [client.get("/api/activity", params={"rip": i}).json()["ahead"] for i in ids]  # noqa: E731
+        assert ahead() == [0, 0, 1, 2]
+        client.post(f"/api/jobs/{ids[1]}/cancel")
+        assert ahead() == [0, 0, 0, 1]
+        assert client.get("/api/activity").json()["ahead"] == 0
+        for i in ids[1:]:
+            client.post(f"/api/jobs/{i}/cancel")
+    finally:
+        go_on.set()
+    wait(client, ids[0], ("review", "failed"))
+
+
 @pytest.mark.cold_cache
 def test_full_rip(client):
     job_id = start(client)

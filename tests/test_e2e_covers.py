@@ -28,7 +28,7 @@ def test_cover_in_the_browser(server, tmp_path, page, monkeypatch):
     expect(page.get_by_label("Release info")).to_have_value(PAGE)
     go_on = analysis_held(monkeypatch)
     choose(page, tmp_path / "inbox" / RECORDING)
-    expect(page.get_by_text("Analysing the audio")).to_be_visible()
+    expect(page.get_by_text("Reading the release info")).to_be_visible()
     header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
     expect(header).to_have_count(0)                     # nothing to open yet
     go_on.set()

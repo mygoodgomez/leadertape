@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import type { ProgressEvent } from "./api";
+import { foundTracks, idingLine, keepsGoing, landed, plainDetail, queueWords, steps } from "./progress";
+
+const event = (kind: string, text = "", more: Partial<ProgressEvent> = {}) =>
+  ({ kind, text, step: null, fraction: null, at: 1, track: null, overall: null, lufs: null, clicks: null, tracks: null, ...more }) as ProgressEvent;
+const step = (name: string) => event("step", "…", { step: name });
+const TRACKS = [{ position: "A1", title: "Tannoy", start: 7.4, end: 355.8 }, { position: "A2", title: "Substation", start: 361, end: 700 }];
+const found = (at = 5) => event("found", "", { at, tracks: TRACKS });
+const ANALYSE = { stage: "analyse", settings: { clean: "standard" } } as const;
+
+describe("what ID'ing says it's doing", () => {
+  const events = [event("stage", "analyse"), step("tracklist"), event("log", "Release info: 2 tracks"), step("checksum"), step("analyse")];
+  it("has the steps it's been through, the one it's on, and those to come", () => {
+    expect(steps(ANALYSE, events).map((s) => [s.key, s.state])).toEqual([
+      ["tracklist", "done"], ["release", "done"], ["checksum", "done"], ["analyse", "current"], ["level", "pending"]]);
+    expect(steps(ANALYSE, events)[0].detail).toBe("Release info: 2 tracks");
+  });
+  it("is of the latest run only", () => {
+    expect(steps(ANALYSE, [...events, found(), event("stage", "analyse")]).every((s) => s.state === "pending")).toBe(true);
+    expect(foundTracks([...events, found(), event("stage", "analyse")])).toBeNull();
+  });
+  it("is the step's own words until the tracks are found, then how many are down", () => {
+    expect(idingLine(steps(ANALYSE, []), null, 0)).toBe("Reading the release info");
+    expect(idingLine(steps(ANALYSE, events), null, 0)).toBe("Finding where each track starts and ends");
+    expect(idingLine(steps(ANALYSE, events), 4, 2)).toBe("2 of 4 tracks found");
+    expect(idingLine(steps(ANALYSE, events), 1, 1)).toBe("1 of 1 track found");
+  });
+  it("says how many tracks a step found, unless a warning said more", () => {
+    expect(steps(ANALYSE, [...events, found()])[3].detail).toBe("2 tracks");
+    expect(steps(ANALYSE, [...events, event("warning", "Tannoy is cut off at its end."), found()])[3].detail).toBe("Tannoy is cut off at its end.");
+  });
+  it("is still finding them while it works out which were recorded", () => {
+    const list = steps(ANALYSE, [...events, step("tracks"), event("log", "  2 of 3 tracks are on the recording: “Tannoy”, “Substation”"), found()]);
+    expect(list.map((s) => s.key)).toEqual(["tracklist", "release", "checksum", "analyse", "level"]);
+    expect(list[3]).toMatchObject({ state: "current", detail: "2 of 3 tracks are on the recording: “Tannoy”, “Substation”" });
+  });
+  it("ignores an event it doesn't know, as an older or newer Leadertape may have logged", () => {
+    const with_ = [...events, event("something new", "What's this")];
+    expect(steps(ANALYSE, with_)).toEqual(steps(ANALYSE, events));
+    expect(foundTracks(with_)).toBeNull();
+  });
+  it("says the recording's length and rate, not its file's name", () => {
+    expect(plainDetail("Recording: Night (take 2).aif (25:45.900, 48000 Hz)")).toBe("25:46, 48 kHz");
+    expect(plainDetail("Recording: a.wav (1:01:01.000, 44100 Hz)")).toBe("1:01:01, 44.1 kHz");
+  });
+  it("says where the release was found", () => {
+    expect(plainDetail("Found on discogs: https://www.discogs.com/release/1 (the lengths from Bandcamp: x)")).toBe("Found on Discogs, lengths from Bandcamp");
+  });
+});
+
+describe("the tracks landing", () => {
+  it("lands each once the line has passed its end, and all at the end", () => {
+    expect(foundTracks([event("stage"), found()])).toEqual({ at: 5, tracks: TRACKS });
+    expect([0, 0.4, 0.6, 0.9, 1].map((p) => landed(TRACKS, p, 720))).toEqual([0, 0, 1, 1, 2]);
+  });
+  it("lands them all at once when how long the recording is isn't known", () => {
+    expect(landed(TRACKS, 0.1, 0)).toBe(2);
+  });
+});
+
+describe("a rip waiting its turn", () => {
+  const making = { album: "Substation", stage: "render" } as const;
+  it("says what it waits for, and that it starts by itself", () => {
+    expect(queueWords(making, 0)).toEqual(["Next in line.", "Substation is being made. This starts by itself when it's done."]);
+    expect(queueWords({ album: "Low Tide", stage: "analyse" }, 0)[1]).toBe("Low Tide is having its tracks ID'd. This starts by itself when it's done.");
+    expect(queueWords({ album: null, stage: "analyse" }, 0)[1]).toBe("Another rip is having its tracks ID'd. This starts by itself when it's done.");
+    expect(queueWords(null, 0)).toEqual(["Next in line.", "This starts by itself."]);
+  });
+  it("isn't next while others are before it", () => {
+    expect(queueWords(making, 1)).toEqual(["In line.", "Substation is being made, and 1 more rip is waiting before this one. This starts by itself after them."]);
+    expect(queueWords(making, 2)[1]).toContain("2 more rips are waiting before this one");
+    expect(queueWords(null, 1)[1]).toBe("1 more rip is waiting before this one. It starts by itself after that one.");
+  });
+  it("promises a notification only when one will be sent", () => {
+    expect(keepsGoing(true)).toBe("You can close this page. It keeps going, and you'll get a notification.");
+    expect(keepsGoing(false)).toBe("You can close this page. It keeps going.");
+  });
+});

@@ -435,7 +435,8 @@ def test_activity_says_whats_happening_anywhere(server, tmp_path):
     newest rips, and the rip on screen."""
     assert server.get("/api/activity").json() == {"take": None, "running": None, "rips": 0, "to_review": 0,
                                                   "recent": [], "open": None, "busy": None, "progress": None,
-                                                  "quit": None, "left_alone": []}
+                                                  "quit": None, "left_alone": [], "ahead": 0,
+                                                  "notices": {"review": False, "made": False}}    # (--no-notify)
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=16)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     now = server.get(f"/api/activity?rip={rip}").json()

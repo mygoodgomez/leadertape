@@ -96,6 +96,8 @@ def test_a_switch_off_stops_only_its_kind(client, sent):
     s = client.put("/api/settings", json={"notify": {"review": False}}).json()
     assert s["notify"] == {"on": True, "review": False, "made": True, "failed": True, "take_stopped": True,
                            "take_end": True}
+    # (The page promises only what will be sent.)
+    assert client.get("/api/activity").json()["notices"] == {"review": False, "made": True}
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     assert heard(sent, timeout=1) == []

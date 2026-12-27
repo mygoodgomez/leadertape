@@ -97,6 +97,18 @@
 .disc-stopped { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .disc-turn { animation: none; } }
 
+/* A recording whose tracks are being looked for: a line crosses it, over and over, in hard steps. It says only that
+ * something's being done, as a spinner does, so there's none for those who'd rather nothing moved. A track that has been
+ * found lands over its stretch of the waveform. */
+@keyframes crossing { from { left: 0; } to { left: 100%; } }
+.crossing { animation: crossing 2.4s steps(36) infinite; }
+@keyframes flag-lands { from { transform: translateY(-100%); } }
+.flag-lands { animation: flag-lands 0.15s steps(3); }
+@media (prefers-reduced-motion: reduce) {
+  .crossing { display: none; }
+  .flag-lands { animation: none; }
+}
+
 /* The sizes text comes in, line heights with them, and no others: Tailwind's own are taken out. (`caps`, below, is
  * the seventh: labels in capitals.) In px, as they're drawn on whole ones; the page's root is 15px. */
 @theme {

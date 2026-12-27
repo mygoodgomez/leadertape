@@ -31,7 +31,7 @@ class Cancelled(LeadertapeError):
 @dataclass
 class Event:
     kind: str                       # step (a new stage begins) | log | warning | made (a track's file is made) |
-                                    # progress (how far, not logged)
+                                    # found (where the tracks are: `tracks`) | progress (how far, not logged)
     text: str
     step: str | None = None         # for kind "step": tracklist, release, analyse, match, review, clean, encode
     fraction: float | None = None   # how far through its step the run is, 0–1, when known
@@ -40,10 +40,12 @@ class Event:
     at: float = field(default_factory=time.time)
     lufs: float | None = None       # for kind "made": the file's loudness
     clicks: int | None = None       # for kind "made": the clicks repaired in it, when click or crackle repair is on
+    tracks: list[dict] | None = None     # for kind "found": every track, in order (`position`, `title`, and its `start`
+                                         # and `end` in the recording, s)
 
 
 def print_event(e: Event) -> None:
-    if e.kind == "progress":
+    if e.kind in ("progress", "found"):
         return
     print(f"  ! {e.text}" if e.kind == "warning" else e.text, flush=True)
 
@@ -72,12 +74,12 @@ def checkpoint() -> None:
 
 def emit(kind: str, text: str, *, step: str | None = None, fraction: float | None = None,
          track: int | None = None, overall: float | None = None, lufs: float | None = None,
-         clicks: int | None = None, check: bool = True) -> None:
+         clicks: int | None = None, tracks: list[dict] | None = None, check: bool = True) -> None:
     """Send an event, first stopping here if the run's been cancelled (unless `check` is false: for saying
     something is done that is, such as a track's file made, which a stop just after mustn't lose)."""
     if check:
         checkpoint()
-    _sink.get()(Event(kind, text, step, fraction, track, overall, lufs=lufs, clicks=clicks))
+    _sink.get()(Event(kind, text, step, fraction, track, overall, lufs=lufs, clicks=clicks, tracks=tracks))
 
 
 def log(text: str, step: str | None = None, fraction: float | None = None, track: int | None = None) -> None:
