@@ -29,6 +29,7 @@ import uvicorn
 
 from leadertape.server.app import STATIC, create_app
 from leadertape.server.recorder import READY_S
+from leadertape.server.shell import KEEP_ALIVE_S
 
 from conftest import offline, stop_jobs
 
@@ -291,7 +292,7 @@ def live_jobs(server):
 
 def serve(app):
     # Port 0: the system picks a free port as uvicorn binds it, so no other worker can take it in between.
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", timeout_keep_alive=KEEP_ALIVE_S))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
