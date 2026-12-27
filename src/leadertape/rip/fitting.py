@@ -8,6 +8,7 @@ that fits is named. Each is a request to the catalog, so only the pick is checke
 
 import re
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from .. import LeadertapeError, paths
@@ -19,13 +20,21 @@ from ..sound import track_edges
 from . import recorded, recording_cache, release_info
 
 OTHERS = 2                  # other pressings read, at most, for one that fits
+ANOTHER = "another pressing"        # one that fits, with no catalogue number to call it by
+
+
+# After why it couldn't be told, what happens then.
+BY_ITSELF = " ID tracks finds the gaps by itself, and you check them in Review."
 
 
 @dataclass
 class Checked:
     fits: bool | None       # None: it couldn't be told (no lengths, or the catalog couldn't be reached)
-    says: str               # what the page says about it: why it doesn't fit, or why it couldn't be told
+    says: str               # why, in a line: what fits, why it doesn't, or why it couldn't be told
+    name: str = ""          # the release's catalogue number, when it has one
+    tracks: int = 0         # how many it lists
     other: str = ""         # a pressing that fits, when one was found: its link
+    other_name: str = ""    # and its catalogue number, or "another pressing"
     speed: bool = False     # it doesn't fit as recorded, but would with a side at the right speed (`says` says which)
 
 
@@ -35,26 +44,28 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
         unreached: list[str] = []
         rel = release_info.read_link(link, services, unreached)
     except LeadertapeError as e:
-        return Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
+        return Checked(fits=None, says=str(e))
     lengths = [t.duration for t in rel.tracks]
+    told = partial(Checked, name=catno(rel), tracks=len(rel.tracks))
     if not any(lengths) and unreached:
         # (Its lengths would have come from another catalog, which didn't answer: not the release's doing. ID tracks
         # reads it again, and asks again.)
-        return Checked(fits=None, says=f"Its lengths come from {' or '.join(unreached)}, which couldn't be reached "
-                                       "just now, so it can't be checked against the recording.")
+        return told(fits=None, says=f"Its lengths come from {' or '.join(unreached)}, which couldn't be reached just now."
+                                    + BY_ITSELF)
     if not any(lengths):
-        return Checked(fits=None, says="It has no track lengths, so it can't be checked against the recording.")
+        return told(fits=None, says="It has no track lengths." + BY_ITSELF)
     db = sound(recording, start)
     fit = recorded.fit(lengths, db, [side(t.position) for t in rel.tracks])
     if fit.adds_up:
-        return Checked(fits=None, says="Its lengths add up to the music on the recording, but some of its tracks run "
-                                       "into each other with no gap, so they can't be checked one by one.")
+        return told(fits=None, says="Its lengths add up to the music on the recording, but some of its tracks run into "
+                                    "each other with no gap, so they can't be checked one by one.")
     if fit.fits is not False:
-        return Checked(fits=True, says="")
+        return told(fits=True, says=fitted(len(fit.kept), len(rel.tracks)))
     if fit.speeds:
-        return Checked(fits=False, says=wrong_speed(rel, fit), speed=True)
+        return told(fits=False, says=wrong_speed(rel, fit), speed=True)
     other = next((o for o in others(rel, link, services) if recorded.fit([t.duration for t in o.tracks], db).fits), None)
-    return Checked(fits=False, says=misfit(rel, other), other=other.source_url or "" if other else "")
+    return told(fits=False, says=misfit(rel, other), other=other.source_url or "" if other else "",
+                other_name=(catno(other) or ANOTHER) if other else "")
 
 
 def sound(recording: Path, start: float):
@@ -97,25 +108,30 @@ def clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def fitted(kept: int, tracks: int) -> str:
+    """"All 4 of its tracks end at a gap in the music.", or, with only a side of the record recorded, that those do."""
+    if kept < tracks:
+        return (f"{kept} of its {tracks} tracks {'is' if kept == 1 else 'are'} on the recording, and "
+                f"{'ends' if kept == 1 else 'each ends'} at a gap in the music.")
+    return {1: "Its one track ends at a gap in the music.", 2: "Both of its tracks end at a gap in the music."}.get(
+        tracks, f"All {tracks} of its tracks end at a gap in the music.")
+
+
 def misfit(rel: Release, other: Release | None) -> str:
-    """"Its tracks don't line up with the gaps in the recording, … FER004TP lists 3 tracks; FER004, which fits,
-    lists 4.\""""
-    def named(r: Release) -> str:
-        return catno(r) or "This pressing"
-    says = ("Its tracks don't line up with the gaps in the recording, so ID tracks could put starts and ends in the "
-            f"wrong places. {named(rel)} lists {count(rel)}")
-    if other is not None:
-        name = catno(other) or "another pressing"
-        says += f"; {name}, which fits, lists {len(other.tracks)}"
-    return says + "."
+    """"It lists 2 tracks. FER004, which fits, lists 4.\""""
+    if other is None:
+        return f"It lists {count(len(rel.tracks))}, and the gaps don't line up."
+    name = catno(other) or ANOTHER.capitalize()
+    return f"It lists {count(len(rel.tracks))}. {name}, which fits, lists {len(other.tracks)}."
 
 
-def count(rel: Release) -> str:
-    return f"{len(rel.tracks)} track" + ("" if len(rel.tracks) == 1 else "s")
+def count(tracks: int) -> str:
+    return f"{tracks} track" + ("" if tracks == 1 else "s")
 
 
 def catno(rel: Release) -> str:
-    return next((c for _, c in rel.catnos if c), "") or (rel.label or "").rpartition(" – ")[2]
+    """Its catalogue number, on its own or at the end of its label ("Ferric Records – FER004"), or "" for none."""
+    return next((c for _, c in rel.catnos if c), "") or (rel.label or "").partition(" – ")[2]
 
 
 def others(rel: Release, link: str, services: Services):

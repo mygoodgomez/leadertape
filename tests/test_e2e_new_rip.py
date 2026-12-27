@@ -179,14 +179,9 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     recording.get_by_role("button", name="Pause").click()
     find = page.get_by_role("button", name="ID tracks", exact=True)
     expect(find).to_be_disabled()
-    expect(page.get_by_text("Search for the release first, or paste its link, or type its tracks.")).to_be_visible()
+    expect(page.get_by_text("Pick the release first.", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Start again")).to_have_count(0)      # not recorded here: Delete instead
     expect(page.get_by_role("button", name="Delete rip")).to_be_visible()
-    # What "ID tracks" does is said under the box, at its left, as New rip says what's made.
-    what = page.get_by_text("“ID tracks” works out where each track starts and ends, and names the files.", exact=True)
-    info = page.get_by_label("Release info").bounding_box()
-    at = what.bounding_box()
-    assert at["y"] > info["y"] + info["height"] and abs(at["x"] - info["x"]) < 40
     shoot(page, "1c-needs-release-info")
     # Delete rip asks first; Esc leaves the rip as it is.
     page.get_by_role("button", name="Delete rip").click()
@@ -205,7 +200,19 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(question).to_be_visible()
     expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_count(2)
     expect(find).to_be_disabled()
-    expect(page.get_by_role("button", name="The album")).to_have_count(0)      # the tracks name no artist
+    # The album: then who it's by is still to be typed, and the caret's where it goes.
+    page.get_by_role("button", name="The album").click()
+    expect(box).to_have_value("Artist: \nAlbum: TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    expect(box).to_be_focused()
+    expect(page.get_by_text("Type the artist after “Artist:”.")).to_be_visible()
+    page.keyboard.type("TEST Artist")
+    expect(box).to_have_value("Artist: TEST Artist\nAlbum: TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
+    expect(find).to_be_enabled()
+    # What "ID tracks" does is in its balloon.
+    expect(find.locator("..")).to_have_attribute("aria-description", "Works out where each track starts and ends, and names the files")
+    box.fill("TEST Name\nA1 First 0:35\nB1 Second 0:20")
+    expect(question).to_be_visible()
     shoot(page, "1c2-release-info-asks")
     page.get_by_role("button", name="The artist").click()
     expect(box).to_have_value("Artist: TEST Name\nA1 First 0:35\nB1 Second 0:20")
@@ -609,9 +616,11 @@ def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server,
 
 
 def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, page):
-    """On a rip whose recording is in, the release picked is checked against it: one that doesn't fit says so, names a
-    pressing that does, and holds "ID tracks" until another is picked or it's kept."""
+    """On a rip whose recording is in, the release picked is checked against it, and one line says whether it fits, with
+    a sign: one that doesn't names a pressing that does, with a button that picks it, and holds "ID tracks" until
+    another is picked or it's kept. Opened again, the page still has the release and the answer."""
     from playwright.sync_api import expect
+    from test_search import EP
     server, ferric, brainz = search_server
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
     r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING})
@@ -624,27 +633,71 @@ def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, p
     test_pressing, ep = rows.nth(1), rows.nth(0)
     expect(test_pressing.get_by_text("FER004TP", exact=True)).to_be_visible()
     test_pressing.get_by_role("button").click()                  # two tracks listed as one
-    warning = page.get_by_text("This pressing may not be the one you recorded")
+    warning = page.get_by_text("This doesn't fit your recording", exact=True)
+    sign = page.locator("[data-fit] [data-sign]")
     expect(warning).to_be_visible(timeout=20_000)
-    expect(page.get_by_text("FER004TP lists 1 track; FER004, which fits, lists 2.", exact=False)).to_be_visible()
+    expect(sign).to_have_attribute("data-sign", "look")
+    expect(page.get_by_text("It lists 1 track. FER004, which fits, lists 2.", exact=True)).to_be_visible()
     find = page.get_by_role("button", name="ID tracks", exact=True)
     expect(find).to_be_disabled()
+    expect(page.get_by_text("Pick one that fits, or keep this one.", exact=True)).to_be_visible()
     shoot(page, "31-check-warning")
-    # Back to the results, and the pressing that fits.
-    page.get_by_role("button", name="Back to the results").first.click()
-    expect(box).to_have_value("FER004")
-    ep.get_by_role("button").click()
-    expect(page.get_by_text("Fits the recording: its tracks line up with the gaps in it.")).to_be_visible(timeout=20_000)
+    # The pressing that fits, in one press: picked, checked, and "ID tracks" is on.
+    page.get_by_role("button", name="Use FER004 instead").click()
+    expect(page.get_by_text("This fits your recording", exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("Both of its tracks end at a gap in the music.", exact=True)).to_be_visible()
+    expect(sign).to_have_attribute("data-sign", "right")
     expect(warning).to_be_hidden()
+    expect(page.get_by_text("Ferric Records // FER004 // 2019 // Data provided by Discogs and MusicBrainz")).to_be_visible()
     expect(find).to_be_enabled()
     shoot(page, "31-check-fits")
-    # The test pressing again, kept: "ID tracks" can start.
-    page.get_by_role("button", name="Back to the results").click()
+    # The page opened again: the link in its box, its release under it as its catalog has it, and the answer.
+    page.reload()
+    expect(box).to_have_value(re.compile(f"^{re.escape(EP)}\\s*$"))
+    expect(page.get_by_text("Night Shift EP", exact=True)).to_be_visible()
+    expect(page.get_by_text("This fits your recording", exact=True)).to_be_visible()
+    # Back to the results, and the test pressing again, kept: "ID tracks" can start, and there's no sign.
+    box.fill("FER004")
     test_pressing.get_by_role("button").click()
     expect(warning).to_be_visible(timeout=20_000)
-    page.get_by_role("button", name="Keep it").click()
-    expect(page.get_by_text("Kept, though it may not fit the recording.")).to_be_visible()
+    page.get_by_role("button", name="Back to the results").click()
+    expect(box).to_have_value("FER004")
+    expect(rows).to_have_count(3)
+    test_pressing.get_by_role("button").click()
+    expect(warning).to_be_visible(timeout=20_000)
+    page.get_by_role("button", name="Keep FER004TP").click()
+    expect(page.get_by_text("You kept FER004TP. It lists 1 track.", exact=True)).to_be_visible()
+    expect(sign).to_have_count(0)
     expect(find).to_be_enabled()
+
+
+def test_a_pick_that_doesnt_fit_or_cant_be_checked_in_the_browser(search_server, page):
+    """With no other pressing that fits, there's none to use instead, only what's been picked to keep. One with no
+    lengths can't be checked: a question mark, not a warning, and "ID tracks" is on."""
+    from playwright.sync_api import expect
+    from test_search import EP, TEST_PRESSING
+    server, ferric, brainz = search_server
+    ferric.lengths[EP] = ferric.lengths[TEST_PRESSING] = [55.5]
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    def rip(link):
+        r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING})
+        assert r.ok, r.text()
+        page.goto(f"{server}#/rip/{r.json()['id']}")
+        page.get_by_label("Release info").fill(link)
+    rip(TEST_PRESSING)
+    expect(page.get_by_text("This doesn't fit your recording", exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("It lists 1 track, and the gaps don't line up.", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Keep FER004TP")).to_be_visible()
+    expect(page.get_by_role("button", name=re.compile("^Use "))).to_have_count(0)
+    find = page.get_by_role("button", name="ID tracks", exact=True)
+    expect(find).to_be_disabled()
+    ferric.lengths[EP] = [None, None]
+    rip(EP)
+    expect(page.get_by_text("This can't be checked", exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("It has no track lengths. ID tracks finds the gaps by itself, and you check them in Review.")).to_be_visible()
+    expect(page.locator("[data-fit] [data-sign]")).to_have_attribute("data-sign", "unknown")
+    expect(find).to_be_enabled()
+    shoot(page, "31-check-unknown")
 
 
 def test_a_menu_opened_with_the_keys_keeps_its_place_in_the_browser(server, page):

@@ -99,11 +99,10 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
   const stopped = STOPPED.includes(job.status);
   const ready = tracklist.loaded && tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
   const misfit = job.fit?.state === "misfit" && job.fit.link === tracklist.text.trim();
-  const why = !tracklist.loaded ? null : !tracklist.text.trim() ? "Search for the release first, or paste its link, or type its tracks."
-    : isSearch(tracklist.text) ? "Pick the release from the results, or type its tracks."
+  const why = !tracklist.loaded ? null : !tracklist.text.trim() || isSearch(tracklist.text) ? "Pick the release first."
     : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly."
-    : misfit && job.fit?.speed ? "Part of the recording may be at the wrong speed: record it again, or keep it."
-    : misfit ? "The release picked may not be the one recorded: pick another, or keep it." : null;
+    : misfit && job.fit?.speed ? "Record it again at the right speed, or keep this one."
+    : misfit ? "Pick one that fits, or keep this one." : null;
   // What's needed first; otherwise, for a recording to check, what Start again does.
   const hint = why ?? (job.take_problem && job.recorded_here ? "The recording goes to the Trash; the rip stays, to record again." : null);
 
@@ -138,8 +137,6 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
           {field}
         </Section>
       </div>
-      {/* (Under the box at the left, as New rip's line on what's made.) */}
-      {!stopped && <p className="mt-3 text-xs text-mute">“ID tracks” works out where each track starts and ends, and names the files.</p>}
       {confirmDelete.element}
       <ActionBar
         left={<>
@@ -156,7 +153,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
         </>}
         right={<>
           {hint && <p className="min-w-0 text-right text-sm text-mute">{hint}</p>}
-          <span {...help(why ?? undefined)}>
+          <span {...help(why ?? "Works out where each track starts and ends, and names the files")}>
             <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || misfit || busy !== null}>
               {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")
                 : <>{job.take_problem ? "ID tracks anyway" : "ID tracks"} <span aria-hidden>→</span></>}

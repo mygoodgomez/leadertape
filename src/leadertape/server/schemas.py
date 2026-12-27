@@ -456,6 +456,7 @@ class ReleaseRead(Out):
 class Answer(Out):
     label: str                       # as its button says it: "The artist"
     text: str                        # the release info, rewritten with this answer
+    caret: int | None = None         # where in it there's something still to type (the artist, once a name is the album)
 
 
 class TracklistQuestion(Out):
@@ -534,19 +535,23 @@ class PickedLink(BaseModel):
 
 
 class ReleaseLength(Out):
-    """How much there is on a release picked from what was found, once it's been read."""
+    """What's on a release, read by its link: how much, and the release itself, as a search finds it."""
     tracks: int
     seconds: float | None            # all of them together; None when it doesn't say one's length
     listed: list[ListedTrack]
+    found: "Pressing"
 
 
 class FitCheck(Out):
     """The release picked (a link on its own), checked against the recording."""
     link: str
     state: Literal["checking", "fits", "misfit", "unknown", "kept"]
-    says: str                        # why it doesn't fit (naming a pressing that does, when one was found), or why it
+    says: str                        # why, in a line: that its tracks end at the gaps, why it doesn't fit, or why it
                                      # couldn't be told
+    name: str = ""                   # its catalogue number ("" when it has none)
+    tracks: int = 0                  # how many it lists
     other: str                       # the link of a pressing that fits, when one was found
+    other_name: str = ""             # and its catalogue number, or "another pressing"
     hold: bool                       # ID tracks waits for it: it starts once it fits, can't be told, or is kept
     speed: bool = False              # it doesn't fit as recorded, but would with a side at the right speed
 
