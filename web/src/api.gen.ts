@@ -102,6 +102,15 @@ export interface CleanupEdit {
   tracks?: number[] | null;
 }
 
+/** What one of the levels sets: Off, Gentle, Normal and Strong, as the page calls them (sound_types.PRESETS). */
+export interface CleanupLevel {
+  level: "none" | "light" | "standard" | "heavy";
+  derumble: boolean;
+  declick: "marked" | "gentle" | "normal" | "strong" | null;
+  decrackle: "gentle" | "normal" | "strong" | null;
+  dehiss: number | null;
+}
+
 export interface Clicks {
   times: number[];
 }
@@ -436,6 +445,7 @@ export interface PlanSettings {
   output: OutputSettings;
   wow: WowSettings;
   speed: SpeedSettings;
+  levels: CleanupLevel[];
 }
 
 export interface PlanTrack {
@@ -771,11 +781,13 @@ export interface SettingsPlaces {
   notifications: SettingsPlace;
 }
 
-/** Correcting the turntable's speed (speed.py): whether it's on, and what it corrects by, as the switch says it ("+0.42%": the turntable ran that much fast; per side, when the sides disagree). When it can't be turned on (no locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why` says why. */
+/** Correcting the turntable's speed (speed.py): whether it's on, and what it corrects by, as the switch says it ("+0.42%": the turntable ran that much fast; per side, when the sides disagree). When it can't be turned on (no locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why`, `said` and `fine` are as Wow's. */
 export interface SpeedSettings {
   on: boolean;
   by: string | null;
   why: string | null;
+  said: string | null;
+  fine: boolean;
 }
 
 export interface Split {
@@ -844,9 +856,11 @@ export interface TrimEdit {
   end?: number | null;
 }
 
-/** Correcting the off-centre wow (wow.py): whether it's on, and the sides it corrects: those whose wow was measured, trusted and deep enough to correct ("" for a recording of one side). With none, it can't be turned on, and `why` says so. */
+/** Correcting the off-centre wow (wow.py): whether it's on, and the sides it corrects: those whose wow was measured, trusted and deep enough to correct ("" for a recording of one side). With none, it can't be turned on: `why` says why, `said` the same in a few words, and `fine` that it's good news (measured, and nothing to correct). */
 export interface WowSettings {
   on: boolean;
   sides: string[];
   why: string | null;
+  said: string | null;
+  fine: boolean;
 }

@@ -405,6 +405,7 @@ export function Shell({ route, children }: { route: Route & { key: string }; chi
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [inspector, setInspector] = useState<HTMLElement | null>(null);
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
   const main = useRef<HTMLElement>(null);
   useKeys();
   useEffect(() => {
@@ -432,12 +433,14 @@ export function Shell({ route, children }: { route: Route & { key: string }; chi
         <div className="flex min-w-0 flex-1 flex-col">
           <div ref={setTop} className="@container shrink-0 border-b border-ink bg-panel empty:hidden" />
           <main ref={main} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
-            <Slots.Provider value={{ top, bar, inspector }}>{children}</Slots.Provider>
+            <Slots.Provider value={{ top, bar, inspector, foot }}>{children}</Slots.Provider>
           </main>
           <div ref={setBar} className="shrink-0 border-t border-ink bg-panel empty:hidden" />
         </div>
-        <aside ref={setInspector} aria-label="Inspector"
-          className="w-[300px] shrink-0 overflow-y-auto border-l border-ink bg-panel empty:hidden" />
+        <aside aria-label="Inspector" className="flex w-[300px] shrink-0 flex-col border-l border-ink bg-panel has-[>:first-child:empty]:hidden">
+          <div ref={setInspector} className="min-h-0 flex-1 overflow-y-auto" />
+          <div ref={setFoot} className="shrink-0" />
+        </aside>
       </div>
     </div>
   );

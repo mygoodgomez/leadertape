@@ -12,6 +12,16 @@ export function losslessRate(rate: OutputSettings["rate"], recorded: number): nu
   return Number(rate);
 }
 
+/** What a rip makes, in the line at the foot of its inspector: with "+ cue sheet" at its end when there's one too. */
+export function outputText(out: OutputSettings, recorded: number): string {
+  return makesText(out, recorded) + (out.archive ? " + cue sheet" : "");
+}
+
+/** Whether a rip's output is what new rips get. The volume is the cleanup's, so it doesn't count. */
+export function sameOutput(a: OutputSettings, b: OutputSettings): boolean {
+  return JSON.stringify({ ...a, level: "" }) === JSON.stringify({ ...b, level: "" });
+}
+
 /** "MP3 · 320 kbps", "MP3 · V0", "AIFF · 24-bit · 48 kHz", and with several formats their names alone, "AIFF + MP3". */
 export function makesText(out: Pick<OutputSettings, "formats" | "mp3" | "bits" | "rate">, recorded: number): string {
   if (out.formats.length !== 1) return out.formats.map((f) => FORMAT_NAMES[f]).join(" + ");

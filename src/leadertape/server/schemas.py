@@ -787,20 +787,34 @@ class EqSettings(Out):
 
 class WowSettings(Out):
     """Correcting the off-centre wow (wow.py): whether it's on, and the sides it corrects: those whose wow was
-    measured, trusted and deep enough to correct ("" for a recording of one side). With none, it can't be turned on,
-    and `why` says so."""
+    measured, trusted and deep enough to correct ("" for a recording of one side). With none, it can't be turned on:
+    `why` says why, `said` the same in a few words, and `fine` that it's good news (measured, and nothing to correct)."""
     on: bool
     sides: list[str]
     why: str | None
+    said: str | None
+    fine: bool
 
 
 class SpeedSettings(Out):
     """Correcting the turntable's speed (speed.py): whether it's on, and what it corrects by, as the switch says it
     ("+0.42%": the turntable ran that much fast; per side, when the sides disagree). When it can't be turned on (no
-    locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why` says why."""
+    locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why`, `said` and `fine`
+    are as Wow's."""
     on: bool
     by: str | None
     why: str | None
+    said: str | None
+    fine: bool
+
+
+class CleanupLevel(Out):
+    """What one of the levels sets: Off, Gentle, Normal and Strong, as the page calls them (sound_types.PRESETS)."""
+    level: Preset
+    derumble: bool
+    declick: ClickLevel | None
+    decrackle: Level | None
+    dehiss: float | None
 
 
 class PlanSettings(Out):
@@ -810,6 +824,7 @@ class PlanSettings(Out):
     output: OutputSettings
     wow: WowSettings
     speed: SpeedSettings
+    levels: list[CleanupLevel]       # each level there is, for the page to set, and to say which this is
 
 
 class PlanFolder(Out):

@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, problem, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
 import { RecordingChecks, destination } from "./ReviewChecks";
-import { CleanupPanel, cleanupKey, cleanupNow, toggleCleaned } from "./Cleanup";
+import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
+import { asItWas, cleanupNow } from "./levels";
 import { CloseUps, useCloseUpsOpen } from "./CloseUps";
 import { EqPanel } from "./Eq";
 import { edgeOf, placeChecks, toCheckText } from "./checks";
@@ -16,7 +17,7 @@ import { useHostEvent } from "./host";
 import { ActionBar, Inspector } from "./frame";
 import { khz } from "./interfaces";
 import { Key } from "./keys";
-import { OutputGroup } from "./Output";
+import { OutputFoot } from "./Output";
 import { player, usePlayer } from "./player";
 import { usePlayhead } from "./playhead";
 import { Notes, TrackList, type TrackActions } from "./ReviewTracks";
@@ -411,7 +412,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
     onTrim: setTrim, onRevert: revertTrims,
     onClean: (i) => {
       const body = toggleCleaned(plan, i);
-      if (body) edit(body);
+      if (body) edit(body, asItWas(plan, body));
       else setError("At least one track has to be cleaned. To clean none, turn the cleanup steps off.");
     },
     onSave: editor.saveTags, onCover: editor.saveCover,
@@ -528,14 +529,14 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
         <Notes notes={plan.notes} />
       </section>
 
-      <Inspector>
-        <div className="pb-2">
-          <CleanupPanel plan={plan} onEdit={(body) => edit(body)} marking={marking.length > 0}
+      <Inspector foot={<OutputFoot plan={plan} onError={setError} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />}>
+        {/* (Its line at the foot is the output's own when there's no room between them.) */}
+        <div className="-mb-px border-b border-ink">
+          <CleanupPanel plan={plan} onEdit={(body) => edit(body, asItWas(plan, body))} marking={marking.length > 0}
             onShowMark={(m) => setView(around(m.found ?? m.at, view ? Math.min(view.t1 - view.t0, 20) : 4, plan.duration))}
             onListenMark={listenTo} onRemoveMark={unmarkClick} />
-          <EqPanel jobId={job.id} eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
+          <EqPanel jobId={job.id} eq={eq} live={variant === "cleaned"} playing={playerState.playing} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
-          <OutputGroup plan={plan} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />
         </div>
       </Inspector>
 

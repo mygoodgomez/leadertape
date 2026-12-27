@@ -152,22 +152,30 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     from playwright.sync_api import expect
     plan_url = analysed(page, server)
     making = lambda: page.request.get(plan_url).json()["making"]
-    # Output, in the inspector, edited in place: one format, what goes with it, and what the names make.
+    # Output, a line at the inspector's foot, folded as a review opens. Pressed, its fields come up over the cleanup: one
+    # format, what goes with it, and what the names make.
     out = page.locator("#output")
-    expect(out.get_by_text("Output", exact=True)).to_be_visible()
+    foot = out.get_by_role("button", name=re.compile("^Output"))
+    changed = out.get_by_role("img", name="Changed for this rip")
+    expect(foot).to_have_attribute("aria-expanded", "false")
+    expect(foot).to_have_text("OutputMP3 · 320 kbps")
     fmt = out.get_by_role("combobox", name="Format")
+    expect(fmt).to_have_count(0)
+    foot.click()
+    expect(foot).to_have_attribute("aria-expanded", "true")
     expect(fmt).to_have_text("MP3")
-    expect(out).to_contain_text("Makes: MP3 (320 kbps)")
     expect(out).to_contain_text(re.compile(r"First file: .+ › out › TEST Artist - TEST EP › TEST Artist - First\.mp3"))
     back = out.get_by_role("button", name="Back to the defaults")
     expect(back).to_have_count(0)                    # at the defaults: nothing to go back to
+    expect(changed).to_have_count(0)
     shoot(page, "2e-review-output")
     # Each choice is saved, and comes back in the plan: what it makes says so once it has.
     pick(page, fmt, "AIFF")
-    expect(out).to_contain_text("Makes: AIFF (24-bit, the recording's rate)")
+    expect(foot).to_have_text("OutputAIFF · 24-bit · 48 kHz")
     expect(fmt).to_have_text("AIFF")
     expect(out).to_contain_text("TEST Artist - First.aiff")
     expect(back).to_be_visible()
+    expect(changed).to_be_visible()
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_text("24-bit")
     assert making() == "AIFF (24-bit, the recording's rate)"
     mp3 = out.get_by_role("combobox", name="MP3 quality")
@@ -175,11 +183,11 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     shoot(page, "2f-review-output-open")
     pick(page, fmt, "MP3")
     pick(page, mp3, "192 kbps")
-    expect(out).to_contain_text("Makes: MP3 (192 kbps)")
+    expect(foot).to_have_text("OutputMP3 · 192 kbps")
     expect(mp3).to_have_text("192 kbps")
     assert making() == "MP3 (192 kbps)"
     pick(page, mp3, "320 kbps")
-    expect(out).to_contain_text("Makes: MP3 (320 kbps)")
+    expect(foot).to_have_text("OutputMP3 · 320 kbps")
     expect(mp3).to_have_text("320 kbps")
     expect(out.get_by_role("combobox", name="Bit depth")).to_have_count(0)
     expect(back).to_have_count(0)                    # back at the defaults by hand
@@ -190,6 +198,29 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     expect(mp3).to_have_text("320 kbps")
     assert making() == "MP3 (320 kbps)"
     expect(back).to_have_count(0)
+    # The names are behind a button of their own.
+    expect(out.get_by_label("File name template")).to_have_count(0)
+    out.get_by_role("button", name="Names and folder").click()
+    name = out.get_by_label("File name template")
+    name.fill("{title}")
+    name.press("Enter")
+    expect(out).to_contain_text(re.compile(r"First file: .+ › TEST Artist - TEST EP › First\.mp3"))
+    # What a rip has can be what new rips get from now on, which ⌘Z doesn't take back.
+    use = out.get_by_role("button", name="Use for new rips")
+    use.click()
+    expect(out.get_by_text("New rips get this too.")).to_be_visible()
+    expect(use).to_have_count(0)
+    expect(changed).to_have_count(0)
+    assert page.request.get(page.url.split("#")[0] + "api/settings").json()["output"]["name"] == "{title}"
+    # Escape folds it, and so does a reload.
+    foot.focus()
+    page.keyboard.press("Escape")
+    expect(foot).to_have_attribute("aria-expanded", "false")
+    expect(fmt).to_have_count(0)
+    foot.click()
+    expect(fmt).to_be_visible()
+    page.reload()
+    expect(foot).to_have_attribute("aria-expanded", "false")
 
     # Correct a title; the MP3 is named after it.
     page.get_by_role("button", name="Track 2: Second").click()
@@ -436,10 +467,7 @@ def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     hand, Revert puts back both."""
     from playwright.sync_api import expect
     bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
-    # Once the inspector's names have their example (asked for a moment after they're shown): the reload below
-    # would cut that off, which WebKit reports as an error in the page.
-    with page.expect_response(lambda r: r.url.endswith("/api/names/example")):
-        plan_url = analysed(page, server, eq=bands)
+    plan_url = analysed(page, server, eq=bands)
     plan = lambda: page.request.get(plan_url).json()
     on = page.get_by_role("switch", name="EQ", exact=True)
     expect(on).to_have_attribute("aria-checked", "true")

@@ -575,23 +575,26 @@ export function Segmented<T extends string>({
   label,
   small = false,
   tag,
+  fill = false,
 }: {
-  value: T;
+  value: T | null;                 // null: none of them
   options: { value: T; label: string; hint?: string; disabled?: string }[];   // hint: what it is; disabled: why not. On hover
   onChange: (v: T) => void;
   label: string;
   small?: boolean;
   tag?: string;
+  fill?: boolean;                  // as wide as there's room for, each option as wide as the next
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex items-stretch border border-ink bg-panel">
+    <div role="radiogroup" aria-label={label} className={cx("items-stretch border border-ink bg-panel", fill ? "flex w-full" : "inline-flex")}>
       {tag && <Tag>{tag}</Tag>}
       {options.map((o, i) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value}
           disabled={!!o.disabled} {...help(o.disabled ?? o.hint)}
           onClick={() => onChange(o.value)}
           className={cx(
-            "whitespace-nowrap transition-colors", small ? "h-small px-2 text-xs" : "h-[30px] px-3 text-sm",   // as tall as a Button, border and all
+            "whitespace-nowrap transition-colors", small ? "h-small text-xs" : "h-[30px] text-sm",   // as tall as a Button, border and all
+            fill ? "flex-1 basis-0" : small ? "px-2" : "px-3",
             i > 0 && "border-l border-ink",
             value === o.value ? "bg-ink text-paper"
               : o.disabled ? "cursor-not-allowed text-mute"

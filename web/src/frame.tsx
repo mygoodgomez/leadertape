@@ -8,8 +8,9 @@ import { createPortal } from "react-dom";
 // --- the action bar and the inspector -----------------------------------------------------------------
 
 /** Where a page's bars and inspector go: elements of the frame's, given to the page by the frame. */
-export const Slots = createContext<{ top: HTMLElement | null; bar: HTMLElement | null; inspector: HTMLElement | null }>(
-  { top: null, bar: null, inspector: null });
+export const Slots = createContext<{
+  top: HTMLElement | null; bar: HTMLElement | null; inspector: HTMLElement | null; foot: HTMLElement | null;
+}>({ top: null, bar: null, inspector: null, foot: null });
 
 /** What stays over the page while it scrolls (a rip's bar): as wide as the page, not the inspector beside it. */
 export function TopBar({ children }: { children: ReactNode }) {
@@ -33,10 +34,11 @@ export function ActionBar({ left, right }: { left?: ReactNode; right?: ReactNode
 }
 
 /** The page's inspector, a 300px column at the right of the frame that scrolls by itself (Review's: what applies
- * to the whole rip). A page without one has none. */
-export function Inspector({ children }: { children: ReactNode }) {
-  const slot = useContext(Slots).inspector;
-  return slot ? createPortal(children, slot) : null;
+ * to the whole rip), and its `foot`, which stays under what scrolls, level with the action bar. A page without one has
+ * none. */
+export function Inspector({ children, foot }: { children: ReactNode; foot?: ReactNode }) {
+  const slots = useContext(Slots);
+  return <>{slots.inspector && createPortal(children, slots.inspector)}{slots.foot && createPortal(foot, slots.foot)}</>;
 }
 
 // --- the sidebar's state ------------------------------------------------------------------------------

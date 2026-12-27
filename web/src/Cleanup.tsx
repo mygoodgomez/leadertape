@@ -1,10 +1,12 @@
-// The cleanup group, in the review's inspector: what to clean and how loud, one row each. What to hear (Original /
-// Cleaned / Removed) is in the action bar, and whether a track is cleaned is in the track, opened in the table.
+// The cleanup group, in the review's inspector: a level in one press, then what to clean and how loud, one row each.
+// What to hear (Original / Cleaned / Removed) is under the waveform, and whether a track is cleaned is in the track,
+// opened in the table.
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
+import { LEVEL_NAMES, atLevel, cleanupNow, levelNow, levelText } from "./levels";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
-import { Icon, Group, Select, Spinner, Switch, Tip, cx, help } from "./ui";
+import { Icon, Group, Segmented, Select, Spinner, Switch, Tip, cx, help } from "./ui";
 import { clock, trackNumber } from "./Waveform";
 
 type Level = "off" | "gentle" | "normal" | "strong";
@@ -38,10 +40,8 @@ export const SPEED_TIP = "Corrects a turntable that ran a little fast or slow. T
   + "as they changed on the turntable. It can only be turned on when the speed was off by 0.1% or more. Review plays "
   + "the recording as it is.";
 
-/** What the Turntable speed switch says of this recording: what it corrects by, or why it can't be turned on. */
-export function speedTip(plan: Plan) {
-  const { by, why } = plan.settings.speed;
-  if (!by) return why ?? "The turntable's speed was right";
+/** What the Turntable speed switch says of this recording: what it corrects `by`. */
+function speedTip(by: string) {
   if (by.includes("side")) return `Corrects the speed on each side by what it was off by: ${by} (+ is fast).`;
   const much = by.replace(/^[+−]/, ""), slow = by.startsWith("−");
   return `Makes each file ${much} ${slow ? "faster" : "slower"} based on the measured turntable speed.`;
@@ -53,21 +53,10 @@ export const WOW_TIP = "Corrects off-centre wow: when a record's hole isn't at t
   + "It can only be turned on for a side that wobbles enough to correct. Re-centring the record and recording the side "
   + "again is better, when you can.";
 
-/** What the Wow switch says of this recording: on which sides it corrects, or why it can't be turned on. */
-export function wowTip(plan: Plan) {
-  const { sides, why } = plan.settings.wow;
-  if (!sides.length) return why ?? "No side of this recording wobbles enough to need correction";
+/** What the Wow switch says of this recording: on which `sides` it corrects. */
+function wowTip(sides: string[]) {
   const where = sides[0] ? `side${sides.length > 1 ? "s" : ""} ${sides.join(" and ")}` : "the record";
   return `Corrects the wow on ${where}. Listen with Cleaned to a held note near the end of the side.`;
-}
-
-/** The cleanup as an edit would send it, with every step spelled out. */
-export function cleanupNow(plan: Plan): CleanSettings {
-  const c = plan.settings.clean;
-  return {
-    derumble: c?.derumble ?? false, declick: c?.declick ?? null, decrackle: c?.decrackle ?? null,
-    dehiss: c?.dehiss ?? null, mono_bass: c?.mono_bass ?? null, tracks: c?.tracks ?? null,
-  };
 }
 
 /** Whether track `index` gets cleaned (when there's any cleanup). */
@@ -93,8 +82,9 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
 }) {
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
-  const speedBy = plan.settings.speed.by;      // what Turntable speed corrects by, if it can be on
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
+  const { wow, speed, levels } = plan.settings;
+  const at = levelNow(current, levels);
   const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
   const [start, setStart] = useState<{ target_lufs: number; max_gr_db: number }>({ target_lufs: -9.5, max_gr_db: 4 });
@@ -103,9 +93,14 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
   }, []);
 
   const row = "grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-3";
+  const line = "flex min-h-control items-center justify-between gap-3";
   return (
     <Group legend="Cleanup" id="cleanup">
-      <div className="mt-1 space-y-2.5 text-sm">
+      <Segmented label="Cleanup" fill value={at} options={levels.map((l) => ({ value: l.level, label: LEVEL_NAMES[l.level] }))}
+        onChange={(v) => v !== at && onEdit({ cleanup: atLevel(current, levels.find((l) => l.level === v)!) })} />
+      {/* (Room for two lines, whichever level: choosing one doesn't move what's under it.) */}
+      <p className="mt-2 min-h-10 text-xs leading-5 text-mute" aria-live="polite">{levelText(at)}</p>
+      <div className="mt-1 space-y-1 text-sm">
         <div className={row}>
           <Tip tip={CLICKS_TIP}>Clicks</Tip>
           <Select label="Click repair" value={(current.declick ?? "off") as ClickLevel} options={CLICK_LEVELS}
@@ -123,31 +118,36 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
             options={HISS.map((h) => ({ value: h as string, label: h === "off" ? "Off" : `${h} dB` }))}
             onChange={(v) => set({ dehiss: v === "off" ? null : Number(v) })} />
         </div>
-        <label className="flex min-h-7 items-center justify-between gap-3">
+        <label className={line}>
           <Tip tip={"Cuts everything below 20 Hz: the low rumble of the turntable's motor and bearings and of warped "
             + "records, which you feel more than hear and which makes speaker cones pump. The kick and bass are left "
             + "as they were, in shape as well as level (25 Hz and up are untouched), so it doesn't raise the peaks."}>Rumble filter</Tip>
           <Switch label="Rumble filter" checked={current.derumble} onChange={(v) => set({ derumble: v })} />
         </label>
-        <label className="flex min-h-7 items-center justify-between gap-3">
+        <label className={line}>
           <Tip tip={`Makes the bass below ${current.mono_bass || 100} Hz mono. A warped record moves the stylus up and down, which comes out as `
             + "bass that differs between left and right; this steadies it. Vinyl bass is usually close to mono already."}>Mono bass</Tip>
           <Switch label="Mono bass" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
         </label>
-        <label className="flex min-h-7 items-center justify-between gap-3">
-          <Tip tip={WOW_TIP}>Wow</Tip>
-          <span {...help(wowTip(plan))}>
-            <Switch label="Wow" checked={plan.settings.wow.on} disabled={!plan.settings.wow.sides.length}
-              onChange={(v) => onEdit({ wow: v })} />
-          </span>
-        </label>
-        <label className="flex min-h-7 items-center justify-between gap-3">
-          <Tip tip={SPEED_TIP}>Turntable speed{speedBy && ` (${speedBy})`}</Tip>
-          <span {...help(speedTip(plan))}>
-            <Switch label="Turntable speed" checked={plan.settings.speed.on} disabled={!speedBy}
-              onChange={(v) => onEdit({ speed: v })} />
-          </span>
-        </label>
+        {/* A switch for what was found to correct; with nothing to, a line that says so, ticked when it's good news. */}
+        <div className="my-3! space-y-1.5 border-y border-line py-2.5">
+          {wow.sides.length ? (
+            <label className={line}>
+              <Tip tip={WOW_TIP}>Wow</Tip>
+              <span {...help(wowTip(wow.sides))}>
+                <Switch label="Wow" checked={wow.on} onChange={(v) => onEdit({ wow: v })} />
+              </span>
+            </label>
+          ) : <NothingToFix name="Wow" tip={WOW_TIP} {...wow} />}
+          {speed.by ? (
+            <label className={line}>
+              <Tip tip={SPEED_TIP}>Turntable speed ({speed.by})</Tip>
+              <span {...help(speedTip(speed.by))}>
+                <Switch label="Turntable speed" checked={speed.on} onChange={(v) => onEdit({ speed: v })} />
+              </span>
+            </label>
+          ) : <NothingToFix name="Turntable speed" tip={SPEED_TIP} {...speed} />}
+        </div>
         <div className={row}>
           <Tip tip={LEVEL_OPTIONS.map((o) => `${o.label}: ${o.hint}`).join(" ")}>Volume</Tip>
           <Select label="Volume" value={level} options={LEVEL_OPTIONS}
@@ -157,15 +157,29 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
         {/* Loudness's target and limit, together on a line under the choice. The line keeps its room when
             they're hidden, so choosing Loudness doesn't move what's under the box. */}
         {loud ? (
-          <div className="flex justify-end gap-2">
+          <div className="flex items-center gap-3 pt-1.5">
             <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
               onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
             <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
               onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
           </div>
-        ) : <div aria-hidden className="h-control" />}
+        ) : <div aria-hidden className="h-control pt-1.5 box-content" />}
       </div>
     </Group>
+  );
+}
+
+/** A correction there's nothing for: its name, and why in a few words ("none to fix, both sides run true"), after a tick
+ * when that's good news. The whole of why is in its balloon. */
+function NothingToFix({ name, tip, said, why, fine }: { name: string; tip: string; said: string | null; why: string | null; fine: boolean }) {
+  return (
+    <p className="flex min-h-5 items-start gap-2 text-xs leading-5 text-mute">
+      {fine && <Icon name="check" className="mt-0.5 size-4 shrink-0" />}
+      <span>
+        <Tip tip={tip} className={cx("font-medium", fine && "text-ink")}>{name}</Tip>{" "}
+        <span {...help(why, true)}>{said}</span>
+      </span>
+    </p>
   );
 }
 
@@ -173,15 +187,15 @@ function NumberField({ label, value, step, min, max, onCommit }: {
   label: string; value: number; step: number; min: number; max: number; onCommit: (v: number) => void;
 }) {
   return (
-    <label className="flex h-control items-stretch border border-ink text-xs">
+    <label className="flex items-center gap-2 text-xs">
       <input type="number" defaultValue={value} key={value} step={step} min={min} max={max}
         onBlur={(e) => {
           const v = Number(e.target.value);
           if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="tabular w-12 bg-panel px-1.5 text-right text-sm focus:bg-paper focus:outline-none" />
-      <span className="grid place-items-center border-l border-ink px-1.5 text-mute">{label}</span>
+        className="tabular h-control w-[58px] border border-ink bg-panel px-2 text-sm focus:bg-paper focus:outline-none" />
+      <span className="text-mute">{label}</span>
     </label>
   );
 }
@@ -209,11 +223,11 @@ function MarkedClicks({ plan, marking, onShow, onListen, onRemove }: {
     setOpen(!open);
   };
   return (
-    <div className="-mt-1 text-sm">
+    <div className="text-sm">
       <div className="flex items-center gap-2 text-mute">
         <button type="button" onClick={toggle} aria-expanded={open} {...help(MARKED_TIP)}
           className="flex items-center gap-1 hover:text-ink">
-          <span aria-hidden className={cx("inline-block w-2 transition-transform", open && "rotate-90")}>›</span>
+          <span aria-hidden>{open ? "▾" : "▸"}</span>
           {n} marked by hand
         </button>
         {slow && <Spinner />}

@@ -8,8 +8,8 @@ from .. import folders
 from ..catalogs import genres
 from ..inputs import format_time
 from ..rip import output
-from ..rip.plan import NO_WOW, Plan, relative
-from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS
+from ..rip.plan import NO_SPEED, Plan, relative
+from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, PRESETS, CleanSpec
 from .jobs import cover_url
 
 PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF
@@ -122,8 +122,12 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "eq": dataclasses.asdict(plan.options.eq) if plan.options.eq else None,
             "output": dataclasses.asdict(plan.options.output),
             "wow": {"on": plan.options.fix_wow, "sides": [r.side for r in plan.wow_sides()],
-                    "why": None if plan.wow_sides() else NO_WOW},
-            "speed": {"on": plan.options.fix_speed, "by": plan.speed_text(), "why": plan.speed_why()},
+                    "why": plan.wow_why(), "said": plan.wow_said(),
+                    "fine": not plan.wow_sides() and plan.wow_measured()},
+            "speed": {"on": plan.options.fix_speed, "by": plan.speed_text(), "why": plan.speed_why(),
+                      "said": plan.speed_said(), "fine": plan.speed_why() == NO_SPEED},
+            "levels": [{"level": name, **{k: getattr(CleanSpec(**preset), k) for k in ("derumble", "declick", "decrackle", "dehiss")}}
+                       for name, preset in (("none", {}), *PRESETS.items())],
         },
         "marks": [plain_mark(plan, m) for m in plan.marks],
     }

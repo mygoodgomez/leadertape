@@ -60,8 +60,99 @@ def test_cleanup_in_the_browser(server, page):
     shoot(page, "2c-review-cleanup")
 
 
+def test_the_cleanup_levels_in_the_browser(server, page):
+    """Off, Gentle, Normal and Strong, over the separate controls: one press sets each control as Settings' level would,
+    and is one step of undo. Changing one control lights none of them, and says only that it's your own mix; put back,
+    the level's lit again. Mono bass, the volume and the clicks marked by hand aren't part of a level."""
+    from playwright.sync_api import expect
+    from leadertape.sound.sound_types import PRESETS
+    plan_url = analysed(page, server)
+    clean = lambda: page.request.get(plan_url).json()["settings"]["clean"]
+    levels = page.get_by_role("radiogroup", name="Cleanup", exact=True)
+    lit = lambda: levels.get_by_role("radio", checked=True)
+    line = page.locator("#cleanup [aria-live=polite]")
+    clicks = page.get_by_role("combobox", name="Click repair")
+    expect(levels.get_by_role("radio")).to_have_text(["Off", "Gentle", "Normal", "Strong"])
+    expect(lit()).to_have_text("Off")
+    expect(line).to_have_text("The recording as it is.")
+    page.get_by_role("switch", name="Mono bass").click()
+    expect(page.get_by_role("switch", name="Mono bass")).to_have_attribute("aria-checked", "true", timeout=10_000)
+    for name, preset, says in (("Gentle", "light", "Loud clicks and turntable rumble."),
+                               ("Normal", "standard", "Clicks and turntable rumble."),
+                               ("Strong", "heavy", "Clicks, rumble, and a little crackle and hiss.")):
+        levels.get_by_role("radio", name=name).click()
+        expect(lit()).to_have_text(name, timeout=10_000)
+        expect(line).to_have_text(says)
+        nothing = {"derumble": False, "declick": None, "decrackle": None, "dehiss": None}
+        assert clean() == {**nothing, **PRESETS[preset], "mono_bass": 100.0, "tracks": None}
+    expect(clicks).to_have_text("Normal")
+    pick(page, clicks, "Strong")
+    expect(lit()).to_have_count(0, timeout=10_000)
+    expect(line).to_have_text("Your own mix.")
+    pick(page, clicks, "Normal")
+    expect(lit()).to_have_text("Strong", timeout=10_000)
+    pick(page, page.get_by_role("combobox", name="Volume"), "As recorded")
+    expect(page.get_by_role("combobox", name="Volume")).to_have_text("As recorded", timeout=10_000)
+    expect(lit()).to_have_text("Strong")
+    levels.get_by_role("radio", name="Off").click()
+    expect(lit()).to_have_text("Off", timeout=10_000)
+    assert clean() == {**nothing, "mono_bass": 100.0, "tracks": None}
+    page.keyboard.press("Meta+z")
+    expect(lit()).to_have_text("Strong", timeout=10_000)
+    assert clean() == {**nothing, **PRESETS["heavy"], "mono_bass": 100.0, "tracks": None}
+    # And one more: the volume, back to what it was.
+    page.keyboard.press("Meta+z")
+    expect(page.get_by_role("combobox", name="Volume")).to_have_text("Peak −1 dB", timeout=10_000)
+    expect(lit()).to_have_text("Strong")
+
+
+def test_the_spectrum_with_the_eq_off_in_the_browser(server, page):
+    """The EQ's graph has the spectrum of what's playing with the EQ off too, and is still until something plays. The
+    line under it says so."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    eq = page.locator("#eq")
+    expect(eq.get_by_role("switch", name="EQ")).to_have_attribute("aria-checked", "false")
+    expect(eq.get_by_text("Off. Play to see the spectrum.")).to_be_visible()
+    graph = lambda: eq.locator("canvas").evaluate("(c) => c.toDataURL()")
+    still = graph()
+    page.wait_for_timeout(300)
+    assert graph() == still
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(eq.get_by_text("Off. What's playing, as it is.")).to_be_visible(timeout=15_000)
+    page.wait_for_function("(was) => document.querySelector('#eq canvas').toDataURL() !== was", arg=still, timeout=10_000)
+    first = graph()
+    page.wait_for_function("(was) => document.querySelector('#eq canvas').toDataURL() !== was", arg=first, timeout=10_000)
+    page.keyboard.press("Space")
+
+
+@pytest.mark.looks("Review.tsx", "Output.tsx", "Shell.tsx", "frame.tsx")
+def test_the_output_is_level_with_the_action_bar_in_the_browser(server, page):
+    """The output's line is pinned at the inspector's foot, its top edge level with the action bar's, however far the
+    inspector is scrolled, with its fields open or not. What's made and the main button are on one line each."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    foot = page.locator("#output > button")
+    make = page.get_by_role("button", name="Make 2 MP3s")
+    inspector = page.get_by_role("complementary", name="Inspector")
+    for width, height in ((1320, 840), (1100, 700)):
+        resize(page, width, height)
+        bar = make.evaluate("(b) => { while (b && !b.classList.contains('border-t')) b = b.parentElement; return b.getBoundingClientRect().top; }")
+        for end in (0, 10_000):
+            inspector.evaluate("(a, y) => a.firstElementChild.scrollTo(0, y)", end)
+            assert foot.evaluate("(b) => b.parentElement.getBoundingClientRect().top") == bar, (width, end)
+            box = foot.bounding_box()
+            assert box["height"] == 52 and box["y"] + box["height"] == height, (width, end)
+        assert make.bounding_box()["height"] == 32, width
+        foot.click()
+        expect(foot).to_have_attribute("aria-expanded", "true")
+        box = foot.bounding_box()
+        assert box["y"] + box["height"] == height, width
+        foot.click()
+
+
 def test_the_wow_switch_in_the_browser(server, page):
-    """Wow can't be turned on, and its switch says why, until a side wobbles enough to need it; its name says what it
+    """Wow has no switch until a side wobbles enough to need it, only a line that says why; its name says what it
     does, either way. Then it can, and with it alone on there's something to hear on Cleaned (the stretch with the wow
     corrected)."""
     from playwright.sync_api import expect
@@ -69,21 +160,33 @@ def test_the_wow_switch_in_the_browser(server, page):
     plan_url = analysed(page, server)
     switch = page.get_by_role("switch", name="Wow", exact=True)
     cleaned = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Cleaned")
-    expect(switch).to_be_disabled()
-    expect(switch.locator("..")).to_have_attribute("aria-description", "No side of this recording wobbles enough to need correction.")
+    expect(switch).to_have_count(0)
+    line = page.locator("#cleanup p", has_text=re.compile(r"^Wow "))
+    expect(line).to_have_text("Wow couldn't be measured")
+    expect(line.locator("[data-icon=check]")).to_have_count(0)
+    expect(line.get_by_text("couldn't be measured")).to_have_attribute("aria-description", re.compile(r"^The wow couldn't be measured on every side: "))
     name = page.locator("[data-tip]", has_text=re.compile(r"^Wow$"))
     expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects off-centre wow: "))
     off = page.get_by_text("It's off.")
     cleaned.click()
     expect(off).to_be_visible()
-    # The TEST recording's tones are steady: the rip is given a side that wobbles ±1%, as if it had been measured.
+    # The TEST recording's tones are too few to tell from: the rip is given a side that runs true, as if it had been
+    # measured, which is good news; then one that wobbles ±1%.
     job_id = plan_url.split("/")[-2]
     jobs = live_jobs(server)
-    plan = jobs.plan(job_id)
-    plan.wow = [WowReading("", "33⅓", LAPS["33⅓"], [0.01] + [0.0] * 11, (0.0, plan.info["duration"]), (0.01, 0.01),
-                           17.2, 20.0, True, True)]
-    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
-    page.reload()
+
+    def wobbles(share, cents):
+        plan = jobs.plan(job_id)
+        plan.wow = [WowReading("", "33⅓", LAPS["33⅓"], [share] + [0.0] * 11, (0.0, plan.info["duration"]), (share, share),
+                               cents, 20.0, True, True)]
+        jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+        page.reload()
+    wobbles(0.0005, 0.9)
+    expect(line).to_have_text("Wow none to fix, it runs true")
+    expect(line.locator("[data-icon=check]")).to_be_visible()
+    expect(switch).to_have_count(0)
+    wobbles(0.01, 17.2)
+    expect(line).to_have_count(0)
     expect(switch).to_be_enabled()
     expect(switch.locator("..")).to_have_attribute("aria-description", re.compile(r"^Corrects the wow on the record\."))
     expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects off-centre wow: "))
@@ -103,23 +206,33 @@ def test_the_wow_switch_in_the_browser(server, page):
 
 
 def test_the_speed_switch_in_the_browser(server, page):
-    """Turntable speed can't be turned on, and its switch says why, with no locked groove measured; its name says what
-    it does, either way. Given a reading 0.42% fast it can, and says by how much; and the thing to check that the
+    """Turntable speed has no switch, only a line that says why, with no locked groove measured, or with a speed that was
+    right; its name says what it does, either way. Given a reading 0.42% fast it can, and says by how much; and the thing to check that the
     reading makes leads to it."""
     from playwright.sync_api import expect
     from leadertape.sound import speed as S
     plan_url = analysed(page, server)
     switch = page.get_by_role("switch", name="Turntable speed", exact=True)
-    expect(switch).to_be_disabled()
-    expect(switch.locator("..")).to_have_attribute("aria-description", re.compile(r"^No locked groove was recorded"))
+    expect(switch).to_have_count(0)
+    line = page.locator("#cleanup p", has_text=re.compile(r"^Turntable speed "))
+    expect(line).to_have_text("Turntable speed couldn't be measured")
+    expect(line.locator("[data-icon=check]")).to_have_count(0)
+    expect(line.get_by_text("couldn't be measured")).to_have_attribute("aria-description", re.compile(r"^No locked groove was recorded"))
     name = page.locator("[data-tip]", has_text=re.compile(r"^Turntable speed"))
     expect(name).to_have_attribute("data-tip", re.compile(r"^Corrects a turntable that ran a little fast or slow\. "))
     # The TEST recording has no locked groove: the rip is given a reading, as if one had been measured.
     job_id = plan_url.split("/")[-2]
     jobs = live_jobs(server)
     plan = jobs.plan(job_id)
-    r = S.SpeedReading("", "33⅓", S.TURNS["33⅓"] / 1.0042, 1.0042, 12, 0.00001, (56.0, 58.0), "Second",
-                       (0.0, plan.info["duration"]))
+    reading = lambda speed: S.SpeedReading("", "33⅓", S.TURNS["33⅓"] / speed, speed, 12, 0.00001, (56.0, 58.0), "Second",
+                                           (0.0, plan.info["duration"]))
+    plan.speed_readings = [reading(1.00023)]
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+    page.reload()
+    expect(line).to_have_text("Turntable speed right, within 0.03%")
+    expect(line.locator("[data-icon=check]")).to_be_visible()
+    expect(switch).to_have_count(0)
+    r = reading(1.0042)
     plan.speed_readings = [r]
     plan.report.warn(S.warning(r), "speed")
     jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
@@ -175,7 +288,7 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
         box, field = cleanup.bounding_box(), cleanup.get_by_label("Max limit dB").bounding_box()
         assert field["x"] + field["width"] <= box["x"] + box["width"], width
         assert two_lines(volume, lufs, cleanup.get_by_label("Max limit dB")), width
-        assert inspector.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
+        assert inspector.evaluate("(el) => el.firstElementChild.scrollWidth <= el.clientWidth"), width
         # Choosing Loudness doesn't move the page: the box is as tall, and the EQ where it was.
         assert box["height"] == tall[width] == tall[widths[0]], width
         assert eq_at() == eq_y[width], width

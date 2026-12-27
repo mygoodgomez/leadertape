@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { OutputSettings } from "./api";
-import { losslessRate, makesText } from "./makes";
+import { losslessRate, makesText, outputText, sameOutput } from "./makes";
 
 const out = { formats: ["mp3"], mp3: "320", bits: 24, rate: "max48" } as const satisfies Partial<OutputSettings>;
 
@@ -20,4 +20,18 @@ test.each([
   [88_200, 44_100], [176_400, 44_100], [96_000, 48_000], [192_000, 48_000],
 ])("up to 48 kHz, a recording at %d Hz makes files at %d", (recorded, made) => {
   expect(losslessRate("max48", recorded)).toBe(made);
+});
+
+const whole: OutputSettings = { formats: ["mp3"], mp3: "320", bits: 24, rate: "source", archive: false, level: "peak", name: "{artist} - {title}", folder: "{album}" };
+
+test("the line at the foot of the inspector says when there's a cue sheet too", () => {
+  expect(outputText(whole, 48_000)).toBe("MP3 · 320 kbps");
+  expect(outputText({ ...whole, archive: true }, 48_000)).toBe("MP3 · 320 kbps + cue sheet");
+});
+
+test("a rip's output is what new rips get, or it isn't: the volume doesn't count", () => {
+  expect(sameOutput(whole, { ...whole, level: "as-recorded" })).toBe(true);
+  for (const change of [{ archive: true }, { mp3: "v0" }, { name: "{title}" }] as Partial<OutputSettings>[]) {
+    expect(sameOutput(whole, { ...whole, ...change })).toBe(false);
+  }
 });

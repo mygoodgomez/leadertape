@@ -24,6 +24,7 @@ load it, so they import it themselves.
 
 import dataclasses
 import json
+import math
 import os
 import time
 import types
@@ -66,6 +67,8 @@ GAP_NEAR = 6.0           # a gap this near (s) to where the release has a track 
 GAP_LEVEL = -45.0        # the loudest a gap is (dBFS): louder, the tracks may run into each other (track_edges)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 NO_WOW = "No side of this recording wobbles enough to need correction."
+NO_WOW_READING = ("The wow couldn't be measured on every side: there was too little held music to tell from, or the music's "
+                  "own pitch moves got in the way.")
 NO_SPEED_READING = ("No locked groove was recorded that the turntable's speed could be measured from: let the needle "
                     "ride it for 15 seconds at the end of a side.")
 NO_SPEED = "The turntable's speed was right, to within 0.1%, so there's nothing to correct."
@@ -750,12 +753,29 @@ class Plan:
         """Correct the once-a-turn wow of the sides deep enough to need it, or don't. It can only be turned on when
         a side is."""
         if on and not self.wow_sides():
-            raise LeadertapeError(NO_WOW)
+            raise LeadertapeError(self.wow_why())
         self.options.fix_wow = on
 
     def wow_sides(self) -> list[WowReading]:
         """The sides whose wow is measured, trusted and deep enough to correct."""
         return [r for r in self.wow if r.fixable]
+
+    def wow_measured(self) -> bool:
+        """Whether every side's wow is known: steady, or with a reading that's trusted."""
+        return bool(self.sides) and all(s.wow and (s.wow.steady or s.wow.trusted) for s in self.sides)
+
+    def wow_why(self) -> str | None:
+        """Why there's no wow to correct, or None when there is."""
+        return None if self.wow_sides() else NO_WOW if self.wow_measured() else NO_WOW_READING
+
+    def wow_said(self) -> str | None:
+        """The same in a few words, to go after "Wow"."""
+        if self.wow_sides():
+            return None
+        if not self.wow_measured():
+            return "couldn't be measured"
+        n = len(self.sides)
+        return "none to fix, " + ("it runs true" if n == 1 else "both sides run true" if n == 2 else f"all {n} sides run true")
 
     def wow_of(self, index: int) -> WowReading | None:
         """The reading of the side track `index` is on."""
@@ -807,6 +827,14 @@ class Plan:
         if not any(r.fixable for r in self.speed_readings):
             return NO_SPEED
         return None
+
+    def speed_said(self) -> str | None:
+        """The same in a few words, to go after "Turntable speed": "right, within 0.03%"."""
+        why = self.speed_why()
+        if why == NO_SPEED:
+            most = max(abs(r.error) for r in self.speed_readings) * 100
+            return f"right, within {max(math.ceil(most * 100 - 1e-6) / 100, 0.01):.2f}%"
+        return why and ("wrong: record it again" if why == WRONG_SPEED else "couldn't be measured")
 
     def speed_text(self) -> str | None:
         """What the correction corrects by, as the switch says it: "+0.42%", or per side when the sides disagree
