@@ -28,7 +28,6 @@ import json
 import math
 import os
 import time
-import types
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -40,7 +39,7 @@ from ..inputs import format_time
 from ..sound.sound_types import (FAULTS, MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, Fault, LoudSpec, Marked, NoiseMap,
                                  Segment, SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, fix_stages,
                                  signed_speed, speed_mismatch)
-from . import migrate, output
+from . import as_json, migrate, output
 from .output import OutputSpec
 
 if typing.TYPE_CHECKING:
@@ -68,6 +67,8 @@ GAP_NEAR = 6.0           # a gap this near (s) to where the release has a track 
 GAP_LEVEL = -45.0        # the loudest a gap is (dBFS): louder, the tracks may run into each other (track_edges)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 NO_WOW = "No side of this recording wobbles enough to need correction."
+NO_WOW_TO_FIX = ("No side wobbles enough to need correcting, so the files are made as recorded, without the "
+                 "off-centre wow correction.")
 NO_WOW_READING = ("The wow couldn't be measured on every side: there was too little held music to tell from, or the music's "
                   "own pitch moves got in the way.")
 NO_SPEED_READING = ("No locked groove was recorded that the turntable's speed could be measured from: let the needle "
@@ -961,15 +962,15 @@ class Plan:
         measured, derived = [], []
         for place, c in enumerate(self.report.checks):    # (whether a track is cut off follows its edges)
             if c.kind == "cut_off":
-                derived.append({"place": place, **_dump(c)})
+                derived.append({"place": place, **as_json.dump(c)})
             else:
                 measured.append(c)
-        options = _dump(self.options)
+        options = as_json.dump(self.options)
         del options["audio"]                              # (the recording's)
         if self.options.clean and self.options.clean.tracks is not None:
             options["clean"]["tracks"] = [it.id for n, it in enumerate(self.items, 1) if n in self.options.clean.tracks]
         trims = {it.id: {"start": it.trim_in, "end": it.trim_out} for it in self.items}
-        return _dump({
+        return as_json.dump({
             "version": migrate.PLAN_VERSION,
             "measured": {
                 "started": self.started, "date": self.date, "recordings": self.recordings,
@@ -1019,35 +1020,35 @@ class Plan:
         d = migrate.upgrade(d, migrate.PLAN_VERSION, migrate.PLAN, "rip",    # (a rip, as the person knows it)
                             migrate.PLAN_OLDEST)
         measured, decided, derived, made = d["measured"], d["decided"], d["derived"], d["made"]
-        recordings = _load(list[Recording], measured["recordings"])
-        found = _load(dict[str, Release], measured["releases"])
+        recordings = as_json.load(list[Recording], measured["recordings"])
+        found = as_json.load(dict[str, Release], measured["releases"])
         items = []
         for row in measured["tracks"]:
             trim = decided["trims"].get(row["id"], {})
-            it = _load(Item, {**row, "segment": derived["segments"].get(row["id"]), "trim_in": trim.get("start"),
+            it = as_json.load(Item, {**row, "segment": derived["segments"].get(row["id"]), "trim_in": trim.get("start"),
                               "trim_out": trim.get("end"), "tags": decided["tags"].get(row["id"], {}),
                               "make": decided["make"].get(row["id"], True),
                               **(made["tracks"].get(row["id"], {}) if made else {})})
             if row["release_track"] is not None:
                 it.track = found[it.release_id].tracks[row["release_track"]]
             items.append(it)
-        options = _load(Options, {**decided["options"], "audio": recordings[0].path})
+        options = as_json.load(Options, {**decided["options"], "audio": recordings[0].path})
         if (clean := options.clean) and clean.tracks is not None:            # (0: none of the tracks there are)
             clean.tracks = {n for n, it in enumerate(items, 1) if it.id in clean.tracks} or {0}
-        report = Report(checks=_load(list[Check], measured["checks"]), notes=measured["notes"], chain=derived["chain"],
+        report = Report(checks=as_json.load(list[Check], measured["checks"]), notes=measured["notes"], chain=derived["chain"],
                         cleanup_notes=derived["cleanup_notes"], settled=set(decided["settled"]))
         for c in derived["cut_off"]:
-            report.checks.insert(c["place"], _load(Check, c))
-        result = _load(Report, made["report"]) if made else None
+            report.checks.insert(c["place"], as_json.load(Check, c))
+        result = as_json.load(Report, made["report"]) if made else None
         if result:
             result.settled = report.settled
         return cls(recordings=recordings, date=measured["date"], options=options, items=items, found=found,
-                   report=report, unrecorded=measured["unrecorded"], stages=_load(list[Stage], derived["stages"]),
-                   gap=_load(tuple[float, float], derived["gap"]), sides=_load(list[Side], measured["sides"]),
-                   faults=_load(list[Fault], measured["faults"]),
-                   overrides=_load(dict[str, float], decided["splits"]),
+                   report=report, unrecorded=measured["unrecorded"], stages=as_json.load(list[Stage], derived["stages"]),
+                   gap=as_json.load(tuple[float, float], derived["gap"]), sides=as_json.load(list[Side], measured["sides"]),
+                   faults=as_json.load(list[Fault], measured["faults"]),
+                   overrides=as_json.load(dict[str, float], decided["splits"]),
                    release_edits={key: e for key, e in decided["releases"].items() if key in found}, result=result,
-                   noise=_load(NoiseMap, derived["noise"]), marks=_load(list[Mark], decided["marks"]),
+                   noise=as_json.load(NoiseMap, derived["noise"]), marks=as_json.load(list[Mark], decided["marks"]),
                    started=measured["started"])
 
     def save(self, path: Path) -> None:
@@ -1074,49 +1075,3 @@ def mark_time(t: float) -> str:
 def relative(path: Path, root: Path) -> str:
     """`path` from `root`, if it's in it (as the page and the splits show a made file), else whole."""
     return str(path.relative_to(root)) if root in path.parents else str(path)
-
-
-# --- JSON for dataclasses ---------------------------------------------------------------------------
-
-def _dump(v):
-    if dataclasses.is_dataclass(v) and not isinstance(v, type):
-        return {f.name: _dump(getattr(v, f.name)) for f in dataclasses.fields(v)}
-    if isinstance(v, Path):
-        return str(v)
-    if isinstance(v, dict):
-        return {str(k): _dump(x) for k, x in v.items()}
-    if isinstance(v, (set, frozenset)):
-        return sorted(_dump(x) for x in v)
-    if isinstance(v, (list, tuple)):
-        return [_dump(x) for x in v]
-    if hasattr(v, "dtype"):         # numpy's, so it's loaded: an array isn't saved, and a number is as Python's own
-        import numpy as np
-        return None if isinstance(v, np.ndarray) else v.item()
-    return v
-
-
-def _load(tp, v):
-    if v is None:
-        return None
-    origin, args = typing.get_origin(tp), typing.get_args(tp)
-    if origin in (typing.Union, types.UnionType):
-        real = [a for a in args if a is not type(None)]
-        return _load(real[0], v) if len(real) == 1 else v
-    if origin is list:
-        return [_load(args[0], x) for x in v]
-    if origin in (set, frozenset):
-        return set(_load(args[0], x) for x in v)
-    if origin is tuple:
-        return tuple(_load(args[min(i, len(args) - 1)], x) for i, x in enumerate(v))
-    if origin is dict:
-        kt, vt = args
-        return {(int(k) if kt is int else float(k) if kt is float else k): _load(vt, x) for k, x in v.items()}
-    if tp is Path:
-        return Path(v)
-    if dataclasses.is_dataclass(tp):
-        hints = typing.get_type_hints(tp)
-        return tp(**{f.name: _load(hints[f.name], v[f.name])
-                     for f in dataclasses.fields(tp) if f.init and f.name in v})
-    if tp is float and isinstance(v, int):
-        return float(v)
-    return v
