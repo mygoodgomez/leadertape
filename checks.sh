@@ -203,8 +203,10 @@ beside() {   # name, command...: started, to run beside the rest; `gather` waits
   NAMES[n]=$name
   shift
   COMMANDS[n]="$*"
+  rm -f "$WORK/step$n.code"               # an earlier step's of the same number: how this one went is only its own to say
   set -m                                  # a process group of its own, so it can be stopped whole, and gets Ctrl-C
-  ( "$@"; code=$?; echo "$code" > "$WORK/step$n.code"; exit $code ) > "$WORK/step$n.log" 2>&1 < /dev/null &
+  # (`||`: with set -e, one that fails would end this before it's written.)
+  ( code=0; "$@" || code=$?; echo "$code" > "$WORK/step$n.code"; exit $code ) > "$WORK/step$n.log" 2>&1 < /dev/null &
   STEPS[n]=$!
   set +m
   echo "   $(took)  started: $name"
