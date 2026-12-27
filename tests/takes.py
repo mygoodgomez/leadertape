@@ -191,3 +191,13 @@ def locked_groove(secs, lap, sr=SR, seed=7, places=(0.13, 0.41, 0.77), level=0.0
     if hum:
         x += hum * GROOVE * np.sqrt(2) * sum(np.sin(2 * np.pi * 60 * h * t + h) / h for h in (1, 2, 3, 5, 7))
     return x
+
+
+def big_pop(sr, seed):
+    """A pop from a scratch, 1.6 ms long: big swings either way, then a noisy tail that dies away."""
+    rng = np.random.default_rng(seed)
+    n = int(1.6e-3 * sr)
+    w = 0.03 * np.exp(-np.arange(n) / sr / 0.53e-3) * rng.normal(0, 1, n)
+    head = np.repeat([-0.06, -0.24, -0.1, 0.2, 0.05, 0.07], max(1, round(sr / 48000)))
+    w[:len(head)] += head
+    return w

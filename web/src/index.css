@@ -45,6 +45,7 @@
   --mute: #8e8e8c;
   --faint: #6a6a68;
   --line: #323231;
+  --line-strong: var(--faint);
   --dot: rgb(255 255 255 / 0.09);
   --dot-loud: rgb(255 255 255 / 0.1728);
   --accent: #ff5a1a;

@@ -587,7 +587,8 @@ def test_a_marked_click_is_repaired_in_the_stretches_it_is_in(tmp_path):
     else, and is named for it, so it's made again (and only it) when the marks change; a stretch without it is
     the recording as it is. The report says how many were cleaned."""
     from leadertape.sound.cleanup import clicks
-    from test_clicks import big_pop, tone_and_noise
+    from takes import big_pop
+    from test_clicks import tone_and_noise
     sr = 48000
     x = 0.3 * tone_and_noise(sr, 12.0, seed=2)
     pop = big_pop(sr, 2)
