@@ -98,6 +98,8 @@ cleanup() {
   rm -rf "$T"
 }
 trap cleanup EXIT
+# What stopped it, when it wasn't refused: some of what it runs says nothing when it fails (hdiutil -quiet).
+trap 'printf "\nStopped at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 started=$(date +%s)
 case $KIND in

@@ -9,7 +9,7 @@ from leadertape.server.app import create_app
 
 from conftest import offline
 from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, analysed, cursor, files_box, live_jobs,
-                 made, made_seen, resize, serve, shoot, tail_at, until)
+                 made, made_seen, resize, serve, shoot, tail_at, until, until_listening)
 
 
 @pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "ReviewTracks.tsx", "ReviewChecks.tsx", "Record.tsx", "RecordParts.tsx",
@@ -22,6 +22,7 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     resize(page, 1320, 840)
     page.goto(server)
     record = page.get_by_role("button", name="Record", exact=True)
+    until_listening(page, server)
     expect(record).to_be_enabled()
     for clickable in (record, page.get_by_role("button", name="Choose a file"), page.get_by_role("link", name="Rips"),
                       page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="How to type them")):
@@ -157,6 +158,7 @@ def test_nothing_dark_is_on_orange_in_the_browser(server, page):
     from playwright.sync_api import expect
     page.goto(server)
     record = page.get_by_role("button", name="Record", exact=True)
+    until_listening(page, server)
     expect(record).to_be_enabled()
     expect(record).to_have_css("background-color", ACCENT)
     seen = page.evaluate(ON_ACCENT, ACCENT)
@@ -272,6 +274,7 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     page.goto(server)
     balloon = page.get_by_role("tooltip")
     record = page.get_by_role("button", name="Record", exact=True)
+    until_listening(page, server)
     expect(record).to_be_enabled()
     expect(page.locator("[title]")).to_have_count(0)
     # Greyed out by release info that can't be read: its wrapper says why, after a button's wait. (A typed list: one

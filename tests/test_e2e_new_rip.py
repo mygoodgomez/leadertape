@@ -9,7 +9,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import make_recording, offline
-from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, choose, cursor,
+from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, cursor,
                  files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle)
 
 
@@ -616,8 +616,9 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
     lines = lambda: (box.bounding_box()["height"] - one) / line + 1           # noqa: E731  (how many lines it shows)
     assert one < 2 * line
-    glass, at = page.locator('[data-icon="search"]').bounding_box(), box.bounding_box()
-    assert abs(glass["y"] + glass["height"] / 2 - (at["y"] + at["height"] / 2)) < 1      # the magnifier, centred on it
+    # The magnifier, centred on it. (Both measured at once: the page moves as the interface is found, above.)
+    middle = "(el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; }"
+    assert abs(box.evaluate(f"(box) => ({middle})(document.querySelector('[data-icon=search]')) - ({middle})(box)")) < 1
     box.fill("\n".join(f"line {i}" for i in range(3)))
     assert round(lines(), 1) == 3
     box.fill("\n".join(f"line {i}" for i in range(10)))
@@ -734,7 +735,7 @@ def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server,
     link = "https://www.discogs.com/release/1-Halden-Ross-Night-Shift-EP"
     card = page.get_by_text("Ferric Records // FER004 // 2019")
     expect(card).to_be_visible()
-    at = card.bounding_box()
+    at = at_rest(card)
     kept = lambda: page.request.get(f"{server}api/jobs/{job}/tracklist").json()["text"]                    # noqa: E731
     page.wait_for_timeout(7_000)                                  # past the next time it's asked for
     assert kept().strip() == link

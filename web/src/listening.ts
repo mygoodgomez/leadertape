@@ -18,8 +18,13 @@ export function checkIsOn(status: RecordStatus, dev: InputDevice): boolean {
   return status.device === dev.name && status.rate === dev.default_rate && status.channels === Math.min(2, dev.channels);
 }
 
-/** A check that stops by itself sooner than this after it started isn't started again by itself (see the top). */
-const STEADY_MS = 5000;
+const STEADY_S = 5;
+
+/** Whether the check that's over stopped by itself straight away: with less than STEADY_S of the interface heard, however
+ * long it took to start (a process of its own, slow to on a busy Mac). It isn't started again by itself (see the top). */
+export function stoppedAtOnce(status: Pick<RecordStatus, "error" | "seconds">): boolean {
+  return status.error !== null && status.seconds < STEADY_S;
+}
 
 export interface Listening {
   /** Whether the check running is this page's, on its interface: its meter and advice are to be shown. */
@@ -43,7 +48,6 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const startedFor = useRef<string | null>(null);    // the choice this page last started (or took over) a check for
-  const startedAt = useRef(0);
   const mine = useRef(false);                        // whether this page stops the check when it goes
   const starting = useRef<Promise<void> | null>(null);
   const stopping = useRef(false);                    // asked to stop, and not yet heard to be stopping
@@ -106,7 +110,6 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
       } else if (checkIsOn(status, dev)) {             // found running, on this interface: taken over
         mine.current = true;
         startedFor.current = key;
-        startedAt.current = Date.now();
       } else if (document.hasFocus()) {
         stopIt();                                      // on another: the window in use has its own
       }
@@ -118,13 +121,12 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
       // or it stopped by itself (saying why). It starts again, unless it stopped by itself straight away, which
       // would only happen again.
       mine.current = false;
-      if (status.error && Date.now() - startedAt.current < STEADY_MS) {
+      if (stoppedAtOnce(status)) {
         setError(status.error);
         return;
       }
     }
     startedFor.current = key;
-    startedAt.current = Date.now();
     mine.current = true;
     setPending(true);
     starting.current = api.record({
