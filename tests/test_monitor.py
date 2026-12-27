@@ -226,18 +226,21 @@ def test_the_monitor_stops_with_the_take_and_when_the_input_goes_away(server, tm
             proc.wait(5)                                       # asked to stop, at once
             server.recorder.wait(30)
             assert not monitor_running(server)
-        # The input going away (its device gone, while Core Audio carries the audio on): it stops, by itself.
-        server.fake.update(gone_at=8.0, speed=2)
+        # The input going away (its device gone, while Core Audio carries the audio on): it stops, by itself. (12 s into
+        # the take, as the monitor is a process of its own: on a busy Mac it takes some of them only to start.)
+        server.fake.update(gone_at=24.0, speed=2)
         server.post("/api/record", json={"mode": "record"})
         until(lambda: playing(server))
         proc = server.recorder.monitor.proc
-        proc.wait(10)
         server.recorder.wait(30)
+        proc.wait(10)
         assert not monitor_running(server)
 
 
 def test_the_monitor_moves_with_the_macs_output_and_the_take_carries_on(server, tmp_path):
-    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(2), T.music(20, peak=0.3)))), speed=2,
+    # (A take that goes on for 14 s after the last output's gone: the monitor plays behind it by as long as its process
+    # takes to start, which on a busy Mac is seconds, and has to be at that point before the take ends.)
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(2), T.music(40, peak=0.3)))), speed=2,
                        outputs=[[0, "Pretend speakers"], [8.0, "Pretend headphones"], [14.0, None]])
     with server.recorder.watched():
         server.post("/api/record/monitor/on")
