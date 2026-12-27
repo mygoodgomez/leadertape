@@ -647,6 +647,30 @@ def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, p
     expect(find).to_be_enabled()
 
 
+def test_a_menu_opened_with_the_keys_keeps_its_place_in_the_browser(server, page):
+    """A menu that opens under a pointer that's only resting there stays on the choice made, so Return can't pick another.
+    It follows the pointer once it moves."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(server)
+    volume = page.get_by_role("region", name="This rip will make").get_by_role("combobox", name="Volume")
+    volume.click()
+    menu = page.get_by_role("listbox", name="Volume")
+    first = menu.get_attribute("aria-activedescendant")
+    last = menu.get_by_role("option").last
+    expect(last).to_have_attribute("aria-selected", "false")
+    under, there = last.bounding_box(), last.get_attribute("id")
+    page.keyboard.press("Escape")
+    page.mouse.move(under["x"] + 30, under["y"] + under["height"] / 2)       # over where the last choice will be
+    volume.focus()
+    page.keyboard.press("ArrowDown")
+    expect(menu).to_be_visible()
+    page.wait_for_timeout(500)
+    expect(menu).to_have_attribute("aria-activedescendant", first)
+    page.mouse.move(under["x"] + 34, under["y"] + under["height"] / 2)
+    expect(menu).to_have_attribute("aria-activedescendant", there)
+
+
 def test_what_a_new_rip_will_make_in_the_browser(server, tmp_path, page):
     """The strip at New rip's foot: a choice is for this rip only. It goes with a file, Settings stays as it was, and the
     next New rip starts from Settings again. A menu opens over the strip, says what each choice does, and is worked with

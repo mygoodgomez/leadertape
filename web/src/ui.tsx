@@ -1027,6 +1027,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const rested = useRef("");                             // where the pointer last was over the list
   const chosen = options.findIndex((o) => o.value === value);
   useEffect(() => {
     if (!open) return;
@@ -1098,12 +1099,15 @@ export function Select<T extends string | number>({ label, value, options, onCha
       </button>
       {open && (
         <ul ref={list} id={id} role="listbox" aria-label={label} tabIndex={-1} onKeyDown={onListKey}
+          onPointerEnter={(e) => { rested.current = `${e.clientX} ${e.clientY}`; }}
+          onPointerMove={(e) => { rested.current = `${e.clientX} ${e.clientY}`; }}
           aria-activedescendant={options.length ? `${id}-${at}` : undefined}
           className={cx("absolute z-30 w-max max-w-[min(26rem,80vw)] min-w-full overflow-y-auto border border-ink bg-panel outline-none",
             cell ? "bottom-full -left-px max-h-96" : "top-full left-0 max-h-64 py-1 shadow-[2px_2px_0_var(--ink)]")}>
           {options.map((o, i) => (
             <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
-              onPointerEnter={() => setAt(i)} onClick={() => pick(i)}
+              // (Only when it moves: a list opened or scrolled with the keys, under a pointer resting there, keeps its place.)
+              onPointerMove={(e) => { if (`${e.clientX} ${e.clientY}` !== rested.current) setAt(i); }} onClick={() => pick(i)}
               className={cx("flex items-start gap-1.5 pr-3 pl-2 text-sm", cell ? "py-2 [&+&]:border-t [&+&]:border-line" : "py-1.5",
                 i === at && "bg-hover")}>
               <span className="w-4 shrink-0">{i === chosen && <Icon name="check" className="size-3.5 translate-y-0.5" />}</span>
