@@ -4,6 +4,7 @@
 // across the dots.
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { unchecked, uncheckedText } from "./checks";
 import { doneBefore, lastRun, rowsOf, stoppedWords, timeLeft, type Row } from "./progress";
 import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
 import { MeterBars, useMeter, type Bands } from "./Meter";
@@ -14,7 +15,7 @@ import { useReducedMotion } from "./Ticker";
 import { filesText } from "./tracks";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host, useHostEvent } from "./host";
-import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, Stripes, colours, cx, duration, num, pathText, size, help, useMenu } from "./ui";
+import { Button, Callout, Chip, Icon, LineBar, Note, PathButton, PathLine, ProgressBar, Section, Spinner, colours, cx, duration, help, num, size, useMenu } from "./ui";
 
 /** What's being done to the track being cleaned, in a few words: "clicks, rumble, hiss". */
 function cleaning(plan: Plan): string {
@@ -137,8 +138,6 @@ function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined, ban
   return useMeter(a && bands, sounding);
 }
 
-const LINE = "flex min-h-10 items-center gap-3 py-1.5";
-
 /** The make, a track at a time: while the files are made, and as it was left when it stopped. Made tracks can be played
  * while the rest are made. Stopped by the person, it's the files as they are, with no bar: nothing's under way, and
  * nothing went wrong. */
@@ -256,11 +255,11 @@ const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".
 const FLOURISH_FIRST_MS = 150;          // from the success screen appearing to its first flourish
 const FLOURISH_EVERY_MS = 5000;         // and again, while it's up
 
-/** Over Done's files: the check in an ink square, "MP3s made" and what was made ("2 MP3s // 0:56 // 2 MB"),
- * hairlines to the right. From the check, a flourish runs out across the dots (Paper.tsx), one of the five picked
- * when this appears, the same one again every five seconds from wherever the check is then, until it goes. None
- * under Reduce motion. */
-function Made({ plan }: { plan: Plan }) {
+/** Over Done's files: the check in an ink square, what was made ("4 MP3s made", "24:12 // 58 MB"), and at the right the
+ * folder it's in (one for each release, with several), which shows it in the Finder. From the check, a flourish runs out
+ * across the dots (Paper.tsx), one of the five picked when this appears, the same one again every five seconds from
+ * wherever the check is then, until it goes. None under Reduce motion. */
+function Made({ plan, onReveal }: { plan: Plan; onReveal: (file?: string) => void }) {
   const check = useRef<HTMLSpanElement>(null);
   const reduced = useReducedMotion();
   const [kind] = useState(pickFlourish);
@@ -286,41 +285,40 @@ function Made({ plan }: { plan: Plan }) {
   const bytes = made.reduce((sum, t) => sum + t.size, 0);
   return (
     <div className="mt-6 flex min-w-0 items-center gap-4">
-      <span ref={check} className="grid size-12 shrink-0 place-items-center bg-ink text-paper">
-        <Icon name="check" className="size-7" />
+      <span ref={check} className="grid size-[42px] shrink-0 place-items-center bg-ink text-paper">
+        <Icon name="check" className="size-6" />
       </span>
       <div className="min-w-0 shrink-0">
-        <h2 className="text-lg">{plan.files_word[0].toUpperCase() + plan.files_word.slice(1)} made</h2>
-        <p className="tabular mt-0.5 text-sm text-mute">
-          {[filesText(made, plan.settings.output.formats.length, plan.files_word), duration(length), bytes ? size(bytes) : null].filter(Boolean).join(" // ")}
-        </p>
+        <h2 className="text-lg font-bold">{filesText(made, plan.settings.output.formats.length, plan.files_word)} made</h2>
+        <p className="tabular text-sm text-mute">{[duration(length), bytes ? size(bytes) : null].filter(Boolean).join(" // ")}</p>
       </div>
-      <Stripes />
+      <div className="flex min-w-0 flex-1 flex-col items-end gap-1 text-sm">
+        {plan.folders.map((f) => (
+          <PathButton key={f.path} path={f.path} onShow={() => onReveal(f.file ?? undefined)} className="max-w-full" />
+        ))}
+      </div>
     </div>
   );
 }
 
-/** Done: a row per file (play, its number, its name, how long and how loud), the folder they're in and what
- * was kept beside them; then what the report has to say, if anything. Playing a file opens its row on the
- * file's waveform, to see where it's got to and move about in it; Space plays and pauses the open one.
- * `onReveal`: show a file in the Finder (the one named, or the first): pressing the folder line, or "Show in
- * Finder" in a row's menu (its "More" button, or a right-click on it). */
-export function FilesBox({ job, plan, onReport, onReveal }: {
-  job: Job; plan: Plan; onReport: () => void; onReveal: (file?: string) => void;
+/** Done: what was made and the folder it's in; a row per file (play, its number, its name, how long and how loud); then
+ * what went through unchecked, if anything did. Playing a file opens its row on the file's waveform, to see where it's
+ * got to and move about in it; Space plays and pauses the open one. `onReveal`: show a file in the Finder (the one
+ * named, or the first): pressing a folder, or "Show in Finder" in a row's menu (its "More" button, or a right-click on
+ * it). `onShow`: what "Show files" does. */
+export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
+  job: Job; plan: Plan; onReveal: (file?: string) => void; onShow: () => void; onReview: () => void;
 }) {
-  // In the Mac app, File › Show in Finder is there while this is: it does what the folder line does.
+  // In the Mac app, File › Show in Finder is there while this is: it does what "Show files" does.
   useEffect(() => {
     host.menus({ showInFinder: true });
     return () => host.menus({ showInFinder: false });
   }, []);
-  useHostEvent("showInFinder", () => onReveal(plan.folders.at(-1)?.file ?? undefined));   // (the last folder's, as below)
+  useHostEvent("showInFinder", onShow);
   const player = useFilePlayer();
   const formats = plan.settings.output.formats;
   const tracks = plan.tracks.filter((t) => t.make);
-  const n = tracks.length;
-  const last = plan.folders.at(-1)!;
-  const bytes = tracks.reduce((sum, t) => sum + t.size, 0);
-  const count = formats.length === 1 ? `${n} file${n === 1 ? "" : "s"}` : `${n} tracks × ${formats.length} formats`;
+  const things = unchecked(plan);
   const open = tracks.find((t) => t.file && t.file === player.open);
   const play = (file: string) => player.toggle(file, api.fileUrl(job.id, file));
   // Made again under other names: the file that was open isn't one any more.
@@ -339,25 +337,23 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  const aside = [count, bytes ? size(bytes) : null].filter(Boolean).join(" // ");
   return (
     <>
-      <Made plan={plan} />
-      <Section title="Files" aside={<span className="tabular">{aside}</span>} className="mt-5">
-        <ol className="border-t border-line">
+      <Made plan={plan} onReveal={onReveal} />
+      <Section title="Files" className="mt-[18px]" bodyClassName="px-[18px] py-1">
+        <ol>
           {tracks.map((t) => {
             const stem = t.file ? t.file.replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
             const names = formats.length === 1 && t.file ? t.file : `${stem} ${formats.map((f) => EXTENSIONS[f] ?? f).join(" ")}`;
             const opened = t === open;
             return (
-              <FileRow key={t.index} title={t.title} file={t.file} onReveal={onReveal} className={cx(opened && "pb-3")}
-                lineClassName={cx(opened && "font-bold")} line={<>
-                  {t.file ? <PlayButton playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} bands={player.bands} />
-                    : <span aria-hidden className="size-7 shrink-0" />}
-                  <span className="tabular w-8 shrink-0 font-normal text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
-                  <span className="min-w-0 flex-1 truncate" {...help(names)}>{names}</span>
-                  <span className={cx("tabular w-16 shrink-0 text-right", !opened && "text-ink-2")}>{t.length_text}</span>
-                  <span className={cx("tabular w-28 shrink-0 text-right", !opened && "text-ink-2")}>
+              <FileRow key={t.index} title={t.title} file={t.file} onReveal={onReveal} className={cx(opened && "pb-3")} line={<>
+                  {t.file ? <PlayButton beside playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} bands={player.bands} />
+                    : <span aria-hidden className="size-small shrink-0" />}
+                  <span className="tabular w-6 shrink-0 text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium" {...help(names)}>{names}</span>
+                  <span className="tabular shrink-0 text-right">{t.length_text}</span>
+                  <span className="tabular min-w-[5.5rem] shrink-0 text-right text-mute">
                     {!t.file ? <span className="text-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                   </span>
                 </>}
@@ -368,50 +364,45 @@ export function FilesBox({ job, plan, onReport, onReveal }: {
             );
           })}
         </ol>
-        {/* A folder for each release, with several: each shows the first of its files. */}
-        {plan.folders.slice(0, -1).map((f) => (
-          <p key={f.path} className="mt-3 -mb-1.5 flex min-w-0 text-sm">
-            <PathButton path={f.path} onShow={() => onReveal(f.file ?? undefined)} className="max-w-full shrink" />
+        {plan.settings.output.archive && job.recording && (
+          <p className="flex min-w-0 items-baseline border-t border-line py-2.5 text-sm" {...help(folderOf(job.recording))}>
+            <span className="shrink-0 whitespace-pre text-mute">Cue sheet in </span><PathLine path={folderOf(job.recording)} />
           </p>
-        ))}
-        <p className="mt-3 flex min-w-0 items-center gap-2 text-sm">
-          <PathButton path={last.path} onShow={() => onReveal(last.file ?? undefined)} className="max-w-full shrink" />
-          {plan.settings.output.archive && job.recording && (
-            <span className="min-w-0 shrink-[2] truncate text-mute" {...help(folderOf(job.recording))}>
-              // cue sheet in {pathText(folderOf(job.recording))}
-            </span>
-          )}
-        </p>
+        )}
         {player.element}
       </Section>
-      <ReportNote job={job} onReport={onReport} />
+      {things.length > 0 && (
+        <div className="mt-[18px]">
+          <Callout kind="plain" title={`${things.length} ${things.length === 1 ? "thing" : "things"} went through unchecked.`}
+            actions={<Button variant="quiet" onClick={onReview}>Back to review</Button>}>{uncheckedText(things)}</Callout>
+        </div>
+      )}
     </>
   );
 }
 
-/** One of Done's files: its line, and under it (`below`) its waveform while it's open. With a file, a "More"
- * button (⋯) at the line's end, shown under the pointer or with the keyboard in the row, as Delete is on Rips,
- * opens its menu; so does a right-click anywhere on the row. */
-function FileRow({ title, file, onReveal, line, below, className, lineClassName }: {
+/** One of Done's files: its line, and under it (`below`) its waveform while it's open. With a file, the "More" button
+ * (⋯) at the line's end opens its menu; so does a right-click anywhere on the row. */
+function FileRow({ title, file, onReveal, line, below, className }: {
   title: string; file: string | null; onReveal: (file?: string) => void; line: React.ReactNode; below?: React.ReactNode;
-  className?: string; lineClassName?: string;
+  className?: string;
 }) {
   const menu = useMenu(`“${title}”`, file ? [{ label: "Show in Finder", run: () => onReveal(file) }] : []);
   const has = !!file;
   return (
-    <li className={cx("group/row border-b border-line text-sm", className)}
+    <li className={cx("border-b border-line text-sm last:border-b-0", className)}
       onContextMenu={has ? menu.onContextMenu : undefined}>
-      <div className={cx(LINE, lineClassName)}>
+      <div className="flex min-h-[44px] items-center gap-3 py-1.5">
         {line}
-        {has && (
-          <span className={cx("w-7 shrink-0", !menu.open && "invisible group-focus-within/row:visible group-hover/row:visible")}>
+        <span className="w-small shrink-0">
+          {has && (
             <button {...menu.button} aria-label={`More for “${title}”`} {...help("More")}
-              className={cx("grid size-7 place-items-center border transition-colors",
-                menu.open ? "border-ink bg-ink text-paper" : "border-transparent text-ink-2 hover:border-ink hover:text-ink")}>
+              className={cx("grid size-small place-items-center border transition-colors",
+                menu.open ? "border-ink bg-ink text-paper" : "border-transparent hover:border-ink")}>
               <Icon name="more" />
             </button>
-          </span>
-        )}
+          )}
+        </span>
       </div>
       {below}
       {menu.element}
@@ -421,9 +412,8 @@ function FileRow({ title, file, onReveal, line, below, className, lineClassName 
 
 const WAVE_H = 56;
 
-/** The open file's waveform (drawn as the review draws the recording's), the part played
- * tinted and an accent line where it's got to (gone once it's played out), with "2:21 / 6:09" beside it. Click or drag in it to move; the
- * arrow keys move 5 seconds. */
+/** The open file's waveform (drawn as the review draws the recording's), an accent line where it's got to (gone once it's
+ * played out), and "2:21 / 6:09" beside it. Click or drag in it to move; the arrow keys move 5 seconds. */
 function FileWave({ jobId, file, title, length, audio, onSeek }: {
   jobId: string; file: string; title: string; length: number;
   audio: React.RefObject<HTMLAudioElement | null>; onSeek: (t: number) => void;
@@ -432,8 +422,6 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const playedCanvas = useRef<HTMLCanvasElement>(null);
-  const played = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const [peaks, setPeaks] = useState<Peaks | null>(null);
   const [at, setAt] = useState(0);
@@ -446,15 +434,11 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
     return () => { live = false; };
   }, [jobId, file]);
 
-  // The waveform, the whole file across the box: in grey, easier on the eye than the ink a loud master fills the
-  // box with; and again darker, shown as far as it's played.
+  // The waveform, the whole file across the box.
   useEffect(() => {
-    if (!canvas.current || !playedCanvas.current || !width) return;
-    const c = colours();
-    for (const [el, tone] of [[canvas.current, c.mute], [playedCanvas.current, c.ink2]] as const) {
-      const ctx = setup(el, width, WAVE_H);
-      if (peaks) drawWave(ctx, peaks, null, 0, duration, width, 2, WAVE_H - 4, tone);
-    }
+    if (!canvas.current || !width) return;
+    const ctx = setup(canvas.current, width, WAVE_H);
+    if (peaks) drawWave(ctx, peaks, null, 0, duration, width, 2, WAVE_H - 4, colours().ink);
   }, [peaks, width, duration, scheme]);
 
   // Where it's got to, every frame: the tint and the line moved directly; the time shown once a second.
@@ -467,7 +451,6 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
         if (d && Math.abs(d - duration) > 0.01) setDuration(d);
         const total = d ?? duration;
         const f = total > 0 ? Math.min(1, a.currentTime / total) : 0;
-        if (played.current) played.current.style.width = `${f * 100}%`;
         if (line.current) {
           line.current.style.left = `calc(${f * 100}% - 1px)`;
           line.current.hidden = a.ended;      // played out: no line left at its end
@@ -493,7 +476,7 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
   };
 
   return (
-    <div className="flex items-center gap-3 pl-[5.25rem]">
+    <div className="flex items-center gap-3">
       <div ref={box} role="slider" tabIndex={0} aria-label={`Position in “${title}”`}
         aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(at)}
         aria-valuetext={`${clock(at)} of ${clock(duration)}`}
@@ -515,35 +498,11 @@ function FileWave({ jobId, file, title, length, audio, onSeek }: {
           move(Math.min(Math.max(0, to), duration));
         }}>
         <canvas ref={canvas} className="absolute inset-0" />
-        <div ref={played} aria-hidden className="absolute inset-y-0 left-0 overflow-hidden bg-accent-soft" style={{ width: 0 }}>
-          <canvas ref={playedCanvas} className="absolute inset-y-0 left-0" />
-        </div>
         <div ref={line} aria-hidden data-playhead className="absolute inset-y-0 w-0.5 bg-accent" style={{ left: -1 }} />
       </div>
-      <span className="tabular w-24 shrink-0 text-right font-normal text-mute">
-        <span className="font-bold text-ink">{clock(at)}</span> / {clock(duration)}
+      <span className="tabular min-w-20 shrink-0 text-right text-mute">
+        <span className="font-medium text-ink">{clock(at)}</span> / {clock(duration)}
       </span>
     </div>
-  );
-}
-
-/** "1 thing in the report: …", in a dashed note under the files, when the report has things to check. */
-function ReportNote({ job, onReport }: { job: Job; onReport: () => void }) {
-  const [things, setThings] = useState<string[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.report(job.id).then((r) => live && setThings([...r.to_check, ...r.splits_to_check])).catch(() => {});
-    return () => { live = false; };
-  }, [job.id, job.updated]);
-  if (!things?.length) return null;
-  const n = things.length;
-  return (
-    <Note className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      <span className="min-w-0 flex-1">
-        <span className="font-bold">{n} thing{n === 1 ? "" : "s"} in the report:</span> {things[0]}
-        {n > 1 && <span className="text-mute"> And {n - 1} more.</span>}
-      </span>
-      <button type="button" className={cx(BRACKETED, "shrink-0")} onClick={onReport}><Brackets>View report</Brackets></button>
-    </Note>
   );
 }

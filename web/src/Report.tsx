@@ -3,9 +3,10 @@
 // Markdown file beside them, so the two say the same thing; the Markdown can be downloaded from here.
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { api, problem, type Report, type ReportCleanup, type ReportTrack } from "./api";
+import { reportMade, reportTitle } from "./reportHead";
+import { api, problem, type Report, type ReportCleanup, type ReportRelease, type ReportTrack } from "./api";
 import {
-  BRACKETED, Brackets, Button, Callout, Cover, cx, help, Icon, Modal, num, Part, pathText, signed, Spinner, Tip,
+  BRACKETED, Brackets, Button, Callout, Cover, cx, help, Icon, Modal, num, Part, PathLine, signed, Spinner, Tip,
   VsRelease, Warn,
 } from "./ui";
 
@@ -15,7 +16,7 @@ export function ReportModal({ jobId, open, onClose }: { jobId: string; open: boo
     <Modal open={open} onClose={onClose} title="Report" width="wide" footer={
       <>
         <a href={api.reportUrl(jobId)} download className={BRACKETED} {...help("The report as a Markdown file, as it is in the output folder")}>
-          <Brackets>Download Markdown</Brackets>
+          <Brackets>Save as Markdown</Brackets>
         </a>
         <Button onClick={onClose}>Close</Button>
       </>
@@ -39,19 +40,22 @@ function ReportBody({ jobId }: { jobId: string }) {
 }
 
 function ReportView({ report: r }: { report: Report }) {
+  const first = r.releases[0], one = r.releases.length === 1;
   return (
     <div className="space-y-7 text-sm">
-      <header className="space-y-1.5">
-        <p className="text-lg break-words">{r.recording}</p>
-        <p className="text-ink-2">
-          Made as {r.making}{r.subfolders ? ", each format in its own folder" : ""}.
-          {r.as_recorded && " Volume as recorded, with no gain."}
-        </p>
-        {/* Where the files were made: a record, not a way to them (they may have moved since). */}
-        <p className="flex min-w-0 items-center gap-2 text-mute" {...help(r.out_dir)}>
-          <Icon name="folder" className="size-4 shrink-0" />
-          <span className="min-w-0 break-words">{pathText(r.out_dir)}</span>
-        </p>
+      <header className="flex items-center gap-4">
+        <Cover url={first?.art_url ?? null} className="size-[52px]" />
+        <div className="min-w-0 flex-1">
+          <p className="flex min-w-0 items-baseline gap-3">
+            <span className="truncate text-base font-bold">{reportTitle(r)}</span>
+            {one && <span className="shrink-0 text-xs text-mute">{yearAndGenre(first)}</span>}
+          </p>
+          <p className="truncate text-mute">{reportMade(r)}</p>
+          {/* Where the files were made: a record, not a way to them (they may have moved since). */}
+          <p className="flex min-w-0 items-center gap-2" {...help(r.out_dir)}>
+            <Icon name="folder" className="size-4 shrink-0" /><PathLine path={r.out_dir} />
+          </p>
+        </div>
       </header>
 
       {r.all_clear ? (
@@ -143,6 +147,8 @@ function FileName({ t, bare = false }: { t: ReportTrack; bare?: boolean }) {
   );
 }
 
+const yearAndGenre = (rel: ReportRelease) => [rel.year, rel.genre].filter(Boolean).join(" // ") || "No year or genre";
+
 function Tracks({ report: r }: { report: Report }) {
   return (
     <Table head={<>
@@ -154,8 +160,8 @@ function Tracks({ report: r }: { report: Report }) {
     </>}>
       {r.tracks.map((t, i) => {
         const rel = r.releases[t.release];
-        // Each release's tracks under its heading (at each run of them, if a release's tracks aren't together).
-        const heading = i === 0 || r.tracks[i - 1].release !== t.release;
+        // With several releases, each one's tracks under its heading (at each run of them, if they aren't together).
+        const heading = r.releases.length > 1 && (i === 0 || r.tracks[i - 1].release !== t.release);
         return (
           <Fragment key={i}>
             {heading && (
@@ -165,7 +171,7 @@ function Tracks({ report: r }: { report: Report }) {
                     <Cover url={rel.art_url} className="size-9" />
                     <span className="min-w-0">
                       <span className="block font-medium">{rel.artist} – {rel.album}</span>
-                      <span className="block text-xs text-mute">{[rel.year, rel.genre].filter(Boolean).join(" · ") || "No year or genre"}</span>
+                      <span className="block text-xs text-mute">{yearAndGenre(rel)}</span>
                     </span>
                   </div>
                 </td>

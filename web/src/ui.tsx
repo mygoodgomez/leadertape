@@ -1367,20 +1367,35 @@ export function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+/** A path as `pathText` writes it, in two: the folders on the way, with a "›" after them, and the last part. */
+export function pathParts(path: string, home: string | null = host.home): [string, string] {
+  const parts = pathText(path, home).split(" › ");
+  return [parts.slice(0, -1).map((p) => `${p} › `).join(""), parts.at(-1)!];
+}
+
+/** A path on one line, cut short where there isn't room for it from its front, which is the same for every rip: its last
+ * part is whole, unless it's wider than the room by itself. `line`: a line under the last part, as it can be pressed. */
+export function PathLine({ path, line = false }: { path: string; line?: boolean }) {
+  const [front, last] = pathParts(path);
+  return (
+    <span className="flex min-w-0 items-baseline">
+      {front && <span className="min-w-0 truncate whitespace-pre text-mute">{front}</span>}
+      <span className={cx("max-w-full shrink-0 truncate font-medium text-ink", line && "border-b border-mute")}>{last}</span>
+    </span>
+  );
+}
+
 /** A path that shows its file or folder in the Finder when pressed: written as `pathText` does, the folder icon
- * before it. It reads as a path, not a button (no brackets or border; underlined under the pointer), and its help
+ * before it. It reads as a path, not a button (no brackets or border; its last part is underlined), and its help
  * balloon says what pressing it does, then the whole path. */
 export function PathButton({ path, onShow, className }: {
   path: string; onShow: () => void; className?: string;
 }) {
-  const inner = <>
-    <Icon name="folder" className="size-4 shrink-0" />
-    <span className="min-w-0 truncate">{pathText(path)}</span>
-  </>;
   return (
     <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
-      className={cx("flex min-w-0 items-center gap-2 text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
-      {inner}
+      className={cx("group/path flex min-w-0 items-center gap-2 text-left", className)}>
+      <Icon name="folder" className="size-4 shrink-0" />
+      <PathLine path={path} line />
     </button>
   );
 }

@@ -306,7 +306,7 @@ Shell → page:
 | `toggleSidebar` | what ⌃⌘S does |
 | `undo` | in a text field, the field's own undo; on Review, the review's ⌘Z |
 | `window`, with `fullscreen` | closes the 78px gap in full screen, reopens it after |
-| `showInFinder` | what the success screen's folder line does |
+| `showInFinder` | what the success screen's “Show files” does |
 | `shortcuts` | what `?` does |
 | `microphone`, with `allowed` | New rip's line about the microphone comes or goes |
 | `appSwitch`, with `switch` and `on` | a switch the shell set itself (Sparkle's question answered): Settings shows it at once |

@@ -38,7 +38,7 @@ def test_playing_a_made_file_in_the_browser(server, page):
     files.get_by_role("button", name="Play “First”").click()
     wave = files.get_by_role("slider", name="Position in “First”")
     expect(wave).to_be_visible()
-    expect(files.get_by_role("heading", name="Files").locator("..")).to_contain_text("2 files")
+    expect(page.get_by_role("heading", name="2 MP3s made")).to_be_visible()
     expect(files.get_by_text("drag in the waveform to move")).to_have_count(0)
     page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
     # The file's waveform, drawn from its peaks.

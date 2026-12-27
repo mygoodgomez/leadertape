@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type ProgressEvent } from "./api";
+import { unchecked } from "./checks";
 import { FilesBox, MakingBox, StoppedNote } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
@@ -200,6 +201,9 @@ export function JobPage({ id }: { id: string }) {
   const make = () => start("render", api.render);
   const retry = () => start("retry", api.retry);
   const reveal = (file?: string) => act("reveal", () => api.reveal(id, file), () => {});
+  // “Show files”: the first of them, selected in its folder; with a folder for each release, the folder they're in.
+  const showAll = () => act("reveal", () => api.revealAll(id), () => {});
+  const showFiles = () => (plan && plan.folders.length === 1 ? reveal(plan.folders[0].file ?? undefined) : showAll());
   const remove = () => confirmDelete.ask(ripName(job), job, () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
@@ -236,7 +240,7 @@ export function JobPage({ id }: { id: string }) {
           {stopped && <div className="mt-6"><StoppedNote job={job} rows={rows.rows} /></div>}
           {job.status === "queued" && <div className="mt-6"><Waiting job={job} /></div>}
           {job.status === "done"
-            ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} />
+            ? <FilesBox job={job} plan={plan} onReveal={reveal} onShow={showFiles} onReview={() => setView("review")} />
             : <MakingBox job={job} plan={plan} events={events} />}
           {active && <p className="mt-4 text-xs text-mute"><KeepsGoing kind="made" /></p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
@@ -255,7 +259,7 @@ export function JobPage({ id }: { id: string }) {
       {/* Over the review of a rip whose files are made: that they were, where to, and how (the report). Nothing
           about the files as they are now: they're the person's. */}
       {reviewing && job.status === "done" && <MadeLine folder={plan.folder} onReport={() => setReport(true)}
-        onShow={() => act("reveal", () => api.revealAll(id), () => {})} />}
+        onShow={showAll} />}
       <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: Delete rip, what's left to check and what's next. */}
@@ -305,8 +309,11 @@ export function JobPage({ id }: { id: string }) {
             <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}`}</Button>
           )}
           {job.status === "done" && <>
-            <Button variant="quiet" onClick={() => setView("review")}>Back to review</Button>
-            <Button onClick={() => setReport(true)}>View report</Button>
+            <Button variant="quiet" onClick={() => setReport(true)}>View report</Button>
+            {/* (With something unchecked, it's in the note that says so.) */}
+            {plan && !unchecked(plan).length && <Button variant="quiet" onClick={() => setView("review")}>Back to review</Button>}
+            <Button onClick={() => go("/")}>Next record <span aria-hidden>→</span></Button>
+            <Button variant="primary" onClick={showFiles}><Icon name="folder" className="size-4" />Show files</Button>
           </>}
         </>} />}
       {confirmDelete.element}

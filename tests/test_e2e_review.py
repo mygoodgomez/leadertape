@@ -354,7 +354,7 @@ def test_only_the_tracks_ticked_are_made_in_the_browser(server, page):
     files = files_box(page).get_by_role("listitem")
     expect(files).to_have_count(1, timeout=120_000)
     expect(files).to_contain_text("TEST Artist - Second.mp3")
-    expect(page.get_by_text(re.compile(r"^1 MP3 // "))).to_be_visible()
+    expect(page.get_by_role("heading", name="1 MP3 made")).to_be_visible()
 
 
 def test_the_close_ups_in_the_browser(server, page):

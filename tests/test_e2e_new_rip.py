@@ -37,8 +37,8 @@ def test_rip_in_the_browser(server, tmp_path, page):
     page.mouse.move(*AWAY)
     page.get_by_role("button", name="Make 2 MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
-    # Where they are is the way there: the folder line, not a "Show in Finder" button.
-    expect(files_box(page).get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
+    # Where they are is the way there: the folder, not a "Show in Finder" button.
+    expect(page.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
 
@@ -65,7 +65,7 @@ def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browse
     shoot(page, "f2-2-cue-sheet")
     page.get_by_role("button", name="Make 2 MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
-    expect(files_box(page).get_by_text(f"// cue sheet in {in_words}")).to_be_visible()
+    expect(files_box(page).get_by_role("paragraph").filter(has_text="Cue sheet in")).to_have_text(f"Cue sheet in {in_words}")
     shoot(page, "f2-3-done")
     assert sorted(p.name for p in recordings.iterdir()) == sorted(
         [RECORDING, dropped.name, "TEST side A.cue", "TEST side A - splits.json"])
